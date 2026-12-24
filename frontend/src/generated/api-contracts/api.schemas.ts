@@ -75365,6 +75365,7 @@ export interface EvalTaskDetailsResultApi {
   last_run: string | null;
   run_type: EvalTaskDetailsResultApiRunType | null;
   row_type: EvalTaskDetailsResultApiRowType;
+  weekly_spend_limit_usd: string | null;
 }
 
 export interface EvalTaskDetailsResponseApi {

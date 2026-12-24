@@ -43,7 +43,10 @@ export const executionPayload = (data) => {
       : {}),
     ...(limit === undefined || limit === null
       ? {}
-      : { weekly_spend_limit_usd: limit === "" ? null : Number(limit) }),
+      : // The request contracts declare the limit as decimal text.
+        {
+          weekly_spend_limit_usd: limit === "" ? null : String(limit).trim(),
+        }),
   };
 };
 export function SpendNotice({ reached, reason }) {

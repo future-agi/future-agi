@@ -4069,6 +4069,12 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                 "last_run": queryset.last_run,
                 "run_type": queryset.run_type,
                 "row_type": queryset.row_type,
+                # Decimal text, matching the request serializers' DecimalField.
+                "weekly_spend_limit_usd": (
+                    None
+                    if queryset.weekly_spend_limit_usd is None
+                    else str(queryset.weekly_spend_limit_usd)
+                ),
             }
 
             _ensure_eval_task_response_bounded(result)

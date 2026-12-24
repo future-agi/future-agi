@@ -9,6 +9,7 @@ import TaskCreatePage from "../TaskCreatePage";
 import TaskSamplingSection from "../components/task_sampling_section";
 import TaskSchedulingSection from "../components/TaskSchedulingSection";
 import { defaultSamplingPolicy } from "../components/samplingPolicyForm";
+import TaskExecutionFields from "src/sections/common/EvalsTasks/TaskExecutionFields";
 
 const harness = vi.hoisted(() => ({
   navigate: vi.fn(),
@@ -16,6 +17,7 @@ const harness = vi.hoisted(() => ({
   clearDraft: vi.fn(),
   initialValues: null,
   selection: false,
+  execution: false,
 }));
 
 const TASK_ID = "11111111-1111-4111-8111-111111111111";
@@ -114,7 +116,9 @@ vi.mock("src/components/resizablePanels/ResizablePanels", () => ({
 vi.mock("../components/TaskHeader", () => ({ default: () => null }));
 vi.mock("../components/TaskConfigPanel", () => ({
   default: ({ control, getValues }) =>
-    harness.selection ? (
+    harness.execution ? (
+      <TaskExecutionFields control={control} />
+    ) : harness.selection ? (
       <>
         <TaskSchedulingSection control={control} />
         <TaskSamplingSection control={control} getValues={getValues} />
@@ -132,6 +136,7 @@ describe("Task Create mixed catalog filter submission", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     harness.selection = false;
+    harness.execution = false;
     harness.initialValues = {
       name: "Mixed catalog task",
       project: "project-1",
@@ -159,6 +164,29 @@ describe("Task Create mixed catalog filter submission", () => {
         <TaskCreatePage />
       </QueryClientProvider>,
     );
+
+  it("sends the weekly spend limit typed on Create task as decimal text", async () => {
+    harness.execution = true;
+    renderCreate();
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText(/Weekly spend limit/), "5");
+    await user.click(screen.getByRole("button", { name: "Create task" }));
+    await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
+    expect(axios.post.mock.calls[0][1].weekly_spend_limit_usd).toBe("5");
+  });
+
+  it("sends no spend limit when Create task leaves it blank", async () => {
+    harness.execution = true;
+    renderCreate();
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: "Create task" }));
+    await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
+    const payload = axios.post.mock.calls[0][1];
+    // The field registers with "", which the API reads as no limit (null).
+    expect(payload.weekly_spend_limit_usd ?? null).toBeNull();
+    expect(payload).not.toHaveProperty("run_condition");
+  });
 
   it("acknowledges saving, clears the draft only with success/id, and navigates to that task", async () => {
     renderCreate();

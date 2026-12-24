@@ -113,6 +113,10 @@ vi.mock("../components/TaskConfigPanel", () => ({
               data-testid="test-sampling-rate"
               {...control.register("samplingRate")}
             />
+            <input
+              data-testid="test-spend-limit"
+              {...control.register("weekly_spend_limit_usd")}
+            />
           </>
         )}
         <button
@@ -455,6 +459,67 @@ describe("TaskDetailPage", () => {
     expect(confirmDialogMock).toHaveBeenLastCalledWith(
       expect.objectContaining({ confirmText: "Run task" }),
     );
+  });
+
+  describe("weekly spend limit", () => {
+    const saveAndConfirm = async () => {
+      fireEvent.click(screen.getByRole("button", { name: /^save$/i }));
+      await screen.findByText("Update Task");
+      await act(async () =>
+        confirmDialogMock.mock.calls.at(-1)[0].onConfirm("edit"),
+      );
+      await waitFor(() => expect(axiosPatchMock).toHaveBeenCalledOnce());
+      return axiosPatchMock.mock.calls[0][1];
+    };
+
+    const renderWithLimit = (limit) => {
+      useGetTaskData.mockReturnValue({
+        data: loadedTask({
+          evals_applied: [{ id: "eval-1" }],
+          weekly_spend_limit_usd: limit,
+        }),
+        isLoading: false,
+        isError: false,
+      });
+      renderTaskDetail("task-1");
+    };
+
+    it("shows the saved limit and sends an edited one as decimal text", async () => {
+      renderWithLimit("5.000000");
+      const input = screen.getByTestId("test-spend-limit");
+      expect(input.value).toBe("5");
+
+      fireEvent.change(input, { target: { value: "10" } });
+      const body = await saveAndConfirm();
+      expect(body.weekly_spend_limit_usd).toBe("10");
+    });
+
+    it("sends null when the user clears the limit", async () => {
+      renderWithLimit("5.000000");
+      fireEvent.change(screen.getByTestId("test-spend-limit"), {
+        target: { value: "" },
+      });
+      const body = await saveAndConfirm();
+      expect(body).toHaveProperty("weekly_spend_limit_usd", null);
+    });
+
+    it("keeps the saved limit when an unrelated field is saved", async () => {
+      renderWithLimit("5.000000");
+      fireEvent.change(screen.getByTestId("test-name"), {
+        target: { value: "Renamed" },
+      });
+      const body = await saveAndConfirm();
+      expect(body.weekly_spend_limit_usd).toBe("5");
+    });
+
+    it("omits the limit for a task that has none", async () => {
+      renderWithLimit(null);
+      fireEvent.change(screen.getByTestId("test-name"), {
+        target: { value: "Renamed" },
+      });
+      const body = await saveAndConfirm();
+      expect(body).not.toHaveProperty("weekly_spend_limit_usd");
+    });
   });
 
   it("opens the confirm dialog as a re-run when it comes from the header", async () => {

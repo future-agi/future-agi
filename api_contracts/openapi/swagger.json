@@ -369588,7 +369588,8 @@
                 "sampling_policy",
                 "last_run",
                 "run_type",
-                "row_type"
+                "row_type",
+                "weekly_spend_limit_usd"
             ],
             "type": "object",
             "properties": {
@@ -369905,6 +369906,12 @@
                         "sessions",
                         "voiceCalls"
                     ]
+                },
+                "weekly_spend_limit_usd": {
+                    "title": "Weekly spend limit usd",
+                    "type": "string",
+                    "format": "decimal",
+                    "x-nullable": true
                 }
             }
         },

@@ -2014,6 +2014,44 @@ class TestEvalTaskRowTypePersistence:
         data = get_result(response)
         assert data["row_type"] == "traces"
 
+    def test_get_eval_details_returns_weekly_spend_limit(
+        self, auth_client, project, custom_eval_config
+    ):
+        """The task page hydrates the spend limit from get_eval_details."""
+        from decimal import Decimal
+
+        from tracer.models.eval_task import EvalTask, EvalTaskStatus, RunType
+
+        def create_task(name: str, limit: Decimal | None) -> EvalTask:
+            task = EvalTask.objects.create(
+                project=project,
+                name=name,
+                filters={},
+                sampling_rate=100,
+                run_type=RunType.CONTINUOUS,
+                status=EvalTaskStatus.PENDING,
+                weekly_spend_limit_usd=limit,
+            )
+            task.evals.add(custom_eval_config)
+            return task
+
+        capped = create_task("Capped task", Decimal("5"))
+        uncapped = create_task("Uncapped task", None)
+
+        response = auth_client.get(
+            "/tracer/eval-task/get_eval_details/", {"eval_id": str(capped.id)}
+        )
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["result"]["weekly_spend_limit_usd"] == "5.000000"
+
+        response = auth_client.get(
+            "/tracer/eval-task/get_eval_details/", {"eval_id": str(uncapped.id)}
+        )
+        assert response.status_code == status.HTTP_200_OK
+        result = response.json()["result"]
+        assert "weekly_spend_limit_usd" in result
+        assert result["weekly_spend_limit_usd"] is None
+
     def test_update_eval_task_rejects_row_type_change(self, auth_client, eval_task):
         """row_type is immutable after task creation.
 
