@@ -685,7 +685,7 @@ def kept_users_by_answer(view: RunView) -> dict:
     minute for a live one."""
     key = (
         f"ie-users-by-answer:v2:{view.task_id}:{view.rows_version}:"
-        f"{view.run_created}:{','.join(view.config_ids)}"
+        f"{view.run_created}:{int(view.live)}:{','.join(view.config_ids)}"
     )
     kept = cache.get(key)
     if kept is None:

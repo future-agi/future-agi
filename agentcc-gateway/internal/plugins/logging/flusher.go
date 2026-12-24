@@ -121,15 +121,16 @@ const spoolOldestWarn = time.Hour
 const reasonNoRequestID = "no_request_id"
 
 // logFlushPayload is one webhook batch. Logs holds log entries and, next to
-// them, events (records with a kind); it is written from logBatch.
+// them, events (records with a kind); encodeLogs writes it.
 type logFlushPayload struct {
 	Logs []logEntry `json:"logs"`
 }
 
-// logBatch is the webhook batch as sent: log entries, then events.
-type logBatch struct {
-	Logs []any `json:"logs"`
-}
+// The webhook batch as sent, written around its log entries, then events.
+const (
+	logBatchOpen  = `{"logs":[`
+	logBatchClose = `]}`
+)
 
 // logEntry is one request's entry in the webhook batch (log-entry-v2, plan
 // section 6.3): the v1 fields, then the v2 fields, every one of which is
@@ -344,7 +345,7 @@ func (f *LogFlusher) Run(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
-			f.flush()
+			f.flushPaced(nil) // the last flush does not wait
 			slog.Info("log flusher stopped")
 			return
 		case <-f.stop:
@@ -538,6 +539,15 @@ func encodeLogs(records []TraceRecord) ([]byte, error) {
 }
 
 func (f *LogFlusher) encodeLogs(records []TraceRecord, events []json.RawMessage) ([]byte, error) {
+	return f.encodeLogsPaced(records, events, nil)
+}
+
+// encodeLogsPaced is encodeLogs with a rest between records when pace says so.
+// It writes the bytes json.Marshal would for the whole batch, and like that
+// call it fails as a whole when one record or event cannot be encoded.
+func (f *LogFlusher) encodeLogsPaced(records []TraceRecord, events []json.RawMessage, pace *encodePacer) ([]byte, error) {
+	turn := pace.begin()
+	defer turn.end()
 	f.mu.Lock()
 	states := make([]*requestState, len(records))
 	for i, rec := range records {
@@ -545,7 +555,19 @@ func (f *LogFlusher) encodeLogs(records []TraceRecord, events []json.RawMessage)
 	}
 	f.mu.Unlock()
 
-	items := make([]any, 0, len(records)+len(events))
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	add := func(item any) error {
+		if buf.Len() > len(logBatchOpen) {
+			buf.WriteByte(',')
+		}
+		if err := enc.Encode(item); err != nil {
+			return err
+		}
+		buf.Truncate(buf.Len() - 1) // the newline Encode adds
+		return nil
+	}
+	buf.WriteString(logBatchOpen)
 	for i, rec := range records {
 		var entry logEntry
 		if st := states[i]; st != nil {
@@ -553,12 +575,19 @@ func (f *LogFlusher) encodeLogs(records []TraceRecord, events []json.RawMessage)
 		} else {
 			entry = buildLogEntryV1(rec)
 		}
-		items = append(items, entry)
+		if err := add(entry); err != nil {
+			return nil, err
+		}
+		turn.step()
 	}
 	for _, e := range events {
-		items = append(items, e)
+		if err := add(e); err != nil {
+			return nil, err
+		}
+		turn.step()
 	}
-	return json.Marshal(logBatch{Logs: items})
+	buf.WriteString(logBatchClose)
+	return buf.Bytes(), nil
 }
 
 // buildLogEntry is a request's log-entry-v2: the v1 fields from rec, and the
@@ -918,7 +947,9 @@ func splitChunksByBytes(chunks [][]TraceRecord, maxBytes int) [][]TraceRecord {
 // place, so that estimateRecordBytes sees their real size. The payload reuses
 // the bytes. A body the log entry will leave out stays as it is. It stops when
 // ctx ends: nothing is sent after that.
-func (f *LogFlusher) serializeBodies(ctx context.Context, records []TraceRecord) {
+func (f *LogFlusher) serializeBodies(ctx context.Context, records []TraceRecord, pace *encodePacer) {
+	turn := pace.begin()
+	defer turn.end()
 	f.mu.Lock()
 	skip := make([]bool, len(records))
 	for i, rec := range records {
@@ -944,6 +975,7 @@ func (f *LogFlusher) serializeBodies(ctx context.Context, records []TraceRecord)
 				rec.ResponseBodyJSON, rec.ResponseBody = raw, nil
 			}
 		}
+		turn.step()
 	}
 }
 
@@ -965,7 +997,13 @@ func estimateRecordBytes(rec TraceRecord) int {
 	return size
 }
 
+// flush sends what is buffered, spreading the encoding over time unless the
+// flush before it failed.
 func (f *LogFlusher) flush() {
+	f.flushPaced(f.newEncodePacer())
+}
+
+func (f *LogFlusher) flushPaced(pace *encodePacer) {
 	f.sendMu.Lock()
 	defer f.sendMu.Unlock()
 
@@ -981,6 +1019,11 @@ func (f *LogFlusher) flush() {
 	f.mu.Lock()
 	attempt := f.consecutiveFails + 1
 	f.mu.Unlock()
+	if attempt > 1 {
+		// The last flush failed. If this one fails too, its records go back
+		// into the buffer: the longer it takes, the less room they find.
+		pace = nil
+	}
 	var failed atomic.Bool
 	defer func() {
 		f.mu.Lock()
@@ -991,7 +1034,7 @@ func (f *LogFlusher) flush() {
 		}
 	}()
 	send := func(records []TraceRecord, events []json.RawMessage) {
-		if !f.flushBatch(records, events, attempt) {
+		if !f.flushBatch(records, events, attempt, pace) {
 			failed.Store(true)
 		}
 	}
@@ -1004,7 +1047,7 @@ func (f *LogFlusher) flush() {
 	if batchBytes <= 0 {
 		batchBytes = defaultMaxWebhookBatchBytes
 	}
-	f.serializeBodies(f.sendCtx, records)
+	f.serializeBodies(f.sendCtx, records, pace)
 	chunks := splitRecordChunksBySize(records, batchSize, batchBytes)
 	chunks = splitChunksByBytes(chunks, maxFlushBatchBytes)
 	if len(chunks) == 0 {
@@ -1046,8 +1089,8 @@ func (f *LogFlusher) flush() {
 
 // flushBatch sends one batch of a flush that is the attempt-th in a row to
 // fail if it fails, and reports false when the send failed and may be retried.
-func (f *LogFlusher) flushBatch(records []TraceRecord, events []json.RawMessage, attempt int) bool {
-	body, err := f.encodeLogs(records, events)
+func (f *LogFlusher) flushBatch(records []TraceRecord, events []json.RawMessage, attempt int, pace *encodePacer) bool {
+	body, err := f.encodeLogsPaced(records, events, pace)
 	if err != nil {
 		slog.Error("log flusher: marshal failed", "error", err, "count", len(records), "events", len(events))
 		f.droppedRecords.Add(int64(len(records)))
@@ -1228,7 +1271,7 @@ func (f *LogFlusher) deliverLeft(ctx context.Context, records []TraceRecord) ([]
 		batchSize = f.maxBuffer
 	}
 	start := 0
-	f.serializeBodies(ctx, records)
+	f.serializeBodies(ctx, records, nil)
 	for _, batch := range splitChunksByBytes(splitRecordChunks(records, batchSize), maxFlushBatchBytes) {
 		err := f.deliverBatch(ctx, batch)
 		if err == nil {

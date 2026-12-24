@@ -202,15 +202,31 @@ func (s *Server) shutdownListeners(ctx context.Context) error {
 		s.cancelRequests(errServerShutdown)
 	}
 	if len(timedOut) > 0 {
-		s.waitInFlight(s.cancelGraceTimeout())
+		done := s.waitInFlight(s.cancelGraceTimeout())
+		closeCtx, cancel := context.WithTimeout(context.Background(), shutdownCloseGrace)
+		defer cancel()
+		for _, srv := range timedOut {
+			// net/http sends a short answer only after its handler returns, so
+			// a close right away would drop it.
+			_ = srv.Shutdown(closeCtx)
+		}
 		for _, srv := range timedOut {
 			_ = srv.Close()
+		}
+		// A handler blocked on a client that stopped reading gets its write
+		// error only from the close. It still has its request to log and settle.
+		if !done {
+			s.waitInFlight(shutdownCloseGrace)
 		}
 	}
 	return errors.Join(errs...)
 }
 
 const defaultShutdownCancelGrace = 5 * time.Second
+
+// shutdownCloseGrace bounds the last step: sending the answers of the handlers
+// that ended, or ending the handlers whose connections were closed.
+const shutdownCloseGrace = time.Second
 
 func (s *Server) cancelGraceTimeout() time.Duration {
 	if s.shutdownCancelGrace > 0 {

@@ -157,6 +157,7 @@ from agentcc.services.budget_validation import (
     budget_keys_validation_error,
     budget_limits_error,
 )
+from agentcc.services.config_licence import require_licence_to_turn_on
 from agentcc.services.config_push import (
     _RULE_TO_REGISTRY,
     GATEWAY_SYNC_WARNING,
@@ -244,6 +245,7 @@ from agentcc.services.settings_errors import (
     failure_response,
     log_failure,
 )
+from agentcc.services.siem_settings import export_enabled
 from agentcc.services.url_safety import ensure_provider_base_url_allowed
 from model_hub.services.gateway_provider_keys import (
     DISCOVERY_EXTRA_CONFIG_KEYS,
@@ -3452,6 +3454,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     "AGENTCC_MCP_CREDENTIAL_VAULT_ENABLED", True
                 ),
                 "client_oauth": client_oauth_enabled(),
+                "siem_export": export_enabled(),
             },
         }
         caps = probe_gateway_runtime_capabilities()
@@ -3930,7 +3933,9 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 new_config = AgentccOrgConfig(
                     organization=org,
                     version=next_version,
-                    guardrails=active_config.guardrails,
+                    # A copy: updaters edit guardrails in place, and the
+                    # licence check compares with the active version.
+                    guardrails=copy.deepcopy(active_config.guardrails),
                     routing=active_config.routing,
                     cache=active_config.cache,
                     rate_limiting=active_config.rate_limiting,
@@ -3965,6 +3970,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             # Fail closed: a version the gateway contract rejects must not
             # become active. Raising here rolls the whole save back.
             validate_org_config(new_config)
+            require_licence_to_turn_on(active_config, new_config)
             new_config.save()
 
         synced = self._push_current_config(org, new_config)
