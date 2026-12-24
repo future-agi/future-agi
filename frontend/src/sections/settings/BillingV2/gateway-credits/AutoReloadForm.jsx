@@ -21,12 +21,13 @@ import { reloadReasonText } from "../reloadReason";
 import {
   cardsUnread,
   chargedCardGone,
+  earlierReloadOn,
   nextCard,
   nextLimitText,
   useReloadSettings,
 } from "../reloadSettings";
 import { hasVisibleWallet } from "../useCentralBilling";
-import { useSaveCreditSettings } from "./api";
+import { useSaveCreditSettings, useSummaryInStep } from "./api";
 import {
   AUTO_RELOAD_CONSENT_TERMS,
   AUTO_RELOAD_CONSENT_VERSION,
@@ -47,6 +48,7 @@ import {
   BILLING_UNAVAILABLE_NOTE,
   chosenChargeText,
   creditSettingsBody,
+  EARLIER_RELOAD_TEXT,
   movedCardText,
   settingsErrorText,
 } from "./autoReloadConsent";
@@ -121,6 +123,7 @@ export default function AutoReloadForm({ summary, canBuy }) {
   const { data: reload, isError: reloadUnread } = useReloadSettings({
     enabled: canTurnOn,
   });
+  useSummaryInStep(summary, reload);
 
   // The summary says whether reload is on and does not ask for the card, the
   // reload answer does. The switch follows both together, whichever is read
@@ -246,6 +249,9 @@ export default function AutoReloadForm({ summary, canBuy }) {
         {showAutoReload ? "Low balance and auto-reload" : "Low balance alert"}
       </Typography>
       {reasonText && <Alert severity="info">{reasonText}</Alert>}
+      {earlierReloadOn(reload, savedOn) && (
+        <Alert severity="info">{EARLIER_RELOAD_TEXT}</Alert>
+      )}
       <Box component="form" noValidate onSubmit={submit}>
         <Stack spacing={1.5} sx={{ maxWidth: 520 }}>
           <FormControl disabled={save.isPending}>

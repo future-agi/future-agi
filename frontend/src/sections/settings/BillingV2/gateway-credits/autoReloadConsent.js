@@ -42,6 +42,10 @@ export const SETTINGS_NOT_SAVED_ERROR =
 export const BILLING_UNAVAILABLE_NOTE =
   "Credit purchase is unavailable. You can turn off auto-reload and save without agreeing again.";
 
+// Said while the switch here is off and an earlier reload is still on.
+export const EARLIER_RELOAD_TEXT =
+  "An automatic reload that was set up earlier is still on. Saving this form ends it, even if you change only the alert. To keep automatic reload, turn it on here before you save.";
+
 // This release runs no automatic reload. The server reports this reason for
 // every organization, whatever it has stored, and refuses turning auto-reload
 // on with the same code; the form then offers no terms and no agreement.
