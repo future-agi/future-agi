@@ -299,6 +299,7 @@ export const createListCursorPagination = ({
   pageOffset = 0,
   maxCompletedPages = OBSERVE_GRID_MAX_BLOCKS_IN_CACHE,
   maxCursorCheckpoints = OBSERVE_CURSOR_MAX_CHECKPOINTS,
+  maxCarriedPrefixes = Math.min(maxCompletedPages * 20, maxCursorCheckpoints),
 } = {}) => {
   if (typeof pageParam !== "string" || pageParam.length === 0) {
     throw new Error("Invalid list page parameter");
@@ -314,6 +315,13 @@ export const createListCursorPagination = ({
     maxCursorCheckpoints <= maxCompletedPages
   ) {
     throw new Error("Invalid list cursor checkpoint cache size");
+  }
+  if (
+    !Number.isInteger(maxCarriedPrefixes) ||
+    maxCarriedPrefixes < maxCompletedPages ||
+    maxCarriedPrefixes > maxCursorCheckpoints
+  ) {
+    throw new Error("Invalid carried list prefix cache size");
   }
 
   let mode = UNKNOWN_MODE;
@@ -336,6 +344,10 @@ export const createListCursorPagination = ({
   ]);
   const transportCursorByPage = new Map();
   const bufferedVisiblePageByPage = new Map();
+  // Rows carried into a page from the previous page's response. The page's
+  // checkpoint starts after them, so the two are only valid together: a
+  // checkpoint is dropped with its evicted prefix.
+  const carriedPrefixByPage = new Map();
   // Keep only the same number of completed pages AG Grid can retain. Cursor
   // tokens have a separate generous bound so normal backward navigation works
   // without retaining an unbounded token graph on very long sessions.
@@ -480,6 +492,7 @@ export const createListCursorPagination = ({
       cursorByPage,
       transportCursorByPage,
       bufferedVisiblePageByPage,
+      carriedPrefixByPage,
       completedVisiblePageByPage,
     ]) {
       for (const retainedPage of map.keys()) {
@@ -502,6 +515,7 @@ export const createListCursorPagination = ({
     rememberCursorForPage(0, null, initialCursor);
     transportCursorByPage.clear();
     bufferedVisiblePageByPage.clear();
+    carriedPrefixByPage.clear();
     completedVisiblePageByPage.clear();
     cursorSuccessorByInput.clear();
   };
@@ -515,6 +529,7 @@ export const createListCursorPagination = ({
     rememberCursorForPage(0, null, initialCursor);
     transportCursorByPage.clear();
     bufferedVisiblePageByPage.clear();
+    carriedPrefixByPage.clear();
     completedVisiblePageByPage.clear();
     cursorSuccessorByInput.clear();
   };
@@ -674,9 +689,40 @@ export const createListCursorPagination = ({
     cursorByPage.delete(pageNumber + 1);
   };
 
+  const forgetCarriedPage = (pageNumber) => {
+    carriedPrefixByPage.delete(pageNumber);
+    if (pageNumber !== 0) cursorByPage.delete(pageNumber);
+  };
+
+  const rememberCarriedPrefix = (pageNumber, prefix) => {
+    carriedPrefixByPage.delete(pageNumber);
+    carriedPrefixByPage.set(pageNumber, prefix);
+    while (carriedPrefixByPage.size > maxCarriedPrefixes) {
+      forgetCarriedPage(carriedPrefixByPage.keys().next().value);
+    }
+  };
+
+  const carriedVisiblePage = (pageNumber) => {
+    const prefix = carriedPrefixByPage.get(pageNumber);
+    if (!prefix) return null;
+    if (prefix.metadata?.has_more === true) {
+      const checkpoint = cursorCheckpointForPage(pageNumber);
+      if (!checkpoint || checkpoint.token !== prefix.metadata.next_cursor) {
+        forgetCarriedPage(pageNumber);
+        return null;
+      }
+    }
+    carriedPrefixByPage.delete(pageNumber);
+    carriedPrefixByPage.set(pageNumber, prefix);
+    // Reinstall the original transport objects so completion recognises a
+    // page made only of carried rows.
+    cacheBufferedVisiblePage(pageNumber, { ...prefix, rows: [...prefix.rows] });
+    return { ...prefix, rows: [...prefix.rows] };
+  };
+
   const bufferedVisiblePage = (pageNumber) => {
     const buffered = bufferedVisiblePageByPage.get(pageNumber);
-    if (!buffered) return null;
+    if (!buffered) return carriedVisiblePage(pageNumber);
     if (buffered.metadata?.has_more === true) {
       const checkpoint = cursorCheckpointForPage(pageNumber);
       if (!checkpoint || checkpoint.token !== buffered.metadata.next_cursor) {
@@ -781,7 +827,8 @@ export const createListCursorPagination = ({
             "Buffered list page lost its continuation cursor",
           );
         }
-        cursorByPage.delete(pageNumber);
+        // This page keeps its checkpoint: its retained carried prefix supplies
+        // the rows, so a revisit needs no transport request.
         rememberCursorForPage(
           pageNumber + 1,
           metadata.next_cursor,
@@ -803,11 +850,9 @@ export const createListCursorPagination = ({
       recordResponse(pageNumber, metadata);
     }
     if (overflowRows.length > 0) {
-      cacheBufferedVisiblePage(pageNumber + 1, {
-        rows: [...overflowRows],
-        response,
-        metadata,
-      });
+      const carried = { rows: [...overflowRows], response, metadata };
+      cacheBufferedVisiblePage(pageNumber + 1, carried);
+      rememberCarriedPrefix(pageNumber + 1, carried);
     }
   };
 
@@ -840,6 +885,7 @@ export const createListCursorPagination = ({
       cursorBoundaries: admittedCursorBoundaries.size,
       cursorTransitions: cursorSuccessorByInput.size,
       bufferedPages: bufferedVisiblePageByPage.size,
+      carriedPages: carriedPrefixByPage.size,
       completedPages: completedVisiblePageByPage.size,
     }),
     isCurrent: (requestGeneration) => requestGeneration === generation,
