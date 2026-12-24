@@ -37,7 +37,10 @@ import { getHttpStatus } from "./retentionConstants";
 // The card and the daily limits of a reload that is on.
 function runningReloadText(data) {
   const parts = [];
-  if (data.reload_payment_method?.last4) {
+  // A reload from before these settings names no card here and has no daily
+  // limits: what holds after a save is said below.
+  if (!data.reload_payment_method) return "";
+  if (data.reload_payment_method.last4) {
     parts.push(
       `Charges your card ending in ${data.reload_payment_method.last4}.`,
     );
@@ -102,7 +105,9 @@ export default function AutoReloadSettingsCard() {
     if (!data) return;
     // Given before, for this card, by a person whose word still counts.
     setConsentAccepted(
-      Boolean(data.enabled) && !data.idle_reason && !chargesOtherCard(data),
+      Boolean(data.enabled && data.reload_payment_method) &&
+        !data.idle_reason &&
+        !chargesOtherCard(data),
     );
   }, [data]);
 

@@ -5,8 +5,7 @@
 import { useQuery } from "@tanstack/react-query";
 
 import axios from "src/utils/axios";
-import { fCurrency } from "src/utils/format-number";
-
+import { formatAmount } from "./gateway-credits/format";
 import { getBillingV2Endpoint } from "./retentionConstants";
 
 export const RELOAD_SETTINGS_KEY = ["v2-auto-reload"];
@@ -23,23 +22,46 @@ export function useReloadSettings({ enabled = true } = {}) {
   });
 }
 
-/**
- * "At most 3 reloads and $75 a day.", or "" while either is unknown. Each form
- * writes amounts in its own `format`.
- */
-export function dailyLimitText(count, amountUsd, format = fCurrency) {
+/** "At most 3 reloads and $75.00 a day.", or "" while either is unknown. */
+export function dailyLimitText(count, amountUsd) {
   if (!count || amountUsd == null) return "";
-  return `At most ${count} ${count === 1 ? "reload" : "reloads"} and ${format(amountUsd)} a day.`;
+  return `At most ${count} ${count === 1 ? "reload" : "reloads"} and ${formatAmount(amountUsd)} a day.`;
 }
 
 /** The daily limits that the next save stores for `amount`, in words. */
-export function nextLimitText(settings, amount, format = fCurrency) {
-  const count = settings.next_daily_count_cap;
-  // In whole cents: 40.1 * 3 is 120.30000000000001.
-  const cap =
-    settings.next_daily_amount_cap_usd ??
-    (Math.round(Number(amount) * 100) * count) / 100;
-  return dailyLimitText(count, cap, format);
+export function nextLimitText(settings, amount) {
+  return dailyLimitText(
+    settings.next_daily_count_cap,
+    nextAmountLimit(settings, amount),
+  );
+}
+
+// In whole cents: 40.1 * 3 is 120.30000000000001.
+const nextAmountLimit = (settings, amount) =>
+  settings.next_daily_amount_cap_usd ??
+  (Math.round(Number(amount) * 100) * settings.next_daily_count_cap) / 100;
+
+/** The kept answer after a save of the other form (`saved`: what it sent). */
+export function withSavedReload(kept, saved) {
+  const before = kept?.data?.result;
+  if (!before || !saved) return kept;
+  const result = {
+    ...before,
+    enabled: saved.enabled,
+    last_failure_reason: null,
+    idle_reason: null,
+    reload_payment_method: null,
+  };
+  if (saved.enabled) {
+    Object.assign(result, {
+      threshold_usd: saved.threshold_usd,
+      amount_usd: saved.amount_usd,
+      reload_payment_method: nextCard(before),
+      daily_count_cap: before.next_daily_count_cap,
+      daily_amount_cap_usd: nextAmountLimit(before, saved.amount_usd),
+    });
+  }
+  return { ...kept, data: { ...kept.data, result } };
 }
 
 /** Nobody could say which cards are saved: not the same as no saved card. */

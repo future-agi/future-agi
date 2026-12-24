@@ -268,6 +268,26 @@ describe("AutoReloadSettingsCard", () => {
     ).toBeChecked();
   });
 
+  it("takes no earlier reload for an agreement to these terms", async () => {
+    await showSettings({
+      enabled: true,
+      threshold_usd: 5,
+      amount_usd: 25,
+      daily_count_cap: 3,
+      daily_amount_cap_usd: 75,
+      reload_payment_method: null, // it was agreed to elsewhere
+      next_payment_method: { id: "pm_card_4242", last4: "4242" },
+      next_daily_count_cap: 3,
+    });
+    expect(screen.getByText("Enabled")).toBeInTheDocument();
+    expect(
+      screen.getByLabelText("Authorize automatic credit reload"),
+    ).not.toBeChecked();
+    expect(screen.getByText(/At most 3 reloads/)).toHaveTextContent(
+      /^After you save, a reload charges your card ending in 4242\. At most/,
+    );
+  });
+
   it("names the card and the limits before the first agreement", async () => {
     await showSettings({
       next_payment_method: { id: "pm_card_4242", last4: "4242" },

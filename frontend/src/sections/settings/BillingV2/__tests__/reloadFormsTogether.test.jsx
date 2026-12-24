@@ -10,7 +10,15 @@ import { useGatewayCreditSummary } from "../gateway-credits/api";
 
 // One account on the server, two forms on the page.
 const server = vi.hoisted(() => ({ enabled: false, card: null }));
-const NEW_SERVER = { enabled: false, card: null, reason: null, wait: 0, saves: 0 };
+const NEW_SERVER = {
+  enabled: false,
+  card: null,
+  gone: false,
+  reason: null,
+  wait: 0,
+  fails: false,
+  saves: 0,
+};
 const FIRST = { id: "pm_unit_4242", brand: "visa", last4: "4242" };
 const SECOND = { id: "pm_unit_5555", brand: "visa", last4: "5555" };
 const state = { default: FIRST };
@@ -30,7 +38,7 @@ const summary = () => ({
 });
 const reload = () => ({
   available: true,
-  enabled: server.enabled,
+  enabled: server.enabled && !server.gone,
   threshold_usd: 5,
   amount_usd: 30,
   has_payment_method: true,
@@ -40,7 +48,8 @@ const reload = () => ({
   next_daily_count_cap: 3,
   next_daily_amount_cap_usd: null,
   idle_reason: null,
-  last_failure_reason: server.enabled ? null : server.reason,
+  last_failure_reason:
+    server.enabled && !server.gone ? null : server.reason,
 });
 
 vi.mock("src/contexts/OrganizationContext", () => ({
@@ -52,12 +61,13 @@ vi.mock("src/utils/axios", () => ({
     get: async (url) => {
       if (url === "/credits/") return { data: { result: summary() } };
       await new Promise((resolve) => setTimeout(resolve, server.wait));
+      if (server.fails) throw new Error("no answer");
       return { data: { result: reload() } };
     },
     put: async (url, body) => {
       server.saves += 1;
       server.enabled = (body.auto_reload ?? body).enabled;
-      if (server.enabled) server.card = state.default;
+      if (server.enabled) Object.assign(server, { card: state.default, gone: false });
       return { data: { result: url === "/reload/" ? reload() : {} } };
     },
   },
@@ -132,8 +142,6 @@ describe("the two forms of automatic reload on one page", () => {
 
   it("stays on when it is turned on again after the card was removed", async () => {
     const user = userEvent.setup();
-    const reloadSwitch = () =>
-      form().getByRole("checkbox", { name: "Auto-reload" });
     await user.click(reloadSwitch());
     await agreeAndSave(user);
     await card().findByText("Enabled");
@@ -155,6 +163,66 @@ describe("the two forms of automatic reload on one page", () => {
     await agreeAndSave(user);
     await waitFor(() => expect(server.saves).toBe(3));
     expect(server.enabled).toBe(true);
+  });
+
+  // The payment provider took the card away. The account still says "on", so
+  // its summary does not change when reload is turned on again.
+  const loseTheCard = async () => {
+    Object.assign(server, { gone: true, reason: "payment_method_removed" });
+    state.default = SECOND;
+    await act(() => client.invalidateQueries());
+    await waitFor(() => expect(reloadSwitch()).not.toBeChecked());
+  };
+  const reloadSwitch = () =>
+    form().getByRole("checkbox", { name: "Auto-reload" });
+
+  it.each([0, 60])(
+    "follows the other form after the card was taken away, answer after %i ms",
+    async (wait) => {
+      const user = userEvent.setup();
+      await user.click(reloadSwitch());
+      await agreeAndSave(user);
+      await card().findByText("Enabled");
+      await loseTheCard();
+
+      server.wait = wait;
+      await user.click(card().getByLabelText("Enable automatic credit reload"));
+      await user.click(
+        card().getByLabelText("Authorize automatic credit reload"),
+      );
+      await user.click(
+        card().getByRole("button", { name: "Save auto-reload settings" }),
+      );
+      expect(await card().findByText("Enabled")).toBeInTheDocument();
+      await waitFor(() => expect(reloadSwitch()).toBeChecked());
+
+      // A save of the alert alone does not turn it off unseen.
+      await user.click(form().getByRole("button", { name: "Save" }));
+      expect(server.enabled).toBe(true);
+    },
+  );
+
+  it("does not say why it was off after it is turned on again", async () => {
+    const user = userEvent.setup();
+    await user.click(reloadSwitch());
+    await agreeAndSave(user);
+    await card().findByText("Enabled");
+    await loseTheCard();
+    expect(screen.getAllByText(/the card it charged was removed/)).toHaveLength(2);
+
+    server.fails = true; // the card cannot be read after the save
+    await user.click(reloadSwitch());
+    await agreeAndSave(user);
+    await waitFor(() => expect(server.saves).toBe(2));
+    await waitFor(() =>
+      expect(screen.queryByText(/the card it charged was removed/)).toBeNull(),
+    );
+    expect(reloadSwitch()).toBeChecked();
+    expect(
+      card().getByText(
+        "Charges your card ending in 5555. At most 3 reloads and $90.00 a day.",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("shows in the credits form what was turned off on the card", async () => {

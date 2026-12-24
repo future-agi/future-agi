@@ -762,6 +762,10 @@ def _validate_checkout_redirect_url(raw_url: str, request, field_name: str) -> N
 # --- writes (HTTP-free) ---------------------------------------------------------------
 
 
+def _stored_reload_card(account: "_AccountLike | None") -> str:
+    return account.autoreload_payment_method_id if account else ""
+
+
 @contextmanager
 def _refused_in_words(reload: ModuleType) -> Iterator[None]:
     """Cloud billing's refusals of an enabled save are written for the customer."""
@@ -824,12 +828,14 @@ def save_settings(
     if alert_enabled is not None:
         fields["low_balance_alert_enabled"] = alert_enabled
     reload = _cloud_reload()
-    payment_method = ""
+    payment_method = shown = ""
+    card_before = None
     if reload and auto["enabled"]:
         with _refused_in_words(reload):
             reload.check_amounts(auto["threshold_usd"], auto["amount_usd"])
             # This asks the payment provider, so before the row is locked.
             shown = auto.get("payment_method_id") or ""
+            card_before = _stored_reload_card(ledger.get_account(org))
             payment_method = reload.payment_method(org, shown) or ""
     accounts = ledger.ManagedCreditAccount.objects
     with transaction.atomic():
@@ -837,6 +843,16 @@ def save_settings(
         # The claim path locks this same row. Never expose enabled settings
         # before their receipt commits, or race a disable with a new claim.
         account = accounts.select_for_update().get(organization=org)
+        if reload and auto["enabled"] and not shown:
+            # Another save may have agreed to another card since.
+            if _stored_reload_card(account) != card_before:
+                raise ManagedCreditsApiError(
+                    status.HTTP_400_BAD_REQUEST,
+                    "payment_method_changed",
+                    "The card for automatic reload has changed since this page was "
+                    "loaded. Load it again and accept the authorization for the "
+                    "card shown then.",
+                )
         if auto["enabled"]:
             accepted_at = timezone.now()
             amount = micros(auto["amount_usd"])

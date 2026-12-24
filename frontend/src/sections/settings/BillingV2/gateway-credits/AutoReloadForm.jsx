@@ -100,13 +100,11 @@ export default function AutoReloadForm({ summary, canBuy }) {
   useEffect(() => {
     setAlertChoice(savedChoice);
     setLowBalance(asText(summary.low_balance_threshold_usd));
-    setEnabled(!!summary.auto_reload?.enabled);
     setThreshold(asText(summary.auto_reload?.threshold_usd));
     setAmount(asText(summary.auto_reload?.amount_usd));
   }, [
     savedChoice,
     summary.low_balance_threshold_usd,
-    summary.auto_reload?.enabled,
     summary.auto_reload?.threshold_usd,
     summary.auto_reload?.amount_usd,
   ]);
@@ -124,13 +122,13 @@ export default function AutoReloadForm({ summary, canBuy }) {
     enabled: canTurnOn,
   });
 
-  // The summary does not ask for the card. What somebody typed stays. Only the
-  // news itself turns the switch off: after a save that turns reload on again
-  // the summary is read first, while this answer is still the old one.
-  const cardGone = chargedCardGone(reload);
+  // The summary says whether reload is on and does not ask for the card, the
+  // reload answer does. The switch follows both together, whichever is read
+  // first, and only when they change: what somebody typed stays.
+  const runs = !!summary.auto_reload?.enabled && !chargedCardGone(reload);
   useEffect(() => {
-    if (cardGone) setEnabled(false);
-  }, [cardGone]);
+    setEnabled(runs);
+  }, [runs]);
 
   if (!hasVisibleWallet(summary)) return null;
 
@@ -164,7 +162,7 @@ export default function AutoReloadForm({ summary, canBuy }) {
   const valuesReady = isUsd(threshold) && isUsd(amount);
   const chargeKey = JSON.stringify([threshold, amount, card?.id]);
   const limitText =
-    card && valuesReady ? nextLimitText(reload, amount, formatAmount) : "";
+    card && valuesReady ? nextLimitText(reload, amount) : "";
   const movedText = movedCardText(reload, card);
   const acknowledged = enabled && ackKey === chargeKey;
 

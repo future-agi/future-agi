@@ -8,7 +8,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import axios, { endpoints } from "src/utils/axios";
 
-import { RELOAD_SETTINGS_KEY } from "../reloadSettings";
+import { RELOAD_SETTINGS_KEY, withSavedReload } from "../reloadSettings";
 
 const gw = endpoints.gateway;
 
@@ -64,8 +64,14 @@ export function useSaveCreditSettings() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (body) => axios.put(gw.managedCreditSettings, body),
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: creditKeys.all }),
+    onSuccess: (_res, body) => {
+      // Until it is read again, the kept answer would still say why reload was
+      // off before this save.
+      queryClient.setQueryData(RELOAD_SETTINGS_KEY, (kept) =>
+        withSavedReload(kept, body.auto_reload),
+      );
+      return queryClient.invalidateQueries({ queryKey: creditKeys.all });
+    },
     // The other form on the Billing page shows the same reload. Also after a
     // refusal: the default card may be another one by now. Not returned: the
     // answer to this save must not wait for that read.

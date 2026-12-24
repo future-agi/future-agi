@@ -398,6 +398,24 @@ def test_a_save_agrees_only_to_the_card_that_was_shown(cloud):
 
 
 @pytest.mark.django_db
+def test_a_save_that_names_no_card_never_undoes_another_one(cloud):
+    org, _, owner = _make_org_user("card-race", Level.OWNER)
+    _save(org, owner)
+    accounts = ManagedCreditAccount.objects.filter(organization=org)
+
+    def another_save_meanwhile(_org, shown=""):
+        accounts.update(autoreload_payment_method_id="pm_agreed_meanwhile")
+        return "pm_default"
+
+    cloud.payment_method = another_save_meanwhile
+    with pytest.raises(managed_credits.ManagedCreditsApiError) as refused:
+        _save(org, owner)
+    assert refused.value.code == "payment_method_changed"
+    assert accounts.get().autoreload_payment_method_id == "pm_agreed_meanwhile"
+    assert AgentccAutoReloadConsent.objects.filter(organization=org).count() == 1
+
+
+@pytest.mark.django_db
 def test_the_save_takes_the_shown_card_from_the_request(cloud):
     org, ws, owner = _make_org_user("card-g", Level.OWNER)
     client = _jwt_client(owner, org, ws)
