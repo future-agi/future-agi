@@ -1404,12 +1404,15 @@ def get_or_create_project(
 
         # Check if project already exists (no locks)
         try:
-            return Project.no_workspace_objects.select_related("workspace").get(
+            project = Project.no_workspace_objects.get(
                 name=project_name,
                 trace_type=project_type,
                 organization=organization,
                 workspace=workspace,
             )
+            if workspace is not None:
+                project.workspace = workspace
+            return project
         except Project.DoesNotExist:
             pass
 
@@ -1445,12 +1448,15 @@ def get_or_create_project(
                 return project
         except IntegrityError:
             # Another worker created it first — just fetch it
-            return Project.no_workspace_objects.get(
+            project = Project.no_workspace_objects.get(
                 name=project_name,
                 trace_type=project_type,
                 organization=organization,
                 workspace=workspace,
             )
+            if workspace is not None:
+                project.workspace = workspace
+            return project
 
     except (OperationalError, InterfaceError):
         raise
