@@ -11,18 +11,37 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/streaming"
 )
 
+// keepAliveTypes are the events that upstreams send to keep a connection open.
+var keepAliveTypes = map[string]bool{"ping": true, "keepalive": true, "heartbeat": true}
+
 // keepsAlive reports whether an upstream sent ev only to keep the connection
-// open: comments, or a ping event. A relayed stream has not begun with it.
+// open: such an event, comments, or an event without data. A relayed stream has
+// not begun with it, and does not end with it.
 func keepsAlive(ev streaming.Event) bool {
-	if ev.Name == "ping" || ev.Name == "keepalive" {
+	if keepAliveTypes[ev.Name] {
 		return true
 	}
+	hasData := false
 	for line := range bytes.Lines(ev.Raw) {
-		if line = bytes.TrimRight(line, "\r\n"); len(line) > 0 && line[0] != ':' {
-			return false
+		field, value, _ := bytes.Cut(bytes.TrimRight(line, "\r\n"), []byte{':'})
+		switch string(field) {
+		case "data":
+			hasData = hasData || len(bytes.TrimSpace(value)) > 0
+		case "", "event", "id", "retry": // "" is an empty line or a comment
+		default:
+			return false // bytes that are no events
 		}
 	}
-	return true
+	if !hasData {
+		return true
+	}
+	if ev.Name != "" {
+		return false
+	}
+	var data struct {
+		Type string `json:"type"`
+	}
+	return json.Unmarshal(ev.Data(), &data) == nil && keepAliveTypes[data.Type]
 }
 
 // errServerShutdown is the cancellation cause applied to active request

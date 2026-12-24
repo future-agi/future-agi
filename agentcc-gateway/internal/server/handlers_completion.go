@@ -527,7 +527,6 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 		models.WriteError(w, models.ErrInternal("no stream from provider"))
 		return
 	}
-	models.StreamStarted(ctx)
 
 	// A stream that a blocking check on the answer reads is held until the
 	// checks have passed the whole answer (heldStream), as on a chat stream.
@@ -620,6 +619,9 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 	// The startup chunk follows exactly the same metering/capture/rendering
 	// path as all later chunks. In particular, do not lose usage on it.
 	consumeChunk := func(chunk models.StreamChunk) error {
+		if chunkCarriesOutput(chunk) {
+			models.StreamStarted(ctx)
+		}
 		if streamID == "" && chunk.ID != "" {
 			streamID = chunk.ID
 		}

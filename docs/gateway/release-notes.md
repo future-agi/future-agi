@@ -1493,13 +1493,21 @@ status. **What to do:** try again on a 503.
   first words, and after that each silence of the provider. Before, a stream
   ended with a 504 `gateway_timeout` event when it reached the shorter of them,
   also while words still arrived.
-- What the provider sends to keep a connection open, such as a `ping` event,
-  counts as a sign of life once the first words are there, and not before.
+- What the provider sends to keep a connection open, such as a `ping` event or
+  a comment, counts as a sign of life once the first words are there, and not
+  before. When the provider's `default_timeout` ends such a wait, a fallback
+  model still gets its turn.
+- The first words are the first event of the provider's own stream on the
+  routes that pass it on (Messages, Responses, Gemini, Assistants runs), also
+  one that only names the answer. On chat and completions they are the first
+  output of the model. Its thinking counts, also when the caller gets nothing
+  of it: a Claude model that thinks for longer than the timeout is not cut.
 - Three limits still bound the whole answer: `server.max_request_timeout`
   (300 s by default), the caller's `x-agentcc-timeout` and, on chat, the
   caller's `x-agentcc-deadline-ms`.
-- A provider that was still sending when one of these three ended the stream,
-  if only to keep the connection open, is no longer counted as failing.
+- A provider that was still sending after its first words when one of these
+  three ended the stream, if only to keep the connection open, is no longer
+  counted as failing.
 - `x-agentcc-timeout-ms` on a stream is the time for the first words and for
   each silence.
 - This holds for every route that streams: chat, Messages, Responses,
@@ -1508,7 +1516,9 @@ status. **What to do:** try again on a 503.
 Proof: `TestAStreamThatStillArrivesOutlivesTheTimeout`,
 `TestASilentStreamStillEndsAtTheTimeout`,
 `TestAStreamStillEndsAtTheLimitsOnTheWholeAnswer`,
-`TestAStreamHasTheTimeoutForItsFirstWords`, `TestStreamLimit`,
+`TestAStreamHasTheTimeoutForItsFirstWords`,
+`TestAFallbackAnswersForAProviderThatOnlyKeepsAlive`,
+`TestAModelMayThinkLongerThanTheTimeout`, `TestStreamLimit`,
 `TestDoStreamKeepsAnAnswerThatStillArrives`.
 
 **Who notices:** callers whose long answers ended after a minute. Operators: a

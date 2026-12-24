@@ -54,11 +54,12 @@ type streamLimit struct {
 	timer   *time.Timer
 	until   time.Time // when the limit ends the call, moved on by each wait
 	started bool
-	waits   int           // reads that wait for the provider now
-	since   time.Time     // when the first of them began
-	waited  time.Duration // how long the last read waited for nothing
-	read    bool          // the stream's reader reports its waits
-	resting bool          // the timer is off: nothing waits for the provider
+	inner   []*streamLimit // those that start with l (StreamOpened)
+	waits   int            // reads that wait for the provider now
+	since   time.Time      // when the first of them began
+	waited  time.Duration  // how long the last read waited for nothing
+	read    bool           // the stream's reader reports its waits
+	resting bool           // the timer is off: nothing waits for the provider
 }
 
 func (l *streamLimit) Done() <-chan struct{} { return l.done }
@@ -185,15 +186,49 @@ func streamLimitOf(ctx context.Context) *streamLimit {
 // StreamStarted says that the answer of ctx's call has begun: from now on its
 // WithStreamLimit bounds the waits for more of it. A ctx without one ignores it.
 func StreamStarted(ctx context.Context) {
+	streamLimitOf(ctx).start()
+}
+
+// StreamOpened says that ctx's call was answered with a stream, which is
+// StreamStarted for a call that is not part of a request. Under the limit of a
+// request, only the request's relay knows whether what comes is the answer, or
+// is sent to keep the connection open: both limits start together then.
+func StreamOpened(ctx context.Context) {
 	l := streamLimitOf(ctx)
+	if l == nil || l.outer.startsLater(l) {
+		return
+	}
+	l.start()
+}
+
+// startsLater keeps inner to start it with l, unless l has started.
+func (l *streamLimit) startsLater(inner *streamLimit) bool {
+	if l == nil {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.started {
+		return false
+	}
+	l.inner = append(l.inner, inner)
+	return true
+}
+
+func (l *streamLimit) start() {
 	if l == nil {
 		return
 	}
 	l.mu.Lock()
-	defer l.mu.Unlock()
 	if !l.started {
 		l.started = true
 		l.moveOnLocked()
+	}
+	inner := l.inner
+	l.inner = nil
+	l.mu.Unlock()
+	for _, i := range inner {
+		i.start()
 	}
 }
 

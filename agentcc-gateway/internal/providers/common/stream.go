@@ -9,9 +9,9 @@ import (
 )
 
 // DoStream sends req as client.Do does, for an answer that is streamed.
-// client.Timeout then bounds the wait for the answer to begin and each wait for
-// more of it, where client.Do ends the whole answer at it, also one that still
-// arrives. The body reports its waits to the request's own limit too
+// client.Timeout then bounds the wait for the answer to begin (models.StreamOpened)
+// and each wait for more of it, where client.Do ends the whole answer at it, also
+// one that still arrives. The body reports its waits to the request's own limit too
 // (models.WithStreamLimit). Every adapter sends its streamed calls with it.
 func DoStream(client *http.Client, req *http.Request) (*http.Response, error) {
 	if client.Timeout <= 0 {
@@ -29,7 +29,7 @@ func DoStream(client *http.Client, req *http.Request) (*http.Response, error) {
 		cancel()
 		return resp, err
 	}
-	models.StreamStarted(ctx)
+	models.StreamOpened(ctx)
 	resp.Body = &streamBody{ReadCloser: resp.Body, ctx: ctx, cancel: cancel}
 	return resp, nil
 }
