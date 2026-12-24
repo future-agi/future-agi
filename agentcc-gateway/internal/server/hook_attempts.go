@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
@@ -115,6 +116,10 @@ func (h *Handlers) startAttempt(ctx context.Context, rc *models.RequestContext, 
 	if credType == models.CredentialManaged && h.mixedCatalogueHop(rc, rc.Billing.ReservePrice) {
 		h.recordSkippedHop(rc, kind, models.ReasonPolicy, providerID, model)
 		return ctx, nil, models.ReasonPolicy
+	}
+	if h.holdAttemptBudget(ctx, rc, kind, providerID, model) != nil {
+		h.observeHook(hookFinishAttempt, rc)
+		return ctx, nil, models.ReasonSkippedBudget
 	}
 	if !h.sealOwnedHop(rc) {
 		h.recordSkippedHop(rc, kind, models.ReasonSkippedInsufficientCredits, providerID, model)
@@ -231,6 +236,58 @@ func (h *Handlers) startAttempt(ctx context.Context, rc *models.RequestContext, 
 	}, ""
 }
 
+// holdAttemptBudget holds the attempt's cost against the org's budgets in place
+// of the one before it. With no room the attempt is recorded as skipped, and
+// the refusal is kept for a request that sends no other (attemptLimitError).
+// budget_throttled stays: with room for that attempt a retry is served,
+// whatever refused the next one. model is empty for a target that is sent the
+// model the request names.
+func (h *Handlers) holdAttemptBudget(ctx context.Context, rc *models.RequestContext, kind models.AttemptKind, providerID, model string) error {
+	refusal := h.engine.HoldAttempt(ctx, rc, kind, providerID, model)
+	if refusal == nil {
+		return nil
+	}
+	if kept := rc.BudgetHopRefusal; kept == nil || kept.Code != "budget_throttled" {
+		rc.BudgetHopRefusal = refusal
+	}
+	h.recordSkippedHop(rc, kind, models.ReasonSkippedBudget, providerID, cmp.Or(model, rc.Model))
+	return routing.SkipHop(nil, models.ReasonSkippedBudget)
+}
+
+// budgetHopError is the error of a run that sent nothing because the org's
+// budgets had no room for it: the budget's own refusal, also when the run
+// skipped other targets that may not serve the call or that credits do not
+// cover. Any other error is returned as it is.
+func budgetHopError(rc *models.RequestContext, err error) error {
+	if noBudgetRoom(rc, err) {
+		return rc.BudgetHopRefusal
+	}
+	return err
+}
+
+// noBudgetRoom reports whether err ends a run that budgetHopError answers with
+// the budget's refusal.
+func noBudgetRoom(rc *models.RequestContext, err error) bool {
+	reason, prev, skipped := routing.SkippedHop(err)
+	if !skipped || prev != nil || rc.BudgetHopRefusal == nil {
+		return false
+	}
+	switch reason {
+	case models.ReasonSkippedBudget, models.ReasonSkippedInsufficientCredits, models.ReasonPolicy:
+		return true
+	}
+	return false
+}
+
+// noRoomAs429 is err as the status lists that allow a model fallback judge it: a
+// run that no target had budget room for is the 429 it would end in.
+func noRoomAs429(rc *models.RequestContext, err error) error {
+	if noBudgetRoom(rc, err) {
+		return &models.APIError{Status: http.StatusTooManyRequests}
+	}
+	return err
+}
+
 // attemptRun is one attempt between beginAttempt and its finish.
 type attemptRun struct {
 	h          *Handlers
@@ -333,6 +390,9 @@ func (r *attemptRun) feedsHealth(outcome models.AttemptOutcome, class models.Err
 		return false
 	case class == models.ErrClassTimeout && origin == models.OriginGateway:
 		deadline, ok := r.ctx.Deadline()
+		if start, limited := models.StreamStartDeadline(r.ctx); limited && (!ok || start.Before(deadline)) {
+			deadline, ok = start, true
+		}
 		if !ok {
 			return true // not a deadline the request set
 		}

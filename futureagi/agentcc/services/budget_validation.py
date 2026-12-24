@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from agentcc.models.api_key import AgentccAPIKey
@@ -9,7 +10,7 @@ from agentcc.models.api_key import AgentccAPIKey
 _BUDGET_GROUPS = {"teams": "team", "users": "user", "keys": "key", "tags": "tag"}
 
 
-def _active_org_keys(org) -> list[AgentccAPIKey]:
+def active_org_keys(org) -> list[AgentccAPIKey]:
     if org is None:
         return []
     return list(
@@ -33,7 +34,11 @@ def _budget_key_entries(budgets: Any) -> dict[str, Any]:
     return entries
 
 
-def match_budget_keys(org, budgets: Any) -> dict[str, dict[str, Any]]:
+def match_budget_keys(
+    org,
+    budgets: Any,
+    keys_of: Callable[[Any], list[AgentccAPIKey]] = active_org_keys,
+) -> dict[str, dict[str, Any]]:
     """Map each identifier in ``budgets.keys`` / ``budgets.key_limits`` to the
     matching organization gateway API key by ``gateway_key_id`` or ``name``.
 
@@ -41,11 +46,14 @@ def match_budget_keys(org, budgets: Any) -> dict[str, dict[str, Any]]:
     auth plugin sets ``auth_key_id`` (the gateway key id) and ``auth_key_name``
     and nothing else. A Django key UUID or a key prefix would save as matched
     but never be enforced, so neither counts as a match.
+
+    ``keys_of`` reads the organization's keys; a list of configs passes one
+    that remembers them.
     """
     entries = _budget_key_entries(budgets)
     if not entries:
         return {}
-    keys = _active_org_keys(org)
+    keys = keys_of(org)
     by_token: dict[str, AgentccAPIKey] = {}
     for key in keys:
         for candidate in (

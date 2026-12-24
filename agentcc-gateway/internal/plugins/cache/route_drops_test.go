@@ -52,8 +52,8 @@ func (b *jsonBackend) Delete(key string) {
 }
 
 // carriageCall is one request through the plugin. stop is the caller's stop
-// setting, which the cache key does not cover; translatedFrom marks a
-// translated route; translator holds that route's own notes.
+// setting; translatedFrom marks a translated route, which the cache key does
+// not cover; translator holds that route's own notes.
 type carriageCall struct {
 	stop           string
 	translatedFrom string
@@ -160,30 +160,27 @@ func TestCarriageRestoredOnCacheHit(t *testing.T) {
 	}
 }
 
-// stop is not part of the cache key, so requests that differ only in stop
-// share an entry. The notes follow the request being answered.
+// The route is not part of the cache key, so a chat request and a translated
+// one that asks the same share an entry. The notes follow the request being
+// answered.
 func TestCarriageNotesFollowTheCurrentRequest(t *testing.T) {
-	t.Run("entry without stop, hit with stop", func(t *testing.T) {
-		p := New(newJSONBackend(), time.Minute)
-		throughCache(t, p, carriageCall{}, makeResp("resp-1"), true)
-		rc := throughCache(t, p, carriageCall{stop: "END"}, makeResp("never-stored"), false)
-		wantHitNotes(t, "with stop", rc, "stop_unsupported,seed_unsupported")
-	})
-	t.Run("entry with stop, hit without stop", func(t *testing.T) {
-		p := New(newJSONBackend(), time.Minute)
-		first := throughCache(t, p, carriageCall{stop: "END"}, makeResp("resp-1"), true)
-		if got := first.Metadata["translation_drops"]; got != "stop_unsupported,seed_unsupported" {
-			t.Fatalf("producing request notes=%q", got)
-		}
-		rc := throughCache(t, p, carriageCall{}, makeResp("never-stored"), false)
-		wantHitNotes(t, "without stop", rc, "seed_unsupported")
-	})
-	t.Run("translated route names", func(t *testing.T) {
-		p := New(newJSONBackend(), time.Minute)
-		throughCache(t, p, carriageCall{}, makeResp("resp-1"), true)
-		rc := throughCache(t, p, carriageCall{stop: "END", translatedFrom: "anthropic", translator: []string{"top_k_unsupported"}}, makeResp("never-stored"), false)
-		wantHitNotes(t, "translated", rc, "top_k_unsupported,stop,seed")
-	})
+	chat := carriageCall{stop: "END"}
+	translated := carriageCall{stop: "END", translatedFrom: "anthropic", translator: []string{"top_k_unsupported"}}
+	for _, tc := range []struct {
+		name          string
+		first, second carriageCall
+		want          string
+	}{
+		{"translated after chat", chat, translated, "top_k_unsupported,stop,seed"},
+		{"chat after translated", translated, chat, "stop_unsupported,seed_unsupported"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := New(newJSONBackend(), time.Minute)
+			throughCache(t, p, tc.first, makeResp("resp-1"), true)
+			rc := throughCache(t, p, tc.second, makeResp("never-stored"), false)
+			wantHitNotes(t, tc.name, rc, tc.want)
+		})
+	}
 }
 
 // Restoring Gemini carriage reports the current caller's restriction.
@@ -211,8 +208,9 @@ func TestGeminiCarriageNotesFollowCurrentRequest(t *testing.T) {
 // reports nothing even for a request whose settings that route would omit.
 func TestCarriageAbsentReportsNothing(t *testing.T) {
 	p := New(newJSONBackend(), time.Minute)
-	throughCache(t, p, carriageCall{}, makeResp("resp-1"), false)
-	rc := throughCache(t, p, carriageCall{stop: "END"}, makeResp("never-stored"), false)
+	withStop := carriageCall{stop: "END"}
+	throughCache(t, p, withStop, makeResp("resp-1"), false)
+	rc := throughCache(t, p, withStop, makeResp("never-stored"), false)
 	if !rc.Flags.CacheHit {
 		t.Fatal("second request missed the cache")
 	}
@@ -230,9 +228,10 @@ func TestCarriageAbsentReportsNothing(t *testing.T) {
 func TestCarriageUpstreamFieldIsRewritten(t *testing.T) {
 	p := New(newJSONBackend(), time.Minute)
 	forged := respWithExtra("resp-1", map[string]json.RawMessage{carriageField: json.RawMessage(`true`)})
-	throughCache(t, p, carriageCall{}, forged, false)
+	withStop := carriageCall{stop: "END"}
+	throughCache(t, p, withStop, forged, false)
 
-	rc := throughCache(t, p, carriageCall{stop: "END"}, makeResp("never-stored"), false)
+	rc := throughCache(t, p, withStop, makeResp("never-stored"), false)
 	if !rc.Flags.CacheHit {
 		t.Fatal("second request missed the cache")
 	}

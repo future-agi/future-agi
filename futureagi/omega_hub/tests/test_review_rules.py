@@ -1,13 +1,16 @@
 """Decision rules (SPEC §5.4) and the rules file (§6.8)."""
 
 import json
+from datetime import timedelta
 
 import pytest
+from django.utils import timezone
 
 from omega_hub import rules
-from omega_hub.models import Submission, Version
+from omega_hub.models import CheckerPresence, Submission, Version
 from omega_hub.tests.helpers import (
     approve_payload,
+    checker_client,
     entry_files,
     run_checks,
     submit,
@@ -253,8 +256,94 @@ def test_soft_lock_and_take_over(world):
     assert taken.status_code == 200 and taken.json()["reviewer"] == world.maint_b.email
 
 
+def test_a_review_somebody_holds_is_decided_only_after_take_over(world):
+    """Every decision, and new checks, wait for Take over; it is refused before
+    anything is written, and the holder's own decision still counts."""
+    sub_id, report = in_review(world)
+    url = f"/omega-hub/v1/review/submissions/{sub_id}"
+    approval = approve_payload(report, disclosure=DISCLOSURE)
+    no = {"reason": "The README does not say which key it needs.", "rulesVersion": 1}
+    assert world.b.post(f"{url}/start").status_code == 200
+    for payload in (
+        approval,
+        {**no, "decision": "reject"},
+        {**no, "decision": "request_changes"},
+    ):
+        held = decide(world.a, sub_id, payload)
+        assert held.status_code == 409, held.json()
+        assert held.json()["error"]["code"] == "OMEGA_HUB_REVIEW_LOCKED"
+        assert world.maint_b.email in held.json()["error"]["message"]
+    assert world.a.post(f"{url}/recheck").status_code == 409
+    row = Submission.objects.get(pk=sub_id)
+    assert (row.status, row.decided_by_id) == ("in_review", None)
+    assert row.reviewer_id == world.maint_b.user.pk
+
+    assert world.a.post(f"{url}/take-over").status_code == 200
+    lost = decide(world.b, sub_id, approval)
+    assert lost.json()["error"]["code"] == "OMEGA_HUB_REVIEW_LOCKED"
+    assert decide(world.a, sub_id, {**no, "decision": "reject"}).status_code == 200
+
+
+def test_an_old_lock_does_not_hold_a_decision(world):
+    sub_id, report = in_review(world)
+    Submission.objects.filter(pk=sub_id).update(
+        reviewer=world.maint_a.user,
+        review_started_at=timezone.now() - timedelta(hours=3),
+    )
+    approval = approve_payload(report, disclosure=DISCLOSURE)
+    assert decide(world.b, sub_id, approval).status_code == 200
+
+
+@pytest.mark.parametrize(
+    "decision, said",
+    [
+        ("approve", "already approved this submission."),
+        ("reject", "already rejected this submission."),
+        ("request_changes", "already requested changes on this submission."),
+    ],
+)
+def test_the_second_decision_hears_who_decided(world, decision, said):
+    sub_id, report = in_review(world)
+    no = {"reason": "The README does not say which key it needs.", "rulesVersion": 1}
+    first = (
+        approve_payload(report, disclosure=DISCLOSURE)
+        if decision == "approve"
+        else {**no, "decision": decision}
+    )
+    assert decide(world.b, sub_id, first).status_code == 200
+    second = decide(world.a, sub_id, {**no, "decision": "reject"})
+    assert second.status_code == 409
+    assert second.json()["error"]["code"] == "OMEGA_HUB_BAD_STATE"
+    assert second.json()["error"]["message"] == f"{world.maint_b.email} {said}"
+    again = decide(world.b, sub_id, {**no, "decision": "reject"})
+    assert again.json()["error"]["message"] == f"You {said}"
+    for step in ("start", "take-over", "recheck"):
+        late = world.a.post(f"/omega-hub/v1/review/submissions/{sub_id}/{step}")
+        assert late.status_code == 409
+        assert late.json()["error"]["message"] == f"{world.maint_b.email} {said}"
+
+
 def test_recheck_queues_a_new_job(world):
     sub_id, _ = in_review(world)
     response = world.b.post(f"/omega-hub/v1/review/submissions/{sub_id}/recheck")
     assert response.status_code == 200 and response.json()["status"] == "received"
     assert Submission.objects.get(pk=sub_id).check_jobs.count() == 2
+
+
+def test_recheck_waits_for_a_running_checker(world):
+    """With a silent checker a passed submission stays in review, where it can be decided."""
+    sub_id, _ = in_review(world)
+    page = f"/omega-hub/v1/review/submissions/{sub_id}"
+    CheckerPresence.objects.update(last_seen_at=timezone.now() - timedelta(minutes=10))
+    assert world.b.get(page).json()["checkerRunning"] is False
+    refused = world.b.post(f"{page}/recheck")
+    assert refused.status_code == 503, refused.content
+    error = refused.json()["error"]
+    assert error["code"] == "OMEGA_HUB_CHECKER_NOT_RUNNING"
+    assert error["message"].startswith("No Hub checker is running")
+    submission = Submission.objects.get(pk=sub_id)
+    assert submission.status == "in_review"
+    assert submission.check_jobs.count() == 1
+    checker_client().post("/omega-hub/internal/checker/claim")
+    assert world.b.get(page).json()["checkerRunning"] is True
+    assert world.b.post(f"{page}/recheck").status_code == 200
