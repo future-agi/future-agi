@@ -157,7 +157,7 @@ def _error_class_q(error_classes):
     return match
 
 
-def _apply_search(queryset, raw_query):
+def _apply_search(queryset, raw_query, organization, since):
     """Apply request-log search semantics shared by list/search/export paths."""
     q = (raw_query or "").strip()
     if len(q) < 2:
@@ -170,7 +170,7 @@ def _apply_search(queryset, raw_query):
         | Q(request_id__icontains=q)
         | Q(user_id__icontains=q)
         | Q(session_id__icontains=q)
-        | failed_provider_matches(q)
+        | failed_provider_matches(q, organization, since)
     )
 
 
@@ -346,11 +346,12 @@ class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelVi
             queryset = queryset.filter(cost_source_match)
 
         # Date range filters
+        since = None
         started_after = params.get("started_after")
         if started_after:
-            dt = parse_datetime(started_after)
-            if dt:
-                queryset = queryset.filter(started_at__gte=dt)
+            since = parse_datetime(started_after)
+            if since:
+                queryset = queryset.filter(started_at__gte=since)
 
         started_before = params.get("started_before")
         if started_before:
@@ -400,7 +401,9 @@ class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelVi
             queryset = queryset.filter(total_tokens__lte=max_tokens)
 
         search_query = params.get("q") or params.get("search")
-        queryset = _apply_search(queryset, search_query)
+        queryset = _apply_search(
+            queryset, search_query, get_request_organization(self.request), since
+        )
 
         # Ordering
         ordering = params.get("ordering")

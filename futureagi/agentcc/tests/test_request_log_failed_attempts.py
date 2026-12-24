@@ -3,8 +3,11 @@ Logs search and the Logs export."""
 
 import csv
 import io
+from datetime import timedelta
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from accounts.models.organization import Organization
@@ -51,8 +54,8 @@ SAVED = [
 ]
 
 
-def _found(client, text):
-    response = client.get("/agentcc/request-logs/", {"q": text})
+def _found(client, text, **params):
+    response = client.get("/agentcc/request-logs/", {"q": text, **params})
     assert response.status_code == 200, response.json()
     return {row["request_id"] for row in response.json()["results"]}
 
@@ -70,6 +73,29 @@ def test_search_finds_a_request_by_the_provider_that_failed(auth_client, organiz
     assert _found(auth_client, "SLOW") == {"req-saved"}
     assert _found(auth_client, "proxy") == {"req-saved", "req-plain", "req-shared"}
     assert _found(auth_client, "nobody") == set()
+
+
+def test_search_reads_the_attempts_of_the_searched_time_only(auth_client, organization):
+    now = timezone.now()
+    _log(organization, "req-now", "proxy", SAVED)
+    old = _log(organization, "req-old", "proxy", SAVED)
+    AgentccRequestLog.no_workspace_objects.filter(pk=old.pk).update(
+        started_at=now - timedelta(days=9)
+    )
+    old.attempts.update(created_at=now - timedelta(days=9))
+
+    assert _found(auth_client, "spare-line") == {"req-now", "req-old"}
+    start = now - timedelta(days=1)
+    with CaptureQueriesContext(connection) as queries:
+        found = _found(auth_client, "spare-line", started_after=start.isoformat())
+    assert found == {"req-now"}
+
+    searches = [q["sql"] for q in queries if "agentcc_request_attempt" in q["sql"]]
+    assert searches
+    for sql in searches:
+        attempts = sql.split("agentcc_request_attempt", 1)[1]
+        assert '"created_at" >= ' in attempts
+        assert organization.id.hex in attempts
 
 
 def test_export_names_every_failed_attempt_in_order(auth_client, organization):
