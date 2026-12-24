@@ -982,9 +982,9 @@ rolling back to such a release, set it and run
   OpenAI-compatible provider. It could share an entry with the one prompt that
   the joined list spells.
 - A cost cap can lower the output limit of a call
-  (`x-agentcc-max-tokens-clamped`). A cost cap, a run budget or the
-  organization's own limit for the model can also set one on a call that has
-  none. The answer is then stored only when every choice ended with `stop`. Before, the same request
+  (`x-agentcc-max-tokens-clamped`). A cost cap, a budget or the organization's
+  own limit for the model can also set one on a call that has none. The answer is
+  then stored only when every choice ended with `stop`. Before, the same request
   without that limit could get an answer that the limit cut.
 - `/v1/completions` and `/v1/chat/completions` still share an entry when the
   prompt is the only message and the settings are equal. Each gets the answer in

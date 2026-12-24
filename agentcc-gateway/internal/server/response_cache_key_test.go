@@ -636,6 +636,57 @@ func TestResponseCacheLeavesOutMessagesWithALoweredLimit(t *testing.T) {
 	}
 }
 
+// finishAs ends every answer with the given finish reason.
+type finishAs string
+
+func (finishAs) Name() string  { return "finish-as" }
+func (finishAs) Priority() int { return 601 }
+func (finishAs) ProcessRequest(context.Context, *models.RequestContext) pipeline.PluginResult {
+	return pipeline.ResultContinue()
+}
+func (f finishAs) ProcessResponse(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
+	if rc.Response != nil {
+		rc.Response.Choices[0].FinishReason = string(f)
+	}
+	return pipeline.ResultContinue()
+}
+
+// A strict budget sets a limit on a call without one before the pipeline. The
+// gateway's own key then holds that limit, but a caller's own key does not.
+func TestResponseCacheLeavesOutCallsLimitedByAStrictBudget(t *testing.T) {
+	const noLimit = `{"model":"openai/gpt-6-sol","messages":[{"role":"user","content":"hi"}]}`
+	for _, tc := range []struct {
+		name, ownKey, finish string
+		strictAfter          bool // the second call is under the budget too
+		second               string
+	}{
+		{"own key, cut", "k", "length", false, "miss"},
+		{"own key, complete", "k", "stop", false, "hit_exact"},
+		{"gateway key, cut", "", "length", false, "miss"},
+		{"gateway key, cut, same budget", "", "length", true, "hit_exact"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g, _, _ := capComposedGateway(t, finishAs(tc.finish),
+				cacheplugin.New(cache.NewMemoryBackend(cache.NewStore(100)), time.Minute))
+			cfg := g.tenants.Get("org-m")
+			cfg.Cache = &tenant.CacheConfig{Enabled: true}
+			g.tenants.Set("org-m", cfg)
+			headers := map[string]string{}
+			if tc.ownKey != "" {
+				headers["x-agentcc-cache-key"] = tc.ownKey
+			}
+			for _, want := range []string{"miss", tc.second} {
+				w := g.chat(t, noLimit, headers)
+				if got := w.Header().Get("x-agentcc-cache"); w.Code != http.StatusOK || got != want {
+					t.Fatalf("%d, cache %q, want %q: %s", w.Code, got, want, w.Body)
+				}
+				cfg.Budgets.AdmissionCapsEnabled = tc.strictAfter
+				g.tenants.Set("org-m", cfg)
+			}
+		})
+	}
+}
+
 // The org's own limit for a model is set on a call without one after the key was
 // made, as a cost cap is. Only a cut answer is left out: else such an org would
 // get no hits at all from calls without a limit.

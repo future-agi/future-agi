@@ -16,6 +16,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	"github.com/futureagi/agentcc-gateway/internal/plugins/agentbudget"
+	capbudget "github.com/futureagi/agentcc-gateway/internal/plugins/budget"
 	"github.com/futureagi/agentcc-gateway/internal/servertools"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
@@ -174,6 +175,11 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 	rc.Metadata["cache_key"] = key
 	rc.Metadata[cacheInitializedMetadata] = "true"
 	rc.Metadata[outputLimitsMetadata] = outputLimits(rc.Request)
+	if controls.key != "" && capbudget.RequestAdmission(rc) != nil {
+		// A strict budget has set its limit already, and a caller's own key does
+		// not hold it. No limits spell this, so it counts as a changed limit.
+		rc.Metadata[outputLimitsMetadata] = "strict budget"
+	}
 	if p.semanticStore != nil && fp == "" && orgSemanticEnabled(rc) {
 		// Fixed now so ProcessResponse stores under it even on force-refresh or
 		// after later plugins rewrite rc.Request.
