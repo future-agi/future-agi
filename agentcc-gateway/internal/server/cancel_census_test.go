@@ -130,6 +130,9 @@ var cancelCensus = map[string]int{
 	"server/scheduled_auth.go Server.executeScheduled time limit":              1,
 	"server/server.go Server.readyHandler time limit":                          1,
 	"server/openrouter_routing.go Handlers.withModelAttemptTimeout time limit": 1,
+	// The readiness check's one read of the usage pauses: only /readyz runs
+	// it, and no request to a provider runs under it.
+	"server/usage_state_ready.go Server.usageStateReady time limit": 1,
 	// Responses streaming: cancels the upstream stream only on client write error
 	// or function exit after open, never before failover/breaker recording.
 	"server/handlers_responses.go Handlers.handleResponseStream cancel": 1,
