@@ -4,6 +4,8 @@ import { flowAnnotation } from '../../lib/flow-meta';
 const CONFIG = '/accounts/config/';
 const LOGIN = '/auth/jwt/login';
 const REGISTER = '/auth/jwt/register';
+// One navigation's first paint on the CI stack (e2e/README.md "UI_READY").
+const UI_READY = 60_000;
 
 // Public GET /accounts/config/ response captured from hosted US on 28 Nov.
 const HOSTED_US_CONFIG = {
@@ -31,6 +33,8 @@ test('AUTH-E2E-020: choose a hosted data region before signing in or signing up'
     backendChecks: ['the real public config GET on the OSS stack succeeds and reports cloud=false'],
   }),
 }, async ({ page }) => {
+  // Three page loads, each with up to UI_READY for its first paint, plus 60 s for the checks.
+  test.setTimeout(4 * UI_READY);
   // Model a returning OSS browser so the first-run setup guard allows access to the auth forms.
   await page.addInitScript(() => localStorage.setItem('oss_validation_done', 'true'));
   const label = page.locator('label').filter({ hasText: /^Data region$/i });
@@ -42,7 +46,7 @@ test('AUTH-E2E-020: choose a hosted data region before signing in or signing up'
     const response = await config;
     expect(response.status()).toBe(200);
     expect(await response.json()).toMatchObject({ status: true, result: { cloud: false } });
-    await expect(page.getByLabel(/Email address/i)).toBeVisible();
+    await expect(page.getByLabel(/Email address/i)).toBeVisible({ timeout: UI_READY });
     await expect(label).toHaveCount(0);
     await expect(selector).toHaveCount(0);
   });
@@ -58,7 +62,7 @@ test('AUTH-E2E-020: choose a hosted data region before signing in or signing up'
     await test.step(`show hosted region options on ${path}`, async () => {
       await page.goto(path);
       await expect(page).toHaveURL(path);
-      await expect(label).toBeVisible();
+      await expect(label).toBeVisible({ timeout: UI_READY });
       await expect(selector).toBeVisible();
       await selector.click();
       await expect(page.getByRole('option')).toHaveText(['US (Ohio)', 'EU (Frankfurt)']);

@@ -10,8 +10,13 @@ vi.mock("src/utils/axios", async (importOriginal) => ({
 }));
 
 const { default: axios } = await import("src/utils/axios");
-const { attemptFromApi, attemptsFromApi, useAttemptLog, useRunAttempts } =
-  await import("../runDetail");
+const {
+  attemptFromApi,
+  attemptsFromApi,
+  useAttempt,
+  useAttemptLog,
+  useRunAttempts,
+} = await import("../runDetail");
 
 // One client a test, so a rerender keeps its cache.
 let client;
@@ -101,5 +106,20 @@ describe("run detail reads", () => {
     ]);
     expect(attempt.rules).toEqual([{ ruleId: "r1", name: "r1", held: null }]);
     expect(attempt.hasLog).toBeNull();
+  });
+
+  it("routes ready attempts and detail to rl-ui/ready/", async () => {
+    const sid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+    const u = (p) => `/simulate/api/rl-ui/ready/${sid}/${p}`;
+    renderHook(() => useRunAttempts(`ready:${sid}`, "tr_r1"), { wrapper });
+    await waitFor(() =>
+      expect(axios.get).toHaveBeenCalledWith(u("attempts/"), {
+        params: { run: "tr_r1", page: 1, page_size: 50 },
+      }),
+    );
+    renderHook(() => useAttempt(`ready:${sid}`, "s_1"), { wrapper });
+    await waitFor(() =>
+      expect(axios.get).toHaveBeenCalledWith(u("attempts/s_1/")),
+    );
   });
 });
