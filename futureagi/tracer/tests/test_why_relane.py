@@ -503,8 +503,11 @@ def test_relane_bumps_why_lookup_generation_only_when_changed(
         status=COMPLETED,
         request={
             "metric": {"type": "system_metric", "id": "latency_p95"},
-            "window": {"start": start.isoformat(), "end": end.isoformat()},
-            "bucket": "day",
+            "window": {
+                "start": start.isoformat(),
+                "end": end.isoformat(),
+                "bucket": "day",
+            },
             "scope": {},
         },
         result=explanations.plain(
