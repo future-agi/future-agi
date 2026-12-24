@@ -112,6 +112,8 @@ type LogFlusher struct {
 	// sure is set when no spooled batch is left that the webhook may have
 	// (SendUnsure).
 	sure atomic.Bool
+	// sending is set while a spooled batch is on its way.
+	sending atomic.Bool
 	// delivering is held by the one that delivers spooled batches, and with it
 	// refusals: those the webhook refused, by id.
 	delivering chan struct{}
@@ -1949,7 +1951,7 @@ func (f *LogFlusher) drain(ctx context.Context) {
 
 // Unsure reports whether the webhook may have a spooled batch although it waits
 // (SendUnsure).
-func (f *LogFlusher) Unsure() bool { return f.spool != nil && !f.sure.Load() }
+func (f *LogFlusher) Unsure() bool { return f.spool != nil && (!f.sure.Load() || f.sending.Load()) }
 
 // SendUnsure delivers, under the caller's lease, the spooled batches that the
 // webhook may have although they wait: the recorded spend can have them already,
@@ -2040,6 +2042,8 @@ func (f *LogFlusher) drainOne(ctx context.Context, lease logspool.Lease, st logs
 	for _, raw := range st.Batch.Events {
 		items = append(items, spooledItem{raw: raw, event: true})
 	}
+	f.sending.Store(true)
+	defer f.sending.Store(false)
 	refused, again := f.refusals[st.ID]
 	sent := sentItems{takesOthers: again && f.accepted.Load() > refused.at.UnixNano()}
 	f.sendItems(ctx, items, &sent)
@@ -2057,7 +2061,11 @@ func (f *LogFlusher) drainOne(ctx context.Context, lease logspool.Lease, st logs
 	left := append(sent.left, sent.refused...)
 	if len(left) == 0 {
 		delete(f.refusals, st.ID)
-		return onUnless(lease.Delivered(ctx, st.ID))
+		err := lease.Delivered(ctx, st.ID)
+		if err != nil {
+			f.sure.Store(false) // the webhook has it, and it waits
+		}
+		return onUnless(err)
 	}
 	entries, events := entriesAndEvents(left)
 	st.Batch.Attempts++

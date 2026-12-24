@@ -107,10 +107,11 @@ func TestFolderSpoolKeepsItsBatchesOverARestart(t *testing.T) {
 
 	second.Attempts = 5
 	second.Seal(testKey)
-	if err := lease(t, s).Update(ctx, second); err != nil {
+	l := lease(t, s)
+	if err := l.Update(ctx, second); err != nil {
 		t.Fatal(err)
 	}
-	if err := lease(t, s).Delivered(ctx, first.ID); err != nil {
+	if err := l.Delivered(ctx, first.ID); err != nil {
 		t.Fatal(err)
 	}
 	s = restart()
@@ -291,6 +292,20 @@ func TestFolderSpoolCountsABatchOnce(t *testing.T) {
 	}
 	if st, err := s.Stats(ctx); err != nil || st.Pending != 0 {
 		t.Fatalf("the batch that was being dropped still waits: %+v, %v", st, err)
+	}
+
+	// The notes have its spend, and the disk does not remove it.
+	b = batch(t, entry("org-a", "req-2", 2, time.Now()))
+	putBatch(t, s, b)
+	before, err := s.Waiting(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.bury(s.tombOf(b.ID))
+	s.notes.Batches = append(s.notes.Batches, b.ID)
+	after, err := s.Snapshot(ctx, nil, testKey)
+	if err != nil || after.Delivered(before) || total(after.Spend("daily", after.TombStart), "org-a") != 3 {
+		t.Fatalf("a batch whose spend was noted: %+v, %v; want a spend of 3, and none delivered", after, err)
 	}
 }
 
@@ -509,6 +524,21 @@ func TestWhatWaitsAfterEachChange(t *testing.T) {
 			t.Errorf("it counts as delivered, or in the spend: %v, %+v, %v", before, raw, err)
 		}
 	})
+}
+
+func TestTheFolderHasOneLease(t *testing.T) {
+	s, _ := openSpool(t, t.TempDir(), 1<<20)
+	ctx := context.Background()
+	first := lease(t, s)
+	if l, err := s.Acquire(ctx); err != nil || l != nil {
+		t.Fatalf("a second lease is %v, %v", l, err)
+	}
+	first.Release(ctx)
+	lease(t, s)
+	first.Release(ctx) // that of the first is over
+	if l, err := s.Acquire(ctx); err != nil || l != nil {
+		t.Fatalf("a third lease is %v, %v", l, err)
+	}
 }
 
 // Which batches the webhook may have, in the folder also after a restart.

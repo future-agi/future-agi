@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -221,33 +222,140 @@ func TestSpooledLogsCountOnceWhenTheControlPlaneComesBackLate(t *testing.T) {
 // batch waits as before, and the recorded spend has it already.
 func TestALogWhoseDeliveryIsNotAnsweredYetCountsOnce(t *testing.T) {
 	spool, _, _, key := newLogSpool(spoolConfig("http://127.0.0.1:1"), nil, "", openRoot(t, t.TempDir()))
-	entry, _ := json.Marshal(map[string]any{"request_id": "req-1", "timestamp": time.Now().UTC(), "cost": 4,
-		"metadata": map[string]string{"key_org_id": seedOrg}})
-	batch, _, err := logspool.NewBatch(key, time.Now(), []json.RawMessage{entry}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx := context.Background()
-	if _, _, err := spool.Put(ctx, batch); err != nil {
-		t.Fatal(err)
-	}
+	id, ctx := waitingBatch(t, spool, key, "req-1", 4), context.Background()
 	lease, err := spool.Acquire(ctx) // of the delivery
 	if err != nil || lease == nil {
 		t.Fatalf("no lease: %v", err)
 	}
 	time.AfterFunc(300*time.Millisecond, func() {
-		if err := lease.Delivered(ctx, batch.ID); err != nil {
+		if err := lease.Delivered(ctx, id); err != nil {
 			t.Error(err)
 		}
 		lease.Release(ctx)
 	})
-	summary, err := newWaitingLogs(spool, key).addTo(ctx, spendQuery{period: "monthly", holds: func() bool { return true },
+	if got := recordedSpend(t, newWaitingLogs(spool, key), func() float64 { return 4 }); got != 4 {
+		t.Fatalf("spend = %v; want 4", got)
+	}
+}
+
+// sender stands in for the flusher.
+type sender struct {
+	unsure bool
+	sends  int
+	send   func(lease logspool.Lease) bool
+}
+
+func (s *sender) Unsure() bool { return s.unsure }
+func (s *sender) SendUnsure(_ context.Context, lease logspool.Lease) bool {
+	s.sends++
+	s.unsure = !s.send(lease)
+	return !s.unsure
+}
+
+// waitingBatch puts one log into spool.
+func waitingBatch(t *testing.T, spool logspool.Spool, key []byte, id string, cost float64) (batch string) {
+	t.Helper()
+	b, _, err := logspool.NewBatch(key, time.Now(), []json.RawMessage{paidEntry(id, cost)}, nil)
+	if err == nil {
+		_, _, err = spool.Put(context.Background(), b)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b.ID
+}
+
+// recordedSpend asks waiting for the month's spend, of which read is recorded.
+func recordedSpend(t *testing.T, waiting *waitingLogs, read func() float64) float64 {
+	t.Helper()
+	summary, err := waiting.addTo(context.Background(), spendQuery{period: "monthly", holds: func() bool { return true },
 		read: func(context.Context) (*tenant.SpendSummary, error) {
 			return &tenant.SpendSummary{Period: "monthly", PeriodStart: logspool.PeriodStart("monthly", time.Now()).Format(time.RFC3339),
-				Orgs: map[string]tenant.OrgSpendSummary{seedOrg: {TotalSpend: 4}}}, nil
+				Orgs: map[string]tenant.OrgSpendSummary{seedOrg: {TotalSpend: read()}}}, nil
 		}})
-	if err != nil || summary.Orgs[seedOrg].TotalSpend != 4 {
-		t.Fatalf("spend = %+v, %v; want 4", summary, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return summary.Orgs[seedOrg].TotalSpend
+}
+
+// The logs of new calls are sent during a read too. The control plane records one,
+// the answer does not come, and the log waits.
+func TestALogSentInVainDuringTheReadCountsOnce(t *testing.T) {
+	spool, _, _, key := newLogSpool(spoolConfig("http://127.0.0.1:1"), nil, "", openRoot(t, t.TempDir()))
+	waiting, id, reads := newWaitingLogs(spool, key), "", 0
+	s := &sender{send: func(lease logspool.Lease) bool { return lease.Delivered(context.Background(), id) == nil }}
+	waiting.sender = s
+	got := recordedSpend(t, waiting, func() float64 {
+		if reads++; reads == 1 {
+			id = waitingBatch(t, spool, key, "req-1", 4)
+			s.unsure = true
+		}
+		return 4
+	})
+	if got != 4 || reads != 2 || s.sends != 1 {
+		t.Errorf("the spend is %v after %d reads and %d sends, want 4 after 2 and 1", got, reads, s.sends)
+	}
+}
+
+// The control plane answers for the spend and takes no logs. No read waits for it,
+// and each org's own one does not try again.
+func TestReadsDoNotWaitForAControlPlaneThatTakesNoLogs(t *testing.T) {
+	spool, _, _, key := newLogSpool(spoolConfig("http://127.0.0.1:1"), nil, "", openRoot(t, t.TempDir()))
+	waitingBatch(t, spool, key, "req-1", 1)
+	waiting := newWaitingLogs(spool, key)
+	s := &sender{unsure: true, send: func(logspool.Lease) bool { return false }}
+	waiting.sender = s
+	for range 3 {
+		if got := recordedSpend(t, waiting, func() float64 { return 4 }); got != 5 {
+			t.Errorf("the spend is %v, want the recorded 4 and the 1 that waits", got)
+		}
+	}
+	if s.sends != 1 {
+		t.Errorf("the control plane was asked to take the logs %d times, want once", s.sends)
+	}
+}
+
+// Many batches wait, and the control plane needs a moment for the spend. None is
+// sent meanwhile, so that one read is enough.
+func TestNoWaitingLogIsSentWhileTheSpendIsRead(t *testing.T) {
+	const many = 40
+	var recorded, reads, during atomic.Int64
+	var reading atomic.Bool
+	cp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "spend-summary") {
+			reads.Add(1)
+			reading.Store(true)
+			time.Sleep(300 * time.Millisecond)
+			reading.Store(false)
+			fmt.Fprintf(w, `{"status":true,"result":{"period":"monthly","period_start":%q,"orgs":{%q:{"total_spend":%d}}}}`,
+				logspool.PeriodStart("monthly", time.Now()).Format(time.RFC3339), seedOrg, recorded.Load())
+			return
+		}
+		if reading.Load() {
+			during.Add(1)
+		}
+		time.Sleep(10 * time.Millisecond)
+		recorded.Add(1)
+	}))
+	t.Cleanup(cp.Close)
+	cfg := spoolConfig(cp.URL)
+	spool, _, _, key := newLogSpool(cfg, nil, "", openRoot(t, t.TempDir()))
+	for i := range many {
+		waitingBatch(t, spool, key, fmt.Sprint("req-", i), 1)
+	}
+	seeder, _, spend := startSeed(t, cfg, spool, key)
+	seeder.run()
+	if got := spend(); got != many {
+		t.Errorf("the budget counts %v calls, want %d", got, many)
+	}
+	if reads.Load() != 1 || during.Load() != 0 {
+		t.Errorf("the spend was read %d times, and %d batches were sent meanwhile", reads.Load(), during.Load())
+	}
+	for deadline := time.Now().Add(20 * time.Second); recorded.Load() < many; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d of %d batches were sent after it", recorded.Load(), many)
+		}
 	}
 }
 
@@ -315,17 +423,23 @@ func paidEntry(id string, cost float64) json.RawMessage {
 	return entry
 }
 
-// startSeed wires a flusher and a seed on spool, as main does.
+// startSeed wires a flusher and a seed on spool, as main does, and starts the
+// flusher.
 func startSeed(t *testing.T, cfg *config.Config, spool logspool.Spool, key []byte) (*spendSeeder, *logging.LogFlusher, func() float64) {
 	t.Helper()
+	seeder, flusher, spend := wireSeed(cfg, spool, key)
+	go flusher.Run(context.Background())
+	t.Cleanup(func() { flusher.Close(context.Background()) })
+	return seeder, flusher, spend
+}
+
+func wireSeed(cfg *config.Config, spool logspool.Spool, key []byte) (*spendSeeder, *logging.LogFlusher, func() float64) {
 	tenants := tenant.NewStore()
 	plugin, tracker := buildBudgetPlugin(cfg, tenants, nil)
 	seeder := newSpendSeeder(cfg, tenants, plugin, tracker, nil, spool, key)
 	flusher := logging.NewLogFlusher(logging.FormatLogsWebhookURL(cfg.ControlPlane.URL), "", 5*time.Millisecond, 100)
 	flusher.SetSpool(spool, key)
 	seeder.waiting.sender = flusher
-	go flusher.Run(context.Background())
-	t.Cleanup(func() { flusher.Close(context.Background()) })
 	return seeder, flusher, func() float64 { spend, _ := tracker.GetSpend("org", seedOrg); return spend }
 }
 
@@ -366,7 +480,8 @@ func TestLogsThatArrivedBeforeTheKillCountOnce(t *testing.T) {
 				cfg, path := spoolConfig(cp.URL), t.TempDir()
 				wait(t, cfg, path)
 				spool, _, _, key := newLogSpool(cfg, nil, "", openRoot(t, path))
-				seeder, _, spend := startSeed(t, cfg, spool, key)
+				// The read comes before the first delivery.
+				seeder, _, spend := wireSeed(cfg, spool, key)
 				seeder.run()
 				if got := spend(); got != want {
 					t.Errorf("the budget counts %v, want %v", got, want)
@@ -384,13 +499,7 @@ func TestWaitingLogsGoAlthoughTheSpendCannotBeRead(t *testing.T) {
 	cfg := spoolConfig(cp.URL)
 	spool, _, _, key := newLogSpool(cfg, nil, "", openRoot(t, t.TempDir()))
 	for _, id := range []string{"one", "two", "three"} {
-		batch, _, err := logspool.NewBatch(key, time.Now(), []json.RawMessage{paidEntry(id, 1)}, nil)
-		if err == nil {
-			_, _, err = spool.Put(context.Background(), batch)
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
+		waitingBatch(t, spool, key, id, 1)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	seeder, _, _ := startSeed(t, cfg, spool, key)

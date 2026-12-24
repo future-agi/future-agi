@@ -10,6 +10,8 @@ import (
 	"maps"
 	"slices"
 	"strconv"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/statedir"
@@ -34,6 +36,8 @@ type DirStore struct {
 	// evicted are the batches that were dropped with their spend kept, as
 	// Waiting named them, and when.
 	evicted map[string]time.Time
+
+	leased atomic.Bool // Acquire
 }
 
 // dirBatch is a batch's header line in the folder. The batch itself follows.
@@ -417,42 +421,50 @@ func (s *DirStore) KeepRefused(ctx context.Context, entries []json.RawMessage) (
 	})
 }
 
-// Acquire always gives the lease: a folder has one gateway, and a gateway
-// drains from one goroutine.
+// Acquire gives the lease to one at a time. It has no end of its own: a folder has
+// one gateway, and the lease ends with it.
 func (s *DirStore) Acquire(context.Context) (Lease, error) {
-	return dirLease{s}, nil
+	if s.leased.Swap(true) {
+		return nil, nil
+	}
+	return &dirLease{store: s}, nil
 }
 
-type dirLease struct{ store *DirStore }
+type dirLease struct {
+	store   *DirStore
+	release sync.Once
+}
 
-func (l dirLease) Renew(context.Context) bool { return true }
-func (l dirLease) Release(context.Context)    {}
+func (l *dirLease) Renew(context.Context) bool { return true }
+func (l *dirLease) Release(context.Context) {
+	l.release.Do(func() { l.store.leased.Store(false) })
+}
 
-func (l dirLease) do(ctx context.Context, work func(s *DirStore) error) error {
+func (l *dirLease) do(ctx context.Context, work func(s *DirStore) error) error {
 	_, err := run(ctx, l.store, func() (struct{}, error) { return struct{}{}, work(l.store) })
 	return err
 }
 
 // Delivered removes a batch that the webhook took.
-func (l dirLease) Delivered(ctx context.Context, id string) error {
+func (l *dirLease) Delivered(ctx context.Context, id string) error {
 	return l.do(ctx, func(s *DirStore) error { return s.remove(id) })
 }
 
 // Remove removes a batch without its spend.
-func (l dirLease) Remove(ctx context.Context, id string) error {
+func (l *dirLease) Remove(ctx context.Context, id string) error {
 	return l.do(ctx, func(s *DirStore) error { return s.remove(id) })
 }
 
 // Drop is Remove: a batch whose MAC failed is never counted.
-func (l dirLease) Drop(ctx context.Context, id string) error { return l.Remove(ctx, id) }
+func (l *dirLease) Drop(ctx context.Context, id string) error { return l.Remove(ctx, id) }
 
 // Evict removes a batch that has to go undelivered and keeps its spend.
-func (l dirLease) Evict(ctx context.Context, id string) error {
+func (l *dirLease) Evict(ctx context.Context, id string) error {
 	return l.do(ctx, func(s *DirStore) error { return s.evict(id) })
 }
 
 // Update rewrites a batch: its attempts, or what is left of it, resealed.
-func (l dirLease) Update(ctx context.Context, b *Batch) error {
+func (l *dirLease) Update(ctx context.Context, b *Batch) error {
 	entry, header, body, err := l.store.encode(b)
 	if err != nil {
 		return err

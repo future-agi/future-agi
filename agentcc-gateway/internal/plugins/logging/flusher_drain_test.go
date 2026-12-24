@@ -514,6 +514,27 @@ func TestLogsTheWebhookMayHaveAreSentAlone(t *testing.T) {
 	}
 }
 
+// The webhook can have a batch before its answer is there.
+func TestABatchOnItsWayIsUncertain(t *testing.T) {
+	store, during := folderSpool(t), false
+	var f *LogFlusher
+	wh := newPickyWebhook(t, func([]string, int) (int, string) { during = f.Unsure(); return 0, "" })
+	f = spooledFlusher(t, wh.URL, store, 100)
+	lease, err := store.Acquire(context.Background())
+	if err != nil || lease == nil {
+		t.Fatalf("no lease: %v", err)
+	}
+	if !f.SendUnsure(context.Background(), lease) || f.Unsure() {
+		t.Fatal("no log waits")
+	}
+	lease.Release(context.Background())
+	spoolLogs(t, f, "one")
+	f.drain(context.Background())
+	if sends, _ := wh.got(); sends != 1 || !during || f.Unsure() {
+		t.Errorf("%d sends, uncertain during it: %v, after it: %v; want 1, true, false", sends, during, f.Unsure())
+	}
+}
+
 // What is spooled after a send that got no answer may have arrived.
 func TestWhichSpooledLogsTheWebhookMayHave(t *testing.T) {
 	for name, tc := range map[string]struct {
