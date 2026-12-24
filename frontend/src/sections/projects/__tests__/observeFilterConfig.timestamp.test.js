@@ -145,21 +145,51 @@ describe("Timestamp filters keep local time", () => {
     expect(panelRowsToApiFilters([row])).toEqual(sent);
   });
 
-  it("leaves other dates, raw attributes and finer-than-millisecond instants alone", () => {
-    const lastActive = {
-      column_id: "last_active",
-      property_id: "users:last_active",
-      display_name: "Last Active",
+  it("sends Users First Active / Last Active as local instants too", () => {
+    const usersDate = (column_id, filter_op, filter_value) => ({
+      column_id,
+      property_id: `users:${column_id}`,
+      display_name: column_id,
       filter_config: {
         filter_type: "datetime",
-        filter_op: "greater_than",
-        filter_value: "2026-11-10T10:30",
+        filter_op,
+        filter_value,
         col_type: "SYSTEM_METRIC",
       },
-    };
-    expect(panelRowsToApiFilters(apiFiltersToPanelRows([lastActive]))).toEqual([
-      lastActive,
+    });
+    const sent = panelRowsToApiFilters(
+      apiFiltersToPanelRows([
+        usersDate("last_active", "greater_than", "2026-11-10T10:30"),
+        usersDate("activated_at", "between", ["2026-11-09", "2026-11-10"]),
+      ]),
+    );
+    const [lastActive, activatedAt] = sent;
+    const [from, to] = activatedAt.filter_config.filter_value;
+
+    expect(lastActive.filter_config.filter_value).toMatch(
+      ZONED("2026-11-10T10:30:00"),
+    );
+    expect(Date.parse(lastActive.filter_config.filter_value)).toBe(
+      local(2026, 10, 10, 10, 30),
+    );
+    expect(from).toMatch(ZONED("2026-11-09T00:00:00"));
+    expect(to).toMatch(ZONED("2026-11-10T23:59:59\\.999"));
+    expect(apiFiltersToPanelRows(sent).map((row) => row.value)).toEqual([
+      "2026-11-10T10:30",
+      ["2026-11-09T00:00", "2026-11-10T23:59:59.999"],
     ]);
+  });
+
+  it("leaves raw attributes and finer-than-millisecond instants alone", () => {
+    const [rawLastActive] = panelRowsToApiFilters([
+      timestampRow("greater_than", "2026-11-10T10:30", {
+        field: "last_active",
+        registryId: "custom_attribute:last_active",
+        fieldCategory: "attribute",
+        apiColType: "SPAN_ATTRIBUTE",
+      }),
+    ]);
+    expect(rawLastActive.filter_config.filter_value).toBe("2026-11-10T10:30");
 
     const [attribute] = panelRowsToApiFilters([
       timestampRow("greater_than", "2026-11-10T10:30", {

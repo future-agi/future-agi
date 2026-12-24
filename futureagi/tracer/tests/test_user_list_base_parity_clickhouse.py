@@ -218,6 +218,34 @@ def test_half_open_window_after_replacement_collapse(user_facts, start, end):
 
 
 @pytest.mark.django_db(transaction=True)
+def test_first_active_filter_compares_the_zoned_instant(user_facts):
+    # Every fixture user's first_seen (activated_at) is START, 12:00 UTC.
+    writer, _ = user_facts
+
+    def users_first_active_after(value):
+        first_active = {
+            "column_id": "activated_at",
+            "filter_config": {
+                "col_type": "SYSTEM_METRIC",
+                "filter_type": "datetime",
+                "filter_op": "greater_than",
+                "filter_value": value,
+            },
+        }
+        _old, new = builders(
+            writer, limit=25, filters=[*filters(START, END), first_active]
+        )
+        with user_fixture_pin(writer, authority) as read:
+            new.bind_current_facts(read)
+            rows = query(writer.store.client, new.build_candidate_page_query())
+        return {row["end_user_id"] for row in rows}
+
+    # 17:20 +05:30 is 11:50 UTC, before START; naive 17:20 is UTC, after it.
+    assert USERS[2] in users_first_active_after("2026-10-01T17:20:00+05:30")
+    assert users_first_active_after("2026-10-01T17:20:00") == set()
+
+
+@pytest.mark.django_db(transaction=True)
 def test_user_key_moves_retractions_remap_only_and_compaction(user_facts):
     writer, first = user_facts
     source_row(

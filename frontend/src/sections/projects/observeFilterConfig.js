@@ -197,20 +197,21 @@ export const VOICE_FILTER_CONFIG = {
 
 const RANGE_OPS = new Set(["between", "not_between"]);
 
-// A row's start time (the Timestamp field) bounds the Traces and Spans lists
-// on start_time, which the API compares in UTC and reads a bare
-// "yyyy-MM-ddTHH:mm" as UTC. The panel's date + time inputs hold the viewer's
-// local wall time, so the filter carries that instant with the viewer's UTC
-// offset, and a stored instant reopens as local wall time. Values already
-// carrying a zone, or finer than milliseconds, pass through unchanged.
-const ROW_TIME_COLUMN = "start_time";
+// A row's start time (the Timestamp field on Traces and Spans) and the Users
+// First Active / Last Active dates are instants the API compares in UTC, and
+// it reads a bare "yyyy-MM-ddTHH:mm" as UTC. The panel's date + time inputs
+// hold the viewer's local wall time, so the filter carries that instant with
+// the viewer's UTC offset, and a stored instant reopens as local wall time.
+// Values already carrying a zone, or finer than milliseconds, pass through
+// unchanged.
+const ROW_TIME_COLUMNS = new Set(["start_time", "activated_at", "last_active"]);
 const LOCAL_DATE_TIME =
   /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?)?$/;
 const ZONED_DATE_TIME =
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/;
 
 const isRowTimeFilter = (columnId, colType, isDateType) =>
-  columnId === ROW_TIME_COLUMN && isDateType && isNativeColumnType(colType);
+  ROW_TIME_COLUMNS.has(columnId) && isDateType && isNativeColumnType(colType);
 
 // Local wall time → the same instant with the viewer's offset. A bare day is
 // that whole day: from 00:00, or through 23:59:59.999 as a range's upper

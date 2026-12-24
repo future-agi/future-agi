@@ -28,6 +28,23 @@ def _unix_microseconds(value: datetime) -> int:
     return delta.days * 86_400_000_000 + delta.seconds * 1_000_000 + delta.microseconds
 
 
+def filter_value_microseconds(value: Any) -> Any:
+    """A datetime filter value (or list) as UTC unix microseconds; naive = UTC.
+
+    Parses with ``_parse_dt`` (the Timestamp filter's parser). Raises
+    ``ValueError``/``OverflowError`` on a bad value so callers can fail closed.
+    """
+
+    if value is None:
+        return None
+    if isinstance(value, (list, tuple)):
+        return [filter_value_microseconds(item) for item in value]
+    instant = _parse_dt(value)
+    if instant is None:
+        raise ValueError(f"Invalid datetime filter value: {value!r}")
+    return _unix_microseconds(instant)
+
+
 def _utc_isoformat(value: datetime) -> str:
     """Serialize a ClickHouse timestamp with an explicit UTC offset."""
 
