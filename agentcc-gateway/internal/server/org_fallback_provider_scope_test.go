@@ -64,7 +64,7 @@ func TestOrgFallbackRetriesAllowedProviderOnSameModelBeforeNextModel(t *testing.
 	}
 
 	ctx := withOrgBuildError(context.Background(), errors.New("primary provider setup failure"))
-	p, resolvedModel, err := srv.handlers.resolveProviderFor(ctx, rc, orgCfg, "primary-model")
+	p, resolvedModel, err := srv.handlers.resolveProviderFor(ctx, rc, orgCfg, orgCfg, "primary-model")
 	if err != nil {
 		t.Fatalf("resolveProviderFor returned error: %v", err)
 	}

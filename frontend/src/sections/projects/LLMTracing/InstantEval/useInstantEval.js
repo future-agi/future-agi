@@ -13,6 +13,7 @@ import {
   buildEvalMapping,
   buildTemplatePayload,
   cleanDefinitions,
+  readDefinition,
 } from "./instantEvalPayloads";
 import { normalizeReads, splitScopeFilters } from "./instantEvalUnits";
 import { ERROR_ANSWER } from "./instantEvalAnswers";
@@ -69,7 +70,9 @@ const sameLabels = (a = [], b = []) =>
 
 const sameDefinitions = (a = {}, b = {}) => {
   const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
-  return [...keys].every((key) => (a[key] || "") === (b[key] || ""));
+  return [...keys].every(
+    (key) => readDefinition(a, key) === readDefinition(b, key),
+  );
 };
 
 // A saved question is reused only when it asks the same thing of the same

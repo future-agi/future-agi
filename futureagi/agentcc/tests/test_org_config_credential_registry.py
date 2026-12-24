@@ -36,9 +36,11 @@ from agentcc.mcp_settings import (
     masked_mcp_settings,
     mcp_with_saved_credentials,
 )
+from agentcc.models.mcp_credential import AgentccMCPCredential
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.serializers.org_config import AgentccOrgConfigSerializer
 from agentcc.services import org_config_secrets, outbound_settings
+from agentcc.services.credential_manager import decrypt_token
 from agentcc.services.gateway_client import GatewayClientError
 from agentcc.services.org_config_secrets import (
     OrgConfigSecretMissing,
@@ -1936,7 +1938,13 @@ class TestPathKeys:
         )
 
         assert response.status_code == 200, response.data
-        assert _active(organization).mcp["servers"]["keyed"] == _keyed_server()
+        saved = _active(organization).mcp["servers"]["keyed"]
+        kept = _keyed_server()
+        token = kept.pop("auth")["token"]
+        row = AgentccMCPCredential.objects.get(organization=organization)
+        assert saved.pop("credential")["credential_id"] == str(row.pk)
+        assert saved == kept
+        assert (decrypt_token(row.encrypted_secret) == token) is True
 
     def test_changed_mcp_path_key_with_the_token_kept_is_refused(
         self, organization, auth_client, gateway_push

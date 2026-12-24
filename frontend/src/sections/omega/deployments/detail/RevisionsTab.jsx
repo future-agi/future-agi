@@ -4,27 +4,71 @@ import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Typography from "@mui/material/Typography";
 
+import { useCanManageDeployments } from "src/sections/omega/code/manageRole";
+
 import DeployIcon from "../components/DeployIcon";
 import { StatusChip } from "../components/StatusChip";
+import {
+  HOLD_LABELS,
+  WAITING_LABEL,
+  servingRevision,
+} from "../lib/deploymentStatus";
 import {
   absoluteTime,
   actionLabel,
   isBusy,
+  outcomeLabel,
   relativeTime,
   shortDigest,
 } from "../lib/format";
+import { holdOf, startWaitOf } from "../lib/holdState";
 import { computeRevisionDiff } from "../lib/revisionDiff";
 import { RevisionDiffPanel, RollbackDialog } from "./actions";
 
 const mono = { fontFamily: "monospace", fontSize: 11 };
 
-/** A revision can be served again only if it served before and is not serving now. */
+/**
+ * A revision can be served again only if it served before and is not serving
+ * now. The server refuses it while the deployment is stopped or paused. After a
+ * delete that left the agent down its image may be gone, so it is not offered.
+ */
 // eslint-disable-next-line react-refresh/only-export-components
 export const canRollBackTo = (deployment, revision) =>
   Boolean(revision.liveAt) &&
   revision.revision !== deployment.liveRevision &&
   deployment.liveRevision !== null &&
+  !holdOf(deployment) &&
   !isBusy(deployment.status);
+
+const OUTCOME_COLORS = { live: "success.main", failed: "error.main" };
+const ENDED_EARLY = new Set(["failed", "cancelled"]);
+const SERVED = new Set(["live", "superseded"]);
+
+/** Whether no other revision went live after this one did. */
+const servedLast = ({ revisions = [] }, { liveAt }) =>
+  Boolean(liveAt) &&
+  !revisions.some((other) => Date.parse(other.liveAt) > Date.parse(liveAt));
+
+/**
+ * "live" only for the revision that serves, whatever its record still says;
+ * for the one that serves again later, what keeps it from serving ("stopped",
+ * "paused", or on the way there or back; "waiting" while it is down).
+ */
+function shownStatus(deployment, revision) {
+  const hold =
+    holdOf(deployment)?.kind ?? (startWaitOf(deployment) ? "waiting" : null);
+  const current = hold ? deployment.liveRevision : servingRevision(deployment);
+  if (revision.revision === current)
+    return deployment.stopped?.closing === true && hold === "stopped"
+      ? "closing"
+      : hold ?? "live";
+  if (!SERVED.has(revision.status)) return revision.status;
+  // The last one that served was not replaced by another when nothing is live,
+  // whatever the server calls it: a restart that failed can end it.
+  return deployment.liveRevision === null && servedLast(deployment, revision)
+    ? "idle"
+    : "superseded";
+}
 
 function RevisionRow({
   deployment,
@@ -32,9 +76,12 @@ function RevisionRow({
   liveRevisionRecord,
   diffOpen,
   onToggleDiff,
-  onRollback,
+  onRollback = null,
 }) {
+  const status = shownStatus(deployment, revision);
   const env = Object.keys(revision.env || {});
+  const secrets = revision.secretRefs || [];
+  const { bundle } = revision;
   const canDiff =
     Boolean(liveRevisionRecord) &&
     revision.revision !== liveRevisionRecord.revision;
@@ -70,12 +117,21 @@ function RevisionRow({
         }}
       >
         <Box
-          sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            gap: 1,
+            flexWrap: "wrap",
+          }}
         >
           <Typography typography="s1" fontWeight="fontWeightMedium">
             Revision {revision.revision}
           </Typography>
-          <StatusChip status={revision.status} testId="revision-status" />
+          <StatusChip
+            status={status}
+            label={status === "waiting" ? WAITING_LABEL : HOLD_LABELS[status]}
+            testId="revision-status"
+          />
         </Box>
         <Box sx={{ minWidth: 0 }}>
           <Typography
@@ -84,28 +140,32 @@ function RevisionRow({
             noWrap
             title={revision.createdAt}
           >
-            Deployed {relativeTime(revision.createdAt)} ·{" "}
-            <Box component="span" sx={mono}>
-              {shortDigest(revision.bundle.sha256)}
-            </Box>{" "}
-            · {revision.bundle.files} files
+            Deployed {relativeTime(revision.createdAt)}
+            {bundle && (
+              <>
+                {" · "}
+                <Box component="span" sx={mono}>
+                  {shortDigest(bundle.sha256)}
+                </Box>{" "}
+                · {bundle.files} files
+              </>
+            )}
           </Typography>
           <Typography typography="s2" color="text.secondary" noWrap>
             {env.length
               ? `${env.length} ${env.length === 1 ? "variable" : "variables"}`
               : "No variables"}{" "}
-            ·{" "}
-            {revision.secretRefs.length
-              ? `secrets ${revision.secretRefs.join(", ")}`
-              : "no secrets"}
+            · {secrets.length ? `secrets ${secrets.join(", ")}` : "no secrets"}
           </Typography>
-          {revision.message && revision.status === "failed" && (
+          {revision.message && ENDED_EARLY.has(revision.status) && (
             <Typography
               typography="s2"
               color="text.secondary"
               sx={{ overflowWrap: "anywhere" }}
             >
-              {revision.message}
+              {/* Written when it failed: "Revision 1 is still live" in it
+                  need not be so any more. */}
+              Reason at that time: {revision.message}
             </Typography>
           )}
         </Box>
@@ -129,7 +189,7 @@ function RevisionRow({
               {diffOpen ? "Hide diff" : "Diff vs live"}
             </Button>
           )}
-          {canRollBackTo(deployment, revision) && (
+          {onRollback && canRollBackTo(deployment, revision) && (
             <Button
               size="small"
               variant="outlined"
@@ -154,7 +214,8 @@ RevisionRow.propTypes = {
   liveRevisionRecord: PropTypes.object,
   diffOpen: PropTypes.bool.isRequired,
   onToggleDiff: PropTypes.func.isRequired,
-  onRollback: PropTypes.func.isRequired,
+  /** Absent for somebody who may not roll back. */
+  onRollback: PropTypes.func,
 };
 
 function History({ history }) {
@@ -200,17 +261,19 @@ function History({ history }) {
               sx={{ minWidth: 0 }}
             >
               {actionLabel(entry.action)}: revision {entry.revision}
-              {entry.previousRevision
+              {entry.previousRevision &&
+              entry.previousRevision !== entry.revision
                 ? ` (from ${entry.previousRevision})`
                 : ""}{" "}
               <Box
                 component="span"
+                data-testid="history-outcome"
                 sx={{
                   color:
-                    entry.outcome === "failed" ? "error.main" : "success.main",
+                    OUTCOME_COLORS[outcomeLabel(entry)] || "text.secondary",
                 }}
               >
-                {entry.outcome === "failed" ? "failed" : "live"}
+                {outcomeLabel(entry)}
               </Box>
             </Typography>
             <Typography
@@ -231,11 +294,12 @@ function History({ history }) {
 History.propTypes = { history: PropTypes.array.isRequired };
 
 export default function RevisionsTab({ deployment }) {
+  const canManage = useCanManageDeployments();
   const [target, setTarget] = useState(null);
   const [expandedDiff, setExpandedDiff] = useState(null);
+  const revisions = deployment.revisions || [];
   const liveRevisionRecord =
-    deployment.revisions.find((r) => r.revision === deployment.liveRevision) ||
-    null;
+    revisions.find((r) => r.revision === deployment.liveRevision) || null;
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 3 }}>
@@ -248,7 +312,7 @@ export default function RevisionsTab({ deployment }) {
           bgcolor: "background.paper",
         }}
       >
-        {deployment.revisions.map((revision) => (
+        {revisions.map((revision) => (
           <RevisionRow
             key={revision.revision}
             deployment={deployment}
@@ -258,7 +322,7 @@ export default function RevisionsTab({ deployment }) {
             onToggleDiff={(rev) =>
               setExpandedDiff((prev) => (prev === rev ? null : rev))
             }
-            onRollback={setTarget}
+            onRollback={canManage ? setTarget : null}
           />
         ))}
       </Box>
