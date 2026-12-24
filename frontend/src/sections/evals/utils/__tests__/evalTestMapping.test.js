@@ -18,20 +18,20 @@ describe("resolveTestMappingSeed", () => {
     }
   });
 
-  it("keeps the two tabs apart", () => {
+  it("keeps the two tabs apart, and a cleared box only on the Tracing tab", () => {
     const seed = resolveTestMappingSeed({
       test_mapping: {
         tracing: {
-          mapping: { response: "span.output", unmapped: "" },
+          mapping: { response: "span.output", cleared: "" },
           project_id: PROJECT,
           row_type: "Trace",
         },
-        dataset: { mapping: { response: "answer" } },
+        dataset: { mapping: { response: "answer", cleared: "" } },
       },
     });
     expect(seed).toEqual({
       tracing: {
-        mapping: { response: "span.output" },
+        mapping: { response: "span.output", cleared: "" },
         projectId: PROJECT,
         rowType: "Trace",
       },
@@ -54,10 +54,22 @@ describe("buildTestMappingPayload", () => {
     expect(buildTestMappingPayload({})).toBeNull();
     expect(
       buildTestMappingPayload({
-        tracing: { mapping: { response: "" }, projectId: null },
-        dataset: { mapping: {} },
+        tracing: { mapping: {}, projectId: null },
+        dataset: { mapping: { response: "" } },
       }),
     ).toBeNull();
+  });
+
+  it("sends a box cleared on the Tracing tab instead of the saved value", () => {
+    const seed = resolveTestMappingSeed({
+      test_mapping: { tracing: { mapping: { response: "span.output" } } },
+    });
+    expect(
+      buildTestMappingPayload(
+        { tracing: { mapping: { response: "" }, projectId: null } },
+        seed,
+      ),
+    ).toEqual({ tracing: { mapping: { response: "" } } });
   });
 
   it("keeps the project and row type with the Tracing mapping", () => {
@@ -112,10 +124,10 @@ describe("reconcileMappingToVariables", () => {
   it("drops variables the editor no longer declares", () => {
     expect(
       reconcileMappingToVariables(
-        { response: "span.output", removed: "span.input" },
+        { response: "span.output", context: "", removed: "span.input" },
         ["response", "context"],
       ),
-    ).toEqual({ response: "span.output" });
+    ).toEqual({ response: "span.output", context: "" });
   });
 
   it("keeps everything while the variables are not known yet", () => {

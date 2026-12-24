@@ -7,6 +7,9 @@
 //     dataset: { mapping: { var: "column name" } },
 //   }
 //
+// "" in the Tracing mapping is a box the user cleared. It is saved so the tab
+// does not map that variable by name again. Dataset boxes cannot be cleared.
+//
 // The backend replaces only the tabs a save sends and keeps the others, so
 // a tab with nothing in it is left out rather than sent empty.
 
@@ -18,12 +21,12 @@ export const TEST_MAPPING_TAB = {
 const isPlainObject = (value) =>
   !!value && typeof value === "object" && !Array.isArray(value);
 
-// Only mapped variables: unmapped ones are empty strings or missing.
-export const cleanVariableMapping = (mapping) => {
+// Only mapped variables, plus the cleared ones ("") with `keepCleared`.
+export const cleanVariableMapping = (mapping, { keepCleared = false } = {}) => {
   if (!isPlainObject(mapping)) return {};
   return Object.fromEntries(
     Object.entries(mapping).filter(
-      ([, value]) => typeof value === "string" && value !== "",
+      ([, value]) => typeof value === "string" && (keepCleared || value !== ""),
     ),
   );
 };
@@ -44,7 +47,7 @@ export const resolveTestMappingSeed = (version) => {
   const dataset = isPlainObject(saved.dataset) ? saved.dataset : {};
   return {
     tracing: {
-      mapping: cleanVariableMapping(tracing.mapping),
+      mapping: cleanVariableMapping(tracing.mapping, { keepCleared: true }),
       projectId:
         typeof tracing.project_id === "string" && tracing.project_id
           ? tracing.project_id
@@ -60,7 +63,7 @@ export const resolveTestMappingSeed = (version) => {
 
 const tracingBucket = (state) => {
   if (!state) return null;
-  const mapping = cleanVariableMapping(state.mapping);
+  const mapping = cleanVariableMapping(state.mapping, { keepCleared: true });
   if (!hasEntries(mapping) && !state.projectId) return null;
   const bucket = {};
   if (hasEntries(mapping)) bucket.mapping = mapping;
@@ -92,7 +95,7 @@ export const buildTestMappingPayload = (liveByTab, seed = EMPTY_SEED) => {
 // Keep only entries for variables the editor still declares. With no
 // variables known yet, keep everything rather than wipe a valid mapping.
 export const reconcileMappingToVariables = (mapping, variables) => {
-  const clean = cleanVariableMapping(mapping);
+  const clean = cleanVariableMapping(mapping, { keepCleared: true });
   if (!Array.isArray(variables) || variables.length === 0) return clean;
   const allowed = new Set(variables);
   return Object.fromEntries(

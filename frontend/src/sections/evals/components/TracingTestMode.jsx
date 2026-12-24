@@ -1670,7 +1670,7 @@ const TracingTestMode = React.forwardRef(
           // Do not override an optional input merely because a sample
           // field happens to have the same name.
           if (requiredVariables && !requiredVariables.includes(v)) return;
-          if (requiredVariables && next[v] === "") return;
+          if (next[v] === "") return;
           // Normalize legacy `span_attributes.X` values to the soft-flattened
           // form when X now exists in the dropdown — otherwise the Select
           // renders blank because the stored value has no matching MenuItem.

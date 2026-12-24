@@ -8,7 +8,11 @@ import { render, screen, waitFor } from "src/utils/test-utils";
 // lock), a seeded project stays changeable.
 const PROJECT_ID = "00000000-0000-4000-8000-000000000902";
 
-const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  get: vi.fn(),
+  post: vi.fn(),
+  exactFields: [],
+}));
 
 vi.mock("src/utils/axios", () => ({
   readQuery: mocks.get,
@@ -39,7 +43,7 @@ vi.mock("src/utils/axios", () => ({
 vi.mock("./useExactEvalAttributeFields", async (importOriginal) => ({
   ...(await importOriginal()),
   useExactEvalAttributeFields: () => ({
-    data: [],
+    data: mocks.exactFields,
     queryReadState: "complete",
     isFetching: false,
     fetchNextPage: vi.fn(),
@@ -85,6 +89,7 @@ import TracingTestMode from "./TracingTestMode";
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.exactFields = [];
   mocks.get.mockImplementation(async (url) => {
     if (url === "/projects/") {
       return {
@@ -141,6 +146,24 @@ describe("Tracing tab seeded from a saved version", () => {
         mapping: { output: "trace.output" },
         projectId: PROJECT_ID,
         rowType: "Trace",
+      }),
+    );
+  });
+
+  it("keeps a cleared variable empty and maps the ones never touched", async () => {
+    mocks.exactFields = ["input", "output"];
+    const onTestMappingChange = vi.fn();
+    renderTracing({
+      seedProjectId: PROJECT_ID,
+      variables: ["input", "output"],
+      initialMapping: { input: "" },
+      onTestMappingChange,
+    });
+    await waitFor(() =>
+      expect(onTestMappingChange).toHaveBeenLastCalledWith({
+        mapping: { input: "", output: "output" },
+        projectId: PROJECT_ID,
+        rowType: "Span",
       }),
     );
   });
