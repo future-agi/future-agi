@@ -2,6 +2,7 @@ package ratelimit
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -167,9 +168,8 @@ func TestModelLimitSetForEitherName(t *testing.T) {
 	}
 }
 
-// Each of the two names can have a limit of its own. The one of the full name holds
-// for every request to that model of the provider, the one of the plain name for the
-// requests that send it, and also for the full name when that has none.
+// Each of the two names can have a limit of its own. Then each holds for the
+// requests that send its name. The one of a name alone holds for the other too.
 func TestModelLimitSetForOneNameAndTheOther(t *testing.T) {
 	bucket := func(rpm int) *tenant.RateLimitBucket { return &tenant.RateLimitBucket{RPM: rpm} }
 	for _, tc := range []struct {
@@ -178,8 +178,8 @@ func TestModelLimitSetForOneNameAndTheOther(t *testing.T) {
 		plain, full int // how many are served, of requests that only send this name
 		both        int // how many are served, one of each name in turn
 	}{
-		{"plain smaller", map[string]*tenant.RateLimitBucket{"gpt-4o": bucket(1), "openai/gpt-4o": bucket(4)}, 1, 4, 4},
-		{"full smaller", map[string]*tenant.RateLimitBucket{"gpt-4o": bucket(5), "openai/gpt-4o": bucket(2)}, 2, 2, 2},
+		{"plain smaller", map[string]*tenant.RateLimitBucket{"gpt-4o": bucket(1), "openai/gpt-4o": bucket(4)}, 1, 4, 5},
+		{"full smaller", map[string]*tenant.RateLimitBucket{"gpt-4o": bucket(5), "openai/gpt-4o": bucket(2)}, 5, 2, 7},
 		{"only the plain one, larger than the default", map[string]*tenant.RateLimitBucket{"gpt-4o": bucket(5)}, 5, 5, 5},
 		{"only the full one, larger than the default", map[string]*tenant.RateLimitBucket{"openai/gpt-4o": bucket(5)}, 3, 5, 5},
 	} {
@@ -195,6 +195,85 @@ func TestModelLimitSetForOneNameAndTheOther(t *testing.T) {
 			}
 			if plain, full, both := served("gpt-4o"), served("openai/gpt-4o"), served("gpt-4o", "openai/gpt-4o"); plain != tc.plain || full != tc.full || both != tc.both {
 				t.Errorf("served plain %d, full %d, in turn %d; want %d, %d, %d", plain, full, both, tc.plain, tc.full, tc.both)
+			}
+		})
+	}
+}
+
+// "openai/gpt-4o" is also the name of a model of OpenRouter. The two models have a
+// count each, and a limit set for that name holds for the one OpenRouter lists.
+func TestModelLimitKeepsAModelOfAnotherProviderApart(t *testing.T) {
+	ctx := context.Background()
+	atOpenRouter := func() *models.RequestContext { return modelNameRC("openai/gpt-4o", "openrouter", "") }
+	atOpenAI := func() *models.RequestContext { return modelNameRC("gpt-4o", "openai", "") }
+	listing := func(_, model string) []string {
+		return map[string][]string{"openai/gpt-4o": {"openrouter"}, "gpt-4o": {"openai"}}[model]
+	}
+	type limits = map[string]*tenant.RateLimitBucket
+	for _, tc := range []struct {
+		name       string
+		rl         tenant.RateLimitConfig
+		openAIFree bool // no limit holds for the model of openai
+	}{
+		{"requests", tenant.RateLimitConfig{PerModelRPM: 1}, false},
+		{"tokens", tenant.RateLimitConfig{Defaults: &tenant.RateLimitDefaults{Model: &tenant.RateLimitBucket{TPM: 10}}}, false},
+		{"requests at the same time", tenant.RateLimitConfig{Defaults: &tenant.RateLimitDefaults{Model: &tenant.RateLimitBucket{MaxConcurrent: 1}}}, false},
+		{"a limit for the name both can mean", tenant.RateLimitConfig{Models: limits{"openai/gpt-4o": {RPM: 1}}}, true},
+	} {
+		for _, openAIFirst := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/openai first=%t", tc.name, openAIFirst), func(t *testing.T) {
+				p := modelNamePlugin(t, &tc.rl)
+				p.SetModelProviders(listing)
+				first, second := atOpenRouter, atOpenAI
+				if openAIFirst {
+					first, second = second, first
+				}
+				a, b := first(), second()
+				r7Allowed(t, "first", p.ProcessRequest(ctx, a))
+				r7Allowed(t, "second, of the other provider", p.ProcessRequest(ctx, b))
+				if p.ProcessRequest(ctx, atOpenRouter()).Error == nil {
+					t.Error("openrouter again: allowed, want refused")
+				}
+				if free := p.ProcessRequest(ctx, atOpenAI()).Error == nil; free != tc.openAIFree {
+					t.Errorf("openai again: allowed %t, want %t", free, tc.openAIFree)
+				}
+			})
+		}
+	}
+}
+
+// Each kind of limit is looked up by itself: a full name with a token limit only
+// has the request limit of the plain name.
+func TestModelLimitOfEachKindIsLookedUpByItself(t *testing.T) {
+	ctx := context.Background()
+	for name, full := range map[string]*tenant.RateLimitBucket{"empty": {}, "negative": {RPM: -5}, "tokens only": {TPM: 100000}} {
+		t.Run(name, func(t *testing.T) {
+			p := modelNamePlugin(t, &tenant.RateLimitConfig{Models: map[string]*tenant.RateLimitBucket{"gpt-4o": {RPM: 1}, "openai/gpt-4o": full}})
+			r7Allowed(t, "openai/gpt-4o", p.ProcessRequest(ctx, modelNameRC("openai/gpt-4o", "openai", "")))
+			r7Refused(t, "openai/gpt-4o again", p.ProcessRequest(ctx, modelNameRC("openai/gpt-4o", "openai", "")), "per_model_rpm")
+			r7Refused(t, "gpt-4o", p.ProcessRequest(ctx, modelNameRC("gpt-4o", "openai", "")), "per_model_rpm")
+		})
+	}
+}
+
+// The use of a limit is the one of the fullest count that it holds for.
+func TestModelLimitUsageShowsTheCountThatRefuses(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct{ limited, sent string }{
+		{"gpt-4o", "gpt-4o"}, {"gpt-4o", "openai/gpt-4o"}, {"openai/gpt-4o", "openai/gpt-4o"}, {"openai/gpt-4o", "gpt-4o"},
+	} {
+		t.Run(tc.limited+" sent as "+tc.sent, func(t *testing.T) {
+			p := modelNamePlugin(t, &tenant.RateLimitConfig{Models: map[string]*tenant.RateLimitBucket{tc.limited: {RPM: 2}}})
+			p.SetModelProviders(func(_, model string) []string {
+				return map[string][]string{"gpt-4o": {"azure", "openai"}}[model]
+			})
+			for range 2 {
+				r7Allowed(t, tc.sent, p.ProcessRequest(ctx, modelNameRC(tc.sent, "openai", "")))
+			}
+			r7Refused(t, tc.sent, p.ProcessRequest(ctx, modelNameRC(tc.sent, "openai", "")), "per_model_rpm")
+			snap, err := p.UsageSnapshot(ctx, modelNameOrg)
+			if err != nil || snap.Models[tc.limited].Usage.RPM != 2 || len(snap.Models) != 1 {
+				t.Fatalf("usage = %+v (%v), want 2 requests under %s", snap.Models, err, tc.limited)
 			}
 		})
 	}

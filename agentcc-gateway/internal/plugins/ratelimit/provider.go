@@ -3,7 +3,9 @@ package ratelimit
 import (
 	"context"
 	"errors"
+	"slices"
 	"sort"
+	"strings"
 	"sync"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -419,6 +421,11 @@ func (p *Plugin) UsageSnapshot(ctx context.Context, orgID string) (*OrgRateLimit
 		redisstate.OrgScopeKey(orgID, "conc"),
 	)
 
+	// A limit of a model holds for more than one count (modelCounts). Its use is
+	// the one of the fullest.
+	type otherCount struct{ usage, of *DimensionUsage }
+	var otherCounts []*otherCount
+
 	// Collect per-entity buckets via pointers stored in a temporary slice so
 	// map insertion happens after values are populated.
 	type entityPending struct {
@@ -457,6 +464,20 @@ func (p *Plugin) UsageSnapshot(ctx context.Context, orgID string) (*OrgRateLimit
 				redisstate.OrgEntityKey(orgID, scope, name, "rps"),
 				redisstate.OrgEntityKey(orgID, scope, name, "conc"),
 			)
+			if scope != tenant.RateLimitScopeModel {
+				continue
+			}
+			for _, counted := range p.providerModelsUnder(rl, orgID, name) {
+				o := &otherCount{usage: &DimensionUsage{}, of: &ep.bu.Usage}
+				otherCounts = append(otherCounts, o)
+				enqueue(
+					resolved, o.usage,
+					redisstate.OrgEntityKey(orgID, scopeProviderModel, counted, "rpm"),
+					redisstate.OrgEntityKey(orgID, scopeProviderModel, counted, "tpm"),
+					redisstate.OrgEntityKey(orgID, scopeProviderModel, counted, "rps"),
+					redisstate.OrgEntityKey(orgID, scopeProviderModel, counted, "conc"),
+				)
+			}
 		}
 	}
 
@@ -491,6 +512,11 @@ func (p *Plugin) UsageSnapshot(ctx context.Context, orgID string) (*OrgRateLimit
 		}
 	}
 
+	for _, o := range otherCounts {
+		o.of.RPM, o.of.TPM = max(o.of.RPM, o.usage.RPM), max(o.of.TPM, o.usage.TPM)
+		o.of.RPS, o.of.ActiveConcurrent = max(o.of.RPS, o.usage.RPS), max(o.of.ActiveConcurrent, o.usage.ActiveConcurrent)
+	}
+
 	for _, ep := range pending {
 		if *ep.destMap == nil {
 			*ep.destMap = make(map[string]BucketUsage)
@@ -498,4 +524,21 @@ func (p *Plugin) UsageSnapshot(ctx context.Context, orgID string) (*OrgRateLimit
 		(*ep.destMap)[ep.entity] = ep.bu
 	}
 	return snap, nil
+}
+
+// providerModelsUnder are the counts of a provider and a model together that the
+// limit set for name holds for: its own when it is a full name, else those of the
+// providers that list it, where the full name has no entry of its own.
+func (p *Plugin) providerModelsUnder(rl *tenant.RateLimitConfig, orgID, name string) []string {
+	var out []string
+	listing := p.providersListing(orgID, name)
+	for _, id := range listing {
+		if full := id + "/" + name; rl.Models[full] == nil && !slices.Contains(out, full) {
+			out = append(out, full)
+		}
+	}
+	if id, _, ok := strings.Cut(name, "/"); ok && !slices.ContainsFunc(listing, func(l string) bool { return l != id }) {
+		out = append(out, name)
+	}
+	return out
 }

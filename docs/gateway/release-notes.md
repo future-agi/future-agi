@@ -1096,10 +1096,16 @@ Embeddings traffic now counts against the organization's limits.
 - Two providers that requests name, `openai/gpt-4o` and `azure/gpt-4o`, keep a
   count each, as before. Requests that send the plain name `gpt-4o` also count
   together, whichever provider serves them, as before.
-- A limit in `rate_limiting.models` for `openai/gpt-4o` now holds for every request
-  to that model of `openai`, also for one that sends `gpt-4o`. A limit for `gpt-4o`
-  holds for the requests that send `gpt-4o`, and now also for each full name that
-  has no limit of its own.
+- A limit in `rate_limiting.models` for one of the two names now also holds for the
+  other when that has none: one for `openai/gpt-4o` for the requests to `openai` that
+  send `gpt-4o`, and one for `gpt-4o` for each full name. Where both names have a
+  limit, each holds for the requests that send its name, as before. This goes for
+  each kind of limit by itself.
+- `openai/gpt-4o` can also be a model that another provider lists, such as
+  OpenRouter. It has a count of its own there, as before, and a limit for that name
+  then does not hold for `gpt-4o` at `openai`.
+- The usage of a limit (`GET /-/orgs/{org_id}/ratelimits/usage`) is that of the
+  fullest count it holds for.
 - `gpt-4o:nitro` and `gpt-4o:floor` count as `gpt-4o`, the model they are served
   with, unless a provider lists that name itself.
 - Only the provider that the request goes to counts as the part in front.
@@ -1109,16 +1115,21 @@ Proof: `TestModelLimitCountsBothNamesOfAModelTogether`,
 `TestModelLimitCountsEachNamedProviderApart`,
 `TestModelLimitKeepsOtherNamesApart`, `TestModelLimitCountsARequestOnce`,
 `TestModelLimitSetForEitherName`, `TestModelLimitSetForOneNameAndTheOther`,
+`TestModelLimitOfEachKindIsLookedUpByItself`,
+`TestModelLimitKeepsAModelOfAnotherProviderApart`,
+`TestModelLimitUsageShowsTheCountThatRefuses`,
 `TestModelLimitCountsAnEndingRoutingCuts`,
 `TestR7PerModelRPMThroughGatewayWithProviderInTheName`,
 `TestR7PerModelRPMThroughGatewayOfTwoNamedProviders`,
+`TestR7PerModelRPMThroughGatewayOfAModelAnotherProviderLists`,
 `TestR7PerModelRPMThroughGatewayWithAnEnding`.
 
 **Who notices:** an organization with a limit per model whose clients use both
-names of one provider's model: they reach the limit sooner. A full name without
-a limit of its own now has the one of the plain name instead of the default, be it
-lower or higher. A higher limit for the full name does not raise the one of the
-plain name. **What to do:** set a limit for each name where they should differ.
+names of one provider's model, or set a limit for one of the names only: they reach
+the limit sooner. A full name without a limit of its own now has the one of the
+plain name instead of the default, be it lower or higher. A higher limit for the
+full name does not raise the one of the plain name. **What to do:** set a limit for
+each name where they should differ.
 
 ### A budget switched on in the middle of a period counts the earlier spend on large installs
 
