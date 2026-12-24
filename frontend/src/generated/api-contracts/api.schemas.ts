@@ -76257,6 +76257,7 @@ export interface ExportScheduleReadApi {
   destination?: ExportDestinationReadApi;
   readonly interval?: ExportScheduleReadApiInterval;
   readonly last_run_at?: string;
+  readonly last_status?: string;
   readonly enabled?: boolean;
   readonly created_at?: string;
   readonly updated_at?: string;
