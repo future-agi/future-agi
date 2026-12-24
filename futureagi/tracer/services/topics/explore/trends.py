@@ -393,6 +393,7 @@ def shape_trends(
     *,
     new_since: datetime | None = None,
     sample: dict | None = None,
+    before_note: str | None = None,
 ) -> dict:
     """The trends result from per-topic daily counts (14 ints, oldest first)
     and the topics to list ({id: {name, first_seen_at}}). Pure.
@@ -471,7 +472,8 @@ def shape_trends(
             answer_=answer(["No earlier week to compare with"]),
             scope_tag=lens_label,
             state="weak",
-            note="These sessions cover one week, so nothing can be new or growing yet.",
+            note=before_note
+            or "These sessions cover one week, so nothing can be new or growing yet.",
             items=items,
             extra=extra,
         )
@@ -594,11 +596,32 @@ def compute(
     from django.db.models import Count, F
     from django.db.models.functions import TruncDate
 
-    from tracer.services.topics import store
+    from tracer.services.topics import scope, store
 
     shift, keys, days = window_buckets(window)
     # window_buckets has already read window[1] as a date or datetime.
     end = cast(datetime, as_utc(window[1]))
+    read_window = (day_start(keys[0]) + shift, end)
+    start = as_utc(window[0])
+    filters = (params or {}).get("filters")
+    before_note = None
+    if unit_ids is not None and filters and start and start > read_window[0]:
+        # The hub filters were resolved over the request window only; the
+        # earlier part of the 14 days read here needs the units they keep there.
+        unit = (params or {}).get("unit") or unit_of(topic_config(project))
+        try:
+            earlier = scope.matching_unit_ids(
+                str(project.id), unit, filters, (read_window[0], start)
+            )
+            unit_ids = set(unit_ids) | (earlier or set())
+        except (ValueError, TimeoutError):
+            # The filters can't be read for the earlier week (ScopeUnavailable).
+            from tracer.services.topics.explore.moved import FILTER_NOTE
+
+            logger.warning(
+                "topics_explore_trends_scope_failed", project_id=str(project.id)
+            )
+            before_note = FILTER_NOTE
     # Grouped by the UTC date of (start - shift): one bucket per 24 hours
     # ending at the window's end, in the same single grouped query.
     started = F("started_at") - shift if shift else F("started_at")
@@ -606,7 +629,7 @@ def compute(
         store.assignments(
             project,
             rl,
-            window=(day_start(keys[0]) + shift, end),
+            window=read_window,
             unit_ids=unit_ids,
             include_other=False,
         )
@@ -622,5 +645,11 @@ def compute(
     if only:
         topics = {tid: row for tid, row in topics.items() if tid == only}
     return shape_trends(
-        daily, topics, days, rl, lens_label, new_since=end - timedelta(days=WEEK)
+        daily,
+        topics,
+        days,
+        rl,
+        lens_label,
+        new_since=end - timedelta(days=WEEK),
+        before_note=before_note,
     )
