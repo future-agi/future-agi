@@ -84,8 +84,8 @@ func TestWorkerPassesRoutingOptionsInContext(t *testing.T) {
 	store := NewStore()
 	gotCh := make(chan *models.RoutingOptions, 2)
 	execFn := func(ctx context.Context) (*Execution, error) {
+		gotCh <- RoutingOptionsFromContext(ctx)
 		routing := RoutingOptionsFromContext(ctx)
-		gotCh <- routing
 		if routing != nil && routing.Provider != nil && len(routing.Provider.Only) > 0 {
 			routing.Provider.Only[0] = "mutated"
 			if reRead := RoutingOptionsFromContext(ctx); reRead == nil || reRead.Provider == nil || reRead.Provider.Only[0] == "mutated" {
