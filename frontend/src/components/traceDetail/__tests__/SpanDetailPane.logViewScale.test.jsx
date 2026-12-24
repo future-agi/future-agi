@@ -255,7 +255,7 @@ describe("SpanDetailPane Log View virtualization and payload guard", () => {
     const bigInput = { payload: "x".repeat(210000) };
     const fullPretty = JSON.stringify(bigInput, null, 2);
     const entries = [
-      makeEntry(0, { input: bigInput, output: "ok" }),
+      makeEntry(0, { input: bigInput, output: null }),
       ...Array.from({ length: 99 }, (_, i) => makeEntry(i + 1)),
     ];
 
@@ -306,21 +306,33 @@ describe("SpanDetailPane Log View virtualization and payload guard", () => {
   });
 
   it("leaves the Preview tab unguarded so find-in-page matches past PREVIEW_CHARS", async () => {
-    const user = userEvent.setup();
-    const marker = "TAIL_MARKER_AFTER_20K";
-    const bigEntry = makeEntry(0, {
-      input: `${"a".repeat(PREVIEW_CHARS + 5000)} ${marker}`,
-      output: "ok",
-    });
+    const prevCSS = globalThis.CSS;
+    const prevHighlight = window.Highlight;
+    globalThis.CSS = { ...(prevCSS || {}), highlights: new Map() };
+    window.Highlight = Set;
+    try {
+      const user = userEvent.setup();
+      const marker = "TAIL_MARKER_AFTER_20K";
+      const bigEntry = makeEntry(0, {
+        input: `${"a".repeat(PREVIEW_CHARS + 5000)} ${marker}`,
+        output: "ok",
+      });
 
-    renderPane({ entry: bigEntry, allSpans: [bigEntry] });
+      const { unmount } = renderPane({ entry: bigEntry, allSpans: [bigEntry] });
 
-    expect(screen.queryByRole("button", { name: /Show all/i })).toBeNull();
-    const searchInput = screen.getByPlaceholderText("Search");
-    await user.type(searchInput, marker);
+      expect(screen.queryByRole("button", { name: /Show all/i })).toBeNull();
+      const searchInput = screen.getByPlaceholderText("Search");
+      await user.type(searchInput, marker);
 
-    await waitFor(() => {
-      expect(screen.getByText("1 of 1")).toBeInTheDocument();
-    });
+      await waitFor(() => {
+        expect(screen.getByText("1 of 1")).toBeInTheDocument();
+      });
+      unmount();
+    } finally {
+      if (prevCSS === undefined) delete globalThis.CSS;
+      else globalThis.CSS = prevCSS;
+      if (prevHighlight === undefined) delete window.Highlight;
+      else window.Highlight = prevHighlight;
+    }
   });
 });
