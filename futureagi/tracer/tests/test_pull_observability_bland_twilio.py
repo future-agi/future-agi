@@ -2,7 +2,7 @@
 
 import base64
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -11,7 +11,10 @@ import pytest
 from simulate.temporal.utils import async_storage
 from tfc.utils.ssrf_guard import SsrfResponse
 from tracer.models.observability_provider import ProviderChoices
-from tracer.services.observability_providers import ObservabilityService
+from tracer.services.observability_providers import (
+    ObservabilityService,
+    ProviderFetchTruncated,
+)
 from tracer.utils.bland import normalize_bland_data
 from tracer.utils.eleven_labs import normalize_eleven_labs_data
 from tracer.utils.twilio_calls import normalize_twilio_data
@@ -1019,3 +1022,237 @@ def test_process_and_store_logs_passes_project_id_and_api_key(
 
     assert outcome.stored == 1
     assert captured == [{"project_id": "proj-42", "api_key": cred}]
+
+
+@pytest.mark.unit
+def test_bland_fetch_follows_pages_until_short_page():
+    provider = _provider(ProviderChoices.BLAND, api_key="k", assistant_id="P1")
+    start = datetime(2026, 6, 9, 10, 30, 0, tzinfo=UTC)
+    end = datetime(2026, 6, 9, 12, 0, 0, tzinfo=UTC)
+    list_calls: list[dict] = []
+
+    def fake_get(url, **kw):
+        if url.endswith("/calls"):
+            params = kw["params"]
+            list_calls.append(dict(params))
+            offset = params["from"]
+            count = 100 if offset == 0 else 50
+            rows = [
+                {
+                    "call_id": f"c-{offset + i}",
+                    "pathway_id": "P1",
+                    "created_at": (
+                        start + timedelta(seconds=offset + i)
+                    ).isoformat(),
+                }
+                for i in range(count)
+            ]
+            return _bland_resp({"calls": rows, "total_count": 150})
+        call_id = url.rsplit("/", 1)[-1]
+        idx = int(call_id.split("-")[1])
+        return _bland_resp(
+            {
+                "call_id": call_id,
+                "pathway_id": "P1",
+                "created_at": (start + timedelta(seconds=idx)).isoformat(),
+            }
+        )
+
+    with patch("tracer.services.observability_providers.requests.get", fake_get):
+        logs = ObservabilityService._fetch_bland_logs(provider, start, end)
+
+    assert len(logs) == 150
+    assert len(list_calls) == 2
+    assert list_calls[0]["from"] == 0
+    assert list_calls[0]["to"] == 100
+    assert list_calls[0]["ascending"] is True
+    assert list_calls[0]["start_date"] == start.isoformat()
+    assert list_calls[1]["from"] == 100
+    assert list_calls[1]["to"] == 200
+    assert list_calls[1]["ascending"] is True
+
+
+@pytest.mark.unit
+def test_bland_fetch_raises_truncated_at_page_cap():
+    provider = _provider(ProviderChoices.BLAND, api_key="k", assistant_id="P1")
+    base = datetime(2026, 6, 9, 10, 0, 0, tzinfo=UTC)
+
+    def fake_get(url, **kw):
+        if url.endswith("/calls"):
+            offset = kw["params"]["from"]
+            rows = [
+                {
+                    "call_id": f"c-{offset + i}",
+                    "pathway_id": "P1",
+                    "created_at": (base + timedelta(seconds=offset + i)).isoformat(),
+                }
+                for i in range(100)
+            ]
+            return _bland_resp({"calls": rows, "total_count": 2500})
+        call_id = url.rsplit("/", 1)[-1]
+        idx = int(call_id.split("-")[1])
+        return _bland_resp(
+            {
+                "call_id": call_id,
+                "pathway_id": "P1",
+                "created_at": (base + timedelta(seconds=idx)).isoformat(),
+            }
+        )
+
+    with patch("tracer.services.observability_providers.requests.get", fake_get):
+        with pytest.raises(ProviderFetchTruncated) as exc_info:
+            ObservabilityService._fetch_bland_logs(provider, base, base)
+
+    assert len(exc_info.value.logs) == 1000
+    assert exc_info.value.resume_at == base + timedelta(seconds=998)
+    assert exc_info.value.reason == "page_cap"
+
+
+@pytest.mark.unit
+def test_bland_fetch_out_of_order_rows_do_not_move_resume_point():
+    provider = _provider(ProviderChoices.BLAND, api_key="k", assistant_id="P1")
+    base = datetime(2026, 6, 9, 10, 0, 0, tzinfo=UTC)
+
+    def fake_get(url, **kw):
+        if url.endswith("/calls"):
+            offset = kw["params"]["from"]
+            rows = [
+                {
+                    "call_id": f"c-{offset + i}",
+                    "pathway_id": "P1",
+                    "created_at": (
+                        base + timedelta(seconds=5000 - (offset + i))
+                    ).isoformat(),
+                }
+                for i in range(100)
+            ]
+            return _bland_resp({"calls": rows, "total_count": 2500})
+        call_id = url.rsplit("/", 1)[-1]
+        idx = int(call_id.split("-")[1])
+        return _bland_resp(
+            {
+                "call_id": call_id,
+                "pathway_id": "P1",
+                "created_at": (base + timedelta(seconds=5000 - idx)).isoformat(),
+            }
+        )
+
+    with patch("tracer.services.observability_providers.requests.get", fake_get):
+        with pytest.raises(ProviderFetchTruncated) as exc_info:
+            ObservabilityService._fetch_bland_logs(provider, base, base)
+
+    assert len(exc_info.value.logs) == 1000
+    assert exc_info.value.resume_at is None
+
+
+@pytest.mark.unit
+def test_bland_fetch_stops_at_deadline():
+    provider = _provider(ProviderChoices.BLAND, api_key="k", assistant_id="P1")
+    base = datetime(2026, 6, 9, 10, 0, 0, tzinfo=UTC)
+    deadline = base + timedelta(seconds=5)
+    detail_fetches = 0
+
+    def fake_now():
+        if detail_fetches >= 2:
+            return deadline
+        return base
+
+    def fake_get(url, **kw):
+        nonlocal detail_fetches
+        if url.endswith("/calls"):
+            rows = [
+                {
+                    "call_id": f"c-{i}",
+                    "pathway_id": "P1",
+                    "created_at": (base + timedelta(seconds=10 * i)).isoformat(),
+                }
+                for i in range(5)
+            ]
+            return _bland_resp({"calls": rows, "total_count": 5})
+        detail_fetches += 1
+        call_id = url.rsplit("/", 1)[-1]
+        idx = int(call_id.split("-")[1])
+        return _bland_resp(
+            {
+                "call_id": call_id,
+                "pathway_id": "P1",
+                "created_at": (base + timedelta(seconds=10 * idx)).isoformat(),
+            }
+        )
+
+    with (
+        patch("tracer.services.observability_providers.requests.get", fake_get),
+        patch(
+            "tracer.services.observability_providers.timezone.now",
+            side_effect=fake_now,
+        ),
+    ):
+        with pytest.raises(ProviderFetchTruncated) as exc_info:
+            ObservabilityService._fetch_bland_logs(
+                provider, base, base, deadline=deadline
+            )
+
+    assert detail_fetches == 2
+    assert len(exc_info.value.logs) == 2
+    assert exc_info.value.reason == "deadline"
+    assert exc_info.value.resume_at == base + timedelta(seconds=9)
+
+
+@pytest.mark.unit
+def test_twilio_fetch_follows_next_page_uri():
+    provider = _provider(ProviderChoices.TWILIO, api_key="AC1:tok", assistant_id="a")
+    seen: list[tuple[str, dict]] = []
+
+    def fake_get(url, **kw):
+        seen.append((url, kw))
+        if len(seen) == 1:
+            return _bland_resp(
+                {
+                    "calls": [{"sid": "CA1"}],
+                    "next_page_uri": (
+                        "/2010-04-01/Accounts/AC1/Calls.json?Page=1&PageToken=PA1"
+                    ),
+                }
+            )
+        return _bland_resp({"calls": [{"sid": "CA2"}], "next_page_uri": None})
+
+    with patch("tracer.services.observability_providers.requests.get", fake_get):
+        calls = ObservabilityService._fetch_twilio_logs(provider)
+
+    assert [c["sid"] for c in calls] == ["CA1", "CA2"]
+    assert len(seen) == 2
+    assert seen[0][1]["params"]["PageSize"] == 1000
+    assert seen[1][0] == (
+        "https://api.twilio.com/2010-04-01/Accounts/AC1/Calls.json"
+        "?Page=1&PageToken=PA1"
+    )
+    assert seen[1][1]["auth"] == ("AC1", "tok")
+    assert "params" not in seen[1][1]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "bad_uri",
+    [
+        "@other.example/x",
+        "//other.example/x",
+        "/\\other.example/x",
+        "/2010-04-01/Accounts/AC1/Calls.json\r\nX-Test: 1",
+    ],
+)
+def test_twilio_fetch_rejects_foreign_next_page_uri(bad_uri):
+    provider = _provider(ProviderChoices.TWILIO, api_key="AC1:tok", assistant_id="a")
+    calls_made = 0
+
+    def fake_get(url, **kw):
+        nonlocal calls_made
+        calls_made += 1
+        return _bland_resp({"calls": [{"sid": "CA1"}], "next_page_uri": bad_uri})
+
+    with patch("tracer.services.observability_providers.requests.get", fake_get):
+        with pytest.raises(ProviderFetchTruncated) as exc_info:
+            ObservabilityService._fetch_twilio_logs(provider)
+
+    assert calls_made == 1
+    assert exc_info.value.logs == [{"sid": "CA1"}]
+    assert exc_info.value.resume_at is None
