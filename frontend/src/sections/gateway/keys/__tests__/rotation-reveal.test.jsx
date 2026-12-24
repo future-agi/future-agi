@@ -241,7 +241,9 @@ describe("rotation enforcement notes", () => {
       within(confirm).getByRole("button", { name: "Rotate key" }),
     );
     expect(await within(confirm).findByRole("alert")).toHaveTextContent(why);
-    expect(within(confirm).queryByText(/Rotation creates a new key/)).toBeNull();
+    expect(
+      within(confirm).queryByText(/Rotation creates a new key/),
+    ).toBeNull();
     expect(enqueueSnackbar).not.toHaveBeenCalled();
 
     await user.click(

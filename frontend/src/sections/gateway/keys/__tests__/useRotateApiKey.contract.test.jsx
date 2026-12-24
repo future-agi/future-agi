@@ -1,4 +1,5 @@
 import React from "react";
+import PropTypes from "prop-types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderHook, act } from "@testing-library/react";
@@ -21,9 +22,11 @@ function createWrapper() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  return ({ children }) => (
+  const Wrapper = ({ children }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
+  Wrapper.propTypes = { children: PropTypes.node };
+  return Wrapper;
 }
 
 const SOURCE_KEY = {

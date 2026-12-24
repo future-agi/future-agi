@@ -116,7 +116,9 @@ def _rules_naming(key: AgentccAPIKey) -> list[str]:
         ("a webhook", AgentccWebhook, "filters"),
         ("an email alert", AgentccEmailAlert, "filters"),
     ):
-        if any(_names(value, ids) for value in rows(model).values_list(field, flat=True)):
+        if any(
+            _names(value, ids) for value in rows(model).values_list(field, flat=True)
+        ):
             rules.add(words)
     return sorted(rules)
 
