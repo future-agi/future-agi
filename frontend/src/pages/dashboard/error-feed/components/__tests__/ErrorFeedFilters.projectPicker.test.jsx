@@ -173,4 +173,8 @@ describe("ErrorFeedFilters project picker cap and normalisation", () => {
     expect(useErrorFeedStore.getState().selectedProject).toBe("");
     expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
   });
+
+  it("exports MAX_PROJECT_FILTER_IDS matching the 200-project API limit", () => {
+    expect(MAX_PROJECT_FILTER_IDS).toBe(200);
+  });
 });
