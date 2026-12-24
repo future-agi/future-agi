@@ -103,12 +103,16 @@ export function isAsleep(deployment) {
 
 /**
  * What became of the start that a call to a sleeping agent asked for: "waking"
- * or "failed" while no replica answers, else null.
+ * or "failed" while no replica answers, else null. After a change that failed,
+ * a replica that is down is that change's.
  */
 function wakeOf(deployment, states, ready) {
   if (deployment?.scale?.min !== 0 || ready > 0) return null;
   if (states.includes("starting")) return "waking";
-  return states.includes("failed") ? "failed" : null;
+  return states.includes("failed") &&
+    !FAILED_STATUSES.has(lower(deployment.status))
+    ? "failed"
+    : null;
 }
 
 /**
@@ -273,8 +277,8 @@ const RUNNING_OPERATIONS = {
 
 /**
  * What the last operation was: "deploy", "rollback", "restart", "pause",
- * "start again", or "change" for any other. A list row does not name it: there, a revision newer than
- * the live one is a deploy that never came up.
+ * "start again", or "change" for any other. Where a list row does not name it,
+ * a revision newer than the live one is a deploy that never came up.
  */
 function operationWord({ operation, revision, liveRevision }) {
   if (operation?.action) return OPERATION_WORDS[operation.action] || "change";
@@ -310,6 +314,10 @@ export function lastFailureOf(deployment) {
   };
 }
 
+/** The server refuses every call from outside, as a person asked it to. */
+export const inMaintenance = (deployment) =>
+  deployment.maintenance?.enabled === true;
+
 /** The label and colour of a deployment that has a revision serving. */
 function servingStatus(deployment, normalizedStatus, health, replicas) {
   const failed = FAILED_STATUSES.has(normalizedStatus)
@@ -322,11 +330,12 @@ function servingStatus(deployment, normalizedStatus, health, replicas) {
   // What else goes on beside a state that comes first.
   const beside = failed ? `, ${failed}` : "";
   const also = doing ? ` · ${doing}` : beside;
+  const unhealthy = health.state === "unhealthy";
   // Every call from outside is refused, however well the agent runs.
-  if (deployment.maintenance?.enabled === true && health.state !== "unhealthy")
+  if (inMaintenance(deployment))
     return {
-      label: `Live · Maintenance mode${also}`,
-      role: "warning",
+      label: `Live${unhealthy ? " · Unhealthy" : ""} · Maintenance mode${also}`,
+      role: unhealthy ? "danger" : "warning",
       canServe: true,
     };
   if (replicas.asleep) {
@@ -342,7 +351,7 @@ function servingStatus(deployment, normalizedStatus, health, replicas) {
       ? { label: `Waking${also}`, role: "info", canServe: false }
       : { label: `Did not wake${also}`, role: "warning", canServe: false };
   }
-  if (health.state === "unhealthy") {
+  if (unhealthy) {
     return {
       label: `Live · Unhealthy${also}`,
       role: "danger",
@@ -478,7 +487,7 @@ export function listStatusOf(deployment) {
       failed ||
       noneReady ||
       BUSY_LABELS[status] ||
-      deployment.maintenance?.enabled === true
+      inMaintenance(deployment)
     : status === "live" || (failed && lastOutcome(deployment) === CANCELLED);
   return wordIsWrong ? { label, role } : null;
 }

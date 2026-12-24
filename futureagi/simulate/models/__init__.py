@@ -25,6 +25,12 @@ from .agent_version import AgentVersion
 from .alk_idempotency import ALKSimulateIdempotency
 from .ask import SimulateAsk
 from .call_log_entry import CallLogEntry
+from .certification import (
+    CertificationCampaign,
+    CertificationCase,
+    CertificationCredentialSet,
+    CertificationNotification,
+)
 from .chat_message import ChatMessageModel
 from .chat_simulator import (
     ChatSimulatorAssistant,
@@ -221,6 +227,10 @@ __all__ = [
     "CallTranscriptActor",
     "CallExecutionSnapshot",
     "CallLogEntry",
+    "CertificationCampaign",
+    "CertificationCase",
+    "CertificationCredentialSet",
+    "CertificationNotification",
     "CodeArchive",
     "ScenarioGraph",
     "NodeType",
