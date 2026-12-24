@@ -383,6 +383,32 @@ Proof: `test_csv_holds_the_agent_the_key_and_the_custom_properties`,
 `test_attempts_are_empty_where_none_were_recorded`,
 `test_a_negative_number_stays_a_number`
 
+### Analytics counts requests without a stored log in every tab
+
+- While request logging is off, the gateway counts a request and stores no log.
+  The header, Usage and the overview counted those requests already. Cost,
+  Latency, Errors and Models read the stored logs only, so they showed less than
+  the header above them. They now count all requests.
+- The gateway counts by model, provider and key. In any other grouping, requests
+  without a stored log are in the group "unknown", and a line says how many.
+- Percentiles still need stored logs. The Latency tab says how many requests
+  they are from. Where no log is stored, they read "—" and not 0 ms.
+
+In the API, `cost-breakdown` has the new field `unstored_requests`,
+`error-breakdown` has `unstored_errors`, `latency-stats` has
+`summary.stored_requests`, and each row of `model-comparison` has
+`stored_requests`. In `latency-stats`, the minimum, the maximum and the
+percentiles are `null` for a period with requests and no stored log, and so is
+`guardrail_trigger_rate` for such a model in `model-comparison`.
+
+Proof: `test_every_tab_agrees_with_the_overview`,
+`test_the_average_counts_all_and_the_percentiles_the_stored`,
+`unstoredNote.test.jsx`, GW-E2E-089.
+
+**Who notices:** organizations that turned request logging off, for a part of
+the period or all of it. **What to do:** nothing. API callers that calculate
+with the latency fields should expect `null`.
+
 ### Batches and the tool catalogue: answers that match what happened
 
 - An unknown batch on `/v1/batches` answers 404 with the `/v1` error object
@@ -1065,6 +1091,49 @@ Proof: `internal/alerting` `TestSender*`, `internal/plugins/alerting`
 fast again. Alerts of one organization can arrive in another order than they
 fired; `fired_at` has the time. **What to do:** nothing.
 
+### Alert rules count what they should, and report stopped traffic
+
+- A rule for too little traffic (`<`, `<=` or `==`, for example
+  `request_count < 1` over `5m`) now fires while traffic is stopped. Until now
+  rules were checked only when a request ended, so it was silent until the
+  first request after the outage. The gateway checks such a rule every 10
+  seconds, also for an organization that has sent no request since the start.
+- Such a rule first counts one whole window. It no longer fires on the first
+  request after the gateway starts or the rule is made. While a request is
+  running, a voice session too, traffic does not count as stopped for a rule
+  without filters. A gateway that is being stopped does not report that itself as
+  no traffic; a rule such as `request_count < 10` can still fire when its last
+  request ends. With a cooldown of `0s` the rule sends one alert per window.
+- Saving a gateway setting keeps the counts of the rules. Until now every save
+  set them back to zero, so 4 errors, a saved setting and 1 more error were not
+  5 errors. A rule starts to count again only when its name, metric, window or
+  filters change, or after alerting was off.
+- After a pause longer than its window, a rule counts every new request. Until
+  now it forgot the first ones: the longer the pause, the more.
+
+Proof: `internal/alerting` `TestWindowCounter_CountsAfterAPauseOfManyWindows`,
+`TestQuietRules`, `TestEvaluateQuiet`; `internal/plugins/alerting`
+`TestRuleCountsAcrossAPushOfTheSettings`,
+`TestWatchQuietReportsStoppedTraffic`,
+`TestAPauseIsReportedWithTheRequestThatEndsIt`.
+
+**Who notices:** everyone with alert rules: alerts come at the count that the
+rule names, so some come earlier than before. A rule for too little traffic
+sends again after each cooldown while traffic is stopped, nights and weekends
+too. **What to do:** check the threshold and the cooldown of your `<`, `<=` and
+`==` rules.
+
+**Not with Redis yet:** each gateway counts its own requests. With several
+gateways one of them can be idle while the others work, so with
+`redis.enabled` a rule for too little traffic is still silent while traffic is
+stopped. A pause of at least two windows is reported when traffic is back, as
+soon as the first request after it begins; until now that alert came when a
+request ended. With several gateways it can mean that only the one that sends
+it was idle.
+
+**After a restart** the cooldowns begin anew, as before. A gateway that is
+restarted while traffic is stopped sends one more alert, one window later.
+
 ### Helm: a stopping gateway pod gets up to 85 seconds
 
 `agentccGateway.terminationGracePeriodSeconds` is now 85, not 45. With 45, a
@@ -1328,6 +1397,20 @@ send, with one of the codes. **What to do:** use `status` and
 `last_response_code`, or `success` and `status_code` of a test send. The stored
 values do not change.
 
+### The MCP overview counts your servers' live tools
+
+- **Tools** on Gateway > Connectors & MCP > MCP servers & bundles, and the count
+  on each server, now come from the list of tools in your organization's
+  inventory, the list that the Servers tab shows. Before, a server that worked
+  read "null tools", its card "Tools unknown", and the total was 0.
+- A server whose health is not reported reads **Configured**. It is no longer
+  counted as "0 of 1 healthy", and the status filter on **Servers** has a
+  Configured entry for it. **Servers** counts the servers that are turned on.
+
+Proof: `OverviewTab.test.jsx`, `servers/catalog.test.js`.
+
+**Who notices:** everybody who opens these pages. **What to do:** nothing.
+
 ### Analytics charts: at most 2,000 time buckets, and 50 model or provider series
 
 - `usage-timeseries`, `latency-stats`, `error-breakdown` and
@@ -1342,6 +1425,28 @@ Proof: `agentcc/tests/test_analytics_chart_window.py`,
 **Who notices:** a script that calls these endpoints over a long window. With
 no `granularity` a bucket is one hour, so the longest window is about 83
 days. **What to do:** pass `granularity=day` for a longer window.
+
+### A connector's own key goes into the credential vault
+
+- A key that you type when you add a connector from the catalog is kept in the MCP
+  credential vault, like every other MCP key. The org config keeps only a reference.
+  This holds for a key in a header or in the URL, and for a key of several parts.
+- When you remove the connector, its key is revoked. The answer of
+  `DELETE /agentcc/connectors/apps/<app>/add/` names it in `revoked_credentials`.
+- Without a usable `INTEGRATION_ENCRYPTION_KEY`, an add with a key answers 400 and
+  nothing is saved.
+- `python manage.py agentcc_mcp_migrate_secrets --apply` also moves the keys of
+  connectors that an org config already holds. A key that the connector's present
+  catalog record does not take is stored revoked, and the run names the connector:
+  remove it and add it again. An organization that the run cannot migrate is named,
+  and nothing in it changes.
+
+Proof: `agentcc/tests/test_connector_key_vault.py`,
+`agentcc/tests/test_mcp_migrate_secrets_command.py`.
+
+**Who notices:** admins who add a connector with their own key. **What to do:**
+nothing for a new connector. For a key that an org config already holds, follow the
+steps in the next section, or remove the connector and add it again.
 
 ### An MCP server's token that you save in the console goes into the credential vault
 
@@ -1950,8 +2055,10 @@ Proof: `TestStoreAloneRecoversFromAnOutage`,
 `TestARefusingStoreIsTreatedAsOneThatIsAway`.
 
 **Who notices:** operators of a gateway with Redis. **What to do:** nothing. If
-Redis came back without its data, calls on prepaid keys are still refused until
-the gateway restarts. That is the same as before.
+Redis loses its data while the gateway runs, calls on prepaid keys are still
+refused until Redis is restored or a gateway is restarted. A gateway that started
+without Redis now sets the start balances itself: see "A prepaid key keeps a
+right balance when Redis loses its data".
 
 ### A caller's own time limit no longer counts as a Redis failure
 
@@ -2835,6 +2942,51 @@ and `TestCreditStore_Redis_HoldOfAQuietKeyComesBack` and
 `agentcc-gateway/internal/redisstate/credits_test.go`, with the
 `TestCreditStore_Redis_DeadHold` and `TestCreditStore_Redis_SeedDuringACall` tests
 there.
+
+### A prepaid key keeps a right balance when Redis loses its data
+
+A prepaid key is a managed key with its own balance in Redis. When Redis lost
+that balance while a call ran, the end of the call wrote a new one that held only
+its own amount. The key's calls then got 402 "Insufficient credits", also after a
+restart. When Redis was away while the gateway started and came back empty,
+every prepaid key got 503 until a restart.
+
+- The end of a call never makes a balance. Its charge waits in the gateway and is
+  booked once when a balance is there again.
+- A gateway that got no answer from Redis at its start sets a missing balance to
+  `credit_balance` when Redis answers, before it books the charges that wait. It
+  logs the key and the amount. No restart is needed.
+- When Redis loses a balance later, calls on the key get 503
+  `credit_state_unavailable`, and the gateway logs one error for the key. It does
+  not set the balance again, because another gateway may have charged the key.
+
+**Who notices:** operators of a self-hosted gateway with prepaid keys and Redis.
+**What to do:** nothing in normal operation. After a loss, restore Redis from a
+backup or restart one gateway. A restart starts the key at `credit_balance`:
+earlier spend and the charges that wait in that gateway are forgotten. Every
+start of a gateway does this, also after a crash, during a deploy or when you add
+a gateway, so restore a backup before a gateway starts. A backup does not have
+what was spent after it was made.
+
+During an update, a gateway of an older version can still write a wrong balance
+until it is replaced. A wrong balance that an older version wrote stays after the
+update, and the key's calls still get 402. To correct it, restore Redis from a
+backup that was made before the loss.
+
+Without such a backup, add a new key at the end of the key list in the config
+file, with the credit that is left as its `credit_balance`. Restart the gateways,
+then give the new key to the caller. Leave the old entry in its place: a key's
+balance belongs to its position in the list. The first call with the new key shows
+its balance in `x-agentcc-credits-remaining`. If that is not the new
+`credit_balance` less the cost of the call, a removed key had that position
+before: add one more entry.
+
+Two limits stay. A charge that waits is lost when its gateway stops before a
+balance is there. A restart after a loss does not know what the key spent before.
+
+Proof: `lost_balance_test.go` under `agentcc-gateway/internal/plugins/credits/`,
+`credits_lost_balance_test.go` under `agentcc-gateway/internal/redisstate/`, and
+`TestInitCreditsSeedsWhenRedisComesBack`.
 
 ### A credit hold ends with its call when Redis's answer is lost
 

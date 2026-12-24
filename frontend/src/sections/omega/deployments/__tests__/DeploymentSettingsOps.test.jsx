@@ -1,5 +1,5 @@
 import React from "react";
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -256,6 +256,86 @@ describe("Deployment settings ops sections (Resources, Health & Alerts, Automati
     questionIsRead();
     await userEvent.click(deleteAlert);
     await waitFor(() => expect(api.deleteAlert).toHaveBeenCalledWith(ID, "al-1"));
+  });
+
+  describe("whom an alert tells", () => {
+    const RULE = { id: "al-1", kind: "event", events: ["deploy_failed"] };
+    const show = async (over) => {
+      const api = { ...opsFakeApi(), ...over };
+      renderDeployments(
+        <DeploymentEnvSecretsPane deployment={detailView({ liveRevision: 2 })} />,
+        {
+          api,
+          route: `/dashboard/deployments/${ID}/settings?section=health`,
+        },
+      );
+      return screen.findByTestId("settings-alerts");
+    };
+    const NOBODY = "No message, only shown in the app";
+
+    it("says that an alert without a target sends no message", async () => {
+      const card = await show({
+        listAlerts: async () => [
+          RULE,
+          { ...RULE, id: "al-2", notificationSubscriptionId: "sub-1" },
+          { ...RULE, id: "al-3", notificationSubscriptionId: "sub-9" },
+        ],
+        listAlertNotificationTargets: async () => [
+          { id: "sub-1", name: "PagerDuty", channel: "webhook" },
+        ],
+      });
+      expect(await screen.findByTestId("alert-row-al-1")).toHaveTextContent(
+        "Lifecycle: deploy_failedsends no message",
+      );
+      expect(screen.getByTestId("alert-row-al-2")).toHaveTextContent(
+        "to PagerDuty",
+      );
+      expect(screen.getByTestId("alert-row-al-3")).toHaveTextContent(
+        "to a webhook subscription",
+      );
+      const target = await within(card).findByRole("combobox", {
+        name: "Notification target",
+      });
+      expect(target).toHaveTextContent(NOBODY);
+      await userEvent.click(target);
+      expect(
+        screen.getAllByRole("option").map((option) => option.textContent),
+      ).toEqual([NOBODY, "PagerDuty (webhook)"]);
+    });
+
+    it.each([
+      [
+        "there is none",
+        async () => [],
+        "A new alert sends no message, it is only shown in the app: you have no webhook subscription that is active and has a signing secret.",
+      ],
+      [
+        "they could not be read",
+        async () => {
+          throw new Error("Try again.");
+        },
+        "Your webhook subscriptions could not be read, so a new alert would send no message. Reload the page to choose one.",
+      ],
+    ])("says why nobody can be chosen: %s", async (_, targets, words) => {
+      await show({ listAlertNotificationTargets: targets });
+      expect(await screen.findByTestId("alert-no-target")).toHaveTextContent(
+        words,
+      );
+    });
+
+    it("does not say that there are no rules before it knows", async () => {
+      let answer;
+      const card = await show({
+        listAlerts: () => new Promise((_, reject) => (answer = reject)),
+      });
+      expect(card).toHaveTextContent("Loading alert rules…");
+      expect(card).not.toHaveTextContent("No alert rules configured.");
+      answer(Object.assign(new Error("Try again."), { status: 500 }));
+      expect(await screen.findByTestId("alerts-error")).toHaveTextContent(
+        "Try again.",
+      );
+      expect(card).not.toHaveTextContent(/No alert rules|Loading alert/);
+    });
   });
 
   it("manages cron jobs (create, run now, history), deploy hooks, run webhooks, and notifications", async () => {
