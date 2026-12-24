@@ -211,7 +211,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 		if captureForRules && !capture.hasMoreThanText() {
 			capture = nil
 		}
-		if streamChecker != nil && readers == 0 && (!streamChecker.Stops() || !capture.hasMoreThanText()) {
+		if streamChecker != nil && !rc.Flags.StreamGuardrailBlocked && readers == 0 && (!streamChecker.Stops() || !capture.hasMoreThanText()) {
 			rc.Flags.NoAnswerToCheck = true
 		}
 		capture.applyTo(rc.Response)
