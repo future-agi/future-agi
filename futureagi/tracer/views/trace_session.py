@@ -139,6 +139,9 @@ from tracer.services.clickhouse.query_builders.base import NIL_UUID, BaseQueryBu
 from tracer.services.clickhouse.query_builders.eval_status import (
     non_terminal_eval_marker,
 )
+from tracer.services.clickhouse.query_builders.expressions import (
+    annotation_numeric_value,
+)
 from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
     UnsupportedFilterShapeError,
 )
@@ -4563,15 +4566,9 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 AnnotationTypeChoices.NUMERIC.value,
                 AnnotationTypeChoices.STAR.value,
             ):
-                display = (
-                    val.get("value") or val.get("rating")
-                    if isinstance(val, dict)
-                    else val
+                display = annotation_numeric_value(
+                    val if isinstance(val, dict) else {"value": val}
                 )
-                try:
-                    display = float(display)
-                except (TypeError, ValueError):
-                    display = None
             elif label_type == AnnotationTypeChoices.THUMBS_UP_DOWN.value:
                 raw = val.get("value") if isinstance(val, dict) else val
                 display = raw

@@ -58,6 +58,9 @@ from tracer.services.clickhouse.query_builders.agent_graph import (
     AGENT_GRAPH_PATH_ORDERING_BASIS,
 )
 from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
+from tracer.services.clickhouse.query_builders.expressions import (
+    annotation_numeric_value,
+)
 from tracer.services.clickhouse.query_builders.hourly_aggregate_states import (
     hours_to_replay,
 )
@@ -3496,11 +3499,7 @@ def _annotation_value(payload: Any, output_type: str, selected: Any) -> float | 
     if not isinstance(payload, dict):
         return None
     if output_type == "float":
-        raw = payload.get("rating", payload.get("value"))
-        try:
-            return float(raw) if raw is not None and not isinstance(raw, bool) else None
-        except (TypeError, ValueError, OverflowError):
-            return None
+        return annotation_numeric_value(payload)
     if output_type == "bool":
         raw = payload.get("value")
         wanted = "up" if _selected_bool(selected) else "down"
