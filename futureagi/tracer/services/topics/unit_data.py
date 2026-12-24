@@ -128,10 +128,13 @@ def _in_window(span, window) -> bool:
     return bool(start < end)
 
 
-def _roots(project_id: str, unit: str, ids: list[str], window) -> dict[str, list]:
+def _roots(
+    project_id: str, unit: str, ids: list[str], window, lost: set[str] | None = None
+) -> dict[str, list]:
     """{unit id: root spans, oldest first} for one batch of ids, without those
     of a trace or session deleted in Postgres, which ClickHouse can hold for
-    a while longer. Raises ``AnalysisSourceExpired`` when it can't tell."""
+    a while longer; the units they were of are added to ``lost``. Raises
+    ``AnalysisSourceExpired`` when it can't tell."""
     from tracer.services.analysis_retention import retained_spans
     from tracer.services.clickhouse.v2 import get_reader
 
@@ -146,27 +149,36 @@ def _roots(project_id: str, unit: str, ids: list[str], window) -> dict[str, list
         if str(getattr(span, "project_id", project_id)) == str(project_id)
         and _in_window(span, window)
     ]
+    kept = retained_spans(project_id, wanted)
     grouped: dict[str, list] = defaultdict(list)
-    for span in retained_spans(project_id, wanted):
+    for span in kept:
         key = span.trace_id if unit == TRACES else span.trace_session_id
         if key:
             grouped[_canonical(key)].append(span)
     for spans_of in grouped.values():
         spans_of.sort(key=lambda s: s.start_time)
+    if lost is not None and len(kept) < len(wanted):
+        there = {id(span) for span in kept}
+        lost.update(
+            _canonical(span.trace_id if unit == TRACES else span.trace_session_id)
+            for span in wanted
+            if id(span) not in there
+        )
     return grouped
 
 
 def roots_for_units(
-    project_id: str, unit: str, unit_ids, window, *, deadline=None
+    project_id: str, unit: str, unit_ids, window, *, deadline=None, lost=None
 ) -> dict[str, list]:
-    """Every batch's roots, until the deadline."""
+    """Every batch's roots, until the deadline; ``lost`` as ``_roots`` fills
+    it."""
     deadline = deadline or _deadline()
     found: dict[str, list] = {}
     for batch in _batches(unit_ids):
         if _expired(deadline):
             logger.warning("topics_unit_data_deadline", project_id=str(project_id))
             break
-        found.update(_roots(project_id, unit, batch, window))
+        found.update(_roots(project_id, unit, batch, window, lost))
     return found
 
 
@@ -498,6 +510,37 @@ def usage_for_units(
     return found
 
 
+def _usage_by_trace(
+    project_id: str, roots: dict[str, list], *, since=None, deadline=None
+) -> dict[str, Any]:
+    """{session id: ``SpanUsage``} added up over the traces of ``roots``: a
+    session that lost a trace is read by those it has left, for ClickHouse can
+    still hold the lost one's spans. One with a trace that can't be read is
+    left out."""
+    from tracer.services.clickhouse.v2.span_reader import SpanUsage
+
+    left = {
+        unit_id: list(dict.fromkeys(_canonical(span.trace_id) for span in spans))
+        for unit_id, spans in roots.items()
+    }
+    trace_ids = [trace_id for ids in left.values() for trace_id in ids]
+    used = usage_for_units(
+        project_id, TRACES, trace_ids, since=since, deadline=deadline
+    )
+    found: dict[str, Any] = {}
+    for unit_id, ids in left.items():
+        parts = [used[trace_id] for trace_id in ids if trace_id in used]
+        if len(parts) < len(ids):
+            continue
+        costs = [part.cost for part in parts]
+        found[unit_id] = SpanUsage(
+            cost=None if None in costs else sum(costs),
+            tokens=sum(part.tokens for part in parts),
+            failed_traces=sum(part.failed_traces for part in parts),
+        )
+    return found
+
+
 def usage_metrics(usage) -> dict:
     """The part of a unit's numbers its usage gives, marked as read over all
     of its spans. An unknown price is None, never a zero. Its errors are its
@@ -549,11 +592,15 @@ def metrics_for_units(
     duration_ms, started_at, last_seen_at}}; the two times are ISO strings
     (the drain reads them for readiness and re-reads)."""
     deadline = _deadline()
-    roots = roots_for_units(project_id, unit, unit_ids, window, deadline=deadline)
-    since = min((s[0].start_time for s in roots.values() if s), default=None)
-    usage = usage_for_units(
-        project_id, unit, list(roots), since=since, deadline=deadline
+    lost: set[str] = set()
+    roots = roots_for_units(
+        project_id, unit, unit_ids, window, deadline=deadline, lost=lost
     )
+    since = min((s[0].start_time for s in roots.values() if s), default=None)
+    whole = [unit_id for unit_id in roots if unit_id not in lost]
+    usage = usage_for_units(project_id, unit, whole, since=since, deadline=deadline)
+    if some := {unit_id: roots[unit_id] for unit_id in roots if unit_id in lost}:
+        usage.update(_usage_by_trace(project_id, some, since=since, deadline=deadline))
     return {
         unit_id: unit_metrics(spans, unit, usage.get(unit_id))
         for unit_id, spans in roots.items()

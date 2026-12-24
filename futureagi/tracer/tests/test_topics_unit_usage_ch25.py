@@ -24,7 +24,8 @@ from tracer.services.clickhouse.v2.query_builders.session_list import (
 from tracer.services.clickhouse.v2.span_reader import CHSpanReader
 from tracer.services.topics import unit_data
 
-pytestmark = pytest.mark.integration
+# Postgres says which of the traces ClickHouse holds were deleted.
+pytestmark = [pytest.mark.integration, pytest.mark.django_db]
 
 START = datetime(2026, 11, 20, 12, tzinfo=UTC)
 WINDOW = (START - timedelta(days=1), START + timedelta(days=1))

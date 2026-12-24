@@ -192,19 +192,27 @@ def test_no_unit_is_read_from_a_deleted_trace_clickhouse_still_holds(
 
     monkeypatch.setattr(unit_data, "_eval_rows", eval_rows)
     of = _in_postgres(observe_project)
-    reader(
+    fake = reader(
         [
             span(of.left, of.session, attrs_string={"channel": "chat"}),
             span(of.gone, of.session, minutes=5, attrs_string={"channel": "phone"}),
             span(of.last, of.ended),
         ]
     )
+    # Read whole, the session still counts the deleted trace's spans.
+    fake.usage = {
+        of.session: SpanUsage(cost=0.05, tokens=300, failed_traces=1),
+        of.left: SpanUsage(cost=0.01, tokens=100, failed_traces=0),
+    }
     project_id = str(observe_project.pk)
 
     of_sessions = (project_id, "sessions", [of.session, of.ended], WINDOW)
     metrics = unit_data.metrics_for_units(*of_sessions)
     assert set(metrics) == {of.session}
-    assert (metrics[of.session]["traces"], metrics[of.session]["tokens"]) == (1, 100)
+    held = metrics[of.session]
+    assert (held["traces"], held["tokens"]) == (1, 100)
+    assert (held["cost_usd"], held["error_count"]) == (0.01, 0)
+    assert fake.usage_calls == [("traces", [of.left], project_id)]
     attrs = unit_data.attrs_for_units(*of_sessions)
     assert set(attrs) == {of.session}
     assert attrs[of.session]["channel"] == "chat"
