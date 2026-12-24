@@ -14,6 +14,7 @@ from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from model_hub.models.annotation_queues import AnnotationQueue
+from model_hub.models.develop_annotations import AnnotationsLabels
 from tfc.constants.levels import Level
 
 
@@ -46,6 +47,22 @@ def _setup_org_user_and_workspaces():
     return org, ws_a, ws_b, owner
 
 
+def _make_label(org, ws, name="Queue Integrity Label") -> AnnotationsLabels:
+    return AnnotationsLabels.no_workspace_objects.create(
+        name=name,
+        type="categorical",
+        organization=org,
+        workspace=ws,
+        settings={
+            "options": [{"label": "A"}, {"label": "B"}],
+            "multi_choice": False,
+            "rule_prompt": "",
+            "auto_annotate": False,
+            "strategy": None,
+        },
+    )
+
+
 def _client_for(user, workspace) -> APIClient:
     client = APIClient()
     client.force_authenticate(user=user)
@@ -70,10 +87,11 @@ def test_create_and_patch_duplicate_queue_name_across_workspaces_returns_400():
     )
 
     client_b = _client_for(owner, ws_b)
+    label_b = _make_label(org, ws_b, name="WS B Label")
 
     create_resp = client_b.post(
         "/model-hub/annotation-queues/",
-        {"name": "Shared Queue Name"},
+        {"name": "Shared Queue Name", "label_ids": [str(label_b.id)]},
         format="json",
     )
     assert create_resp.status_code == 400
@@ -96,6 +114,7 @@ def test_create_and_patch_integrity_error_race_returns_400():
         created_by=owner,
     )
     client = _client_for(owner, ws_a)
+    label = _make_label(org, ws_a, name="Race Label")
 
     with patch(
         "model_hub.views.annotation_queues.AnnotationQueueViewSet.perform_create",
@@ -103,7 +122,7 @@ def test_create_and_patch_integrity_error_race_returns_400():
     ):
         create_resp = client.post(
             "/model-hub/annotation-queues/",
-            {"name": "Race Queue"},
+            {"name": "Race Queue", "label_ids": [str(label.id)]},
             format="json",
         )
     assert create_resp.status_code == 400
@@ -130,6 +149,7 @@ def test_create_and_patch_reraises_non_unique_integrity_error():
         created_by=owner,
     )
     client = _client_for(owner, ws_a)
+    label = _make_label(org, ws_a, name="Non Unique Label")
 
     with patch(
         "model_hub.views.annotation_queues.AnnotationQueueViewSet.perform_create",
@@ -138,7 +158,7 @@ def test_create_and_patch_reraises_non_unique_integrity_error():
         with pytest.raises(IntegrityError):
             client.post(
                 "/model-hub/annotation-queues/",
-                {"name": "Null Race Queue"},
+                {"name": "Null Race Queue", "label_ids": [str(label.id)]},
                 format="json",
             )
 
