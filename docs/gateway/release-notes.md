@@ -7,22 +7,27 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
-### The MCP pages say whether each server works
+### A wrong provider key is noticed in more cases
 
-- Gateway > Connectors & MCP > MCP servers & bundles shows each server as
-  Healthy or Unhealthy, with its number of tools and the last error, as the
-  gateway reports it. Before, every server read "Configured", also one that
-  could not be reached.
-- A server that the gateway has not called yet, or that waits for a person's own
-  sign-in, still reads "Configured".
-- `GET /agentcc/gateways/{id}/mcp-status/` returns `healthy`, `tool_count`,
-  `last_error` and `last_refreshed_at` with each server, and the totals of
-  tools, resources and prompts. They were always 0.
+- Hugging Face lists its models for any key. The gateway's backend now asks
+  Hugging Face about the key itself, when a new key is typed on the Providers
+  page and in the connection test. Before, a wrong key read "Connected".
+- xAI answers a wrong key with status 400. It is now reported as a refused key,
+  like the 401 of the other providers. A refused Deepgram key is reported so too.
+- When a saved key is replaced on the Providers page, Save waits up to 10 seconds
+  for the provider's answer about the new one.
+- A provider that is only named `openrouter`, with an address of its own, is no
+  longer asked about a new key at OpenRouter's path.
 
-Proof: `test_mcp_server_health.py`.
+Proof: `test_a_typed_key_hugging_face_rejects_lists_no_models`,
+`test_the_connection_test_asks_hugging_face_about_the_key`,
+`test_a_400_of_xai_is_a_refusal_only_when_it_names_the_key`,
+`test_an_own_address_named_openrouter_is_not_asked_about_the_key`,
+`AddProviderDialog.refusedKey.test.jsx`.
 
-**Who notices:** everybody who opens these pages. **What to do:** look at a
-server that now reads Unhealthy: its error is shown with it.
+**Who notices:** admins who add or replace a provider key. **What to do:** where
+the backend may only reach listed hosts, allow `huggingface.co` beside
+`router.huggingface.co`, or the key is saved without this check.
 
 ### The Webhooks page says when nothing is sent
 
@@ -830,6 +835,23 @@ Proof: `test_a_call_is_a_block_only_when_a_guardrail_blocked_it`.
 **Who notices:** everyone who reads MCP analytics, also for past days. The success
 rate goes up and the guardrail blocks go down. Errors can go up by the calls
 refused for those other reasons. **What to do:** nothing.
+
+### The MCP pages say whether each server works
+
+- Gateway > Connectors & MCP > MCP servers & bundles shows each server as
+  Healthy or Unhealthy, with its number of tools and the last error, as the
+  gateway reports it. Before, every server read "Configured", also one that
+  could not be reached.
+- A server that the gateway has not called yet, or that waits for a person's own
+  sign-in, still reads "Configured".
+- `GET /agentcc/gateways/{id}/mcp-status/` returns `healthy`, `tool_count`,
+  `last_error` and `last_refreshed_at` with each server, and the totals of
+  tools, resources and prompts. They were always 0.
+
+Proof: `test_mcp_server_health.py`.
+
+**Who notices:** everybody who opens these pages. **What to do:** look at a
+server that now reads Unhealthy: its error is shown with it.
 
 ### Alert rules count the requests that the gateway refuses before routing
 
@@ -1794,6 +1816,28 @@ most 7 more.
 The figures, the machine and the command that reproduces them are in
 [`agentcc-gateway/README.md`](../../agentcc-gateway/README.md#-benchmarks).
 
+### MCP: tool pins and shared credential removals run every minute
+
+Two background jobs of the backend now run every minute.
+
+- **Tool pins.** On installs with MCP servers without pins, such as self-hosted
+  ones, the first run pins the tools that they list now. Later changes wait for
+  an Owner or Admin. The pins are saved as a new version of the organization's
+  gateway config. To review the tools that are listed now too, set
+  `mcp.pinning.auto_baseline` to `false` before you upgrade. See
+  [What the first listing trusts](./mcp.md#what-the-first-listing-trusts).
+- **Shared credentials.** When you remove or replace an MCP server's shared
+  credential and the gateway does not confirm it, the backend sends the request
+  again until the gateway confirms. Then tool calls with the old credential are
+  refused, on open and new sessions.
+
+The bootstrap step of the Helm chart and of the Compose files registers both
+jobs, as U18 says for the alert and webhook schedules.
+
+With Redis, the gateway serves the tools of MCP servers whose shared token or
+API key is kept in the credential vault. Without Redis, a removal holds on the
+gateway that got it.
+
 ### Provider type defaults before validation
 
 **PROVIDER-PRESET-ORDER-1.** A config.yaml provider's `type` now fills preset
@@ -1854,7 +1898,8 @@ unreachable. It calls the view with a stubbed gateway probe.
 
 **Who notices:** anyone who opens Settings > General.
 **What to do:** nothing. On an install with the switch on, note that no schedule
-sends the queue: run `python manage.py agentcc_siem_deliver` regularly.
+sends the queue: run `python manage.py agentcc_siem_deliver` regularly
+([how](siem-export.md)).
 
 ### Decision routes and checks on the request
 
@@ -1979,12 +2024,10 @@ EE-linked contract checking remain release gates.
 
 Shared bearer/API-key grants now carry a push-only `revision`. **Deploy the
 matching gateway and Django/backend-worker versions as one coordinated change,
-not independent rolling upgrades.** Complete the reviewed `prism` migration
-`0063_mcp_credential_grant_revision` (after `0062_mcp_cleanup_receipts`) before
-new Django writers run, after old shared-credential writers have drained.
-Do not overlap the backfill with old-version credential creation or rotation:
-those writers do not assign revisions. It numbers existing shared grants;
-zero is not a valid distributed grant revision. Verify no active shared-static
+not independent rolling upgrades.** Complete the `prism` migration
+`0042_agentcc_mcp_credential` before new Django writers run. It creates the
+credential table with the revision column, so there is no backfill; zero is not
+a valid distributed grant revision. Verify no active shared-static
 row still has revision zero before refreshing configs. This does not enable
 MCP or managed tools.
 
@@ -2466,6 +2509,9 @@ left to migrate, or exits 1 naming each organization, config version, and path
 (never a value). Run `python manage.py agentcc_mcp_migrate_secrets --apply`
 to move remaining inline MCP server secrets into the MCP credential vault (and
 `--remove-kept --apply` when cleaning up any unaccepted/revoked kept values).
+The check runs in a running backend container. With `--apply` the command
+writes, so there it needs the operator settings `SERVICE_TYPE=bootstrap`,
+`STARTUP_DB_MUTATION_MODE=operator` and `NO_STARTUP_DB_MUTATIONS=false`.
 
 **U26. Give the platform the gateway's public URL.** Omega EE's
 scoped agent-key provisioning API hands out each virtual server's address as
@@ -5223,8 +5269,8 @@ for a secret field is a secret too: `secretAccessKey`, `connectionString`,
 `managed_tools`. Provider keys and guardrail-check credentials were already
 encrypted and were not affected. Rotate and re-save any infrastructure secrets
 stored in clear before this release (U13), and run
-`python manage.py agentcc_mcp_migrate_secrets` to move inline MCP secrets into
-the vault (U25).
+`python manage.py agentcc_mcp_migrate_secrets --apply` to move inline MCP
+secrets into the vault (U25).
 
 **F13. An MCP server secret is never written into an org config.** A config
 write (`POST /agentcc/org-configs/`, update-config, the MCP tools page's

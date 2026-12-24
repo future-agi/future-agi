@@ -99290,6 +99290,64 @@
                 }
             ]
         },
+        "/omega-hub/v1/review/versions/{publisher}/{name}/{version}/unyank": {
+            "post": {
+                "operationId": "omega-hub_v1_review_versions_unyank_create",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "required": [
+                                "note"
+                            ],
+                            "type": "object",
+                            "properties": {
+                                "note": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": ""
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "omega-hub"
+                ]
+            },
+            "parameters": [
+                {
+                    "name": "publisher",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "name",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "version",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/omega-hub/v1/review/versions/{publisher}/{name}/{version}/yank": {
             "post": {
                 "operationId": "omega-hub_v1_review_versions_yank_create",

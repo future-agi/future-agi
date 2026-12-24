@@ -5,7 +5,7 @@ import json
 import pytest
 
 from omega_hub import reserved
-from omega_hub.models import DownloadDaily, Entry, Like
+from omega_hub.models import AuditEvent, BlockedDigest, DownloadDaily, Entry, Like
 from omega_hub.tests.flows import publish
 from omega_hub.tests.helpers import entry_files, submit, token_client
 
@@ -402,3 +402,79 @@ def test_picks_cap_at_six_a_week(world):
     picks = world.c.get("/omega-hub/v1/picks").json()
     assert {p["ref"] for p in picks} == {f"future-agi/{n}" for n in names}
     assert json.dumps(picks).count("Worth a look") == 3
+
+
+YANK = "/omega-hub/v1/review/versions/future-agi/first-agent/1.0.0"
+
+
+def yanked_first_agent(world):
+    publish(world, "first-agent")
+    response = world.b.post(
+        f"{YANK}/yank", {"reason": "the wrong version"}, format="json"
+    )
+    assert response.status_code == 200, response.content
+
+
+def test_a_maintainer_undoes_a_yank_and_the_same_version_is_latest_again(world):
+    yanked_first_agent(world)
+    assert refs_of(world.c) == []
+    assert world.b.post(f"{YANK}/unyank", {}, format="json").status_code == 400
+    undone = world.b.post(f"{YANK}/unyank", {"note": "Wrong one."}, format="json")
+    assert undone.status_code == 200, undone.content
+    assert undone.json() == {"version": "1.0.0", "status": "approved"}
+    assert refs_of(world.c) == ["future-agi/first-agent"]
+    entry = Entry.objects.get()
+    version = entry.latest_version
+    assert version.version == "1.0.0"
+    assert (version.yanked_reason, version.yanked_by, version.yanked_at) == (
+        "",
+        None,
+        None,
+    )
+    detail = world.c.get("/omega-hub/v1/entries/future-agi/first-agent/versions/1.0.0")
+    assert detail.json()["status"] == "approved"
+    assert detail.json()["yankedReason"] is None
+    event = AuditEvent.objects.get(action="version.unyanked")
+    assert event.data["ref"] == "future-agi/first-agent@1.0.0"
+    again = world.b.post(f"{YANK}/unyank", {"note": "Again."}, format="json")
+    assert again.status_code == 409
+
+
+def test_an_undone_yank_stays_undone_when_the_entry_is_removed_and_restored(world):
+    yanked_first_agent(world)
+    world.b.post(f"{YANK}/unyank", {"note": "Wrong one."}, format="json")
+    base = "/omega-hub/v1/review/entries/future-agi/first-agent"
+    world.b.post(
+        f"{base}/remove", {"category": "licence issue", "note": "Asked."}, format="json"
+    )
+    restored = world.b.post(f"{base}/restore", {"note": "Cleared."}, format="json")
+    assert restored.status_code == 200, restored.content
+    assert Entry.objects.get().latest_version.version == "1.0.0"
+
+
+def test_a_publisher_yanks_their_own_version_and_cannot_undo_it(world):
+    publish(world, "first-agent", token=world.token_c, publisher="c-test")
+    yanked = world.c.post(
+        "/omega-hub/v1/entries/c-test/first-agent/versions/1.0.0/yank",
+        {"reason": "it holds a key"},
+        format="json",
+    )
+    assert yanked.status_code == 200, yanked.content
+    undo = "/omega-hub/v1/review/versions/c-test/first-agent/1.0.0/unyank"
+    for client in (world.c, token_client(world.token_c)):
+        refused = client.post(undo, {"note": "Mine."}, format="json")
+        assert refused.status_code in (401, 403), refused.content
+    assert Entry.objects.get().latest_version is None
+
+
+def test_a_blocked_version_stays_yanked(world):
+    yanked_first_agent(world)
+    version = Entry.objects.get().versions.get()
+    BlockedDigest.objects.create(
+        digest=version.digest,
+        bundle_sha256=version.bundle_sha256,
+        category="security issue",
+    )
+    refused = world.b.post(f"{YANK}/unyank", {"note": "Undo."}, format="json")
+    assert refused.status_code == 409, refused.content
+    assert Entry.objects.get().latest_version is None
