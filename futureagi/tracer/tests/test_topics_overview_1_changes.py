@@ -1374,11 +1374,11 @@ RELEASE = {
 
 
 @pytest.mark.parametrize("limit", [10_000, 1], ids=["few vote", "many vote"])
-def test_a_release_gap_on_votes_counts_the_units_that_did_not_vote(
+def test_a_release_gap_on_votes_needs_enough_of_them_on_both_sides(
     observe_project, monkeypatch, limit
 ):
-    """The rate is of the few votes, the units each side needs are all of its
-    units, voted or not."""
+    """The rate is of the few votes, and so are the 30 units each side needs:
+    a hundred sessions with three votes tell nothing of a release."""
     from tracer.services.topics import measures
 
     monkeypatch.setattr(analytics, "HOLDERS_MAX_UNITS", limit)
@@ -1386,11 +1386,12 @@ def test_a_release_gap_on_votes_counts_the_units_that_did_not_vote(
     # On the release and off it: units, and how they voted.
     down, up = {"thumbs_down": True}, {"thumbs_down": False}
     sides = {
-        "Refund status": (30, [down] * 3, 30, [up] * 2),
-        "One short off it": (30, [down] * 3, 29, [up] * 2),
-        "One short on it": (29, [down] * 3, 30, [up] * 2),
-        "Better on it": (30, [up] * 3, 30, [down] * 2),
-        "No vote off it": (30, [down] * 3, 30, []),
+        "Refund status": (40, [down] * 30, 35, [up] * 30),
+        "Few votes": (100, [down] * 3, 100, [up] * 2),
+        "One short off it": (30, [down] * 30, 35, [up] * 29),
+        "One short on it": (35, [down] * 29, 30, [up] * 30),
+        "Better on it": (30, [up] * 30, 30, [down] * 30),
+        "No vote off it": (30, [down] * 30, 30, []),
         "Seven points": (30, [down] * 7 + [up] * 23, 30, [down] * 5 + [up] * 25),
         "Ten points": (30, [down] * 8 + [up] * 22, 30, [down] * 5 + [up] * 25),
     }
