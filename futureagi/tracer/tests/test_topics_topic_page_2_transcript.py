@@ -114,6 +114,8 @@ def test_messages_are_clipped():
 
 
 CODE = "def add(a, b):\n    return a + b\n\nprint(add(1, 2))"
+# How the loaders say how much of a long message they left out.
+CUT = "[4000 characters left out by this analysis]"
 
 
 def test_messages_show_as_they_were_written():
@@ -124,7 +126,7 @@ def test_messages_show_as_they_were_written():
             f"[Turn 1] User: Add two numbers {note}",
             f"Assistant: {' '.join(CODE.split())}",
             "[Turn 2] User: Explain it",
-            f"Assistant: {' '.join(long.split())[:600]}…",
+            f"Assistant: {' '.join(long.split())[:600]} {CUT}",
             "[Turn 3] User: Thanks",
             "Assistant: You're welcome",
         ]
@@ -170,7 +172,7 @@ def test_a_message_is_found_past_the_notes_in_it(read, written):
 def test_a_message_is_never_shown_shorter_than_it_can_be_read():
     """A reading is given a conversation of up to 24,000 characters whole."""
     reply = "The answer goes on. " * 1500
-    turns = transcript.parse_turns(f"User: Go on.\nAssistant: {reply[:600]}…")
+    turns = transcript.parse_turns(f"User: Go on.\nAssistant: {reply[:600]} {CUT}")
 
     transcript.whole_messages(turns, [("Go on.", reply)])
 
@@ -183,8 +185,8 @@ def test_a_long_conversation_is_sent_whole_as_far_as_the_drawer_takes(monkeypatc
     said = [("a " * 100, "b " * 100), ("c", "")]
     text = "\n".join(
         [
-            f"[Turn 1] User: {'a ' * 10}…",
-            f"Assistant: {'b ' * 10}…",
+            f"[Turn 1] User: {'a ' * 10}{CUT}",
+            f"Assistant: {'b ' * 10}{CUT}",
             "[Turn 2] User: c",
         ]
     )
@@ -193,7 +195,7 @@ def test_a_long_conversation_is_sent_whole_as_far_as_the_drawer_takes(monkeypatc
 
     assert len(turns[0]["text"]) == 50 and turns[0]["text"].endswith("…")
     # No room left for it: as the model read it. A short one still fits.
-    assert turns[1]["text"] == f"{'b ' * 10}…"
+    assert turns[1]["text"] == f"{'b ' * 10}{CUT}"
     assert turns[2]["text"] == "c"
 
 
@@ -261,6 +263,25 @@ def test_the_callers_first_words_are_whole_where_they_were_said():
     turns = transcript.whole_messages(transcript.parse_turns(text), [(story, "")])
 
     assert [m["text"] for m in turns] == ["", "Hi, how can I help?", story.strip()]
+
+
+def test_a_long_calls_lines_keep_their_own_words():
+    """The caller's first line can be among those left out of a long call: a
+    later one that begins the same is not it."""
+    call = [
+        ("agent", "Hi, how can I help?"),
+        ("user", "No one called me back."),
+        *[("agent", "Did you get our message? " * 8), ("user", "No")] * 150,
+    ]
+    content, said = _session_of(call)
+    read = transcript.parse_turns(content)
+    assert said == [("No one called me back.", "")]
+    assert "No one called me back." not in content
+    assert next(m["text"] for m in read if m["text"] and m["role"] == "user") == "No"
+
+    turns = transcript.whole_messages(transcript.parse_turns(content), said)
+
+    assert turns == read
 
 
 def test_a_line_with_no_words_is_given_no_one_elses():

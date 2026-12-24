@@ -80,6 +80,8 @@ _EARLIER = re.compile(r"^\[(\d+) earlier sessions not shown\]$")
 # loaders note them.
 _ATTACHED = re.compile(r"\[(?:image|audio) attached: [^\[\]]*\]")
 _NOTED = re.compile(r"\[[^\[\]]*\bthis analysis\]")
+# Where a long message was cut (``units.CUT_NOTE``).
+_CUT = re.compile(r"\[\d+ characters left out by this analysis\]")
 _ERROR = re.compile(r"(?:^|\s)-> ?ERROR(?:\s|$)")
 # The words a tool reply says the step did not happen with, as the topic
 # page reads them (topicPageModel.brokeReason).
@@ -353,12 +355,14 @@ def parse_turns(
     return messages
 
 
-def _begins(text: str, written: str) -> bool:
+def _is_written(text: str, written: str) -> bool:
     """Whether ``text``, a message as the model reads it (on one line, a long
-    one cut), begins as ``written`` does, the loaders' notes left out of
-    both."""
+    one cut), is ``written``: all of it or, when it was cut, its start. The
+    loaders' notes are left out of both."""
     read, wrote = (" ".join(_NOTED.sub(" ", t).split()) for t in (text, written))
-    return wrote.startswith(read[:60].rstrip("… "))
+    if _CUT.search(text):
+        return wrote.startswith(read[:60].rstrip())
+    return read == wrote
 
 
 def _shown(text) -> str:
@@ -433,7 +437,7 @@ def whole_messages(turns: list[dict], said, *, broke_turn=None) -> list[dict]:
         if whose.get(exchange) != message["index"]:
             continue
         written = str(said[exchange - 1][role == "agent"] or "").strip()
-        if not written or not _begins(message["text"], written):
+        if not written or not _is_written(message["text"], written):
             continue
         written = _shown(written)
         if len(written) > room:
