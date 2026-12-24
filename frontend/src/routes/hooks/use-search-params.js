@@ -1,10 +1,16 @@
-import { useMemo, useEffect } from "react";
-import { useSearchParams as _useSearchParams } from "react-router-dom";
+import { useContext, useMemo, useEffect } from "react";
+import {
+  UNSAFE_NavigationContext,
+  useLocation,
+  useSearchParams as _useSearchParams,
+} from "react-router-dom";
 
 // ----------------------------------------------------------------------
 
 export function useSearchParams(defaultValues) {
   const [searchParams, setSearchParams] = _useSearchParams();
+  const { navigator } = useContext(UNSAFE_NavigationContext);
+  const { pathname } = useLocation();
 
   const searchParamObject = useMemo(() => {
     const obj = {};
@@ -27,6 +33,12 @@ export function useSearchParams(defaultValues) {
   }, [searchParams, defaultValues]);
 
   const setValue = (v) => {
+    // A click can open another page after this one appears and before its effects
+    // run. Writing now would replace the new address with this page's own, and
+    // the person would be back here.
+    const current = navigator.location?.pathname;
+    if (current && current !== pathname) return;
+
     const obj = { ...searchParamObject, ...v };
     // Convert the object to URLSearchParams format
     const params = new URLSearchParams();
