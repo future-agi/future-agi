@@ -3,7 +3,11 @@
 A sentence embedding tells broad themes apart but not neighbouring topics, so
 where sessions are read with a model their answers are sorted by it too:
 BATCH answers at a time, against the names and descriptions of the lens's
-topics. It costs about a twenty-fifth of reading the sessions, per lens.
+topics. Every question holds the whole list, so what an answer costs depends
+on how many are asked about together: with 23 to 38 topics, 1,000 answers of
+a lens cost 0.04 to 0.06 dollars at 25 a question, 0.10 to 0.12 at five and
+0.28 to 0.36 at one. The live sweep therefore lets a few sessions wait for
+more (``tfc.temporal.topics.drain``).
 
 The model may answer that no topic covers an answer, or that the one it names
 is only the closest; both are no topic (None), a choice like any other. Asked

@@ -369,6 +369,24 @@ def test_reading_models_cost_more_as_they_read_more(cloud):
     assert billing.tier_of("unknown") == FAST
 
 
+def test_the_estimates_count_sorting_beside_reading(
+    cloud, organization, project, monkeypatch
+):
+    """It is part of the charge, whichever model reads."""
+    _config(project, reading_model="balanced")
+    read = insights_billing.price(THINKING, billing.tokens_of("balanced"))
+    sort = insights_billing.price(FAST, billing.SORT_TOKENS)
+    assert 0 < sort < read
+    per_1k = insights_billing.credits(1000 * (read + sort))
+    assert billing.price_per_1k("balanced") == round(per_1k, 1)
+    asked = []
+    monkeypatch.setattr(
+        insights_billing, "check", lambda org, usd, **kwargs: asked.append(usd)
+    )
+    assert billing.cap_reached(organization, project, n_units=10) is False
+    assert asked == [pytest.approx(10 * (read + sort))]
+
+
 # ─── Insights billing keeps its behaviour ────────────────────────────────────
 def test_insights_check_is_unchanged_by_default(cloud, organization, monkeypatch):
     assert insights_billing.check(organization, 0.05) is None

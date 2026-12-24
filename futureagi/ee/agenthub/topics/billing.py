@@ -48,6 +48,12 @@ _COUNTED_STATUSES = ("live", "paused_credits", "backfilling")
 PAUSED = "paused_credits"
 LIVE = "live"
 CREDITS = "credits"
+# Tokens sorting one session into the topics of the three built-in lenses takes
+# (``choose``), on the fast model whatever model reads: measured with Claude
+# Haiku 5.5 on real chats, a third of which fell short, with 23 to 38 topics a
+# lens and five sessions a question. One alone takes three times as much, 25
+# together less than half.
+SORT_TOKENS = (1_200, 320)
 
 
 def _now() -> datetime:
@@ -79,13 +85,18 @@ def applies(organization) -> bool:
     return organization is not None and insights_billing.applies()
 
 
+def _sort_price() -> float:
+    """One session sorted into its topics, in USD (an estimate)."""
+    return insights_billing.price(FAST, SORT_TOKENS)
+
+
 def price_per_1k(reading_model) -> float | None:
-    """About what 1,000 sessions cost to read on ``reading_model``, in
-    credits; None where nothing is billed or the price is unknown. An
-    estimate: the charge is the actual model cost."""
+    """About what 1,000 sessions cost to read on ``reading_model`` and to
+    sort, in credits; None where nothing is billed or the price is unknown.
+    An estimate: the charge is the actual model cost."""
     if not insights_billing.applies():
         return None
-    usd = 1000 * _read_price(reading_model)
+    usd = 1000 * (_read_price(reading_model) + _sort_price())
     credits = insights_billing.credits(usd)
     return round(credits, 1) if credits > 0 else None
 
@@ -190,7 +201,7 @@ def cap_reached(organization, project, *, n_units: int = BATCH) -> bool:
     used = month_to_date(project) if cap is not None else 0.0
     if cap is not None and used >= float(cap) - 1e-9:
         return True
-    estimate = max(1, n_units) * _read_price(reading_model)
+    estimate = max(1, n_units) * (_read_price(reading_model) + _sort_price())
     if estimate <= 0:
         raise CreditCheckUnavailable("No price for this reader")
     refused = insights_billing.check(organization, estimate, cap=cap, used=used)
