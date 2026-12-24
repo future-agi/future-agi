@@ -857,8 +857,8 @@ def _query(raw: object) -> dict | None:
     if against is not None and not end - STRETCHES <= against < start:
         against = None
     # Where those days end, when that is before the window starts.
-    against_end = _utc(raw.get("against_end")) if against is not None else None
-    if against_end is not None and not against < against_end < start:
+    against_end = _utc(raw.get("against_end"))
+    if against is None or (against_end and not against < against_end < start):
         against_end = None
     start = max(start, end - MAX_WINDOW)
     topic_id = raw.get("topic_id")
