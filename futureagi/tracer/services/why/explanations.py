@@ -1116,8 +1116,9 @@ def _topic_picks(explanation, metric, found, at, bucket):
     shares = _stretch_shares(explanation, metric, [*named, *others])
     broke = _broke_at(explanation) if len(named) > MAX_ACROSS else None
 
-    def away(event) -> timedelta:
-        return abs(lanes.utc(event["at"]) - (broke or at))
+    def away(event) -> float:
+        gap: timedelta = lanes.utc(event["at"]) - (broke or at)
+        return abs(gap.total_seconds())
 
     def ran(event) -> bool:
         # A release of another service than the topic's sessions ran is none

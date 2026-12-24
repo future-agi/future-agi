@@ -993,7 +993,7 @@ def test_a_new_version_as_good_as_the_last_is_not_its_going(
             for model, minutes in (("old", 0), ("new", 60)):
                 if ago > 4 and model == "new":
                     continue
-                good = 10 if int(name[1:]) > 13 else 17
+                good = 5 if int(name[1:]) > 13 else 17
                 _seeded(
                     observe_project,
                     subject,

@@ -1632,8 +1632,9 @@ def explain(
     (``_weight``). A part of zero (a share of 0) explains none of the change,
     so that change is ``not_it``. Between two stretches it explains its gap
     times how much more of the sessions ran it in the second (``shares``,
-    ``{before, after}``), as it may have run in both; one both ran alike is
-    ``not_it``, and its row says so.
+    ``{before, after}``), as it may have run in both, with those of the later
+    versions that kept what it did (its ``lasted`` and ``kept``); one both ran
+    alike is ``not_it``, and its row says so.
 
     ``bucket`` is ``hour`` or ``day``; ``metric`` names the metric in the text;
     ``latest``, the last value, is read against the normal band when there is

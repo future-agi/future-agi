@@ -767,7 +767,7 @@ def _lasting(
     up to the first that undid it. ``same`` read as the sessions before them
     that still had it, ``further`` moved the number more the same way, and
     ``unsure`` ran beside too few sessions to tell, as they all did when the
-    change itself shows no gap.
+    change itself shows no clear gap.
 
     Each is set against the sessions that still had the change, and against
     those that ran what was there before it, on the same days, whichever says
@@ -793,8 +793,11 @@ def _lasting(
     under = others - change.got
     under -= {value for one in later for value in one.got} - earlier
 
+    # The later versions' sessions make much of a gap read from the few of its
+    # own, and of many versions one shows a gap by chance: the chance a
+    # comparison allows is shared out over the changes of the line.
     first = _apart(metric, cells, change.kind, change.got, under)
-    told = first is not None and first[2] < explain.RULE_OUT_ALPHA
+    told = first is not None and first[2] < explain.SAME_DAYS_ALPHA / len(line)
     same: list[Ran] = []
     further: list[Ran] = []
     unsure: list[Ran] = []
@@ -847,10 +850,10 @@ def _ran_values(project, changes) -> list[Ran]:
             )
         }
         templates = {template for _, template in names.values()}
-        for pk, name, template in versions.filter(
+        for pk, number, prompt in versions.filter(
             original_template_id__in=templates
         ).values_list("id", "template_version", "original_template_id"):
-            peers.setdefault(str(template), set()).update((str(pk), str(name)))
+            peers.setdefault(str(prompt), set()).update((str(pk), str(number)))
     ran = []
     for event in changes:
         kind, ref = event["kind"], str(event.get("ref") or "")
