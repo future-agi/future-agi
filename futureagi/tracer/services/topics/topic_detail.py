@@ -1357,7 +1357,12 @@ def _analytics_row(ctx):
     # The row's read also draws the measure a day (the page's series) and
     # takes the units in scope the page reads anyway, so neither is read
     # twice.
-    context: dict[str, Any] = {"config": ctx.config, "daily_measure": True}
+    context: dict[str, Any] = {
+        "config": ctx.config,
+        "daily_measure": True,
+        # The units of every topic: the row's change is judged among theirs.
+        "list_unit_ids": ctx.unit_ids,
+    }
     if getattr(analytics, "_unit", None) and analytics._unit(ctx.config) == ctx.unit:
         context["matched"] = ctx.n_scope
     # Read on the lens's data stamp, the row's grouped reads run at once and
@@ -1550,10 +1555,15 @@ def _cell(
     }
 
 
-def _measure_cell(ctx, cell_id, label, measure_id, unit, higher, **extra) -> dict:
+def _measure_cell(
+    ctx, cell_id, label, measure_id, unit, higher, row=None, **extra
+) -> dict:
+    """``row``, the topic's: its measure is the cell's, so whether the change
+    is real is said as the row says it, and with it the Topics list."""
     compare_on = ctx.facts_prev is not None
     value, read_now = ctx.reading_now(measure_id)
     previous, read_prev = ctx.reading_prev(measure_id) if compare_on else (None, 0)
+    judged = (row or {}).get("measure") or {}
     return _cell(
         cell_id,
         label,
@@ -1562,7 +1572,11 @@ def _measure_cell(ctx, cell_id, label, measure_id, unit, higher, **extra) -> dic
         unit,
         higher_is_better=higher,
         compare_on=compare_on,
-        is_significant=significant(unit, value, previous, read_now, read_prev),
+        is_significant=(
+            judged["significant"]
+            if judged.get("value") is not None and "significant" in judged
+            else significant(unit, value, previous, read_now, read_prev)
+        ),
         **extra,
     )
 
@@ -1622,6 +1636,7 @@ def _metrics(ctx, row: dict) -> list[dict]:
                 ENDED_BADLY,
                 "pct",
                 False,
+                row=row if ctx.measure_id == ENDED_BADLY else None,
                 hint="Escalated or unresolved",
                 why_metric=ENDED_BADLY,
             )
@@ -1637,6 +1652,7 @@ def _metrics(ctx, row: dict) -> list[dict]:
                 ctx.measure_id,
                 measure["unit"],
                 measure["higher_is_better"],
+                row=row,
                 why=row.get("why"),
                 why_metric=ctx.measure_id,
             )

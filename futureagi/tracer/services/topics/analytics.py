@@ -2098,6 +2098,33 @@ def why_refs(
     return {str(key): ref for key, ref in found.items() if isinstance(ref, dict)}
 
 
+def _listed_q(project, lens: str, measure_id, now, prior, stamp) -> dict[str, float]:
+    """{topic id: q} of the changes the Topics list tests, all of its topics'
+    at once. ``now`` and ``prior``: ``(window, unit ids)`` each. With the
+    ``stamp``, from the list's own copies of the same reads."""
+
+    def counted(span) -> dict:
+        return topic_aggregates(
+            project,
+            lens,
+            window=span[0],
+            unit_ids=span[1],
+            measure_id=measure_id,
+            with_users=False,
+            _stamp=stamp,
+        )
+
+    if stamp is not None:
+        prefetch([lambda: counted(now), lambda: counted(prior)])
+    after, before = counted(now), counted(prior)
+    p_values = {}
+    for pk in _open_topics(project, lens).values_list("id", flat=True):
+        p = _p_value(measure_id, after.get(str(pk)), before.get(str(pk)))
+        if p is not None:
+            p_values[str(pk)] = p
+    return dict(zip(p_values, stats.bh(list(p_values.values())), strict=True))
+
+
 def _matched_total(project, config, window, unit_ids) -> int:
     total: int = (
         _store()
@@ -2260,6 +2287,24 @@ def topic_rows(
     tested = [i for i, p in enumerate(p_values) if p is not None]
     known = [p for p in p_values if p is not None]
     q_values = dict(zip(tested, stats.bh(known), strict=True)) if tested else {}
+    if topic_ids and not under and prior is not None:
+        # Read by itself (its page), a change is judged as the list judges it,
+        # among every topic's: alone it would be told from chance more easily.
+        # Only one that passes alone can pass there.
+        passes = [
+            index
+            for index in tested
+            if _change(
+                agg_measure, now.get(ids[index]), prev.get(ids[index]), q_values[index]
+            )["significant"]
+        ]
+        if passes:
+            every = (_context or {}).get("list_unit_ids", unit_ids)
+            listed = _listed_q(
+                project, lens, agg_measure, (window, every), (prior, every), stamp
+            )
+            for index in passes:
+                q_values[index] = listed.get(ids[index], q_values[index])
 
     series = read_series()
     seen = first_seen.read(project, lens, ids)

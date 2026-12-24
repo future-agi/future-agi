@@ -2150,6 +2150,67 @@ def test_the_lens_own_other_topic_keeps_the_filters_units(
     assert page(pick=True) == whole
 
 
+@pytest.mark.parametrize("filtered", [False, True])
+def test_a_change_is_as_real_on_its_page_as_in_the_list(
+    observe_project, config, monkeypatch, filtered
+):
+    """The list tests its topics' changes together. A fall that alone would
+    pass (Fisher p 0.09) is there one of many that chance gives, so the
+    topic's own page does not call it real either."""
+    from tracer.services.topics import analytics
+
+    monkeypatch.setattr(topic_detail, "_optional", REAL_OPTIONAL)
+    code = make_topic(observe_project, "Code Writing")
+    kept = []
+
+    def week(topic, resolved, n, days_ago):
+        facts = add_facts(
+            observe_project,
+            topic,
+            n,
+            days_ago=days_ago,
+            outcome=lambda i: "resolved" if i < resolved else "unresolved",
+        )
+        kept.extend(fact.unit_id for fact in facts)
+
+    week(code, 21, 79, 9)
+    week(code, 14, 90, 1)
+
+    def page():
+        return read(observe_project, code, unit_ids=set(kept) if filtered else None)
+
+    def listed():
+        rows = analytics.topic_rows(
+            observe_project,
+            "want",
+            window=window(),
+            compare="prev7",
+            measure_id=topic_detail.default_measure("want"),
+            unit_ids=set(kept) if filtered else None,
+            prev_unit_ids=set(kept) if filtered else None,
+        )
+        return next(row["measure"] for row in rows if row["id"] == str(code.id))
+
+    # The only topic: judged alone, in the list too.
+    alone = page()
+    assert metric(alone, "measure")["significant"] is True
+    assert alone["topic"]["measure"]["significant"] is listed()["significant"] is True
+
+    # With nine more that held, it is one of ten.
+    for i in range(9):
+        steady = make_topic(observe_project, f"Topic {i}")
+        week(steady, 5, 10, 9)
+        week(steady, 5, 10, 1)
+    among = page()
+    row = among["topic"]["measure"]
+    assert row["delta"] == pytest.approx(14 / 90 - 21 / 79, abs=1e-3)
+    assert row["q"] == pytest.approx(listed()["q"], abs=1e-3)
+    assert row["q"] > 0.5
+    assert row["significant"] is listed()["significant"] is False
+    assert metric(among, "measure")["significant"] is False
+    assert "got_worse" not in among["topic"]["chips"]
+
+
 def test_units_newest_first_and_truncated(observe_project, config):
     refunds = make_topic(observe_project, "Refund status")
     old = add_facts(observe_project, refunds, 1, days_ago=3)
