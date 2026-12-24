@@ -22,6 +22,11 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/netguard"
 )
 
+// refusedForNow is how the receiver says that it works, and refuses the event
+// until somebody changes something. Its status is one that is tried again, for
+// gateways that do not know this answer.
+const refusedForNow = "dispatch_refused"
+
 type Sender struct{ client *http.Client }
 
 func NewSender() *Sender {
@@ -115,8 +120,14 @@ func (s *Sender) Send(ctx context.Context, destination, subscription, delivery s
 		}
 		return result
 	}
-	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
+	raw, _ := io.ReadAll(io.LimitReader(response.Body, 4096))
 	if status == 408 || status == 429 || (status >= 500 && status <= 599) {
+		var answer struct {
+			Error string `json:"error"`
+		}
+		if json.Unmarshal(raw, &answer) == nil && answer.Error == refusedForNow {
+			return AttemptResult{Retry: true, Soon: true, Code: "receiver_refused"}
+		}
 		return AttemptResult{Retry: true, Code: "receiver_unavailable"}
 	}
 	return AttemptResult{Code: "receiver_refused"}

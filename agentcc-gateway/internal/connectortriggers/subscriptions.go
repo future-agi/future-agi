@@ -8,9 +8,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"maps"
 	"math/big"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -120,6 +123,10 @@ type Job struct {
 	// the body is in the BodyStore; BodyBytes is then its size.
 	LastError string `json:",omitempty"`
 	BodyBytes int    `json:",omitempty"`
+	// Waits says that the job has a place among those that wait. BroughtForward
+	// is the time at which it was due before it was sent earlier.
+	Waits          bool      `json:",omitempty"`
+	BroughtForward time.Time `json:",omitzero"`
 }
 type State struct {
 	Subscriptions map[string]SubscriptionRecord
@@ -685,6 +692,37 @@ func (s *Service) Delete(ctx context.Context, scope Scope, id string) error {
 	}
 	return err
 }
+
+// OrgRemover is a store that can forget an organization. ids names the jobs and
+// the endpoints of the snapshot it is given, whose records go as well. After an
+// error the call can be made again.
+type OrgRemover interface {
+	RemoveOrg(ctx context.Context, org string, ids func(snapshot []byte) (jobs, endpoints []string, err error)) error
+}
+
+// RemoveOrg forgets the triggers of an organization that is erased, with the
+// events that are not delivered yet, and returns how many those were.
+func (s *Service) RemoveOrg(ctx context.Context, org string) (events int, err error) {
+	if s == nil || s.Store == nil {
+		return 0, nil
+	}
+	store, ok := s.Store.(OrgRemover)
+	if !ok {
+		return 0, unavailable
+	}
+	err = store.RemoveOrg(ctx, org, func(snapshot []byte) (jobs, endpoints []string, err error) {
+		state, err := triggerState(snapshot)
+		if err != nil {
+			return nil, nil, err
+		}
+		events = len(state.Jobs)
+		return slices.Collect(maps.Keys(state.Jobs)), slices.Collect(maps.Keys(state.Endpoints)), nil
+	})
+	if err != nil {
+		return events, fmt.Errorf("the connector triggers: %w", err)
+	}
+	return events, nil
+}
 func filterMatches(data any, filter map[string]any) bool {
 	for path, want := range filter {
 		i := strings.LastIndex(path, "/")
@@ -733,10 +771,10 @@ func (s *Service) Accept(ctx context.Context, ep Endpoint, event VerifiedEvent) 
 	if !validID(event.ID) || err != nil || len(digest) != 32 || len(event.Envelope) > MaxBodyBytes || decodeTrigger(event.Envelope, &envelope) != nil || envelope.Data == nil || envelope.Event != ep.Event || envelope.ConnectorID != ep.ConnectorID {
 		return nil, false, &Error{400, "event_invalid"}
 	}
-	var ids, matched, full []string
+	var ids, matched []string
 	duplicate := false
 	err = s.update(ctx, ep.Org, acceptStateBytes, queueFull, func(state *State) error {
-		ids, matched, full, duplicate = nil, nil, nil, false
+		ids, matched, duplicate = nil, nil, false
 		if bound, ok := state.Endpoints[ep.ID]; !ok || bound != ep {
 			return notFound
 		}
@@ -759,7 +797,7 @@ func (s *Service) Accept(ctx context.Context, ep Endpoint, event VerifiedEvent) 
 				return nil
 			}
 		}
-		at := s.now()
+		at, full := s.now(), false
 		for id, r := range state.Subscriptions {
 			if !r.DTO.Enabled || !r.Binding.Active || r.Binding.Endpoint != ep || !filterMatches(envelope.Data, r.DTO.Filter) {
 				continue
@@ -775,19 +813,14 @@ func (s *Service) Accept(ctx context.Context, ep Endpoint, event VerifiedEvent) 
 				return unavailable
 			}
 			matched = append(matched, id)
-			if !state.hasRoom(id, len(sealed)) {
-				full = append(full, id)
-				continue
-			}
+			full = full || !state.hasRoom(id, len(sealed))
 			ids = append(ids, jobID)
 			state.Jobs[jobID] = Job{ID: jobID, SubscriptionID: id, Org: ep.Org, Agent: r.Scope.Agent, Version: r.Version, Sealed: sealed, StartedAt: at, DueAt: at, Deadline: at.Add(keep)}
 		}
-		// A trigger over its share keeps the event from nobody else. The sender
-		// is asked to send it again only when no trigger could take it.
-		if len(full) > 0 && len(ids) == 0 {
+		// For all its triggers or for none: the sender sends it again or not.
+		if full {
 			return queueFull
 		}
-		state.turnAway(at, full)
 		if state.ReplayAt == nil {
 			state.ReplayAt = map[string]time.Time{}
 		}
@@ -842,18 +875,9 @@ func (s *Service) Complete(ctx context.Context, org, id, lease string, receipt D
 		if !ok || lease == "" || job.Lease != lease || !s.now().Before(job.LeaseUntil) {
 			return &Error{409, "lease_lost"}
 		}
-		// A receipt is kept for days, so it says no more than there is to say.
-		receipt.ID, receipt.At = id, s.now().Truncate(time.Millisecond)
-		if receipt.Status != "delivered" || job.Attempts > 1 {
-			receipt.ReceivedAt, receipt.Attempts = job.StartedAt.Truncate(time.Millisecond), job.Attempts
-		}
-		delete(state.Jobs, id)
-		// Never resurrect zombie receipts for subscriptions that were deleted
-		// while a delivery was in flight (DJ-005).
-		if r, ok := state.Subscriptions[job.SubscriptionID]; ok {
-			state.Receipts[job.SubscriptionID] = append(state.Receipts[job.SubscriptionID], receipt)
-			r.DTO.LastFiredAt, r.DTO.LastStatus = &receipt.At, receipt.Status
-			state.Subscriptions[job.SubscriptionID] = r
+		state.finish(job, receipt, s.now())
+		if receipt.Status == "delivered" {
+			state.bringForward(job.SubscriptionID, s.now())
 		}
 		return nil
 	})
@@ -861,6 +885,23 @@ func (s *Service) Complete(ctx context.Context, org, id, lease string, receipt D
 		s.forgetBodies(ctx, org, id)
 	}
 	return err
+}
+
+// finish puts the receipt in the place of the job.
+func (state *State) finish(job Job, receipt Delivery, now time.Time) {
+	// A receipt is kept for days, so it says no more than there is to say.
+	receipt.ID, receipt.At = job.ID, now.Truncate(time.Millisecond)
+	if receipt.Status != "delivered" || job.Attempts > 1 {
+		receipt.ReceivedAt, receipt.Attempts = job.StartedAt.Truncate(time.Millisecond), job.Attempts
+	}
+	delete(state.Jobs, job.ID)
+	// Never resurrect zombie receipts for subscriptions that were deleted
+	// while a delivery was in flight (DJ-005).
+	if r, ok := state.Subscriptions[job.SubscriptionID]; ok {
+		state.Receipts[job.SubscriptionID] = append(state.Receipts[job.SubscriptionID], receipt)
+		r.DTO.LastFiredAt, r.DTO.LastStatus = &receipt.At, receipt.Status
+		state.Subscriptions[job.SubscriptionID] = r
+	}
 }
 func (s *Service) Deliveries(ctx context.Context, scope Scope, id, cursor string, limit int) (DeliveryPage, error) {
 	page := DeliveryPage{Items: []Delivery{}}

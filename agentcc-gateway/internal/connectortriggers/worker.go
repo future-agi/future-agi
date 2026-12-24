@@ -36,6 +36,7 @@ func (w *Worker) claim(ctx context.Context, org string) (Job, bool, error) {
 	err := w.Service.Update(ctx, org, func(state *State) error {
 		claimed, found = Job{}, false
 		now := w.Service.now()
+		ended := state.endQuickAttempts(now)
 		ids := []string{}
 		for id, j := range state.Jobs {
 			if r, ok := state.Subscriptions[j.SubscriptionID]; ok && !r.DTO.Enabled && now.Before(j.Deadline) {
@@ -46,6 +47,9 @@ func (w *Worker) claim(ctx context.Context, org string) (Job, bool, error) {
 			}
 		}
 		if len(ids) == 0 {
+			if ended {
+				return nil
+			}
 			return unchanged
 		}
 		sort.Slice(ids, func(i, j int) bool {
@@ -55,10 +59,13 @@ func (w *Worker) claim(ctx context.Context, org string) (Job, bool, error) {
 			if a.waits() != b.waits() {
 				return b.waits()
 			}
-			if a.DueAt.Equal(b.DueAt) {
-				return ids[i] < ids[j]
+			if !a.DueAt.Equal(b.DueAt) {
+				return a.DueAt.Before(b.DueAt)
 			}
-			return a.DueAt.Before(b.DueAt)
+			if !a.StartedAt.Equal(b.StartedAt) {
+				return a.StartedAt.Before(b.StartedAt)
+			}
+			return ids[i] < ids[j]
 		})
 		claimed = state.Jobs[ids[0]]
 		if claimed.Org != org || claimed.ID != ids[0] {
@@ -179,9 +186,11 @@ func (w *Worker) Step(ctx context.Context, org string) (bool, error) {
 	if ctx.Err() != nil {
 		return true, ctx.Err()
 	}
-	if result.Retry {
+	if result.Retry && !(result.Soon && job.waits()) {
 		if due, ok := job.next(w.Service.now()); ok {
-			return true, w.Service.wait(ctx, job, due, result.Code)
+			if err := w.Service.wait(ctx, job, due, result.Code); !errors.Is(err, noPlace) {
+				return true, err
+			}
 		}
 	}
 	receipt := Delivery{Status: "failed", Error: result.Code}

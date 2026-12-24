@@ -21,9 +21,14 @@ const (
 	// sealGrace is how long a body stays readable after its job's deadline.
 	sealGrace = time.Minute
 
-	// The triggers of an organization share the places for this many waiting
-	// events, with this many bytes of sealed bodies. An event that finds no
-	// place is not accepted, so its sender knows that it has to send it again.
+	// An organization can have this many new events. With more, another one is
+	// not accepted, so its sender knows that it has to send it again. An event is
+	// new until its quick attempts are over, and no longer than newFor.
+	maxNewEvents = 1000
+	newFor       = 2 * time.Minute
+	// Then it waits, if there is a place for it: the triggers share the places
+	// for this many events, with this many bytes of sealed bodies. Without a
+	// place it is given up.
 	maxWaitingEvents = 1000
 	maxWaitingBytes  = 32 << 20
 	// One trigger holds at most a quarter, so that one whose receiver is away
@@ -35,7 +40,7 @@ const (
 	firstWaitingEvents = maxTriggers
 	// The events of a trigger that is switched off take no place of the others.
 	// This bounds all that is kept, also when many triggers are switched off.
-	maxKeptEvents = 2 * maxWaitingEvents
+	maxKeptEvents = maxNewEvents + maxWaitingEvents
 	maxKeptBytes  = 2 * maxWaitingBytes
 	// acceptStateBytes leaves room in the snapshot for the leases, receipts
 	// and reasons that later updates write: a full queue can always be worked off.
@@ -64,11 +69,15 @@ var (
 		}
 		return at
 	}()
-	// maxAttempts ends a job whose worker dies at every attempt.
-	maxAttempts = len(quickAttempts) + len(laterAttempts) + attemptsOfOneSlot
+	// maxAttempts ends a job whose worker dies at every attempt. A job can have
+	// two attempts for each later time, see bringForward.
+	maxAttempts = len(quickAttempts) + 2*len(laterAttempts) + attemptsOfOneSlot
 )
 
 var queueFull = &Error{503, "trigger_queue_full"}
+
+// noPlace says that an event cannot wait: too many do.
+var noPlace = errors.New("no place to wait")
 
 // NextAttempt calculates the next due time, not a durable retry reservation.
 // Initial dispatch is at start; completed counts the attempts already made.
@@ -95,12 +104,16 @@ func NextAttempt(start time.Time, completed int, now time.Time) (time.Time, bool
 
 // next is the time of this job's next attempt, if it has one.
 func (j Job) next(now time.Time) (time.Time, bool) {
-	due, ok := NextAttempt(j.StartedAt, j.Attempts, now)
+	completed := j.Attempts
+	if j.waits() {
+		completed = max(completed, len(quickAttempts))
+	}
+	due, ok := NextAttempt(j.StartedAt, completed, now)
 	return due, ok && due.Before(j.Deadline)
 }
 
 // waits reports whether the quick attempts are over.
-func (j Job) waits() bool { return j.Attempts >= len(quickAttempts) }
+func (j Job) waits() bool { return j.Waits || j.Attempts >= len(quickAttempts) }
 
 func (j Job) bodyBytes() int {
 	if j.Sealed == "" {
@@ -145,8 +158,8 @@ func (s *Service) forgetBodies(ctx context.Context, org string, ids ...string) {
 }
 
 // wait gives the job back until due. The first time after the quick attempts
-// its body leaves the snapshot. The body is written first: a committed job
-// always has one, and one without a job expires.
+// it needs a place, and its body leaves the snapshot. The body is written first:
+// a committed job always has one, and one without a job expires.
 func (s *Service) wait(ctx context.Context, job Job, due time.Time, reason string) error {
 	moved, gone := false, false
 	if store, ok := s.bodies(); ok && job.waits() && job.Sealed != "" {
@@ -157,6 +170,12 @@ func (s *Service) wait(ctx context.Context, job Job, due time.Time, reason strin
 		gone = !ok
 		if !ok || j.Lease != job.Lease || !s.now().Before(j.LeaseUntil) {
 			return &Error{409, "lease_lost"}
+		}
+		if j.waits() && !j.Waits {
+			if !state.hasPlace(j) {
+				return noPlace
+			}
+			j.Waits = true
 		}
 		j.DueAt, j.Lease, j.LeaseUntil, j.LastError = due, "", time.Time{}, reason
 		if moved {
@@ -172,23 +191,91 @@ func (s *Service) wait(ctx context.Context, job Job, due time.Time, reason strin
 	return err
 }
 
-// hasRoom reports whether one more event of this size may wait for the trigger.
+// load is how much of a limit some events use.
+type load struct{ events, bytes int }
+
+func (l *load) add(job Job) { l.events, l.bytes = l.events+1, l.bytes+job.bodyBytes() }
+func (l load) fits(size, events, bytes int) bool {
+	return l.events < events && l.bytes+size <= bytes
+}
+
+// enabled reports whether the events of the trigger are sent.
+func (state *State) enabled(subscription string) bool {
+	r, ok := state.Subscriptions[subscription]
+	return !ok || r.DTO.Enabled
+}
+
+// hasRoom reports whether the trigger can take one more new event of this size.
+// The events that wait do not count but for the limit of all that is kept: an
+// event for a receiver that works must not be refused because others wait.
 func (state *State) hasRoom(subscription string, size int) bool {
-	type load struct{ events, bytes int }
-	var own, shared, all load
-	add := func(to *load, job Job) { to.events, to.bytes = to.events+1, to.bytes+job.bodyBytes() }
+	var own, fresh, all load
 	for _, job := range state.Jobs {
-		add(&all, job)
+		all.add(job)
 		if job.SubscriptionID == subscription {
-			add(&own, job)
+			own.add(job)
 		}
-		if r, ok := state.Subscriptions[job.SubscriptionID]; !ok || r.DTO.Enabled {
-			add(&shared, job)
+		if !job.Waits && state.enabled(job.SubscriptionID) {
+			fresh.add(job)
 		}
 	}
-	fits := func(in load, events, bytes int) bool { return in.events < events && in.bytes+size <= bytes }
-	return own.events == 0 || fits(own, ownWaitingEvents, ownWaitingBytes) &&
-		fits(shared, maxWaitingEvents-firstWaitingEvents, maxWaitingBytes) && fits(all, maxKeptEvents, maxKeptBytes)
+	return own.events == 0 || fresh.events < maxNewEvents && all.fits(size, maxKeptEvents, maxKeptBytes)
+}
+
+// hasPlace reports whether this event may wait beside those that do.
+func (state *State) hasPlace(event Job) bool {
+	var own, shared load
+	for _, job := range state.Jobs {
+		if !job.Waits {
+			continue
+		}
+		if job.SubscriptionID == event.SubscriptionID {
+			own.add(job)
+		}
+		if state.enabled(job.SubscriptionID) {
+			shared.add(job)
+		}
+	}
+	size := event.bodyBytes()
+	return own.events == 0 || own.fits(size, ownWaitingEvents, ownWaitingBytes) &&
+		shared.fits(size, maxWaitingEvents-firstWaitingEvents, maxWaitingBytes)
+}
+
+// endQuickAttempts lets the events wait that are not new any more although
+// their quick attempts are not over, because the receiver or the worker is slow.
+// It gives up those without a place, and reports whether there was any.
+func (state *State) endQuickAttempts(now time.Time) bool {
+	var late []Job
+	for _, job := range state.Jobs {
+		if !job.Waits && job.Lease == "" && now.Sub(job.StartedAt) >= newFor && now.Before(job.Deadline) && state.enabled(job.SubscriptionID) {
+			late = append(late, job)
+		}
+	}
+	sort.Slice(late, func(i, j int) bool { return late[i].StartedAt.Before(late[j].StartedAt) })
+	for _, job := range late {
+		if job.Waits = state.hasPlace(job); job.Waits {
+			state.Jobs[job.ID] = job
+			continue
+		}
+		reason := job.LastError
+		if reason == "" {
+			reason = "delivery_expired"
+		}
+		state.finish(job, Delivery{Status: "failed", Error: reason}, now)
+	}
+	return len(late) > 0
+}
+
+// bringForward makes the events of the trigger due that wait, because its
+// receiver has taken one. It does so once for each of their later times: an
+// event that always fails is not sent after every other one.
+func (state *State) bringForward(subscription string, now time.Time) {
+	for id, job := range state.Jobs {
+		if job.SubscriptionID == subscription && job.Waits && job.DueAt.After(now) && !job.DueAt.Equal(job.BroughtForward) {
+			job.BroughtForward, job.DueAt = job.DueAt, now
+			state.Jobs[id] = job
+		}
+	}
 }
 
 // dropReceipts forgets the oldest receipts of the organization, about this many
@@ -222,8 +309,7 @@ func (state *State) dropReceipts(now time.Time, size int) bool {
 }
 
 // TurnedAway says from when to when events of a trigger were not accepted
-// because too many waited. Their senders may have sent them again, except when
-// another trigger took the same event.
+// because too many waited. Their senders may have sent them again.
 type TurnedAway struct {
 	FirstAt time.Time `json:"firstAt"`
 	LastAt  time.Time `json:"lastAt"`
@@ -263,7 +349,8 @@ type WaitingDelivery struct {
 	// Error is why the last attempt failed, NextAttemptAt when the next one is.
 	Error         string    `json:"error,omitempty"`
 	NextAttemptAt time.Time `json:"nextAttemptAt"`
-	// GivenUpAt is when it is given up if no attempt succeeds.
+	// GivenUpAt is when it is given up if no attempt succeeds. An event that finds
+	// no place to wait is given up after its quick attempts.
 	GivenUpAt time.Time `json:"givenUpAt"`
 }
 

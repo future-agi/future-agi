@@ -141,6 +141,55 @@ func (s *ConnectorTriggerStore) DeleteBodies(ctx context.Context, org string, id
 	})
 }
 
+var triggerSnapshotRemove = redis.NewScript(`
+if (redis.call('GET', KEYS[1]) or '') ~= ARGV[1] then return 0 end
+for _, key in ipairs(KEYS) do redis.call('UNLINK', key) end
+return 1
+`)
+
+// RemoveOrg removes all that is kept for org: the records of its endpoints,
+// its snapshot together with the bodies of its events, and its entry in the org
+// index. The snapshot names the others, so it goes after the endpoints, and
+// only if nothing was added to it meanwhile: a call that failed can be repeated.
+func (s *ConnectorTriggerStore) RemoveOrg(ctx context.Context, org string, ids func(snapshot []byte) (jobs, endpoints []string, err error)) error {
+	if s == nil || s.client == nil {
+		return nil // Without Redis nothing is kept.
+	}
+	for range 128 {
+		snapshot, err := s.Load(ctx, org)
+		if err != nil {
+			return err
+		}
+		jobs, endpoints, err := ids(snapshot)
+		if err != nil {
+			return err
+		}
+		for _, id := range endpoints {
+			if err := s.DeleteEndpoint(ctx, id); err != nil {
+				return err
+			}
+		}
+		keys := []string{s.key(org)}
+		for _, id := range jobs {
+			keys = append(keys, s.bodyKey(org, id))
+		}
+		removed := false
+		if err := s.do(ctx, org, func(ctx context.Context, r redis.UniversalClient) error {
+			n, err := triggerSnapshotRemove.Run(ctx, r, keys, string(snapshot)).Int()
+			removed = err == nil && n == 1
+			return err
+		}); err != nil {
+			return err
+		}
+		if removed {
+			return s.do(ctx, org, func(ctx context.Context, r redis.UniversalClient) error {
+				return r.SRem(ctx, s.orgsKey(), org).Err()
+			})
+		}
+	}
+	return errors.New("trigger state changes all the time")
+}
+
 // RecordOrg adds org to the durable connector-trigger org index so delivery
 // workers visit it across restarts and after connection revocation.
 func (s *ConnectorTriggerStore) RecordOrg(ctx context.Context, org string) error {

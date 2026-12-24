@@ -17,14 +17,22 @@ no test is not listed here as a feature.
   receiver answers for the run it has already started, as long as it still knows
   the first attempt. A receiver that is stopped in the middle of an attempt may
   not know it, and then a second run can start.
-- The triggers of one organization share the places for 1,000 events and 32 MiB
-  of sealed events that wait. One trigger holds at most a quarter of them, so a
-  trigger whose receiver is away does not keep out the events of the others, and
-  a trigger with nothing waiting always finds a place. Events of a trigger that
-  is switched off take no place of the others.
-- An event that finds no place is answered 503 `trigger_queue_full`, so that the
-  sending app knows that it has to send it again. When another trigger takes the
-  same event, the answer is 202.
+- An event that is not delivered after its first four attempts, or two minutes
+  after it came, needs a place to wait. The triggers of one organization share
+  the places for 1,000 events and 32 MiB of sealed events, and one trigger holds
+  at most a quarter of them. A trigger with nothing waiting always finds a place,
+  and events of a trigger that is switched off take none of the others. An event
+  that finds no place is given up then, as before.
+- A new event is taken and sent at once, however many events wait for their
+  receivers, of its own trigger or of others. It is answered 503
+  `trigger_queue_full`, so that the sending app knows that it has to send it
+  again, when 1,000 events of the organization are new, or when 2,000 events or
+  64 MiB are kept in all, those of switched-off triggers included. A trigger with
+  nothing in the queue is not held to these numbers.
+- When the receiver takes an event, the others of the same trigger that wait are
+  sent right after it, the oldest first, not at their next hour.
+- An event that the receiver refuses until somebody changes something, such as a
+  plan limit or an environment that cannot run, is given up after 30 seconds.
 - When the stored state of an organization is nearly full, its oldest delivery
   records go first, but none younger than a day. Before, new events were refused
   then.
@@ -39,18 +47,28 @@ no test is not listed here as a feature.
 - The sealed body of an event that waits is kept in Redis until it is delivered
   or given up, for a day at most. Records from before this version stay
   readable.
+- `DELETE /-/orgs/{org_id}/stored-content`, which the app calls when it erases an
+  organization, also removes the organization's triggers with their events and
+  delivery records. The answer names the number of undelivered events
+  (`trigger_events`).
 - Events that wait are not lost when their trigger is changed. While it is
   switched off they are not sent; they go on when it is switched on again within
-  their day. Another filter counts for new events only. They are given up when
-  the trigger is deleted, or when its connection, key, owner or destination is
-  another one than when they came.
+  their day, as far as there are places. Another filter counts for new events
+  only. They are given up when the trigger is deleted, or when its connection,
+  key, owner or destination is another one than when they came.
 
 Proof: `TestTriggerEventOutlivesAnOutage`, `TestTriggerWaitsGrowForADay`,
-`TestTriggerQueueHasLimits`, `TestTriggerQueueIsShared`,
+`TestTriggerQueueHasLimits`, `TestTriggerWaitingHasPlaces`,
+`TestTriggerWaitingEventsKeepNoNewOnesOut`,
+`TestTriggerQuickAttemptsTakeTwoMinutes`,
+`TestTriggerSuccessBringsTheOthersForwardOnce`,
+`TestTriggerRefusedEventDoesNotWait`, `TestTriggerRedisRemoveOrg`,
+`TestRemoveStoredContentTakesTheTriggers`,
 `TestTriggerFullQueueCanBeWorkedOff`, `TestTriggerOldReceiptsMakeRoom`,
 `TestControlPlaneWaitsForTheSettings`, `TestTriggerPageSaysWhatWaits`,
 `TestTriggerWaitingBodyLeavesTheSnapshot`,
 `TestTriggerWaitingEventsGoOnAfterAChange`,
+`test_only_a_refusal_that_passes_is_an_outage`,
 `test_a_late_answer_is_asked_for_again_with_the_same_key`,
 `test_an_unanswered_dispatch_is_not_repeated_after_a_day`.
 

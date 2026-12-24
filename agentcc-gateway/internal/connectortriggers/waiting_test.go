@@ -66,6 +66,8 @@ type outage struct {
 	sent  []string
 	at    []time.Duration
 	start time.Time
+	// fails names events that the receiver answers 503 all the same.
+	fails map[string]bool
 }
 
 func newOutage(t *testing.T, away time.Duration) *outage {
@@ -77,7 +79,7 @@ func newOutage(t *testing.T, away time.Duration) *outage {
 	w.Sender = &Sender{client: &http.Client{Transport: triggerTransport(func(r *http.Request) (*http.Response, error) {
 		o.sent, o.at = append(o.sent, r.Header.Get("X-Omega-Event-Id")), append(o.at, now.Sub(o.start))
 		status := 202
-		if now.Before(o.back) {
+		if now.Before(o.back) || o.fails[r.Header.Get("X-Omega-Event-Id")] {
 			status = 503
 		}
 		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(`{"runId":"run-1"}`)), Header: http.Header{}}, nil
@@ -297,13 +299,34 @@ func TestTriggerWaitingBodyLeavesTheSnapshot(t *testing.T) {
 	})
 }
 
-// queued puts events of a trigger into the queue that have waited for a while.
-func (o *outage) queued(trigger string, count, bytes int) {
+// queued puts events of a trigger into the queue that have waited for a while,
+// and returns their ids, the oldest first. The next attempt is at due.
+func (o *outage) queued(trigger string, count, bytes int, due time.Time) []string {
 	o.t.Helper()
+	ids := make([]string, count)
 	if err := o.Service.Update(context.Background(), o.scope.Org, func(state *State) error {
 		for i := range count {
 			id := fmt.Sprintf("%s-%d", trigger, i)
-			state.Jobs[id] = Job{ID: id, Org: o.scope.Org, SubscriptionID: trigger, Attempts: 4, BodyBytes: bytes, StartedAt: o.start, DueAt: o.start, Deadline: o.start.Add(time.Hour)}
+			payload, _ := json.Marshal(jobPayload{o.scope.Org, trigger, id, []byte(`{}`)})
+			o.store.bodies[o.scope.Org+"/"+id], _ = o.Service.Codec.Seal(triggerStatePurpose, payload, deliveryWindow+deliveryGrace+sealGrace)
+			state.Jobs[id] = Job{ID: id, Org: o.scope.Org, SubscriptionID: trigger, Agent: o.scope.Agent, Version: state.Subscriptions[trigger].Version, Attempts: 4, Waits: true, BodyBytes: bytes,
+				StartedAt: o.start.Add(time.Duration(i) * time.Millisecond), DueAt: due, Deadline: o.start.Add(deliveryWindow + deliveryGrace)}
+			ids[i] = id
+		}
+		return nil
+	}); err != nil {
+		o.t.Fatal(err)
+	}
+	return ids
+}
+
+// fresh puts new events of a trigger into the queue that are not sent yet.
+func (o *outage) fresh(trigger string, count int) {
+	o.t.Helper()
+	if err := o.Service.Update(context.Background(), o.scope.Org, func(state *State) error {
+		for i := range count {
+			id := fmt.Sprintf("fresh-%s-%d", trigger, i)
+			state.Jobs[id] = Job{ID: id, Org: o.scope.Org, SubscriptionID: trigger, Sealed: "x", StartedAt: *o.now, DueAt: *o.now, Deadline: o.now.Add(deliveryWindow)}
 		}
 		return nil
 	}); err != nil {
@@ -315,16 +338,59 @@ func (o *outage) accept(id, body string) error {
 	return err
 }
 
+// mustAccept takes an event for one trigger and returns the id of its delivery.
+func (o *outage) mustAccept(id, body string) string {
+	o.t.Helper()
+	ids, _, err := o.Service.Accept(context.Background(), fixtureEndpoint(o.scope), fixtureVerified(id, body))
+	if err != nil || len(ids) != 1 {
+		o.t.Fatalf("event %s at %v: %v %v", id, o.now.Sub(o.start), ids, err)
+	}
+	return ids[0]
+}
+
+// quick makes the quick attempts of the events that are due from now on.
+func (o *outage) quick() {
+	o.t.Helper()
+	from := *o.now
+	for _, after := range quickAttempts {
+		*o.now = from.Add(after)
+		for {
+			worked, err := o.Step(context.Background(), o.scope.Org)
+			if err != nil {
+				o.t.Fatal(err)
+			}
+			if !worked {
+				break
+			}
+		}
+	}
+}
+func (o *outage) pageOf(id string) DeliveryPage {
+	o.t.Helper()
+	page, err := o.Service.Deliveries(context.Background(), o.scope, id, "", 0)
+	if err != nil {
+		o.t.Fatal(err)
+	}
+	return page
+}
+func (o *outage) switched(id string, on bool) {
+	o.t.Helper()
+	if err := o.Service.Update(context.Background(), o.scope.Org, func(state *State) error {
+		row := state.Subscriptions[id]
+		row.DTO.Enabled = on
+		state.Subscriptions[id] = row
+		return nil
+	}); err != nil {
+		o.t.Fatal(err)
+	}
+}
+
 func TestTriggerQueueHasLimits(t *testing.T) {
 	event := `{"text":"` + strings.Repeat("y", 3000) + `"}`
 	for name, fill := range map[string]func(*outage){
-		"own count": func(o *outage) { o.queued(o.sub.ID, ownWaitingEvents, 1) },
-		"own bytes": func(o *outage) { o.queued(o.sub.ID, 1, ownWaitingBytes) },
-		"count of all": func(o *outage) {
-			o.queued(o.sub.ID, 1, 1)
-			o.queued("another", maxWaitingEvents-firstWaitingEvents-1, 1)
-		},
-		"bytes of all": func(o *outage) { o.queued(o.sub.ID, 1, 1); o.queued("another", 1, maxWaitingBytes) },
+		"new events":   func(o *outage) { o.queued(o.sub.ID, 1, 1, o.start); o.fresh("another", maxNewEvents) },
+		"all events":   func(o *outage) { o.queued(o.sub.ID, 1, 1, o.start); o.queued("another", maxKeptEvents-1, 1, o.start) },
+		"bytes of all": func(o *outage) { o.queued(o.sub.ID, 1, 1, o.start); o.queued("another", 1, maxKeptBytes, o.start) },
 		"snapshot": func(o *outage) {
 			if err := o.Service.Update(context.Background(), o.scope.Org, func(state *State) error {
 				state.Jobs["job-0"] = Job{ID: "job-0", Org: o.scope.Org, SubscriptionID: "another", Sealed: strings.Repeat("x", acceptStateBytes-2000), StartedAt: o.start, DueAt: o.start, Deadline: o.start.Add(time.Hour)}
@@ -369,121 +435,347 @@ func TestTriggerQueueHasLimits(t *testing.T) {
 	}
 }
 
-// A trigger whose receiver is away for hours has no effect on the others.
-func TestTriggerQueueIsShared(t *testing.T) {
+// New events do not wait for those that wait: neither the ones of the same
+// trigger, once its receiver is back, nor the ones of the others.
+func TestTriggerWaitingEventsKeepNoNewOnesOut(t *testing.T) {
 	const fails, works = `{"team":"alpha"}`, `{"team":"beta"}`
-	// setup returns a trigger that fails and has filled its share, and one that works.
-	setup := func(t *testing.T) (*outage, Subscription) {
+	t.Run("the receiver is still away", func(t *testing.T) {
+		o := newOutage(t, 86*time.Minute)
+		o.queued(o.sub.ID, ownWaitingEvents, 1, o.start.Add(2*time.Hour))
+		// A new event is tried as before, and has no place to wait.
+		*o.now = o.start.Add(80 * time.Minute)
+		lost := o.mustAccept("away", fails)
+		o.quick()
+		if page := o.page(); len(o.sent) != len(quickAttempts) || page.WaitingCount != ownWaitingEvents || page.TurnedAway != nil || len(page.Items) != 1 ||
+			page.Items[0].ID != lost || page.Items[0].Status != "failed" || page.Items[0].Error != "receiver_unavailable" || page.Items[0].Attempts != len(quickAttempts) || o.store.bodies[o.scope.Org+"/"+lost] != "" {
+			t.Fatalf("sent=%d page=%+v", len(o.sent), page)
+		}
+	})
+	t.Run("the receiver is back", func(t *testing.T) {
+		o := newOutage(t, 86*time.Minute)
+		waiting := o.queued(o.sub.ID, ownWaitingEvents, 1, o.start.Add(2*time.Hour))
+		// Every new event is taken and delivered at once.
+		for i := range 30 {
+			*o.now = o.back.Add(time.Duration(i) * time.Minute)
+			id := o.mustAccept(fmt.Sprintf("back-%d", i), fails)
+			workerStep(t, o.Worker, o.scope.Org, true)
+			if o.sent[len(o.sent)-1] != id {
+				t.Fatalf("event %d is not sent first", i)
+			}
+			if i > 0 {
+				continue
+			}
+			// The first one shows that the receiver is back, so the others follow,
+			// the oldest first, and do not wait for their next hour.
+			for range waiting {
+				workerStep(t, o.Worker, o.scope.Org, true)
+			}
+			if !slices.Equal(o.sent[1:], waiting) || o.page().WaitingCount != 0 || len(o.store.bodies) != 0 {
+				t.Fatalf("sent=%d, %d still wait", len(o.sent), o.page().WaitingCount)
+			}
+		}
+	})
+	t.Run("four triggers of an agent that is broken", func(t *testing.T) {
 		o := newOutage(t, 1000*time.Hour)
 		o.patch(`{"filter":{"/team":"alpha"}}`)
-		other := createSubscription(t, o.Service, o.scope, `{"/team":"beta"}`)
-		for i := range ownWaitingEvents + 20 {
-			if err := o.accept(fmt.Sprintf("fails-%d", i), fails); (err == nil) != (i < ownWaitingEvents) {
-				t.Fatalf("event %d of the trigger that fails: %v", i, err)
+		broken := []Subscription{o.sub}
+		for range 3 {
+			broken = append(broken, createSubscription(t, o.Service, o.scope, `{"/team":"alpha"}`))
+		}
+		for _, sub := range broken {
+			o.queued(sub.ID, (maxWaitingEvents-firstWaitingEvents)/len(broken), 1, o.start.Add(time.Hour))
+		}
+		good := createSubscription(t, o.Service, o.scope, `{"/team":"beta"}`)
+		o.back = o.start
+		for i := range 10 {
+			*o.now = o.start.Add(time.Duration(i) * time.Minute)
+			for j := range 3 {
+				o.mustAccept(fmt.Sprintf("works-%d-%d", i, j), works)
+			}
+			for range 3 {
+				workerStep(t, o.Worker, o.scope.Org, true)
+			}
+			workerStep(t, o.Worker, o.scope.Org, false) // Another trigger's success says nothing of theirs.
+		}
+		if page := o.pageOf(good.ID); len(page.Items) != 30 || page.WaitingCount != 0 || page.TurnedAway != nil {
+			t.Fatalf("%d of 30 delivered: %+v", len(page.Items), page.TurnedAway)
+		}
+	})
+	t.Run("many at once", func(t *testing.T) {
+		o := newOutage(t, 0)
+		const events = 400
+		for tick := range 4 * 60 * 4 { // Four times a second the worker sends one.
+			for i := range 5 { // 20 a second come in.
+				if id := tick*5 + i; id < events {
+					*o.now = o.start.Add(time.Duration(id) * 50 * time.Millisecond)
+					o.mustAccept(fmt.Sprintf("many-%d", id), fails)
+				}
+			}
+			*o.now = o.start.Add(time.Duration(tick+1) * 250 * time.Millisecond)
+			if worked, err := o.Step(context.Background(), o.scope.Org); err != nil {
+				t.Fatal(err)
+			} else if !worked {
+				break
 			}
 		}
-		if page := o.page(); page.WaitingCount != ownWaitingEvents || page.TurnedAway == nil {
-			t.Fatalf("page=%+v", page)
-		}
-		return o, other
-	}
-	pageOf := func(o *outage, id string) DeliveryPage {
-		page, err := o.Service.Deliveries(context.Background(), o.scope, id, "", 0)
-		if err != nil {
-			o.t.Fatal(err)
-		}
-		return page
-	}
-	burst := func(o *outage, works string, count int) {
-		o.t.Helper()
-		for i := range count {
-			if err := o.accept(fmt.Sprintf("works-%d-%d", o.now.Unix(), i), works); err != nil {
-				o.t.Fatalf("event %d of the trigger that works: %v", i, err)
-			}
-		}
-	}
-	t.Run("a trigger over its share is refused alone", func(t *testing.T) {
-		o, other := setup(t)
-		burst(o, works, 100)
-		if page := pageOf(o, other.ID); page.WaitingCount != 100 || page.TurnedAway != nil {
-			t.Fatalf("page=%+v", page)
+		if state := o.state(); len(o.sent) != events || len(state.Jobs) != 0 || len(state.Receipts[o.sub.ID]) != events || state.TurnedAway != nil {
+			t.Fatalf("%d of %d sent, %d left", len(o.sent), events, len(state.Jobs))
 		}
 	})
 	t.Run("one event for both", func(t *testing.T) {
-		o, other := setup(t)
+		o := newOutage(t, 1000*time.Hour)
+		o.patch(`{"filter":{"/team":"alpha"}}`)
+		o.queued(o.sub.ID, ownWaitingEvents, 1, o.start.Add(time.Hour))
 		all := createSubscription(t, o.Service, o.scope, "")
-		o.queued(all.ID, ownWaitingEvents, 1)
-		*o.now = o.start.Add(time.Hour)
-		ids, _, err := o.Service.Accept(context.Background(), fixtureEndpoint(o.scope), fixtureVerified("evt-both", works))
-		if err != nil || len(ids) != 1 {
-			t.Fatalf("ids=%v %v", ids, err)
+		for range 2 { // Sent again it does not run twice.
+			if err := o.accept("evt-both", fails); err != nil {
+				t.Fatal(err)
+			}
 		}
-		if page := pageOf(o, other.ID); page.WaitingCount != 1 || page.TurnedAway != nil {
-			t.Fatalf("the trigger that works: %+v", page)
+		if a, b := o.page(), o.pageOf(all.ID); a.WaitingCount != ownWaitingEvents+1 || b.WaitingCount != 1 {
+			t.Fatalf("%d and %d wait", a.WaitingCount, b.WaitingCount)
 		}
-		if page := pageOf(o, all.ID); page.WaitingCount != ownWaitingEvents || page.TurnedAway == nil || !page.TurnedAway.LastAt.Equal(*o.now) {
-			t.Fatalf("the one over its share: %+v", page)
-		}
-		// Sent again it does not run twice.
-		if ids, duplicate, err := o.Service.Accept(context.Background(), fixtureEndpoint(o.scope), fixtureVerified("evt-both", works)); err != nil || !duplicate || len(ids) != 0 {
-			t.Fatalf("again: %v %v %v", ids, duplicate, err)
+		// Taken for all its triggers or for none, so that the sender knows.
+		o.fresh("another", maxNewEvents-3)
+		subscriptionError(t, o.accept("evt-both-2", fails), 503, "trigger_queue_full")
+		if a, b := o.page(), o.pageOf(all.ID); a.WaitingCount != ownWaitingEvents+1 || b.WaitingCount != 1 || a.TurnedAway == nil || b.TurnedAway == nil {
+			t.Fatalf("%d and %d wait", a.WaitingCount, b.WaitingCount)
 		}
 	})
-	t.Run("a trigger with nothing waiting always finds a place", func(t *testing.T) {
-		o, other := setup(t)
-		o.queued("another", 2*maxKeptEvents/3, maxWaitingBytes/100)
-		burst(o, works, 1)
+	t.Run("a trigger with nothing waiting always finds room", func(t *testing.T) {
+		o := newOutage(t, 0)
+		o.fresh("another", maxNewEvents)
+		o.queued("more", maxKeptEvents-maxNewEvents, maxKeptBytes/maxNewEvents, o.start)
+		o.mustAccept("works-first", works)
 		subscriptionError(t, o.accept("works-second", works), 503, "trigger_queue_full")
-		if page := pageOf(o, other.ID); page.WaitingCount != 1 || page.TurnedAway == nil {
+		if page := o.page(); page.WaitingCount != 1 || page.TurnedAway == nil {
 			t.Fatalf("page=%+v", page)
 		}
 	})
-	t.Run("a trigger that is switched off counts for itself", func(t *testing.T) {
-		o, other := setup(t)
-		off := []Subscription{o.sub}
+	t.Run("a trigger that is switched off", func(t *testing.T) {
+		o := newOutage(t, 0)
+		off := createSubscription(t, o.Service, o.scope, `{"/count":1}`)
+		o.queued(o.sub.ID, 1, 1, o.start)
+		o.fresh(off.ID, maxNewEvents)
+		subscriptionError(t, o.accept("works", works), 503, "trigger_queue_full")
+		o.switched(off.ID, false)
+		o.mustAccept("works", works)
+		// Its events stay as they are until it is on again, or their day is over.
+		*o.now = o.start.Add(time.Hour)
 		for range 3 {
-			sub := createSubscription(t, o.Service, o.scope, `{"/count":1}`)
-			o.queued(sub.ID, ownWaitingEvents, ownWaitingBytes/ownWaitingEvents)
-			off = append(off, sub)
-		}
-		for _, sub := range off {
-			if _, err := o.Service.Patch(context.Background(), o.scope, sub.ID, []byte(`{"enabled":false}`)); err != nil {
+			if _, err := o.Step(context.Background(), o.scope.Org); err != nil {
 				t.Fatal(err)
 			}
 		}
-		burst(o, works, ownWaitingEvents)
-		// They still wait, and go on when the triggers are on again. Until they
-		// are gone there may be more than new events alone could fill.
-		for _, sub := range off {
-			if _, err := o.Service.Patch(context.Background(), o.scope, sub.ID, []byte(`{"enabled":true}`)); err != nil {
-				t.Fatal(err)
-			}
+		if page := o.pageOf(off.ID); page.WaitingCount != maxNewEvents || len(page.Items) != 0 {
+			t.Fatalf("%d wait, given up: %d", page.WaitingCount, len(page.Items))
 		}
-		o.back = o.start
-		for range 10 {
+	})
+}
+
+// The places to wait are given out when the quick attempts are over.
+func TestTriggerWaitingHasPlaces(t *testing.T) {
+	const shared = maxWaitingEvents - firstWaitingEvents
+	for name, tc := range map[string]struct {
+		fill  func(o *outage, other string)
+		waits bool
+	}{
+		"the last of its own":      {func(o *outage, _ string) { o.queued(o.sub.ID, ownWaitingEvents-1, 1, o.back) }, true},
+		"none of its own left":     {func(o *outage, _ string) { o.queued(o.sub.ID, ownWaitingEvents, 1, o.back) }, false},
+		"no bytes of its own left": {func(o *outage, _ string) { o.queued(o.sub.ID, 1, ownWaitingBytes, o.back) }, false},
+		"the last shared one":      {func(o *outage, other string) { o.queued(o.sub.ID, 1, 1, o.back); o.queued(other, shared-2, 1, o.back) }, true},
+		"no shared one left":       {func(o *outage, other string) { o.queued(o.sub.ID, 1, 1, o.back); o.queued(other, shared-1, 1, o.back) }, false},
+		"no shared bytes left": {func(o *outage, other string) {
+			o.queued(o.sub.ID, 1, 1, o.back)
+			o.queued(other, 1, maxWaitingBytes, o.back)
+		}, false},
+		"the first of its own": {func(o *outage, other string) { o.queued(other, shared, maxWaitingBytes/shared+1, o.back) }, true},
+		"new ones of its own": {func(o *outage, _ string) {
+			was := *o.now
+			*o.now = o.back
+			o.fresh(o.sub.ID, ownWaitingEvents)
+			*o.now = was
+		}, true},
+		"others that are switched off": {func(o *outage, other string) {
+			o.queued(o.sub.ID, 1, 1, o.back)
+			o.queued(other, shared, 1, o.back)
+			o.switched(other, false)
+		}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			o := newOutage(t, 50*time.Hour)
+			other := createSubscription(t, o.Service, o.scope, `{"/count":1}`).ID
+			*o.now = o.start.Add(-time.Second)
+			id := o.mustAccept("evt-new", `{}`)
+			tc.fill(o, other)
+			for i, after := range quickAttempts {
+				*o.now = o.start.Add(after - time.Second)
+				job, ok, err := o.claim(context.Background(), o.scope.Org)
+				if err != nil || !ok || job.ID != id || job.Attempts != i+1 {
+					t.Fatalf("attempt %d: %+v %v", i+1, job, err)
+				}
+				due, ok := job.next(*o.now)
+				if !ok {
+					t.Fatal("no next attempt")
+				}
+				err = o.Service.wait(context.Background(), job, due, "receiver_unavailable")
+				if last := i == len(quickAttempts)-1; (last && !tc.waits) != errors.Is(err, noPlace) {
+					t.Fatalf("after attempt %d: %v", i+1, err)
+				}
+			}
+			if job := o.state().Jobs[id]; job.Waits != tc.waits {
+				t.Fatalf("job=%+v", job)
+			}
+		})
+	}
+	t.Run("those that wait keep their place", func(t *testing.T) {
+		o := newOutage(t, 50*time.Hour)
+		o.queued(o.sub.ID, ownWaitingEvents+1, 1, o.start)
+		for range 3 {
 			workerStep(t, o.Worker, o.scope.Org, true)
 		}
-		if state := o.state(); len(state.Jobs) != 5*ownWaitingEvents-10 || state.hasRoom(other.ID, 1) {
-			t.Fatalf("%d events left", len(state.Jobs))
+		if page := o.page(); page.WaitingCount != ownWaitingEvents+1 || len(page.Items) != 0 {
+			t.Fatalf("%d wait, given up: %+v", page.WaitingCount, page.Items)
 		}
 	})
-	t.Run("all that is kept has a limit too", func(t *testing.T) {
-		o, _ := setup(t)
-		for i := range maxKeptEvents/ownWaitingEvents - 1 {
-			sub := createSubscription(t, o.Service, Scope{Org: o.scope.Org, Agent: fmt.Sprintf("agent-%d", i), Actor: o.scope.Actor}, `{"/count":1}`)
-			o.queued(sub.ID, ownWaitingEvents, 1)
-			if err := o.Service.Update(context.Background(), o.scope.Org, func(state *State) error {
-				row := state.Subscriptions[sub.ID]
-				row.DTO.Enabled = false
-				state.Subscriptions[sub.ID] = row
-				return nil
-			}); err != nil {
+}
+
+// A slow receiver or a long queue can keep an event from its quick attempts.
+// It is not new for ever, and does not keep new ones waiting.
+func TestTriggerQuickAttemptsTakeTwoMinutes(t *testing.T) {
+	o := newOutage(t, 0)
+	for i := range ownWaitingEvents + 10 {
+		*o.now = o.start.Add(time.Duration(i) * time.Millisecond)
+		o.mustAccept(fmt.Sprintf("slow-%d", i), `{}`)
+	}
+	oldest := o.state().Jobs
+	*o.now = o.start.Add(newFor - time.Millisecond)
+	if job, ok, err := o.claim(context.Background(), o.scope.Org); err != nil || !ok || job.Waits || !job.StartedAt.Equal(o.start) {
+		t.Fatalf("before: %+v %v", job, err)
+	}
+	*o.now = o.start.Add(newFor + time.Second)
+	id := o.mustAccept("evt-new", `{}`)
+	if job, ok, err := o.claim(context.Background(), o.scope.Org); err != nil || !ok || job.ID != id {
+		t.Fatalf("the new event is behind %+v: %v", job, err)
+	}
+	state := o.state()
+	waits := 0
+	for _, job := range state.Jobs {
+		if job.Waits {
+			waits++
+		}
+	}
+	// One is in its attempt, one is new, and nine found no place: the youngest.
+	if waits != ownWaitingEvents || len(state.Jobs) != ownWaitingEvents+2 || len(state.Receipts[o.sub.ID]) != 9 {
+		t.Fatalf("%d wait, %d are kept, %d given up", waits, len(state.Jobs), len(state.Receipts[o.sub.ID]))
+	}
+	for _, row := range state.Receipts[o.sub.ID] {
+		if row.Status != "failed" || row.Error != "delivery_expired" || row.Attempts != 0 || oldest[row.ID].StartedAt.Before(o.start.Add((ownWaitingEvents+1)*time.Millisecond)) {
+			t.Fatalf("receipt=%+v", row)
+		}
+	}
+	// Those that wait go on by the clock, however few attempts they had.
+	o.back = o.start.Add(time.Hour)
+	workerStep(t, o.Worker, o.scope.Org, true)
+	if due := o.state().Jobs[o.sent[0]]; due.Attempts != 1 || !due.DueAt.Equal(due.StartedAt.Add(5*time.Minute)) || due.Sealed != "" {
+		t.Fatalf("job=%+v", due)
+	}
+}
+
+// One event that always fails is not sent again after every other one.
+func TestTriggerSuccessBringsTheOthersForwardOnce(t *testing.T) {
+	o := newOutage(t, 0)
+	other := createSubscription(t, o.Service, o.scope, `{"/count":1}`)
+	ids := o.queued(o.sub.ID, 3, 1, o.start.Add(3*time.Hour))
+	o.queued(other.ID, 1, 1, o.start.Add(3*time.Hour))
+	o.fails = map[string]bool{ids[0]: true}
+	tries := func() (n int) {
+		for _, id := range o.sent {
+			if id == ids[0] {
+				n++
+			}
+		}
+		return n
+	}
+	for i := range 200 {
+		*o.now = o.start.Add(2*time.Hour + time.Duration(i+1)*time.Minute)
+		o.mustAccept(fmt.Sprintf("works-%d", i), `{}`)
+		for {
+			worked, err := o.Step(context.Background(), o.scope.Org)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !worked {
+				break
+			}
+		}
+		// Once forward before each hour, and once at the hour.
+		want := 1 + 2*((i+1)/60)
+		if i > 0 && (i+1)%60 == 0 {
+			want--
+		}
+		if got := tries(); got != want {
+			t.Fatalf("%v after the start it was sent %d times, want %d", o.now.Sub(o.start), got, want)
+		}
+	}
+	if len(o.state().Jobs) != 1 || o.pageOf(other.ID).WaitingCount != 0 {
+		t.Fatalf("%d left, %d of the other trigger", len(o.state().Jobs), o.pageOf(other.ID).WaitingCount)
+	}
+}
+
+// Nor is it given up before its day is over.
+func TestTriggerFailsForADayBesideSuccesses(t *testing.T) {
+	o := newOutage(t, 0)
+	id := o.queued(o.sub.ID, 1, 1, o.start.Add(time.Hour))[0]
+	o.fails = map[string]bool{id: true}
+	for after := 20 * time.Minute; after < deliveryWindow; after += 20 * time.Minute {
+		*o.now = o.start.Add(after)
+		o.mustAccept(fmt.Sprintf("works-%v", after), `{}`)
+		for range 3 {
+			if _, err := o.Step(context.Background(), o.scope.Org); err != nil {
 				t.Fatal(err)
 			}
 		}
-		burst(o, works, 1)
-		subscriptionError(t, o.accept("works-second", works), 503, "trigger_queue_full")
-	})
+	}
+	if job, ok := o.state().Jobs[id]; !ok || job.Attempts < 2*24 {
+		t.Fatalf("given up early: %+v", job)
+	}
+	*o.now = o.start.Add(deliveryWindow)
+	workerStep(t, o.Worker, o.scope.Org, true)
+	if rows := o.page().Items; rows[0].ID != id || rows[0].Status != "failed" || rows[0].Error != "receiver_unavailable" {
+		t.Fatalf("receipt=%+v", rows[0])
+	}
+}
+
+// The receiver works, and refuses the event until somebody changes something.
+func TestTriggerRefusedEventDoesNotWait(t *testing.T) {
+	answer := `{"error":"dispatch_refused"}`
+	o := newOutage(t, 0)
+	o.Sender = &Sender{client: &http.Client{Transport: triggerTransport(func(r *http.Request) (*http.Response, error) {
+		o.sent = append(o.sent, r.Header.Get("X-Omega-Event-Id"))
+		return &http.Response{StatusCode: 503, Body: io.NopCloser(strings.NewReader(answer)), Header: http.Header{}}, nil
+	})}}
+	refused := func(id string, sent, attempts int) {
+		t.Helper()
+		page := o.page()
+		if len(o.sent) != sent || page.WaitingCount != 0 || page.Items[0].ID != id || page.Items[0].Status != "failed" || page.Items[0].Error != "receiver_refused" || page.Items[0].Attempts != attempts {
+			t.Fatalf("sent=%d page=%+v", len(o.sent), page)
+		}
+	}
+	id := enqueueWorker(t, o.Service, o.scope)
+	o.quick()
+	refused(id, len(quickAttempts), len(quickAttempts))
+	// One that has waited for its receiver is not kept either.
+	*o.now = o.start.Add(time.Hour)
+	waited := o.queued(o.sub.ID, 1, 1, *o.now)[0]
+	workerStep(t, o.Worker, o.scope.Org, true)
+	refused(waited, len(quickAttempts)+1, len(quickAttempts)+1)
+	// Any other answer of that status is an outage.
+	for _, answer = range []string{`{"error":"dispatch_unavailable"}`, `{"error":{"code":"dispatch_refused"}}`, `dispatch_refused`, ``} {
+		if got := o.Sender.Send(context.Background(), "https://receiver.example/run", "sub", "evt", nil, make([]byte, 32), *o.now); got != (AttemptResult{Retry: true, Code: "receiver_unavailable"}) {
+			t.Fatalf("%q: %+v", answer, got)
+		}
+	}
 }
 
 // The receipts of the last days are kept in the same snapshot as the queue.
@@ -764,7 +1056,7 @@ func TestTriggerFullQueueCanBeWorkedOff(t *testing.T) {
 	}
 	if err := update(func(state *State) {
 		for id, job := range state.Jobs {
-			job.Lease, job.LastError = strings.Repeat("l", 26), strings.Repeat("e", 64)
+			job.Lease, job.LastError, job.Waits, job.BroughtForward = strings.Repeat("l", 26), strings.Repeat("e", 64), true, o.start.Add(time.Nanosecond)
 			state.Jobs[id] = job
 		}
 	}); err != nil {
@@ -775,7 +1067,7 @@ func TestTriggerFullQueueCanBeWorkedOff(t *testing.T) {
 // A gateway with other limits can have left more events than this one keeps.
 func TestTriggerQueueOverItsLimitCanBeWorkedOff(t *testing.T) {
 	o := newOutage(t, 0)
-	o.queued("another", maxKeptEvents+firstWaitingEvents, 1)
+	o.queued("another", maxKeptEvents+firstWaitingEvents, 1, o.start)
 	state := o.state()
 	for _, id := range []string{"more-1", "more-2", "more-3"} {
 		job := state.Jobs["another-0"]
