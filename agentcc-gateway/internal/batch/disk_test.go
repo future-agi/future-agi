@@ -714,6 +714,26 @@ func TestABatchIsGoneAlsoWhenItsFileStays(t *testing.T) {
 	}
 }
 
+// A retry under the key of a batch whose file cannot be read runs it again, and
+// the new file does not go at the old one's time.
+func TestABatchTakesThePlaceOfAFileThatCannotBeRead(t *testing.T) {
+	path := t.TempDir()
+	id := keyedBatchID(sharedOrg, "retry-1")
+	if err := os.WriteFile(filepath.Join(path, id+diskBatchSuffix), []byte(`{"record":{"batch_id":7}}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p := startOnDisk(t, path, diskRoom, successHandler)
+	b, err := p.SubmitWithKeyAs(context.Background(), sharedCaller, "retry-1", "", makeRequests(1), 1)
+	if err != nil || b.ID != id {
+		t.Fatalf("a retry = %+v, %v, want the batch %s", b, err, id)
+	}
+	awaitStoredEnd(t, p, id)
+	p.disk.Sweep(time.Now().Add(2 * diskRetention))
+	if rec := onDiskRecord(t, path, id); rec.Status != "completed" || p.disk.used != diskBlock {
+		t.Errorf("the file says %s, and %d bytes are counted", rec.Status, p.disk.used)
+	}
+}
+
 func TestAFileThatCannotBeReadGoesAtItsTime(t *testing.T) {
 	path := t.TempDir()
 	const id = "batch-0123456789ab"
