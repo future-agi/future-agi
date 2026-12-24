@@ -2165,7 +2165,7 @@ export default function EnvironmentWorkspace() {
       {rlOn && !rlBlockedReason && (
         <RlTrainingDrawer
           env={displayEnv}
-          channelLoading={evalDetailQuery.isLoading}
+          detailRead={evalDetailQuery}
         />
       )}
       {backed && (
