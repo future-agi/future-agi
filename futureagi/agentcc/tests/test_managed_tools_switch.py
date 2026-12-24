@@ -6,12 +6,12 @@ from itertools import permutations
 from unittest.mock import MagicMock, patch
 
 import pytest
-from django.db import connection, connections
+from django.db import connection, connections, transaction
 
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.services import config_push, connector_virtual_bundles
 from agentcc.services.guardrail_sync import push_active_org_config
-from agentcc.services.org_config_writer import write_config_version
+from agentcc.services.org_config_writer import lock_org, write_config_version
 from agentcc.tests.test_org_payload_limit_concurrency import (
     _wait_for_blocked_peer_or_done,
     _worker_client,
@@ -193,6 +193,15 @@ def _push(user, workspace, start):
     assert pushed
 
 
+def _repair(user, workspace, start):
+    """The guardrail repair command locks the organization row, then the payload.
+    A save that locks them the other way round deadlocks with it."""
+    with transaction.atomic():
+        lock_org(workspace.organization_id)
+        start()
+        config_push.lock_org_payload(workspace.organization_id)
+
+
 SAVES = {
     _switch: lambda config: config.tools == OFF,
     _update_config: lambda config: config.rate_limiting == {"enabled": True},
@@ -212,6 +221,8 @@ PAIRS = [
     *(pair for pair in permutations(SAVES, 2) if pair not in NOT_ORDERED),
     (_other_bundle, _bundle),
     (_policy_sync, _push),
+    (_repair, _switch),
+    (_repair, _bundle),
 ]
 
 
