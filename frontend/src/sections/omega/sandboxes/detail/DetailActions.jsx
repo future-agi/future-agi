@@ -20,6 +20,7 @@ import {
   useSandboxMutation,
 } from "../api/queries";
 import SandboxIcon from "../components/SandboxIcon";
+import { useFileDrafts } from "../lib/fileDrafts";
 import { sandboxPath, sandboxesPath } from "../lib/links";
 import {
   PAUSE_HELPER,
@@ -31,7 +32,7 @@ import {
   resumeErrorText,
   sandboxErrorText,
 } from "../lib/offerCopy";
-import { sandboxState } from "../lib/format";
+import { mayResume, sandboxState } from "../lib/format";
 
 /**
  * Pause, Hibernate / Resume and Delete for a sandbox the caller owns. Pause
@@ -103,12 +104,15 @@ export default function DetailActions({ sandbox, onLeaving }) {
       onError: notifyError,
     },
   );
+  const drafts = useFileDrafts(sandbox.id);
   const destroy = useDeleteSandbox(sandbox.id, {
     onError: (error) => {
       onLeaving?.(false);
       notifyError(error);
     },
     onDeleted: () => {
+      // Its files are gone, and so is anything typed over them.
+      drafts.clear();
       // Replace: Back must not land on the deleted sandbox's tab.
       navigate(sandboxesPath(), { replace: true });
       enqueueSnackbar(`Deleted ${sandbox.name}`, { variant: "success" });
@@ -125,7 +129,9 @@ export default function DetailActions({ sandbox, onLeaving }) {
     destroy.isPending;
   const paused = sandboxState(sandbox) === "paused";
   // The server forks only a running or a hibernated sandbox.
-  const canFork = !paused && typeof api.fork === "function";
+  const canFork =
+    ["active", "hibernated"].includes(sandboxState(sandbox)) &&
+    typeof api.fork === "function";
   const canSnapshot =
     sandbox.state === "active" && !paused && typeof api.snapshot === "function";
 
@@ -219,7 +225,7 @@ export default function DetailActions({ sandbox, onLeaving }) {
       )}
       {/* The page's one Resume, in Hibernate's style: the Run and Files tabs
           point here instead of offering their own. */}
-      {(sandbox.state === "hibernated" || paused) && (
+      {mayResume(sandbox) && (
         <LoadingButton
           size="small"
           variant="outlined"

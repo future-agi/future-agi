@@ -5724,6 +5724,179 @@ export const AgentccAgentKeysGrantsDeleteParams = zod.object({
 });
 
 /**
+ * Runs with a request in the period, added up over that period.
+ */
+
+export const agentccAgentRunsListQueryOrderingDefault = `-last_request_at`;
+
+export const AgentccAgentRunsListQueryParams = zod.object({
+  page: zod.number().min(1).optional(),
+  limit: zod.number().min(1).optional().describe("Runs per page."),
+  started_after: zod.iso
+    .datetime({ offset: true })
+    .optional()
+    .describe("Start of the period; 7 days before its end by default."),
+  started_before: zod.iso
+    .datetime({ offset: true })
+    .optional()
+    .describe("End of the period; now by default."),
+  search: zod
+    .string()
+    .optional()
+    .describe("Text in a run's id, agent, workflow, steps or models."),
+  ordering: zod
+    .enum([
+      "-last_request_at",
+      "last_request_at",
+      "-request_count",
+      "request_count",
+      "-error_count",
+      "error_count",
+      "-total_cost",
+      "total_cost",
+      "-total_tokens",
+      "total_tokens",
+      "-duration",
+      "duration",
+      "-agent_id",
+      "agent_id",
+    ])
+    .default(agentccAgentRunsListQueryOrderingDefault),
+});
+
+export const AgentccAgentRunsListResponse = zod.object({
+  count: zod.number(),
+  next: zod.string().min(1),
+  previous: zod.string().min(1),
+  results: zod.array(
+    zod.object({
+      request_count: zod.number(),
+      error_count: zod
+        .number()
+        .describe("Failed requests. A request its caller stopped is not one."),
+      unpriced_request_count: zod
+        .number()
+        .describe(
+          "Requests without a known price; total_cost leaves them out.",
+        ),
+      total_cost: zod
+        .string()
+        .describe("Null when no request has a known price."),
+      total_tokens: zod.number(),
+      total_latency_ms: zod.number(),
+      first_request_at: zod.iso.datetime({ offset: true }),
+      last_request_at: zod.iso.datetime({ offset: true }),
+      duration_ms: zod
+        .number()
+        .describe("From the first request's start to the last one's end."),
+      run_id: zod.string().min(1),
+      agent_id: zod.string(),
+      workflow: zod.string(),
+      env: zod.string(),
+      framework: zod.string(),
+      parent_run_id: zod.string(),
+      root_run_id: zod.string(),
+      steps: zod.array(zod.string().min(1)),
+      models: zod.array(zod.string().min(1)),
+    }),
+  ),
+  total_pages: zod.number().optional(),
+  current_page: zod.number().optional(),
+});
+
+/**
+ * One run over all of its stored requests, by step and by model.
+ */
+
+export const AgentccAgentRunsSummaryQueryParams = zod.object({
+  run_id: zod.string().min(1),
+});
+
+export const AgentccAgentRunsSummaryResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    request_count: zod.number(),
+    error_count: zod
+      .number()
+      .describe("Failed requests. A request its caller stopped is not one."),
+    unpriced_request_count: zod
+      .number()
+      .describe("Requests without a known price; total_cost leaves them out."),
+    total_cost: zod
+      .string()
+      .describe("Null when no request has a known price."),
+    total_tokens: zod.number(),
+    total_latency_ms: zod.number(),
+    first_request_at: zod.iso.datetime({ offset: true }),
+    last_request_at: zod.iso.datetime({ offset: true }),
+    duration_ms: zod
+      .number()
+      .describe("From the first request's start to the last one's end."),
+    run_id: zod.string().min(1),
+    agent_id: zod.string(),
+    workflow: zod.string(),
+    env: zod.string(),
+    framework: zod.string(),
+    parent_run_id: zod.string(),
+    root_run_id: zod.string(),
+    steps: zod.array(zod.string().min(1)),
+    models: zod.array(zod.string().min(1)),
+    by_step: zod.array(
+      zod.object({
+        request_count: zod.number(),
+        error_count: zod
+          .number()
+          .describe(
+            "Failed requests. A request its caller stopped is not one.",
+          ),
+        unpriced_request_count: zod
+          .number()
+          .describe(
+            "Requests without a known price; total_cost leaves them out.",
+          ),
+        total_cost: zod
+          .string()
+          .describe("Null when no request has a known price."),
+        total_tokens: zod.number(),
+        total_latency_ms: zod.number(),
+        first_request_at: zod.iso.datetime({ offset: true }),
+        last_request_at: zod.iso.datetime({ offset: true }),
+        duration_ms: zod
+          .number()
+          .describe("From the first request's start to the last one's end."),
+        key: zod.string().describe("The step or model; empty when not set."),
+      }),
+    ),
+    by_model: zod.array(
+      zod.object({
+        request_count: zod.number(),
+        error_count: zod
+          .number()
+          .describe(
+            "Failed requests. A request its caller stopped is not one.",
+          ),
+        unpriced_request_count: zod
+          .number()
+          .describe(
+            "Requests without a known price; total_cost leaves them out.",
+          ),
+        total_cost: zod
+          .string()
+          .describe("Null when no request has a known price."),
+        total_tokens: zod.number(),
+        total_latency_ms: zod.number(),
+        first_request_at: zod.iso.datetime({ offset: true }),
+        last_request_at: zod.iso.datetime({ offset: true }),
+        duration_ms: zod
+          .number()
+          .describe("From the first request's start to the last one's end."),
+        key: zod.string().describe("The step or model; empty when not set."),
+      }),
+    ),
+  }),
+});
+
+/**
  * Per-user and per-API-key usage attribution with org-scoped enrichment.
  */
 export const AgentccAnalyticsAttributionQueryParams = zod.object({
@@ -12078,7 +12251,7 @@ export const AgentccMcpApprovalsListResponse = zod.object({
       org_id: zod.string().min(1),
       virtual_server_id: zod.string().min(1),
       tool: zod.string().min(1),
-      args_hash: zod.string().min(1),
+      args_hash: zod.string().min(1).optional(),
       agent_run_id: zod.string().min(1).optional(),
       principal: zod.object({
         kind: zod.string().min(1),
@@ -12166,7 +12339,7 @@ export const AgentccMcpApprovalsReadResponse = zod.object({
     org_id: zod.string().min(1),
     virtual_server_id: zod.string().min(1),
     tool: zod.string().min(1),
-    args_hash: zod.string().min(1),
+    args_hash: zod.string().min(1).optional(),
     agent_run_id: zod.string().min(1).optional(),
     principal: zod.object({
       kind: zod.string().min(1),
@@ -12273,7 +12446,7 @@ export const AgentccMcpApprovalsDecisionCreateResponse = zod.object({
     org_id: zod.string().min(1),
     virtual_server_id: zod.string().min(1),
     tool: zod.string().min(1),
-    args_hash: zod.string().min(1),
+    args_hash: zod.string().min(1).optional(),
     agent_run_id: zod.string().min(1).optional(),
     principal: zod.object({
       kind: zod.string().min(1),
@@ -76287,6 +76460,180 @@ export const ModelHubSkillsReviewInboxSeenCreateBody = zod.object({
   revision: zod.number().min(1),
 });
 
+/**
+ * Search the skills library. Takes the filters and paging of GET /model-hub/skills/ plus typed text (search, content_search) in the JSON body, so that text never enters a URL. Returns the same page.
+ */
+export const modelHubSkillsSearchCreateBodyPageDefault = 1;
+
+export const modelHubSkillsSearchCreateBodyPageSizeDefault = 25;
+export const modelHubSkillsSearchCreateBodyPageSizeMax = 100;
+
+export const modelHubSkillsSearchCreateBodyTagMax = 20;
+
+export const modelHubSkillsSearchCreateBodyLabelMax = 20;
+
+export const modelHubSkillsSearchCreateBodySortDefault = `updated`;
+export const modelHubSkillsSearchCreateBodyOrderDefault = `desc`;
+export const modelHubSkillsSearchCreateBodyContentSearchMin = 3;
+export const modelHubSkillsSearchCreateBodyContentSearchMax = 128;
+
+export const modelHubSkillsSearchCreateBodyNoRuntimeLoadDaysMax = 30;
+
+export const modelHubSkillsSearchCreateBodyFrontmatterKeyMax = 128;
+
+export const modelHubSkillsSearchCreateBodyFrontmatterKeyRegExp = new RegExp(
+  "^(?!-?[0-9]+(?:_[0-9]+)*(?:\\.|$))[A-Za-z0-9_-]{1,64}(?:\\.(?!-?[0-9]+(?:_[0-9]+)*(?:\\.|$))[A-Za-z0-9_-]{1,64}){0,3}$",
+);
+export const modelHubSkillsSearchCreateBodyFrontmatterValueMax = 200;
+
+export const ModelHubSkillsSearchCreateBody = zod.object({
+  page: zod.number().min(1).default(modelHubSkillsSearchCreateBodyPageDefault),
+  page_size: zod
+    .number()
+    .min(1)
+    .max(modelHubSkillsSearchCreateBodyPageSizeMax)
+    .default(modelHubSkillsSearchCreateBodyPageSizeDefault),
+  search: zod.string().optional(),
+  tag: zod
+    .array(zod.string())
+    .max(modelHubSkillsSearchCreateBodyTagMax)
+    .optional()
+    .describe(
+      "One tag or several (repeated query key or a list); any matches.",
+    ),
+  label: zod
+    .array(zod.string())
+    .max(modelHubSkillsSearchCreateBodyLabelMax)
+    .optional()
+    .describe(
+      "One label or several (repeated query key or a list); any matches.",
+    ),
+  sort: zod
+    .enum(["updated", "name", "created"])
+    .default(modelHubSkillsSearchCreateBodySortDefault),
+  order: zod
+    .enum(["asc", "desc"])
+    .default(modelHubSkillsSearchCreateBodyOrderDefault),
+  content_search: zod
+    .string()
+    .min(modelHubSkillsSearchCreateBodyContentSearchMin)
+    .max(modelHubSkillsSearchCreateBodyContentSearchMax)
+    .optional()
+    .describe(
+      "Literal text in eligible latest-version files. Narrow large searches with other filters.",
+    ),
+  latest_test_failed: zod.boolean().optional(),
+  no_runtime_load_days: zod
+    .number()
+    .min(1)
+    .max(modelHubSkillsSearchCreateBodyNoRuntimeLoadDaysMax)
+    .optional()
+    .describe(
+      "Recording-capable published skills with no verified load in the preceding N days.",
+    ),
+  regressed_after_last_label_move: zod.boolean().optional(),
+  used_by_agent_id: zod.guid().optional(),
+  frontmatter_key: zod
+    .string()
+    .max(modelHubSkillsSearchCreateBodyFrontmatterKeyMax)
+    .regex(modelHubSkillsSearchCreateBodyFrontmatterKeyRegExp)
+    .optional()
+    .describe(
+      "SKILL.md frontmatter key in the latest version. Use dots for nested keys, such as metadata.owner: up to 4 segments of letters, digits, _ or -.",
+    ),
+  frontmatter_op: zod
+    .enum([
+      "equals",
+      "contains",
+      "starts_with",
+      "ends_with",
+      "is_set",
+      "not_equals",
+      "not_contains",
+      "is_not_set",
+    ])
+    .optional()
+    .describe(
+      "How frontmatter_key is matched; defaults to equals. Contains, prefix and suffix matches ignore case. not_equals and not_contains also match skills whose latest frontmatter lacks the key. Skills without a published version never match.",
+    ),
+  frontmatter_value: zod
+    .string()
+    .max(modelHubSkillsSearchCreateBodyFrontmatterValueMax)
+    .optional()
+    .describe(
+      "Value for a text match; omit it for is_set and is_not_set. Non-text values compare by their JSON text.",
+    ),
+});
+
+export const modelHubSkillsSearchCreateResponseResultResultsItemContentMatchesItemSnippetMax = 160;
+
+export const modelHubSkillsSearchCreateResponseResultContentSearchWithheldMin = 0;
+
+export const ModelHubSkillsSearchCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    count: zod.number(),
+    page: zod.number(),
+    page_size: zod.number(),
+    total_pages: zod.number(),
+    results: zod.array(
+      zod.object({
+        release_revision: zod.number(),
+        protected_label_names: zod.array(zod.string().min(1)),
+        id: zod.guid(),
+        name: zod.string().min(1),
+        description: zod.string().min(1),
+        tags: zod.array(zod.string().min(1)),
+        latest_version: zod.number().nullish(),
+        labels: zod.array(
+          zod.object({
+            name: zod.string().min(1),
+            version: zod.number(),
+          }),
+        ),
+        has_draft: zod.boolean().optional(),
+        updated_at: zod.iso.datetime({ offset: true }),
+        updated_by: zod.union([
+          zod.object({
+            id: zod.guid(),
+            name: zod.string(),
+          }),
+          zod.null(),
+        ]),
+        created_at: zod.iso.datetime({ offset: true }),
+        fetches_7d: zod.number().optional(),
+        file_count: zod.number().nullish(),
+        used_by: zod.number().optional(),
+        content_matches: zod
+          .array(
+            zod.object({
+              path: zod.string().min(1),
+              version: zod.number(),
+              snippet: zod
+                .string()
+                .min(1)
+                .max(
+                  modelHubSkillsSearchCreateResponseResultResultsItemContentMatchesItemSnippetMax,
+                ),
+            }),
+          )
+          .optional(),
+      }),
+    ),
+    stats: zod.object({
+      total: zod.number(),
+      in_production: zod.number(),
+      fetches_7d: zod.number(),
+      my_drafts: zod.number(),
+    }),
+    content_search_incomplete: zod.boolean().optional(),
+    content_search_withheld: zod
+      .number()
+      .min(modelHubSkillsSearchCreateResponseResultContentSearchWithheldMin)
+      .optional(),
+  }),
+});
+
 export const modelHubSkillsSpendPolicyListResponseResultRevisionMin = 0;
 
 export const modelHubSkillsSpendPolicyListResponseResultActiveSendersMin = 0;
@@ -84144,6 +84491,12 @@ export const OmegaHubV1ReviewPublishersUnsuspendCreateParams = zod.object({
 
 export const OmegaHubV1ReviewPublishersUnsuspendCreateBody = zod.object({
   note: zod.string(),
+  restoreEntries: zod
+    .boolean()
+    .optional()
+    .describe(
+      "Bring back the entries that this suspension removed, as they were",
+    ),
 });
 
 export const OmegaHubV1ReviewPublishersUnverifyCreateParams = zod.object({
@@ -84280,7 +84633,8 @@ export const OmegaHubV1ReviewSubmissionsDiffListParams = zod.object({
 });
 
 /**
- * A submission file as plain text; never rendered as HTML (SPEC §5.2).
+ * A submission file: a picture with its own type, anything else as plain text; never
+rendered as HTML (SPEC §5.2).
  */
 export const OmegaHubV1ReviewSubmissionsFilesReadParams = zod.object({
   submission_id: zod.string(),
@@ -84310,6 +84664,16 @@ export const OmegaHubV1ReviewSubmissionsTakeOverCreateParams = zod.object({
 export const OmegaHubV1ReviewSubmissionsTakeOverCreateBody = zod
   .looseObject({})
   .describe("No body: send nothing, or {}.");
+
+export const OmegaHubV1ReviewVersionsUnyankCreateParams = zod.object({
+  publisher: zod.string(),
+  name: zod.string(),
+  version: zod.string(),
+});
+
+export const OmegaHubV1ReviewVersionsUnyankCreateBody = zod.object({
+  note: zod.string(),
+});
 
 export const OmegaHubV1ReviewVersionsYankCreateParams = zod.object({
   publisher: zod.string(),
@@ -191942,6 +192306,11 @@ export const TracerProjectUpdateProjectNameBody = zod.object({
     .min(tracerProjectUpdateProjectNameBodySamplingRateMin)
     .max(tracerProjectUpdateProjectNameBodySamplingRateMax)
     .optional(),
+  pii_redaction_enabled: zod.boolean().optional(),
+  pii_redaction_mode: zod.enum(["mask_pii", "hide_io"]).optional(),
+  pii_custom_rules: zod
+    .array(zod.record(zod.string(), zod.string()))
+    .optional(),
 });
 
 export const tracerProjectUpdateProjectSessionConfigBodyNameMax = 255;
@@ -196443,6 +196812,7 @@ export const TracerSharedLinksCreateBody = zod.object({
     .array(zod.email().min(1))
     .default(tracerSharedLinksCreateBodyEmailsDefault)
     .describe("Emails to grant access to (for restricted links)."),
+  project_id: zod.guid().optional(),
 });
 
 /**
@@ -214803,6 +215173,14 @@ export const UsageV2AddonDeleteResponse = zod.object({
   result: zod.object({
     message: zod.string().min(1),
   }),
+});
+
+/**
+ * POST /usage/v2/addon/preview/ {addon}: the exact charge of adding the
+Security Pack now, for the person to agree to before it is added. Reads
+ */
+export const UsageV2AddonPreviewCreateBody = zod.object({
+  addon: zod.enum(["security_pack"]),
 });
 
 /**

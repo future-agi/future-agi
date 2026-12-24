@@ -4,7 +4,13 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DeploymentEnvSecretsPane } from "../detail/DeploymentLiveWorkspace";
-import { ID, detailView, fakeApi, renderDeployments } from "./helpers";
+import {
+  ID,
+  detailView,
+  fakeApi,
+  questionIsRead,
+  renderDeployments,
+} from "./helpers";
 import { session, workspace } from "./session-mock";
 
 const auth = vi.hoisted(() => ({ role: "Owner" }));
@@ -134,6 +140,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.clearAllMocks();
+  vi.useRealTimers();
 });
 
 describe("Deployment settings core sections (General, Environment & Groups, Domains & Network, Access & API)", () => {
@@ -284,6 +291,11 @@ describe("Deployment settings core sections (General, Environment & Groups, Doma
     );
 
     await userEvent.click(screen.getByTestId("access-key-revoke-0123456789abcdef"));
+    const revoke = await screen.findByTestId(
+      "access-key-revoke-0123456789abcdef-dialog-submit",
+    );
+    questionIsRead();
+    await userEvent.click(revoke);
     await waitFor(() =>
       expect(api.revokeAccessKey).toHaveBeenCalledWith(
         ID,
@@ -293,6 +305,11 @@ describe("Deployment settings core sections (General, Environment & Groups, Doma
     );
 
     await userEvent.click(screen.getByTestId("legacy-token-stop-previous-btn"));
+    const stop = await screen.findByTestId(
+      "legacy-token-stop-previous-btn-dialog-submit",
+    );
+    questionIsRead();
+    await userEvent.click(stop);
     await waitFor(() => expect(api.stopPreviousToken).toHaveBeenCalledWith(ID));
 
     await userEvent.type(

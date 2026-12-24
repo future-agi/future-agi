@@ -239,19 +239,19 @@ object_store_keys() {
 # to them) are left to prepare_object_store_dirs and the migration.
 hand_over_data() {
   local dir="$1" uid="$2" gid="$3"
-  mkdir -p "$dir/temporal" "$dir/objects" "$dir/objects-meta" "$dir/objects-versions" "$dir/collector" "$dir/telemetry"
+  mkdir -p "$dir/temporal" "$dir/objects" "$dir/objects-meta" "$dir/objects-versions" "$dir/collector" "$dir/telemetry" "$dir/gateway"
   detect_legacy_minio "$dir"
   if id -u objects >/dev/null 2>&1; then
-    find "$dir/temporal" "$dir/collector" "$dir/telemetry" \
+    find "$dir/temporal" "$dir/collector" "$dir/telemetry" "$dir/gateway" \
       \( ! -user "$uid" -o ! -group "$gid" \) -exec chown -h "$uid:$gid" {} +
-    find "$dir" -maxdepth 1 -mindepth 1 ! -name 'objects*' ! -name secrets ! -name temporal ! -name collector ! -name telemetry \
+    find "$dir" -maxdepth 1 -mindepth 1 ! -name 'objects*' ! -name secrets ! -name temporal ! -name collector ! -name telemetry ! -name gateway \
       \( ! -user "$uid" -o ! -group "$gid" \) -exec chown -h "$uid:$gid" {} +
     if ! chown -h "$uid:objects" "$dir" 2>/dev/null; then
       fail "cannot set ownership of $dir to ${uid}:objects; check $dir volume mount permissions (e.g. root_squash NFS or read-only mount)"
     fi
     chmod 710 "$dir" || fail "cannot set permissions 0710 on $dir"
     prepare_object_store_dirs "$dir"
-    chmod 700 "$dir/temporal" "$dir/collector" "$dir/telemetry"
+    chmod 700 "$dir/temporal" "$dir/collector" "$dir/telemetry" "$dir/gateway"
   elif [ "$FI_OBJECTS_LEGACY_MINIO" = true ]; then
     find "$dir" \( -path "$dir/objects" -o -path "$dir/secrets" \) -prune -o \
       \( ! -user "$uid" -o ! -group "$gid" \) -exec chown -h "$uid:$gid" {} +
@@ -742,6 +742,10 @@ chmod 0644 /run/futureagi/status.json
 # Private runtime files (Redis config) and nginx's temp directories.
 install -d -m 0700 /etc/futureagi/secrets
 install -d -m 0755 /var/lib/nginx
+
+# The LLM gateway keeps uploaded files and stored responses here: this
+# container's Redis holds nothing over a restart. Set and empty turns it off.
+export AGENTCC_STATE_DIR="${AGENTCC_STATE_DIR-/data/gateway}"
 
 # Values supervisord.conf interpolates; defaults cover runs outside Compose.
 resolve_standalone_worker_mode
