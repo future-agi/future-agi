@@ -493,20 +493,19 @@ def _line(event: dict) -> tuple[str, str]:
     return event["kind"], name.rpartition(" ")[0]
 
 
-def _made_way(fits: list[dict], comparisons: dict) -> dict[str, tuple[float, str]]:
-    """``{event id: (share, label)}`` for each change the second of two
-    stretches ran less whose place others of its own line took: how much of
-    the sessions it lost they did not take, and the one that took the most.
-    A version that came in and the one it replaced are two sides of one
-    switch, which counts once, for the one that came in. A version rolled
-    back to one from before both stretches has no such change beside it."""
+def _made_way(fits: list[dict], comparisons: dict) -> dict[str, tuple[str, bool]]:
+    """``{event id: (label, most)}`` for each change the second of two
+    stretches ran less whose place others of its own line took: the one that
+    took the most sessions, and whether it took half of those lost at least.
+    A version rolled back to one from before both stretches has no such change
+    beside it."""
     ran: dict[tuple[str, str, str], tuple[dict, float]] = {}
     for event in fits:
         shares = _shares(comparisons.get(event["id"]))
         if shares is not None and not _same(shares):
             key = (*_line(event), str(event.get("ref") or event["id"]))
             ran[key] = (event, shares[1] - shares[0])
-    found: dict[str, tuple[float, str]] = {}
+    found: dict[str, tuple[str, bool]] = {}
     for key, (event, more) in ran.items():
         took = [
             (gained, str(other["label"]))
@@ -514,32 +513,26 @@ def _made_way(fits: list[dict], comparisons: dict) -> dict[str, tuple[float, str
             if gained > 0 and line[:2] == key[:2]
         ]
         if more < 0 and took:
-            left = max(0.0, -more - sum(gained for gained, _ in took))
-            found[event["id"]] = (left, max(took)[1])
+            gained, label = max(took)
+            found[event["id"]] = (label, 2 * gained >= -more)
     return found
 
 
-def _between(
-    cmp: dict | None, delta: float, made_way: tuple[float, str] | None = None
-) -> tuple[str, float]:
+def _between(cmp: dict | None, delta: float) -> tuple[str, float]:
     """``_read`` for a change between two stretches of days, with its part of
     what sets them apart: its gap times how much more of the sessions had
     what it did in the second (``_mores``), in the versions that came after
     it as well. A version that does better and was then run less brings the
     number down as a worse one run more does, so the sign read is that of the
-    part, not of the gap. Of sessions it lost to another change, only the rest
-    is its own (``_made_way``). Its part is the least it can be, and one that
-    is a part of it only if later versions kept what it did, which too few
-    sessions tell, stays not tested, as does one whose shares were not read.
-    One that both ran alike, or neither ran, is ruled out."""
+    part, not of the gap. Its part is the least it can be, and one that is a
+    part of it only if later versions kept what it did, which too few sessions
+    tell, stays not tested, as does one whose shares were not read. One that
+    both ran alike, or neither ran, is ruled out."""
     mores, gap = _mores(cmp), _gap(cmp)
     if _in_both(cmp):
         return NOT_IT, 0.0
     if cmp is None or gap is None or not mores:
         return NOT_TESTED, 0.0
-    if made_way is not None and mores[0] < 0:
-        left = made_way[0]
-        mores = [-left if left > SAME_SHARE * abs(mores[0]) else 0.0]
 
     def read(more: float) -> str:
         if not more:
@@ -569,6 +562,35 @@ def _drop_kept(
             for key in _kept(comparisons.get(event["id"])):
                 if parts.pop(key, None) is not None:
                     roles[key] = NOT_IT
+
+
+# Of the two sides of a switch, the version that came in is the one named when
+# its part is at least this much of the other's: each gap is read from its own
+# days, so two that say the same rarely come out equal.
+AS_MUCH = 0.75
+
+
+def _drop_twice(
+    fits: list[dict], comparisons: dict, roles: dict[str, str], parts: dict[str, float]
+) -> None:
+    """Counts a switch once. A version that came in and the one that went for
+    it can each show the whole of it, so in each line the side that explains
+    less is taken out of ``parts``, as ruled out. That is the one that went
+    when the new one was set against it. The new one shows no gap when a third
+    version ran on beside both and is no better: the number then fell because
+    the better one went."""
+    lines: dict[tuple[str, str], tuple[list[str], list[str]]] = {}
+    for event in fits:
+        if event["id"] in parts:
+            came, went = lines.setdefault(_line(event), ([], []))
+            less = ran_less(comparisons.get(event["id"]))
+            (went if less else came).append(event["id"])
+    for came, went in lines.values():
+        new, old = (abs(sum(parts[key] for key in side)) for side in (came, went))
+        if came and went:
+            for key in went if new >= AS_MUCH * old else came:
+                del parts[key]
+                roles[key] = NOT_IT
 
 
 def _at_most(cmp: dict) -> float:
@@ -743,18 +765,18 @@ def _decide(
     second (``_between``): a better version that was run less can be what
     brought the number down. The sessions of later versions that kept what it
     did are its own (``_drop_kept``): an agent that ships every day broke with
-    one release, not with each one since. One both ran alike, or whose part
-    points the other way, is ruled out; one whose shares were not read stays
-    not tested."""
+    one release, not with each one since. A switch from one version to another
+    counts once (``_drop_twice``). One both ran alike, or whose part points the
+    other way, is ruled out; one whose shares were not read stays not
+    tested."""
     roles: dict[str, str] = {}
     parts: dict[str, float] = {}
-    made_way = _made_way(fits, comparisons) if stretch else {}
     # In time, then lane, order, so parts that tie go to the first of them
     # however the events came in.
     for event in sorted(fits, key=_order):
         cmp = comparisons.get(event["id"])
         if stretch:
-            role, part = _between(cmp, delta, made_way.get(event["id"]))
+            role, part = _between(cmp, delta)
             roles[event["id"]] = role
             if role == PARTLY:
                 parts[event["id"]] = part
@@ -775,6 +797,7 @@ def _decide(
                 roles[event["id"]] = NOT_IT
     if stretch:
         _drop_kept(fits, comparisons, roles, parts)
+        _drop_twice(fits, comparisons, roles, parts)
     # Gaps of changes that overlap can add up to more than the change, so
     # scale them down to it: the waterfall then ends at After.
     total = sum(parts.values())
@@ -1747,14 +1770,17 @@ def explain(
             for e in fits
             if ran_less(comparisons.get(e["id"]))
         }
-        less = {key: away[key] for key in parts if key in away}
-        shown = {key: away[key] for key in [*less, *idle] if key in away}
-        reasons.update({key: {"reason": f"{RAN_LESS}: {shown[key]}"} for key in shown})
         made_way = _made_way(fits, comparisons)
+        for key in parts:
+            if key in away:
+                label, most = made_way.get(key, ("", False))
+                less[key] = away[key] + (f", as {label} took its place" if most else "")
+        shown = {**{key: away[key] for key in idle if key in away}, **less}
+        reasons.update({key: {"reason": f"{RAN_LESS}: {shown[key]}"} for key in shown})
         for key in ruled:
             if key in made_way:
                 ran = _less(comparisons[key], units)
-                words = f"Made way for {made_way[key][1]}: {ran}"
+                words = f"Made way for {made_way[key][0]}: {ran}"
                 reasons[key] = {"reason": words}
     strong = bool(lead_cmp and (lead_cmp.get("balance") or {}).get("balanced"))
     if kind == NOISE:

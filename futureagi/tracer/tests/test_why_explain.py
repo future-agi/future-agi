@@ -1655,11 +1655,20 @@ def test_a_version_and_the_one_it_replaced_are_one_switch():
     assert result["cause_event_id"] == later["id"]
     assert [step["d"] for step in result["waterfall"][1:-1]] == pytest.approx([-15, -1])
 
-    # Of the sessions v2 lost, v3 took a fifth: the rest went back to v1.
+    # The two gaps are read from different days, so they rarely agree exactly.
+    result = across(
+        [EARLY, later], {**better, later["id"]: ran(0.0, 0.5, effect=-24.0)}
+    )
+    assert result["cause_event_id"] == later["id"]
+    assert result["waterfall"][1]["d"] == pytest.approx(-12.0)
+
+    # Of the sessions v2 lost, v3 took a fifth: the rest went back to v1. All
+    # of them lost what v2 did, and v3 is not said to have taken its place.
     small = {later["id"]: ran(0.0, 0.1, effect=-5.0)}
     result = across([EARLY, later], {**better, **small})
     assert result["cause_event_id"] == EARLY["id"]
-    assert result["waterfall"][1]["d"] == pytest.approx(30.0 * -0.4)
+    assert [step["d"] for step in result["waterfall"][1:-1]] == pytest.approx([-15, -1])
+    assert "took its place" not in result["verdict"]["sentence"]
 
     # A version of another template takes no session from this one.
     own = {**EARLY, "prompt_label": "support v2"}
@@ -1677,6 +1686,40 @@ def test_a_version_and_the_one_it_replaced_are_one_switch():
         explain.NOT_IT,
         "Made way for Prompt v3: 80% of sessions before, 30% after",
     )
+
+
+def test_a_better_version_replaced_by_one_no_better_than_the_old_explains_a_drop():
+    """v1 kept a fifth of the sessions in both weeks. v2 reads 30 points
+    better than it, and v3, which took all of v2's sessions, no better: v3
+    shows no gap, and v2's going is the whole drop."""
+    later = event("prompt", ONSET + DAY, "Prompt v3")
+    found = {
+        EARLY["id"]: ran(0.8, 0.0, effect=30.0),
+        later["id"]: ran(0.0, 0.8, effect=0.0, p=0.9),
+    }
+    result = across([EARLY, later], found, delta=-24.0)
+    assert result["cause_event_id"] == EARLY["id"]
+    assert [step["d"] for step in result["waterfall"][1:-1]] == pytest.approx([-24, 0])
+    assert result["verdict"]["headline"] == "Prompt v2 ran less · 24 of 24 points"
+    assert result["verdict"]["sentence"] == (
+        "Prompt v2 ran less in the later period (80% of sessions before, 0% after, "
+        "as Prompt v3 took its place), which caused all of the drop: sessions that "
+        "had it differ from sessions on the same days that did not."
+    )
+    row = next(row for row in result["sources"] if row["source"] == "prompt")
+    assert (row["state"], row["reason"]) == (
+        explain.CAUSE,
+        "Ran less in the later period: 80% of sessions before, 0% after, as "
+        "Prompt v3 took its place",
+    )
+    # A small gap of v3's own does not hide it, nor does one not compared.
+    small = {**found, later["id"]: ran(0.0, 0.8, effect=-6.0)}
+    result = across([EARLY, later], small, delta=-24.0)
+    assert result["cause_event_id"] == EARLY["id"]
+    assert result["waterfall"][1]["d"] == pytest.approx(-24.0)
+    left = {"left_out": True, "shares": {"before": 0.0, "after": 0.8}}
+    result = across([EARLY, later], {**found, later["id"]: left}, delta=-24.0)
+    assert result["cause_event_id"] == EARLY["id"]
 
 
 def outlived(own, lasted, at_most=None, kept=(), effect=-30.0, **given):

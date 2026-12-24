@@ -840,6 +840,120 @@ def test_a_new_version_as_good_as_the_last_is_not_its_going(
     assert better["lasted"] == pytest.approx({"before": 220 / 280, "after": 1.0})
 
 
+def _beside_an_old_release(project, subject, now, *, hours, v3, bad_model=False):
+    """v1 on a fifth of the sessions throughout, resolving 60%, and on the
+    rest v2 from the second day (90%) until v3 took its place ``hours`` into
+    the later week. ``v3`` is how many of 20 it resolves; with ``bad_model``
+    half of the last four days' sessions ran a model that resolves half as
+    many. Returns the two releases."""
+    switch = now - timedelta(days=7) + timedelta(hours=hours)
+    good = {"v1": 12, "v2": 18, "v3": v3}
+    for ago in range(14, 0, -1):
+        for part in (0, 12):
+            at = now - timedelta(days=ago) + timedelta(hours=part)
+            main = "v2" if at < switch else "v3"
+            names = ["v1", *[main if ago < 14 else "v1"] * 4]
+            for i, name in enumerate(names):
+                for model in ("old", "new"):
+                    bad = bad_model and ago <= 4 and model == "new"
+                    resolved = good[name] // 2
+                    _seeded(
+                        project,
+                        subject,
+                        at + timedelta(minutes=12 * i),
+                        [(0, 10, resolved // 2 if bad else resolved)],
+                        lambda at, bad=bad: "bad" if bad else "usual",
+                        release=name,
+                    )
+    return _release("v2", now - timedelta(days=13)), _release("v3", switch)
+
+
+@pytest.mark.parametrize("hours", [0, 12])
+def test_a_better_release_replaced_by_one_like_the_old_explains_the_drop(
+    auth_client, observe_project, subject, monkeypatch, hours
+):
+    """v3 is as good as v1, which runs beside it, so v3 shows no gap whether
+    or not a day has both it and v2: the drop is that v2 went."""
+    now = timezone.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    v2, v3 = _beside_an_old_release(observe_project, subject, now, hours=hours, v3=12)
+
+    row = _asked_across(auth_client, observe_project, subject, days=7, now=now)
+    result, _ = _explained(row, monkeypatch, [v2, v3])
+
+    assert result["comparisons"][v2["id"]]["effect"] == pytest.approx(30.0)
+    assert result["comparisons"][v3["id"]]["effect"] > -5
+    assert result["cause_event_id"] == v2["id"]
+    assert result["waterfall"][1]["label"] == "v2 ran less"
+    change = result["change"]["onset"]["delta"]
+    assert result["waterfall"][1]["d"] == pytest.approx(change, abs=0.1)
+    assert ", as v3 took its place)" in result["verdict"]["sentence"]
+
+
+@pytest.mark.parametrize("hours", [0, 12])
+def test_a_better_release_replaced_by_one_as_good_is_not_the_drop(
+    auth_client, observe_project, subject, monkeypatch, hours
+):
+    """v3 is as good as the v2 it replaced, and a model that came in four days
+    ago is what brought the number down: v2's sessions lost nothing."""
+    now = timezone.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    v2, v3 = _beside_an_old_release(
+        observe_project, subject, now, hours=hours, v3=18, bad_model=True
+    )
+    switch = _arrival("bad", now - timedelta(days=4))
+
+    row = _asked_across(auth_client, observe_project, subject, days=7, now=now)
+    result, _ = _explained(row, monkeypatch, [v2, v3, switch])
+
+    assert result["comparisons"][v2["id"]]["shares"]["kept"] == [v3["id"]]
+    assert result["cause_event_id"] == switch["id"]
+    assert [step["label"] for step in result["waterfall"][1:-1]] == [
+        "bad",
+        "Not explained",
+    ]
+    lane = next(row for row in result["sources"] if row["source"] == "agent")
+    assert lane["state"] == "not_it"
+
+
+def test_a_better_model_that_gave_way_little_by_little_is_not_the_drop(
+    auth_client, observe_project, subject, monkeypatch
+):
+    """A better model gave its sessions over four days to one as good, so no
+    lane says one took the other's place, beside an old one that kept its
+    own. A release that came in four days ago brought the number down, and it
+    is not that the better model ran less."""
+    now = timezone.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    for ago in range(14, 0, -1):
+        moved = min(max(8 - ago, 0), 4)
+        for model, sessions in (
+            ("old", 20),
+            ("better" if ago < 14 else "old", 40 - 10 * moved),
+            ("equal", 10 * moved),
+        ):
+            for bad in (False, True):
+                rate = 0.5 if model == "old" else 0.9
+                rate -= 0.4 if bad and ago <= 4 else 0.0
+                _seeded(
+                    observe_project,
+                    subject,
+                    now + timedelta(hours=6 * bad),
+                    [(ago, sessions, round(rate * sessions))],
+                    lambda at, model=model: model,
+                    "1.1" if bad and ago <= 4 else "1.0",
+                )
+    better = _arrival("better", now - timedelta(days=13))
+    equal = _arrival("equal", now - timedelta(days=7))
+    broke = _release("1.1", now - timedelta(days=4, hours=-6))
+
+    row = _asked_across(auth_client, observe_project, subject, days=7, now=now)
+    result, _ = _explained(row, monkeypatch, [better, equal, broke])
+
+    shares = result["comparisons"][better["id"]]["shares"]
+    assert shares["lasted"]["after"] == shares["after"] < shares["before"]
+    assert shares["at_most"]["after"] == pytest.approx(2 / 3)
+    assert result["cause_event_id"] == broke["id"]
+    assert "ran less" not in result["verdict"]["sentence"]
+
+
 def test_an_eval_version_that_scored_both_weeks_is_not_their_difference(
     auth_client, observe_project, subject, eval_template, monkeypatch
 ):
