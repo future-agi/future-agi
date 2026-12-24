@@ -1,8 +1,8 @@
 """Server-sent event relay helpers for the gateway model playground.
 
 Relays OpenAI-compatible chat completion streams from the gateway, preserving
-both ``delta.content`` text fragments and ``delta.tool_calls`` function-call
-fragments alongside guardrail headers, finish reason, usage, and metadata.
+both ``delta.content`` text fragments, the model's thinking and ``delta.tool_calls``
+function-call fragments alongside guardrail headers, finish reason, usage, and metadata.
 """
 
 from __future__ import annotations
@@ -99,8 +99,10 @@ def iter_sse_chunks(response: Any) -> Iterator[dict[str, Any]]:
 def relay_chat_stream(response: Any, model: str) -> Iterator[str]:
     """Relay a gateway chat completion response into playground SSE frames.
 
-    Preserves both ``delta.content`` and ``delta.tool_calls`` on ``event: delta``
+    Preserves ``delta.content`` and ``delta.tool_calls`` on ``event: delta``
     frames so tool-calling playground sessions can assemble streamed arguments.
+    A model's thinking comes as ``reasoning``, whichever of its two fields the
+    provider uses: a model can think for minutes before it answers.
     """
     content_type = str(response.headers.get("content-type", "")).lower()
     streamed = "text/event-stream" in content_type
@@ -134,8 +136,11 @@ def relay_chat_stream(response: Any, model: str) -> Iterator[str]:
             if isinstance(delta, Mapping):
                 content = delta.get("content")
                 tool_calls = delta.get("tool_calls")
-                if content or tool_calls:
+                reasoning = delta.get("reasoning_content") or delta.get("reasoning")
+                if content or tool_calls or reasoning:
                     event_payload: dict[str, Any] = {}
+                    if reasoning:
+                        event_payload["reasoning"] = reasoning
                     if content:
                         event_payload["content"] = content
                     if tool_calls:

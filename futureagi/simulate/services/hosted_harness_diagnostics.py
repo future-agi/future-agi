@@ -665,11 +665,17 @@ def _safe_gzip_decompress(raw_stream: Any, *, max_bytes: int) -> bytes | None:
     return b"".join(chunks)
 
 
-def load_sandbox_diagnostics(object_key: str) -> dict[str, Any] | None:
+def load_sandbox_diagnostics(
+    object_key: str,
+    *,
+    secret_values: Iterable[str] = (),
+    withhold_unscrubbable: bool = False,
+) -> dict[str, Any] | None:
     """Load one gzipped JSON diagnostics snapshot from object storage (fail-open).
 
     Guards against oversized blobs and zip-bomb DoS by capping both compressed and
-    decompressed bodies at 16 MiB.
+    decompressed bodies at 16 MiB, and scrubs loaded payload fields at read time
+    without mutating object storage.
     """
     key = str(object_key or "").strip()
     if not key:
@@ -699,7 +705,18 @@ def load_sandbox_diagnostics(object_key: str) -> dict[str, Any] | None:
         if not isinstance(parsed, dict):
             logger.warning("sandbox diagnostics payload is not an object key=%s", key)
             return None
-        return parsed
+        from simulate.services.hosted_harness_read_scrub import (
+            ReadScrubContext,
+            scrub_diagnostics_document,
+        )
+
+        return scrub_diagnostics_document(
+            parsed,
+            ReadScrubContext(
+                secret_values=tuple(secret_values),
+                held_values_unavailable=withhold_unscrubbable,
+            ),
+        )
     except S3Error as exc:
         if getattr(exc, "code", None) in {"NoSuchKey", "NoSuchBucket", "404"}:
             logger.info("sandbox diagnostics object missing key=%s", key)

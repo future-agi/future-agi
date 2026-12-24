@@ -1,0 +1,20 @@
+case_key: livekit_gemini_voice_github
+name: LiveKit Gemini voice GitHub monorepo (source_archive_too_large refusal)
+tiers:
+- full
+source:
+  kind: github
+  repository: Arindam200/awesome-ai-apps
+  commit_sha: e8b7218bba6f50efb76bce33cf8b29c45532de97
+  subfolder: voice_agents/livekit_gemini_agents
+agent:
+  connector: auto
+  credentials:
+  - gemini-agentcc
+  - livekit-voice
+  env_preset:
+  - agentcc-gemini
+authorization: futureagi
+expect:
+  outcome: refused
+  code: source_archive_too_large

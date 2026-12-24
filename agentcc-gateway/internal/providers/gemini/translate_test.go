@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	anthropicwire "github.com/futureagi/agentcc-gateway/internal/translation/anthropic"
 )
 
 // ---------------------------------------------------------------------------
@@ -262,8 +263,8 @@ func TestTranslateRequest_MidConversationSystemImmediatelyAfterUserCoalesces(t *
 	if gr.SystemInstruction != nil {
 		t.Fatalf("SystemInstruction = %+v, want nil when no leading system message", gr.SystemInstruction)
 	}
-	if len(gr.Contents) != 2 {
-		t.Fatalf("contents length = %d, want 2", len(gr.Contents))
+	if len(gr.Contents) != 3 {
+		t.Fatalf("contents length = %d, want 3", len(gr.Contents))
 	}
 	if gr.Contents[0].Role != "user" || len(gr.Contents[0].Parts) != 2 {
 		t.Fatalf("contents[0] = %+v, want user with 2 coalesced parts", gr.Contents[0])
@@ -273,6 +274,9 @@ func TestTranslateRequest_MidConversationSystemImmediatelyAfterUserCoalesces(t *
 	}
 	if gr.Contents[1].Role != "model" {
 		t.Errorf("contents[1].Role = %q, want %q", gr.Contents[1].Role, "model")
+	}
+	if gr.Contents[2].Role != "user" || len(gr.Contents[2].Parts) != 1 || gr.Contents[2].Parts[0].Text != emptyContentsFallbackText {
+		t.Errorf("contents[2] = %+v, want trailing fallback user turn", gr.Contents[2])
 	}
 }
 
@@ -1262,6 +1266,7 @@ func TestTranslateRequest_EmptyContentAndMerging(t *testing.T) {
 				{role: "model", parts: []string{"text:a1"}},
 				{role: "user", parts: []string{"text:u2"}},
 				{role: "model", parts: []string{"text:a3"}},
+				{role: "user", parts: []string{"text:."}},
 			},
 		},
 		{
@@ -1291,6 +1296,7 @@ func TestTranslateRequest_EmptyContentAndMerging(t *testing.T) {
 			wantTurns: []expectedTurn{
 				{role: "user", parts: []string{"text:u0"}},
 				{role: "model", parts: []string{"text:a1", "text:a2"}},
+				{role: "user", parts: []string{"text:."}},
 			},
 		},
 		{
@@ -3226,4 +3232,86 @@ func TestTranslateResponse_PreservesCachedTokensWithoutInventingCacheHits(t *tes
 	if out.Usage.PromptTokens != 100 || string(*out.Usage.PromptTokensDetails) != `{"cached_tokens":75}` {
 		t.Fatal("cached tokens must be retained without subtracting input context")
 	}
+}
+
+func TestTranslateRequest_TrailingModelTurnAppendsUserTurn(t *testing.T) {
+	tests := []struct {
+		name      string
+		messages  []models.Message
+		wantRoles []string
+		wantTexts []string
+	}{
+		{
+			name: "assistant prefill after user",
+			messages: []models.Message{
+				{Role: "user", Content: mustJSON("Extract JSON")},
+				{Role: "assistant", Content: mustJSON("{")},
+			},
+			wantRoles: []string{"user", "model", "user"},
+			wantTexts: []string{"Extract JSON", "{", emptyContentsFallbackText},
+		},
+		{
+			name: "single assistant turn",
+			messages: []models.Message{
+				{Role: "assistant", Content: mustJSON("Previous reply")},
+			},
+			wantRoles: []string{"model", "user"},
+			wantTexts: []string{"Previous reply", emptyContentsFallbackText},
+		},
+		{
+			name: "empty mid-conversation system after assistant",
+			messages: []models.Message{
+				{Role: "user", Content: mustJSON("hi")},
+				{Role: "assistant", Content: mustJSON("hello")},
+				{Role: "system", Content: mustJSON("")},
+			},
+			wantRoles: []string{"user", "model", "user"},
+			wantTexts: []string{"hi", "hello", emptyContentsFallbackText},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			gr, _ := translateRequest(&models.ChatCompletionRequest{
+				Model:    "vertex_ai/gemini-3.8-flash",
+				Messages: tc.messages,
+			})
+			assertNoEmptyMarshalledParts(t, gr)
+			if len(gr.Contents) != len(tc.wantRoles) {
+				t.Fatalf("len(gr.Contents) = %d, want %d (%+v)", len(gr.Contents), len(tc.wantRoles), gr.Contents)
+			}
+			for i, wantRole := range tc.wantRoles {
+				if gr.Contents[i].Role != wantRole {
+					t.Errorf("contents[%d].Role = %q, want %q", i, gr.Contents[i].Role, wantRole)
+				}
+				if len(gr.Contents[i].Parts) != 1 || gr.Contents[i].Parts[0].Text != tc.wantTexts[i] {
+					t.Errorf("contents[%d].Parts = %+v, want single text %q", i, gr.Contents[i].Parts, tc.wantTexts[i])
+				}
+			}
+		})
+	}
+
+	t.Run("anthropic messages round-trip ending on assistant turn", func(t *testing.T) {
+		rawAnthropic := []byte(`{
+			"model": "vertex_ai/gemini-3.8-flash",
+			"max_tokens": 256,
+			"messages": [
+				{"role": "user", "content": "Summarize the repository."},
+				{"role": "assistant", "content": "Here is the summary:"}
+			]
+		}`)
+		canonical, _, err := anthropicwire.New().RequestToCanonical(rawAnthropic)
+		if err != nil {
+			t.Fatalf("RequestToCanonical failed: %v", err)
+		}
+		gr, _ := translateRequest(canonical)
+		assertNoEmptyMarshalledParts(t, gr)
+		if len(gr.Contents) != 3 {
+			t.Fatalf("len(gr.Contents) = %d, want 3 (%+v)", len(gr.Contents), gr.Contents)
+		}
+		last := gr.Contents[len(gr.Contents)-1]
+		if last.Role != "user" || len(last.Parts) != 1 || last.Parts[0].Text != emptyContentsFallbackText {
+			t.Fatalf("last turn = %+v, want user(%q)", last, emptyContentsFallbackText)
+		}
+	})
 }

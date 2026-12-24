@@ -439,10 +439,15 @@ func dialectUsage(u *models.Usage) ResponseUsage {
 		v := cached
 		cacheRead = &v
 	}
+	var cacheWrite *int
+	if d.CacheWriteTokens > 0 {
+		v := d.CacheWriteTokens
+		cacheWrite = &v
+	}
 	return ResponseUsage{
 		InputTokens:              input,
 		OutputTokens:             u.CompletionTokens,
 		CacheReadInputTokens:     cacheRead,
-		CacheCreationInputTokens: d.CacheWriteTokens,
+		CacheCreationInputTokens: cacheWrite,
 	}
 }

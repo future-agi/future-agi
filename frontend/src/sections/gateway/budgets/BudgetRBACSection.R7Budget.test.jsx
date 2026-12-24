@@ -79,7 +79,10 @@ vi.mock("../providers/hooks/useGatewayConfig", () => ({
 
 vi.mock("@tanstack/react-query", async (orig) => ({
   ...(await orig()),
-  useQueryClient: () => ({ invalidateQueries: vi.fn() }),
+  useQueryClient: () => ({
+    invalidateQueries: vi.fn(),
+    getQueryData: vi.fn(),
+  }),
 }));
 
 vi.mock("./hooks/useBudgetSpend", () => ({

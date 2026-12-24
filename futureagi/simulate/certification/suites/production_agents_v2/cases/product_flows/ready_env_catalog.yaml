@@ -1,0 +1,10 @@
+case_key: ready_env_catalog
+name: Prebuilt system release catalog verification (9+ releases)
+tiers:
+- full
+runner: catalog
+flow:
+  min_system_releases: 9
+authorization: futureagi
+expect:
+  outcome: completed
