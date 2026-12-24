@@ -159,7 +159,7 @@ export default function ErrorFeedView() {
 
   const openAlertsSetup = () => {
     const q = new URLSearchParams();
-    if (activeAlertCount === 0) q.set("create", "1");
+    if (canTriage && activeAlertCount === 0) q.set("create", "1");
     if (selectedProject && !String(selectedProject).includes(",")) {
       q.set("project_id", selectedProject);
     }
@@ -167,7 +167,8 @@ export default function ErrorFeedView() {
     navigate(`/dashboard/error-feed/alerts${qs ? `?${qs}` : ""}`);
   };
 
-  const alertsButtonVariant = activeAlertCount === 0 ? "contained" : "outlined";
+  const alertsButtonVariant =
+    canTriage && activeAlertCount === 0 ? "contained" : "outlined";
 
   return (
     <Box
@@ -232,7 +233,7 @@ export default function ErrorFeedView() {
                 startIcon={<Iconify icon="solar:bell-bing-linear" width={14} />}
                 onClick={openAlertsSetup}
                 sx={
-                  activeAlertCount > 0
+                  activeAlertCount > 0 || !canTriage
                     ? { borderColor: "divider", color: "text.primary" }
                     : undefined
                 }
@@ -251,8 +252,10 @@ export default function ErrorFeedView() {
                     />
                     <span>{activeAlertCount} active</span>
                   </Stack>
-                ) : (
+                ) : canTriage ? (
                   "Set up alerts"
+                ) : (
+                  "Alerts"
                 )}
               </Button>
               <Button
@@ -312,7 +315,8 @@ export default function ErrorFeedView() {
         }}
       >
         {/* Unmissable but calm Slack & email alert setup strip when no alerts are active */}
-        {!alertsQuery.isLoading &&
+        {canTriage &&
+          !alertsQuery.isLoading &&
           !alertsQuery.isError &&
           activeAlertCount === 0 &&
           !alertBannerDismissed && (

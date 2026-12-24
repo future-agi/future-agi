@@ -111,6 +111,8 @@ flows/gateway/key-guardrail-policy.spec.ts	send gateway.post '/v1/chat/completio
 flows/gateway/key-guardrail-policy.spec.ts	send gateway.post '/v1/responses'	1	reviewed first-hop expression
 flows/gateway/key-expiry-edit.spec.ts	factory gateway=request	1	gateway → mock-LLM
 flows/gateway/key-expiry-edit.spec.ts	send gateway.get '/v1/key'	1	reviewed first-hop expression
+flows/gateway/key-replacement-settings.spec.ts	factory gateway=request	1	gateway → mock-LLM
+flows/gateway/key-replacement-settings.spec.ts	send gateway.get '/v1/key'	1	reviewed first-hop expression
 flows/gateway/key-secret-rotation.spec.ts	factory gateway=request	1	gateway → mock-LLM
 flows/gateway/key-secret-rotation.spec.ts	send gateway.get '/v1/key'	1	reviewed first-hop expression
 flows/gateway/notification-channel-edit-and-test.spec.ts	factory accounts=request	1	ApiClient

@@ -34,6 +34,7 @@ from agentcc.mcp_settings import (
     masked_mcp_settings,
     mcp_with_saved_credentials,
 )
+from agentcc.models.mcp_credential import AgentccMCPCredential
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.services import managed_connector_catalog as managed_svc
 from agentcc.services.config_push import OrgConfigRejected, validate_org_config
@@ -262,7 +263,7 @@ def test_connector_add_uses_effective_default_provider(tmp_path, monkeypatch):
     org, user = _make_org_and_admin()
     persisted: list[tuple[str, dict]] = []
 
-    def _fake_persist(_org, *, server_id, server_entry, actor, change_description):
+    def _fake_persist(_org, *, server_id, server_entry, **_kwargs):
         persisted.append((server_id, dict(server_entry)))
         return SimpleNamespace(version=len(persisted)), True
 
@@ -857,7 +858,7 @@ def test_byok_api_key_add_persists_credential_and_masks_on_read(tmp_path, monkey
         bad_resp = ConnectorAddView.as_view()(bad_req, app_id="tavily")
         assert bad_resp.status_code == 400, bad_resp.data
 
-        # Valid BYOK API key -> 201 and stored in DB under credential.secret
+        # Valid BYOK API key -> 201, stored in the credential vault
         req = rf.post(
             "/agentcc/connectors/apps/tavily/add/",
             data={
@@ -878,20 +879,23 @@ def test_byok_api_key_add_persists_credential_and_masks_on_read(tmp_path, monkey
         organization=org, is_active=True, deleted=False
     )
     entry = saved.mcp["servers"]["tavily"]
+    row = AgentccMCPCredential.objects.get(organization=org, status="active")
     assert entry["credential"] == {
         "mode": "shared",
+        "credential_id": str(row.pk),
         "state": "active",
-        "secret": {
-            "type": "api_key",
-            "in": "query",
-            "name": "tavilyApiKey",
-            "value": "tvly-byok-user-secret-777",
-        },
     }
     # Validates cleanly against gateway contract
     validate_org_config(saved)
 
-    # Masking hides credential.secret.value on read; restore keeps it only for same URL
+    # Masking hides a credential.secret.value an older version still holds;
+    # restore keeps it only for same URL
+    entry["credential"]["secret"] = {
+        "type": "api_key",
+        "in": "query",
+        "name": "tavilyApiKey",
+        "value": "tvly-byok-user-secret-777",
+    }
     masked = masked_mcp_settings(saved.mcp)
     assert masked["servers"]["tavily"]["credential"]["secret"]["value"] == (
         MCP_CREDENTIAL_PLACEHOLDER

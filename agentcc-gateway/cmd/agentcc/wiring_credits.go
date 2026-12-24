@@ -45,7 +45,7 @@ func initCredits(d *wiringDeps) error {
 	plugin.SetOrgLedger(d.orgLedger, d.cfg.Managed.RequireCredits)
 	if d.creditStore != nil {
 		plugin.SetRedisCredit(d.creditStore)
-		seedKeyBalances(d)
+		plugin.SeedKeyBalances()
 	}
 	d.plugins = append(d.plugins, plugin)
 
@@ -126,28 +126,6 @@ func newSettlementSpool(d *wiringDeps, subdir string) billing.PendingSettlementS
 		return nil
 	}
 	return spool
-}
-
-// seedKeyBalances seeds Redis with managed keys' balances from the local
-// keystore (Postgres-sourced). SETNX: never over a balance another replica
-// or real traffic already set.
-func seedKeyBalances(d *wiringDeps) {
-	seeded := 0
-	for _, k := range d.keyStore.List() {
-		if !k.IsManaged() {
-			continue
-		}
-		micros := k.BalanceMicros()
-		if micros <= 0 {
-			continue
-		}
-		if d.creditStore.SeedBalance(k.ID, micros) {
-			seeded++
-		}
-	}
-	if seeded > 0 {
-		slog.Info("seeded credit balances into redis", "count", seeded)
-	}
 }
 
 // warnEvictableSettlementRedis warns when the settlement Redis may evict the

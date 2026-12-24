@@ -11,9 +11,6 @@ import { useSnackbar } from "notistack";
 
 import { ClosableDialog } from "src/components/custom-dialog";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
-import { OMEGA_PART } from "src/sections/omega/shell/rollout";
-import { switchoverSentence } from "src/sections/omega/shell/switches";
-import { useOmegaPart } from "src/sections/omega/shell/useOmegaPart";
 
 import {
   deploymentKeys,
@@ -21,10 +18,13 @@ import {
   retryIdempotent,
   useDeploymentMutation,
 } from "../../api/queries";
+import { startWaitOf } from "../../lib/holdState";
 import { computeRevisionDiff } from "../../lib/revisionDiff";
 import ActionError from "./ActionError";
+import KeepTrafficChoice from "./KeepTrafficChoice";
 import ReasonField from "./ReasonField";
 import RevisionDiffPanel from "./RevisionDiffPanel";
+import { useSwitchover } from "./useSwitchover";
 
 export default function RollbackDialog({
   deployment,
@@ -36,7 +36,6 @@ export default function RollbackDialog({
   const queryClient = useQueryClient();
   const { currentWorkspaceId } = useWorkspace();
   const scope = currentWorkspaceId ?? "none";
-  const noDowntime = useOmegaPart(OMEGA_PART.DEPLOY_NO_DOWNTIME);
   const [reason, setReason] = useState("");
   const bodyId = useId();
   const resolvedLive =
@@ -64,7 +63,10 @@ export default function RollbackDialog({
         idempotencyKey: key.current,
       }),
     {
-      retry: retryIdempotent,
+      // With a second copy the server answers once that copy runs, and until
+      // then it refuses the same request again: a lost answer is not re-sent.
+      retry: (count, error) =>
+        !sent.current.keepTraffic && retryIdempotent(count, error),
       onSuccess: () => {
         enqueueSnackbar(`Rolling back to revision ${target.revision}`, {
           variant: "info",
@@ -73,12 +75,18 @@ export default function RollbackDialog({
       },
     },
   );
+  const switchover = useSwitchover(
+    deployment,
+    target.revision,
+    rollback.isPending,
+  );
   const submit = () => {
     const text = reason.trim();
     key.current = newIdempotencyKey("rollback");
     sent.current = {
       expectedRevision: expected.current,
       ...(text ? { reason: text } : {}),
+      ...switchover.body,
     };
     rollback.mutate();
   };
@@ -97,13 +105,24 @@ export default function RollbackDialog({
         sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}
       >
         <Typography id={bodyId} typography="s1" color="text.secondary">
-          Revision {expected.current} is live now. Revision {target.revision}{" "}
-          starts again with the bundle and settings it was deployed with.{" "}
-          <span data-testid="switchover-note">
-            {switchoverSentence(noDowntime, target.revision)}
-          </span>{" "}
-          If anything changed since you opened this, nothing happens.
+          Revision {expected.current} is{" "}
+          {startWaitOf(deployment) ? "down" : "live"} now. Revision{" "}
+          {target.revision} starts again with the bundle and settings it was
+          deployed with.{" "}
+          <span data-testid="switchover-note">{switchover.sentence}</span> If
+          anything changed since you opened this, nothing happens.
         </Typography>
+        {switchover.offered && (
+          <KeepTrafficChoice
+            checked={switchover.keep}
+            disabled={rollback.isPending}
+            onChange={(next) => {
+              // Like an edited reason: a new decision.
+              if (rollback.error) rollback.reset();
+              switchover.setWanted(next);
+            }}
+          />
+        )}
         <RevisionDiffPanel diff={diff} />
         <Box sx={{ pt: 0.5 }}>
           <ReasonField
@@ -121,6 +140,8 @@ export default function RollbackDialog({
           <ActionError
             error={rollback.error}
             kind="rollback"
+            withSecondCopy={Boolean(sent.current.keepTraffic)}
+            canSwitchOff={switchover.offered}
             onRetry={() => rollback.mutate()}
             onRefresh={async () => {
               await refresh();
@@ -148,7 +169,9 @@ export default function RollbackDialog({
           data-testid="confirm-rollback"
         >
           {rollback.isPending
-            ? "Rolling back…"
+            ? switchover.keep
+              ? "Starting a second copy…"
+              : "Rolling back…"
             : `Roll back to revision ${target.revision}`}
         </Button>
       </DialogActions>

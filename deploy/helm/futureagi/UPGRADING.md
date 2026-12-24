@@ -319,6 +319,29 @@ resumes on the next run from the columns already added.
   remove them, so going back to one of those needs the pre-upgrade ClickHouse
   backup restored.
 
+### The Omega Hub search index
+
+The pre-upgrade bootstrap job runs the migration
+`omega_hub.0003_entry_search_vector`, which rewrites the table of Hub entries.
+Every request that reads an entry waits until it ends: one to two and a half
+milliseconds per entry, so about a minute with 50,000 entries.
+
+- A long query or a running `pg_dump` that holds this table for more than 20
+  seconds stops the migration with `canceling statement due to lock timeout`.
+  Nothing is changed then. When every attempt of the job meets the same query,
+  the upgrade stops before any Deployment is rolled: let the query or the dump
+  end and run `helm upgrade` again.
+- The migration drops the index that earlier releases (v1.68.1 and older) search
+  with. From then until the rollout has ended, and after a `helm rollback` that
+  leaves the database as it is, their Pods still find the right entries, but a
+  search takes seconds instead of milliseconds in a Hub with several thousand
+  entries.
+- To have the old index back after a rollback, run step 2 of
+  [Restoring API key secrets before a rollback](#restoring-api-key-secrets-before-a-rollback)
+  once more, before step 3, with the command
+  `["python", "manage.py", "migrate", "omega_hub", "0002_repair_pre_squash_schema"]`.
+  The note there on `postgres.pooler.enabled=true` applies to it too.
+
 ## Prepare a signed release without changing the cluster
 
 From a trusted checkout of this repository, use Python 3.9+ with PyYAML, Helm 4,

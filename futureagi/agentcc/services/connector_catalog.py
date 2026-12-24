@@ -3220,6 +3220,36 @@ def update_connection_scope(
             f"{app_id} does not use a scoped credential and cannot switch between Personal and Workspace scope.",
         )
 
+    ref = _catalog_ref(held)
+    provider_id = ref[1] if ref is not None else entry.default_provider
+    plan = entry.plans.get(provider_id) or entry.plans.get(entry.default_provider)
+    if isinstance(plan, Plan):
+        supported_modes = plan.modes
+    else:
+        supported_modes = tuple(
+            mode
+            for candidate in entry.plans.values()
+            if isinstance(candidate, Plan)
+            for mode in candidate.modes
+        )
+    required_account_mode = "user" if target_mode == "per_user" else AGENT
+    if required_account_mode not in supported_modes:
+        if target_mode == "per_user":
+            raise ConnectorInvalid(
+                "personal_scope_not_supported",
+                (
+                    f"{app_id} uses a single organization API key and "
+                    "cannot switch to Personal scope."
+                ),
+            )
+        raise ConnectorInvalid(
+            "workspace_scope_not_supported",
+            (
+                f"{app_id} only supports Personal connections and "
+                "cannot switch to Workspace scope."
+            ),
+        )
+
     def updater(config: AgentccOrgConfig) -> None:
         require_catalog_connect()
         mcp = copy.deepcopy(config.mcp) if isinstance(config.mcp, dict) else {}

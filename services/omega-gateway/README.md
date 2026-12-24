@@ -272,7 +272,10 @@ request. `src/channel-token/` holds it all; `server.mjs` only calls it.
 Set `OMEGA_CONSOLE_ORIGIN` to run a second listener (`OMEGA_CONSOLE_PORT`, default 8081) for the
 Console's own origin, same site as Future AGI but a different origin. It serves the Console build
 (`OMEGA_CONSOLE_STATIC_DIR`) with `Content-Security-Policy: default-src 'self'; script-src 'self';
-… frame-ancestors <Future AGI origin>` and the other security headers, and the same API under the
+… frame-ancestors <Future AGI origin>` and the other security headers. One file of the build,
+`sealed-page.html`, has a policy of its own: the Console frames it to show a web page an agent
+made. Styles inside that page apply, nothing is loaded from or sent to any address, and only the
+Console inside Future AGI may frame it. The listener also serves the same API under the
 base path, which here **accepts pre-minted assertions only**: a Future AGI browser token is
 `401 omega_assertion_required` and never reaches the issuer from this origin. Trusted Types are
 report-only until `OMEGA_CONSOLE_TRUSTED_TYPES=enforce`. CSP reports go to
