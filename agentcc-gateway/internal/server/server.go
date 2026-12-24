@@ -231,7 +231,10 @@ func (s *Server) SetEnvelopeNonceStore(store auth.NonceStore) {
 // that took a batch runs it and any replica gets, lists and cancels it; the
 // batch's owner is this node's cluster id.
 func (s *Server) newBatchProcessor(redisClient *redisstate.Client) *batch.Processor {
-	opts := []batch.Option{batch.WithKeyStore(s.keyStore, s.cfg.Auth.Enabled)}
+	opts := []batch.Option{
+		batch.WithKeyStore(s.keyStore, s.cfg.Auth.Enabled),
+		batch.WithRetention(s.cfg.Batches.Retention(redisClient != nil)),
+	}
 	handler := batch.RunAsChatRequest(func() http.Handler { return s.httpServer.Handler })
 	if redisClient != nil {
 		prefix := s.cfg.Redis.Prefix
@@ -1903,6 +1906,7 @@ func (s *Server) configHandler(w http.ResponseWriter, r *http.Request) {
 			"storage":                 s.batchStorage(),
 			"default_max_concurrency": 10,
 			"max_body_bytes":          10485760,
+			"result_retention_s":      int(cfg.Batches.Retention(s.batchProcessor.Shared()).Seconds()),
 		},
 		// The node's defaults for an organization's guardrail checks: without
 		// guardrails.enabled no org check runs; fail_open is the node's
@@ -2192,6 +2196,9 @@ func batchGetResponse(b *batch.Batch) map[string]interface{} {
 	}
 	if snapshot.CompletedAt != nil {
 		resp["completed_at"] = snapshot.CompletedAt
+	}
+	if snapshot.ExpiresAt != nil {
+		resp["expires_at"] = snapshot.ExpiresAt
 	}
 
 	if snapshot.Status == "completed" || snapshot.Status == "cancelled" || snapshot.Status == "failed" {

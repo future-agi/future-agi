@@ -23,6 +23,12 @@ const CARDS = [
     kinds: ["pause", "start", "resume", "restart"],
   },
   {
+    title: "Access token",
+    testId: "settings-token",
+    text: "Programs send it with every call. It is shown only once, when it is made. If it is lost, or somebody else has seen it, make a new one.",
+    kinds: ["token"],
+  },
+  {
     title: "Delete",
     testId: "settings-delete",
     text: DELETE_CONSEQUENCE,
@@ -91,7 +97,7 @@ export default function SettingsTab({ deployment, onDeleted }) {
       <Box
         sx={{
           display: "grid",
-          gridTemplateColumns: { xs: "1fr", md: "repeat(2, minmax(0, 1fr))" },
+          gridTemplateColumns: { xs: "1fr", md: "repeat(3, minmax(0, 1fr))" },
           gap: 2,
         }}
       >

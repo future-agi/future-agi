@@ -8,6 +8,9 @@ import { block } from "./findings.mjs";
 export const RAW_LIMIT = 2 * 1024 * 1024;
 export const ENTRY_LIMITS = { files: 60, bytes: 512 * 1024 };
 export const SOURCE_LIMITS = { files: 400, bytes: 4 * 1024 * 1024 };
+// The most levels of lists and objects a manifest may nest; the registry holds a report and a manifest
+// to the same limit (futureagi/omega_hub/services/checks.py). No entry needs that many.
+export const DEEPEST = 100;
 export const ID = /^[a-z][a-z0-9-]{2,39}$/;
 export const SOURCE = /^[a-z][a-z0-9-]{1,39}$/;
 const BANNED_EXT = [".zip", ".tar", ".gz", ".tgz", ".7z", ".rar", ".wasm", ".node", ".so", ".dylib", ".dll", ".exe", ".pyc", ".jar", ".bin"];
@@ -26,6 +29,9 @@ const extOf = (name) => {
   const dot = base.lastIndexOf(".");
   return dot > 0 ? base.slice(dot) : "";
 };
+
+/** Whether a file is a picture by its name; `opaqueReason` holds its bytes to that name. */
+export const isPicture = (name) => extOf(name) in IMAGES;
 
 /** Why a file is opaque, or null when it is UTF-8 text or a real image (Hermes rule 17, C4). */
 export function opaqueReason(name, data) {
@@ -142,6 +148,10 @@ export function unpack(raw, { tier }) {
     fail("manifest", "omega.hub.json", "omega.hub.json does not parse", "fix the JSON");
     return out;
   }
+  if (tooDeep(manifest)) {
+    fail("manifest", "omega.hub.json", "This file is nested too deeply", `keep lists and objects to ${DEEPEST} levels`);
+    return out;
+  }
   if (typeof manifest?.id !== "string" || !ID.test(manifest.id)) {
     fail("manifest", "omega.hub.json", "`id` must be 3-40 lowercase letters, digits and hyphens", "set id to the folder name");
     return out;
@@ -162,6 +172,19 @@ export function unpack(raw, { tier }) {
     }
   }
   return out;
+}
+
+/**
+ * Whether `value` nests its lists and objects more than DEEPEST levels. It goes level by level and not
+ * with a call for each one: how deep a manifest nests is up to the upload.
+ */
+export function tooDeep(value) {
+  let level = [value];
+  for (let depth = 0; depth < DEEPEST; depth += 1) {
+    level = level.flatMap((part) => (part !== null && typeof part === "object" ? Object.values(part) : []));
+    if (level.length === 0) return false;
+  }
+  return level.some((part) => part !== null && typeof part === "object");
 }
 
 function checkLimits(map, limits, prefix, fail) {

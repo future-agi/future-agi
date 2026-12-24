@@ -88,6 +88,45 @@ describe("UsageSummaryV2", () => {
     expect(module.default).toBeDefined();
   });
 
+  it("shows the credit that is left, with the way to its place on Billing", async () => {
+    const { default: UsageSummaryV2 } = await import("../UsageSummaryV2");
+    renderWithQuery(
+      <UsageSummaryV2 credits={{ available_usd: "12.500000" }} />,
+    );
+
+    const link = await screen.findByRole("link", { name: "$12.50 available" });
+    expect(link).toHaveAttribute(
+      "href",
+      "/dashboard/settings/billing#ai-gateway-credits",
+    );
+    expect(screen.getByTestId("usage-credit-balance")).toHaveTextContent(
+      "AI Gateway credits: $12.50 available",
+    );
+  });
+
+  it("shows a used-up credit as zero", async () => {
+    const { default: UsageSummaryV2 } = await import("../UsageSummaryV2");
+    renderWithQuery(
+      <UsageSummaryV2 credits={{ available_usd: "0", granted_usd: "10" }} />,
+    );
+
+    expect(
+      await screen.findByRole("link", { name: /^\$0(\.00)? available$/ }),
+    ).toBeInTheDocument();
+  });
+
+  it.each([
+    ["the balance is not known", { enabled: true, available_usd: null }],
+    ["there never was any credit", { available_usd: "0", granted_usd: "0" }],
+    ["the credit was not read", null],
+  ])("shows no credit line when %s", async (_, credits) => {
+    const { default: UsageSummaryV2 } = await import("../UsageSummaryV2");
+    renderWithQuery(<UsageSummaryV2 credits={credits} />);
+
+    expect(await screen.findByText("Usage & Billing")).toBeInTheDocument();
+    expect(screen.queryByTestId("usage-credit-balance")).toBeNull();
+  });
+
   it("does not show countdown chip for lifetime free plan", async () => {
     const { default: UsageSummaryV2 } = await import("../UsageSummaryV2");
     renderWithQuery(<UsageSummaryV2 />);
