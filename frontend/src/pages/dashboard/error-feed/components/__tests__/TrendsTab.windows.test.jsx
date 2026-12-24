@@ -1,10 +1,33 @@
 import React from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+/* eslint-env node */
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { render, screen } from "src/utils/test-utils";
 import TrendsTab from "../TrendsTab";
 
 // The windows and the no-data states are under test; the charts are stubs.
-const state = vi.hoisted(() => ({ data: {}, calls: [] }));
+const state = vi.hoisted(() => ({ data: {}, calls: [], charts: [] }));
+
+vi.mock("apexcharts", () => ({
+  default: class {
+    constructor(_el, options) {
+      state.charts.push(options);
+    }
+
+    render() {}
+
+    destroy() {}
+
+    updateOptions() {}
+  },
+}));
 
 vi.mock("src/api/errorFeed/error-feed", () => ({
   useErrorFeedTrends: (clusterId, params) => {
@@ -77,5 +100,46 @@ describe("TrendsTab windows", () => {
     expect(
       screen.getByText("Activity Heatmap (errors by hour, last 30 days)"),
     ).toBeInTheDocument();
+  });
+});
+
+// Use --pool=forks: timezone changes must reach the worker's native Date.
+// The offset assertion keeps a UTC-only run from masking a regression.
+describe.each([
+  { timezone: "America/New_York", offset: 300 },
+  { timezone: "UTC", offset: 0 },
+])("TrendsTab events chart days in $timezone", ({ timezone, offset }) => {
+  let previousTimezone;
+
+  beforeAll(() => {
+    previousTimezone = process.env.TZ;
+    process.env.TZ = timezone;
+  });
+
+  afterAll(() => {
+    if (previousTimezone === undefined) delete process.env.TZ;
+    else process.env.TZ = previousTimezone;
+  });
+
+  beforeEach(() => {
+    expect(new Date(2026, 11, 20).getTimezoneOffset()).toBe(offset);
+    state.charts = [];
+  });
+
+  it("labels each bucket with its own calendar day", () => {
+    state.data = payload({
+      events_over_time: [
+        { date: "2026-12-20", errors: 3, passing: 2, users: 1 },
+      ],
+    });
+
+    render(<TrendsTab error={error} />);
+
+    const options = state.charts.find((o) => o.chart?.type === "line");
+    const [errors, traffic] = options.series;
+    const x = errors.data[0].x;
+    expect(options.xaxis.labels.formatter(x)).toBe("Dec 20");
+    expect(options.tooltip.x.formatter(x)).toBe("Dec 20, 2026");
+    expect(traffic.data[0]).toEqual({ x, y: 5 });
   });
 });
