@@ -199,7 +199,7 @@ VOICE_CALL_STATUS_FILTER_EXPRESSION = (
     f"NOT {_VOICE_HAS_NONEMPTY_RAW_LOG}, "
     f"coalesce({_VOICE_CANONICAL_STORED_STATUS}, 'completed'), "
     f"({_VOICE_RESOLVED_PROVIDER}) = 'retell', "
-    f"if({_VOICE_RETELL_RAW_STATUS} = 'ended', 'completed', 'in-progress'), "
+    f"coalesce({_canonical_voice_status(_VOICE_RETELL_RAW_STATUS)}, 'in-progress'), "
     f"({_VOICE_RESOLVED_PROVIDER}) = 'vapi', "
     f"if({_VOICE_VAPI_RAW_STATUS} = 'ended', 'completed', 'in-progress'), "
     f"{_VOICE_OTHER_RAW_STATUS})"
