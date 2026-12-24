@@ -310,17 +310,19 @@ function DetailBody({ id, tab }) {
               {testRun.isGoing ? "Test running" : "Test"}
             </Button>
           )}
-          <Button
-            size="small"
-            variant="outlined"
-            color="inherit"
-            disabled={!canRedeploy}
-            onClick={() => setRedeployOpen(true)}
-            data-testid="deployment-redeploy-btn"
-          >
-            Redeploy
-          </Button>
-          {previousRevision && (
+          {canManage && (
+            <Button
+              size="small"
+              variant="outlined"
+              color="inherit"
+              disabled={!canRedeploy}
+              onClick={() => setRedeployOpen(true)}
+              data-testid="deployment-redeploy-btn"
+            >
+              Redeploy
+            </Button>
+          )}
+          {canManage && previousRevision && (
             <Button
               size="small"
               variant="outlined"
