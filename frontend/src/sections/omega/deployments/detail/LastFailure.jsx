@@ -12,7 +12,7 @@ import {
   lastFailureOf,
 } from "../lib/deploymentStatus";
 import { relativeTime } from "../lib/format";
-import { holdFailureOf } from "../lib/holdState";
+import { holdFailureOf, mayBeGone } from "../lib/holdState";
 import { isHostOnly } from "../lib/reach";
 import { useLogStream } from "../lib/useLogStream";
 
@@ -96,7 +96,10 @@ export default function LastFailure({ deployment, healthProbe = null }) {
   const { text, serves } = servingNow(status, deployment);
   const severity = serves ? "warning" : "error";
   const servedThen =
-    status.hold || status.isWaiting || (status.isLive && !serves);
+    status.hold ||
+    status.isWaiting ||
+    mayBeGone(deployment) ||
+    (status.isLive && !serves);
   const canReadLog = Number.isSafeInteger(revision) && revision >= 1;
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>

@@ -9,7 +9,12 @@ import Typography from "@mui/material/Typography";
 
 import LogViewer from "../components/LogViewer";
 import { isAsleep } from "../lib/deploymentStatus";
-import { holdOf, startWaitOf } from "../lib/holdState";
+import {
+  holdOf,
+  mayBeGone,
+  restsAtZero,
+  startWaitOf,
+} from "../lib/holdState";
 import { useLogStream } from "../lib/useLogStream";
 
 const TIME_RANGES = [
@@ -59,6 +64,10 @@ function runtimeEmptyText(deployment, stream) {
     return "The agent has printed nothing yet.";
   if (startWaitOf(deployment))
     return "The agent is down, so there is no output to read. The server starts it again by itself: press Reload then.";
+  if (mayBeGone(deployment))
+    return restsAtZero(deployment)
+      ? "The agent is asleep, and a delete of it did not finish. What it prints shows here if a call or a restart can still start it: press Reload then."
+      : "The agent does not run, and a delete of it did not finish. What it prints shows here if a restart can still start it: press Reload then.";
   if (isAsleep(deployment))
     return "The agent is asleep. What it prints shows here once a call has woken it: press Reload then.";
   const held = HELD_WORDS[holdOf(deployment)?.kind];
