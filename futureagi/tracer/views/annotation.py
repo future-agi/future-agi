@@ -1,4 +1,5 @@
 import json
+from collections.abc import Sequence
 from typing import Any
 
 import structlog
@@ -487,7 +488,12 @@ class TraceAnnotationView(ModelViewSet):
                     annotators_list,
                     exclude_annotators_list,
                 )
-            notes_details = self._get_notes_from_pg(request, observation_span_id)
+            notes_details = self._get_notes_from_pg(
+                request,
+                observation_span_id,
+                annotators_list,
+                exclude_annotators_list,
+            )
             return self._gm.success_response(
                 {"annotations": ch_annotations, "notes": notes_details}
             )
@@ -496,8 +502,13 @@ class TraceAnnotationView(ModelViewSet):
             return self._gm.bad_request(f"error getting the annotation values {str(e)}")
 
     @staticmethod
-    def _get_notes_from_pg(request, observation_span_id):
-        """Fetch span notes from PostgreSQL.
+    def _get_notes_from_pg(
+        request,
+        observation_span_id: str | None,
+        annotators_list: Sequence[str] | None = None,
+        exclude_annotators_list: Sequence[str] | None = None,
+    ):
+        """Fetch span notes from PostgreSQL, filtered by author like the scores.
 
         A span note is keyed on the bare span id, which other organizations'
         collector-only copies can share, so the relational span's project does
@@ -511,15 +522,16 @@ class TraceAnnotationView(ModelViewSet):
             return notes_details
 
         organization = _get_request_organization(request)
-        notes = (
-            SpanNotes.objects.filter(
-                _project_workspace_scope_q(request, "span__project__"),
-                span_notes_readable_in(organization),
-                span_id=observation_span_id,
-            )
-            .select_related("created_by_user")
-            .order_by("-created_at")
+        notes = SpanNotes.objects.filter(
+            _project_workspace_scope_q(request, "span__project__"),
+            span_notes_readable_in(organization),
+            span_id=observation_span_id,
         )
+        if annotators_list:
+            notes = notes.filter(created_by_user_id__in=annotators_list)
+        if exclude_annotators_list:
+            notes = notes.exclude(created_by_user_id__in=exclude_annotators_list)
+        notes = notes.select_related("created_by_user").order_by("-created_at")
         for note in notes:
             notes_details.append(
                 {
