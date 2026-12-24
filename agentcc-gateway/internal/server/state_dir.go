@@ -26,6 +26,7 @@ const (
 const (
 	filesStateDir     = "files"
 	responsesStateDir = "responses"
+	batchesStateDir   = "batches"
 )
 
 // cleanResponsesEvery is how often expired responses are removed. Tests
@@ -51,7 +52,7 @@ func (s *Server) UseStateDir(root *statedir.Root) error {
 	s.stateDirUsed = true
 
 	retention := s.cfg.Batches.Retention(true)
-	batches, err := batch.OpenDiskStore(root.Share("batches", batchesStatePercent), retention)
+	batches, err := batch.OpenDiskStore(root.Share(batchesStateDir, batchesStatePercent), retention)
 	if err != nil {
 		slog.Error("batches are kept in memory only: their part of the state folder cannot be used", "error", err)
 		return nil

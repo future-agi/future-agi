@@ -23,6 +23,7 @@ import (
 
 const (
 	recordSuffix = ".rec"
+	batchSuffix  = ".batch" // the files of the batches, which are no records of a Dir
 	tempPrefix   = ".tmp-"
 	// unreadableDir is where a Dir puts the records it cannot read.
 	unreadableDir = "unreadable"
@@ -620,7 +621,7 @@ func RecordsOf(path, owner string, kinds ...string) (records, others int, err er
 			}
 			var names []string
 			for _, e := range entries {
-				if strings.HasSuffix(e.Name(), recordSuffix) || strings.HasPrefix(e.Name(), tempPrefix) {
+				if strings.HasSuffix(e.Name(), recordSuffix) || strings.HasSuffix(e.Name(), batchSuffix) || strings.HasPrefix(e.Name(), tempPrefix) {
 					names = append(names, e.Name())
 				}
 			}
@@ -651,6 +652,16 @@ func ownerIn(line []byte, owner string) (is, known bool) {
 	// The headers are JSON too, so the owner is written there as it is here.
 	want, err := json.Marshal(owner)
 	return known && err == nil && bytes.Equal(value, want[1:len(want)-1]), known
+}
+
+// IsOf reads whose the file at path is (ownerIn).
+func IsOf(path, owner string) (is, known bool, err error) {
+	line, err := firstLine(path)
+	if err != nil {
+		return false, false, unknownOwner(err)
+	}
+	is, known = ownerIn(line, owner)
+	return is, known, nil
 }
 
 // firstLine returns the start of a file up to its first line break.

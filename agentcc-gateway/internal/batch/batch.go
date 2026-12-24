@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/statedir"
 )
 
 // BatchHandler processes a single chat completion request through the pipeline.
@@ -50,6 +51,9 @@ type Processor struct {
 	// batch ids that lockKeyed has locked.
 	disk  *DiskStore
 	keyed sync.Map
+	// refused are the organizations whose content was removed (RefuseOrg).
+	refusedMu sync.Mutex
+	refused   statedir.Refused
 
 	// Replicated batch store mode (NewSharedProcessor).
 	replicated    ReplicatedStore
@@ -175,6 +179,7 @@ func NewProcessor(handler BatchHandler, opts ...Option) *Processor {
 		lease:      defaultOwnerLease,
 		renewEvery: defaultLeaseRenew,
 		clock:      realClock{},
+		refused:    make(statedir.Refused),
 	}
 	for _, opt := range opts {
 		opt(p)
@@ -341,7 +346,14 @@ func (p *Processor) SubmitFor(requests []*models.ChatCompletionRequest, maxConc 
 		return nil, err
 	}
 
-	p.batches.Store(b.ID, b)
+	if p.disk == nil { // admitToDisk has done it
+		p.batches.Store(b.ID, b)
+		if p.refuses(b.OrgID) {
+			p.batches.Delete(b.ID)
+			cancel()
+			return nil, errOrgRemoved
+		}
+	}
 	p.launch(ctx, b, requests, leased)
 	return b, nil
 }

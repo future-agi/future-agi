@@ -41,6 +41,7 @@ func TestRemoveStoredContentOfOneOrganization(t *testing.T) {
 	theirs := uploadedID(t, uploadFile(t, srv, replicaForeignToken, []byte("theirs")))
 	srv.handlers.responsesStore.Put("resp_1", "alpha", []byte(`{"id":"resp_1"}`))
 	srv.handlers.responsesStore.Put("resp_1", "beta", []byte(`{"id":"resp_1"}`))
+	myBatch, theirBatch := submittedBatch(t, srv, replicaOwnerToken), submittedBatch(t, srv, replicaForeignToken)
 
 	if code, _ := remove(srv, replicaOwnerToken); code != http.StatusUnauthorized {
 		t.Fatalf("with an organization's own key: %d", code)
@@ -62,13 +63,16 @@ func TestRemoveStoredContentOfOneOrganization(t *testing.T) {
 	if err := os.RemoveAll(stuck); err != nil {
 		t.Fatal(err)
 	}
-	if code, view := remove(srv, replicaAdminToken); code != http.StatusOK || view.Files != 1 {
+	if code, view := remove(srv, replicaAdminToken); code != http.StatusOK || view.Files != 1 || view.Batches != 1 || len(view.Expiring) != 0 {
 		t.Fatalf("the second try: %d %+v, want the file that was left", code, view)
 	}
 	if w := uploadFile(t, srv, replicaOwnerToken, []byte("late")); w.Code == http.StatusOK {
 		t.Fatal("the organization stores a file after it was removed")
 	}
 	srv.handlers.responsesStore.Put("resp_2", "alpha", []byte(`{"id":"resp_2"}`))
+	if code, _ := callerIdemSubmit(t, srv, replicaOwnerToken, callerIdemBody, ""); code != http.StatusServiceUnavailable {
+		t.Errorf("a batch after the removal: %d", code)
+	}
 
 	check := func(srv *Server, when string) {
 		t.Helper()
@@ -81,6 +85,8 @@ func TestRemoveStoredContentOfOneOrganization(t *testing.T) {
 			{"/v1/responses/resp_2", replicaOwnerToken, http.StatusNotFound},
 			{"/v1/files/" + theirs + "/content", replicaForeignToken, http.StatusOK},
 			{"/v1/responses/resp_1", replicaForeignToken, http.StatusOK},
+			{"/v1/batches/" + myBatch, replicaOwnerToken, http.StatusNotFound},
+			{"/v1/batches/" + theirBatch, replicaForeignToken, http.StatusOK},
 		} {
 			if w := doReplicaHTTP(srv, http.MethodGet, tc.path, tc.token, nil, nil); w.Code != tc.want {
 				t.Errorf("%s: %s = %d, want %d", when, tc.path, w.Code, tc.want)
@@ -95,7 +101,7 @@ func TestRemoveStoredContentOfOneOrganization(t *testing.T) {
 
 func TestRemoveStoredContentWithoutAFolder(t *testing.T) {
 	for name, want := range map[string]removedContentView{
-		"memory": {OrgID: "alpha", Files: 1, Responses: 1, Expiring: []string{"batches"}},
+		"memory": {OrgID: "alpha", Files: 1, Responses: 1, Batches: 1, Expiring: []string{}},
 		"redis":  {OrgID: "alpha", Files: 1, Expiring: []string{"batches", "responses"}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -111,10 +117,23 @@ func TestRemoveStoredContentWithoutAFolder(t *testing.T) {
 			mine := uploadedID(t, uploadFile(t, srv, replicaOwnerToken, []byte("mine")))
 			theirs := uploadedID(t, uploadFile(t, srv, replicaForeignToken, []byte("theirs")))
 			srv.handlers.responsesStore.Put("resp_1", "alpha", []byte(`{"id":"resp_1"}`))
+			myBatch, theirBatch := submittedBatch(t, srv, replicaOwnerToken), submittedBatch(t, srv, replicaForeignToken)
 			w := doReplicaHTTP(srv, http.MethodDelete, "/-/orgs/alpha/stored-content", replicaAdminToken, nil, nil)
 			var view removedContentView
 			if err := json.Unmarshal(w.Body.Bytes(), &view); err != nil || !reflect.DeepEqual(view, want) {
 				t.Fatalf("%d %s, want %+v", w.Code, w.Body, want)
+			}
+			batchLeft := http.StatusNotFound
+			if name == "redis" {
+				batchLeft = http.StatusOK // until it expires
+			}
+			for batch, tc := range map[string]struct {
+				token string
+				want  int
+			}{myBatch: {replicaOwnerToken, batchLeft}, theirBatch: {replicaForeignToken, http.StatusOK}} {
+				if w := doReplicaHTTP(srv, http.MethodGet, "/v1/batches/"+batch, tc.token, nil, nil); w.Code != tc.want {
+					t.Errorf("a batch after the removal: %d, want %d", w.Code, tc.want)
+				}
 			}
 			if w := doReplicaHTTP(srv, http.MethodGet, "/v1/files/"+mine, replicaOwnerToken, nil, nil); w.Code != http.StatusNotFound {
 				t.Errorf("the organization's file: %d", w.Code)
@@ -194,6 +213,17 @@ func removeContent(srv *Server) (status int, code string) {
 	}
 	_ = json.Unmarshal(w.Body.Bytes(), &answer)
 	return w.Code, answer.Error.Code
+}
+
+// submittedBatch is a batch of the key that has ended: its item fails.
+func submittedBatch(t *testing.T, srv *Server, token string) string {
+	t.Helper()
+	code, id := callerIdemSubmit(t, srv, token, callerIdemBody, "")
+	if code != http.StatusAccepted {
+		t.Fatalf("submit = %d", code)
+	}
+	callerIdemAwait(t, srv, token, id, func(s string) bool { return s == "completed" || s == "failed" })
+	return id
 }
 
 // leaveFiles makes an earlier gateway keep a file of alpha and one of beta in
@@ -332,5 +362,30 @@ func TestStoredContentIsTakenAgainAfterAResume(t *testing.T) {
 	srv.handlers.responsesStore.Put("resp_1", "alpha", []byte(`{"id":"resp_1"}`))
 	if w := doReplicaHTTP(srv, http.MethodGet, "/v1/responses/resp_1", replicaOwnerToken, nil, nil); w.Code != http.StatusOK {
 		t.Errorf("a new response: %d", w.Code)
+	}
+}
+
+// A gateway whose folder for batches cannot be used must not say that they are
+// removed: they come back when it can.
+func TestStoredContentWithAFolderForBatchesThatIsNotInUse(t *testing.T) {
+	path := t.TempDir()
+	before, stop := newStateDirServer(t, "http://127.0.0.1:1", path, 1<<20)
+	id := submittedBatch(t, before, replicaOwnerToken)
+	stop()
+	srv, _ := newStateDirServer(t, "http://127.0.0.1:1", path, 1<<20)
+	srv.cfg.StateDir.Path = path
+	onDisk := srv.batchProcessor
+	srv.batchProcessor = srv.newBatchProcessor(nil)
+	defer srv.batchProcessor.Stop()
+	if status, code := removeContent(srv); status != http.StatusServiceUnavailable || code != codeStateFolderNotInUse {
+		t.Errorf("with a batch in the folder that is not in use: %d %s", status, code)
+	}
+	srv.batchProcessor.Stop()
+	srv.batchProcessor = onDisk
+	if status, code := removeContent(srv); status != http.StatusOK {
+		t.Errorf("with the folder in use: %d %s", status, code)
+	}
+	if left, err := os.ReadDir(filepath.Join(path, "batches")); err != nil || len(left) != 0 {
+		t.Errorf("files left of %s: %v, %v", id, left, err)
 	}
 }

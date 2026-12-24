@@ -479,10 +479,12 @@ func (s *DiskStore) Expired(now time.Time) map[string]bool {
 func (s *DiskStore) Remove(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	b := s.batches[id]
-	if b == nil {
-		return
+	if b := s.batches[id]; b != nil {
+		s.remove(id, b)
 	}
+}
+
+func (s *DiskStore) remove(id string, b *diskBatch) {
 	size := statedir.SizeOnDisk(b.size)
 	s.count(b, -size)
 	delete(s.batches, id)

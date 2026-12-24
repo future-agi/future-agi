@@ -32,6 +32,11 @@ func (p *Processor) admitToDisk(b *Batch) error {
 	b.publishMu.Lock()
 	defer b.publishMu.Unlock()
 	p.batches.Store(b.ID, b)
+	if p.refuses(b.OrgID) {
+		p.batches.Delete(b.ID)
+		p.work.Done()
+		return errOrgRemoved
+	}
 	if err := p.createShared(b); err != nil {
 		p.keepInMemory(b, err)
 	}
