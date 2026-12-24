@@ -364513,6 +364513,11 @@
                     "title": "Series truncated",
                     "type": "boolean"
                 },
+                "series_shown": {
+                    "title": "Series shown",
+                    "type": "integer",
+                    "minimum": 0
+                },
                 "unscored_count": {
                     "title": "Unscored count",
                     "type": "integer",

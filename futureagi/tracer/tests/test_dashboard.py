@@ -371,7 +371,7 @@ def test_dashboard_full_window_read_keeps_all_independent_finite_limits():
 
 @pytest.mark.unit
 def test_dashboard_worker_has_one_deadline_for_every_exact_source():
-    source = inspect.getsource(DashboardWidgetViewSet._execute_ch_query_config)
+    source = inspect.getsource(DashboardWidgetViewSet._execute_ch_query_config_inner)
 
     assert (
         _DASHBOARD_EXACT_QUERY_TIMEOUT_MS

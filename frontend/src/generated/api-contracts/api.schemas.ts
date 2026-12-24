@@ -72806,6 +72806,8 @@ export interface DashboardQueryMetricResultApi {
   series_total?: number;
   series_truncated?: boolean;
   /** @minimum 0 */
+  series_shown?: number;
+  /** @minimum 0 */
   unscored_count?: number;
   query_complete?: boolean;
   query_sampled?: boolean;
