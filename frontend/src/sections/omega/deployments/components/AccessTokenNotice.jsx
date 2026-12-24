@@ -23,8 +23,13 @@ const COPY_IT =
 const MAYBE_REPLACED =
   "A new token was asked for, and it is not certain what came of it, so this one may no longer work. If calls with it are refused, make a new one under Settings.";
 
+const NOT_RECEIVED =
+  "You asked for a new one here, and a newer one was made, but it did not reach this page.";
+
 /** What the notice says about the token under it. */
-function wordsOf({ doubtful, worksUntil }) {
+function wordsOf({ asked, doubtful, worksUntil }) {
+  if (worksUntil && asked)
+    return `${NOT_RECEIVED} This one works until ${absoluteTime(worksUntil)}, or until you make another one under Settings. Programs need that one then.`;
   if (worksUntil)
     return `A newer access token was made after this one. This one works until ${absoluteTime(worksUntil)}. Give programs the new one before that, or make another one under Settings.`;
   return doubtful ? MAYBE_REPLACED : COPY_IT;
@@ -95,8 +100,10 @@ export default function AccessTokenNotice({ id, name, canHide = true }) {
         canClose={canHide}
       >
         The access token{name && ` of ${name}`} you got on this page no longer
-        works: a newer one was made in another tab or by somebody else. Use that
-        one, or make another one under Settings, which ends the newer one.
+        works
+        {entry.asked
+          ? `. ${NOT_RECEIVED} Make another one under Settings.`
+          : ": a newer one was made in another tab or by somebody else. Use that one, or make another one under Settings."}
       </DeadToken>
     );
   if (entry.hidden) return null;

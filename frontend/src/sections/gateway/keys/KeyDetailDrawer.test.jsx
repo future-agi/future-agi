@@ -444,3 +444,39 @@ describe("KeyDetailDrawer actions", () => {
     expect(screen.getByRole("link", { name: /View logs/i })).toBeEnabled();
   });
 });
+
+describe("KeyDetailDrawer allowed IP addresses", () => {
+  const show = (fields) => {
+    keyState.data = {
+      id: "key-uuid",
+      name: "Limited key",
+      status: "active",
+      gatewayKeyId: "limited-gateway-key",
+      ...fields,
+    };
+    renderDrawer();
+    return screen
+      .queryByRole("heading", { name: "Allowed IP addresses" })
+      ?.closest("section");
+  };
+
+  it("lists the addresses the gateway applies, not the metadata's old copy", () => {
+    const section = show({
+      allowedIps: ["203.0.113.0/24", "2001:db8::1"],
+      metadata: { allowed_ips: "10.0.0.0/8" },
+    });
+    expect(within(section).getByText("203.0.113.0/24")).toBeVisible();
+    expect(within(section).getByText("2001:db8::1")).toBeVisible();
+    expect(screen.queryByText("10.0.0.0/8")).toBeNull();
+  });
+
+  it("says a key without a limit works from any address", () => {
+    const section = show({ allowedIps: [] });
+    expect(within(section).getByText("Any address")).toBeVisible();
+  });
+
+  it("does not claim any address when the reply left the limit out", () => {
+    expect(show({ allowedIps: null })).toBeUndefined();
+    expect(screen.queryByText("Any address")).toBeNull();
+  });
+});
