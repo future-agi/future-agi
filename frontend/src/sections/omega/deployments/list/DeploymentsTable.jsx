@@ -17,7 +17,11 @@ import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "src/theme/sizes";
 
 import { StatusChip } from "../components/StatusChip";
 import ManageMenu from "../detail/manage/ManageMenu";
-import { listStatusOf, servingRevision } from "../lib/deploymentStatus";
+import {
+  lastFailureOf,
+  listStatusOf,
+  servingRevision,
+} from "../lib/deploymentStatus";
 import {
   UNDELETED,
   UNDELETED_LABEL,
@@ -138,6 +142,7 @@ NameCell.propTypes = {
  */
 function StatusCell({ deployment }) {
   const failure = deleteFailureOf(deployment);
+  const lastFailure = lastFailureOf(deployment);
   if (holdOf(deployment)?.kind === UNDELETED) {
     return (
       <Box title={failure} data-testid="delete-failed">
@@ -153,6 +158,7 @@ function StatusCell({ deployment }) {
           hostOnly={isHostOnly(deployment)}
           stopped={deployment.stopped}
           paused={deployment.suspended}
+          wrap
           {...listStatusOf(deployment)}
         />
       </Box>
@@ -166,18 +172,16 @@ function StatusCell({ deployment }) {
           {UNDELETED_LABEL}
         </Typography>
       )}
-      {deployment.suspended &&
-        !deployment.stopped &&
-        deployment.status === "failed" && (
-          <Typography
-            typography="s3"
-            color="error.main"
-            title={`Open ${deployment.name} to see why`}
-            data-testid="last-change-failed"
-          >
-            Last change failed
-          </Typography>
-        )}
+      {deployment.suspended && !deployment.stopped && lastFailure && (
+        <Typography
+          typography="s3"
+          color="error.main"
+          title={`Open ${deployment.name} to see why`}
+          data-testid="last-change-failed"
+        >
+          Last {lastFailure.word} {lastFailure.outcome}
+        </Typography>
+      )}
     </Box>
   );
 }

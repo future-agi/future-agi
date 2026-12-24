@@ -1,0 +1,27 @@
+case_key: ava_portfolio
+name: Ava portfolio financial advisor archive agent
+tiers:
+- full
+source:
+  kind: archive
+  fixture: ava-portfolio-agentcc
+  source_fingerprint: 61e70680ff7d92fa4526ed270b7a237c563237ca5d309a0172487c95857c6308
+  origin:
+    repository: future-agi/certification-agents
+    commit_sha: b1644fa9c1190b7f4f61c7871de3ad556f5ea69f
+    path: archive_agents/ava-portfolio-agentcc
+agent:
+  connector: auto
+  credentials:
+  - openai-agentcc
+  env_preset: agentcc-openai
+  env:
+    LLM_PROVIDER: openai_compatible
+    MODEL_NAME: vertex_ai/gemini-3.7-flash
+    GATEWAY_BASE_URL: https://gateway.futureagi.com/v1
+    GOOGLE_GENAI_USE_VERTEXAI: 'false'
+    PROMPT_TEMPLATE_NAME: Ava
+    PROMPT_LABEL: Production
+authorization: futureagi
+expect:
+  outcome: completed
