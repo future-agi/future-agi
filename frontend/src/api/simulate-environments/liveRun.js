@@ -2030,7 +2030,6 @@ export function useLiveRun(executionId, { enabled = true } = {}) {
     serverNow: snapshot?.server_now ?? null,
     isTerminal,
     isLoading: snapshotQuery.isLoading,
-    isFetching: snapshotQuery.isFetching,
     error: snapshotQuery.error ?? null,
     socketStatus: socket.status,
     isConnected: socket.isConnected,
@@ -2174,7 +2173,7 @@ export function useLiveTrialEvidence(
     listen: evidence?.listen ?? null,
     isFinal: Boolean(evidence?.final),
     isLoading: query.isLoading,
-    isFetching: query.isFetching,
+    isRetrying: query.isError && query.isFetching,
     error: query.error ?? null,
     refetch: query.refetch,
   };
