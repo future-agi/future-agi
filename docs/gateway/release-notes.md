@@ -7,6 +7,18 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### The Webhooks page says when nothing is sent
+
+- While request logging is off, the gateway makes no webhook events for
+  requests, errors, guardrails and budgets. The Webhooks page now says so, with
+  a link to the settings. Before, each webhook just stayed silent and read
+  Active. Batch completed is sent all the same.
+
+Proof: `LogStorageOffNotice.test.jsx`.
+
+**Who notices:** admins of an organization that stores no request logs. **What
+to do:** turn request logging on if you need these webhooks.
+
 ### A webhook says when the cost of a request is not known
 
 - `cost` in the payload of a gateway webhook is now `null` when no price is
@@ -68,8 +80,9 @@ match the new ones.
 - With Redis, finished batches are now kept for 24 hours. In the memory of a
   gateway without Redis it is still 1 hour.
 - `batches.result_retention`, or `AGENTCC_BATCH_RESULT_RETENTION`, sets another
-  time, from `1m` to `720h`. `GET /-/config` shows it as
-  `batch.result_retention_s`.
+  time, from `1m` to `720h`. With another value in the environment the gateway
+  does not start, and says why. A change needs a restart. `GET /-/config` shows
+  the time in use as `batch.result_retention_s`.
 - With Redis, the `Idempotency-Key` of a batch is taken for as long as the batch
   is kept, and for at least 24 hours after the submit. The same request under it
   gets the stored batch and runs nothing.
@@ -80,7 +93,10 @@ Proof: `TestAFinishedBatchSaysUntilWhenItIsKept`, `TestARunningBatchHasNoExpiry`
 `TestASharedBatchLeavesTheOwnersMemoryBeforeTheStore`,
 `TestAReplicatedBatchExpiresWithItsKeys`, `TestCallerReadsUntilWhenABatchIsKept`,
 `TestBatchStoreAShorterRetentionKeepsOlderBatchesListed`, `TestBatchRetention`,
-`TestBatchRetentionIsLoaded`, `TestBatchRetentionLimits`.
+`TestBatchRetentionIsLoaded`, `TestBatchRetentionLimits`,
+`TestBatchRetentionRefusesABadEnvironment`,
+`TestABatchThatLostItsLeaseSaysUntilWhenItIsKept`,
+`TestConfigShowsTheRetentionInUseAfterAReload`.
 
 **Who notices:** the operator of a gateway with Redis: batch results stay there
 24 times as long. A job that sends the same batch again under the same key. **What
@@ -103,8 +119,27 @@ each batch that has to run.
   is kept in memory, as before.
 - With Redis the folder is not used. A move to Redis does not take its files
   and responses along.
-- Erasing an organization in the app does not remove its files and responses
-  from the folder. The gateway's README, State without Redis, says how to.
+- The app's `hard_erase_organization` command removes the organization's files
+  and responses from the gateway too, and needs a running gateway for it. When
+  the gateway does not confirm, the organization stays, and the command says why.
+  Files and responses that the gateway had removed by then are gone: run the
+  command again to finish. `--skip-gateway` is for an install that has no gateway.
+- The command calls the gateway with `AGENTCC_ADMIN_TOKEN`. A Standalone install
+  without that value in its `.env` makes a new one at every start, which the
+  command cannot know: set it and restart first.
+- After a move to Redis the command refuses while the old folder still holds
+  something of the organization. The gateway's README has the command that
+  removes it (State without Redis).
+- The gateway's admin routes for this are
+  `DELETE /-/orgs/{org_id}/stored-content` and
+  `POST /-/orgs/{org_id}/stored-content/resume`. On a Standalone install the
+  command is:
+
+  ```bash
+  docker compose exec --user 10001 --workdir /app/backend \
+    -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false \
+    app python manage.py hard_erase_organization --organization-id ORGANIZATION_ID
+  ```
 - A download is sent from the disk as it is read. Before, the gateway held the
   whole file in memory for it.
 - Expired responses are now removed from memory too. They were hidden, but
@@ -120,7 +155,14 @@ Proof: `TestARecordSurvivesAKill`, `TestDirStore_ARestartKeepsFiles`,
 `TestDirStore_ExpiredResponsesLeaveWithoutACaller`,
 `TestStateDirDownloadIsNotReadIntoMemory`,
 `TestStateDirKeepsFilesAndResponsesOverARestart`,
-`TestARunningGatewayKeepsItsStateFolderToItself`.
+`TestARunningGatewayKeepsItsStateFolderToItself`,
+`TestRemoveStoredContentOfOneOrganization`,
+`TestStoredContentInAFolderLeftBehindByAMoveToRedis`,
+`TestStoredContentInAFolderTheGatewayCouldNotUse`,
+`TestStoredContentWithAFileTheStartCouldNotRead`,
+`TestStoredContentIsTakenAgainAfterAResume`,
+`test_hard_erase_organization_needs_the_gateway`,
+`test_hard_erase_organization_asks_the_database_before_the_gateway`.
 
 **Who notices:** the operator of a Standalone install: the `app-data` volume
 grows by at most 4 GB. The folder holds uploads and answers as they are.
@@ -808,20 +850,43 @@ self-hosted install: emails can start within a minute of the deploy.
 you upgrade. If a webhook URL redirects, save its final URL. See U18 for the
 schedules.
 
+### Try it and the guardrail test wait for a slow model
+
+- Try it (Models, a model, Try it) no longer stops an answer 90 seconds after
+  its start. It goes on for as long as text arrives, and stops after 5 minutes
+  without any.
+- When an answer is cut, the text that has arrived stays on the page below the
+  reason. Until now the reason replaced it.
+- A model's thinking is shown above its answer, folded. While a model thinks or
+  is silent, the page says so and counts the seconds. The time to the first
+  token now ends at the first piece of thinking.
+- The guardrail Test page waits as long as the gateway works on the request (5
+  minutes at the latest) and shows its answer. Until now the server gave up
+  after 30 seconds and the page did not say why.
+
+Proof: `agentcc/tests/test_playground_tool_calls.py`,
+`gateway-test-request.test.js`, `ModelTryIt.stream.test.jsx`.
+
+**Who notices:** people who try a slow or a thinking model. **What to do:**
+nothing. A proxy in front of the platform API that closes a silent request
+sooner than after 5 minutes still ends a test early.
+
 ### Webhooks are sent side by side
 
 - A webhook URL that answers slowly, or not at all, no longer holds up the
   webhooks of other organizations. Before, one delivery run sent them one
   after another, and each such URL cost it up to 20 seconds.
 - Each webhook still gets its events one at a time, the oldest first.
-- One run has at most 12 requests open, and at most 4 of one organization.
-  An event that becomes due while it waits for a slow URL is sent in the same
+- One run has at most 12 requests open, at most 4 of them of one organization
+  and at most 6 to URLs that did not answer in time before. An event that becomes due while it waits for a slow URL is sent in the same
   run, however many events wait for that URL.
 - One run sends at most 500 events of one webhook. Before, the 500 were for all
   webhooks together.
-- When the process stops or the database connection is lost in the middle of a
-  run, the run still stores the answers to the requests it has open, so those
-  events are not sent again.
+- When the process is stopped or the database connection is lost in the middle
+  of a run, the run still stores the answers to the requests it has open, so
+  those events are not sent again. It tries this for 10 seconds. When the
+  database is away for longer, or the process is killed, up to 12 events are
+  sent once more.
 
 Proof: `test_webhooks_are_sent_side_by_side`,
 `test_one_webhook_has_one_post_open_at_a_time`,
@@ -830,7 +895,9 @@ Proof: `test_webhooks_are_sent_side_by_side`,
 `test_a_long_queue_of_a_slow_webhook_does_not_hold_up_another`,
 `test_a_busy_webhook_at_its_limit_leaves_the_run_to_the_others`,
 `test_a_stop_during_a_run_keeps_the_answers_and_starts_nothing_more`,
-`test_a_lost_database_connection_during_a_run_keeps_the_answers`
+`test_a_lost_database_connection_during_a_run_keeps_the_answers`,
+`test_silent_webhooks_leave_room_for_the_others`,
+`test_answers_are_stored_when_the_database_comes_back`
 in `agentcc/tests/test_webhook_delivery_claims.py`.
 
 **Who notices:** an organization with several webhooks on one server: up to 4
@@ -1364,6 +1431,28 @@ need `tools.managed.enabled`, an account and credit (`402` when credit is
 short, `503 managed_billing_unavailable` with no account), are held and
 settled as before, and respect `max_cost_usd_per_call`.
 
+### A virtual bundle, the managed tools switch or a guardrail policy sync no longer loses a config save made at the same moment
+
+- A virtual MCP bundle saved while a connector, another bundle or another config
+  change is being saved is now kept, and so is the other save. Before, one of
+  them could fail, and the bundle save could say that a connected server was not
+  connected.
+- `POST /agentcc/guardrail-policies/sync/` no longer makes a config save, a
+  connector save or a push that runs beside it fail.
+- `PUT /agentcc/managed-tools/settings/` is new in this release. A change that
+  the gateway cannot accept answers 400 with the reason. The switch is set only
+  there: `POST /agentcc/org-configs/` and
+  `POST /agentcc/gateways/{id}/update-config/` answer 400 for a new or changed
+  `tool_policy.managed`.
+- Do not set the switch for a single workspace (`workspace_override`) yet. With
+  an override for any workspace, the gateway refuses managed tools for every
+  normal API key of the organization.
+
+Proof: `agentcc/tests/test_managed_tools_switch.py`.
+
+**Who notices:** an organization whose admins, or scripts, save gateway settings
+at the same time. **What to do:** nothing.
+
 ### Deployment grants end with their agent key
 
 An agent key can have deployment grants, each a gateway key of its own.
@@ -1417,6 +1506,40 @@ Proof: `agentcc/tests/test_api_key_gateway_errors.py`.
 
 **Who notices:** a script that creates keys right after a deploy and reads the
 status. **What to do:** try again on a 503.
+
+### A stream is not cut while the model is still writing
+
+- The gateway's timeouts no longer bound a whole streamed answer. The request's
+  timeout (`server.default_request_timeout`, 60 s by default, or the timeout of
+  the model) and the provider's `default_timeout` now bound the wait for the
+  first words, and after that each silence of the provider. Before, a stream
+  ended with a 504 `gateway_timeout` event when it reached the shorter of them,
+  also while words still arrived.
+- What the provider sends to keep a connection open, such as a `ping` event,
+  counts as a sign of life once the first words are there, and not before.
+- Three limits still bound the whole answer: `server.max_request_timeout`
+  (300 s by default), the caller's `x-agentcc-timeout` and, on chat, the
+  caller's `x-agentcc-deadline-ms`.
+- A provider that was still sending when one of these three ended the stream,
+  if only to keep the connection open, is no longer counted as failing.
+- `x-agentcc-timeout-ms` on a stream is the time for the first words and for
+  each silence.
+- This holds for every route that streams: chat, Messages, Responses,
+  completions, Gemini, Assistants runs and `/v1/audio/speech/stream`.
+
+Proof: `TestAStreamThatStillArrivesOutlivesTheTimeout`,
+`TestASilentStreamStillEndsAtTheTimeout`,
+`TestAStreamStillEndsAtTheLimitsOnTheWholeAnswer`,
+`TestAStreamHasTheTimeoutForItsFirstWords`, `TestStreamLimit`,
+`TestDoStreamKeepsAnAnswerThatStillArrives`.
+
+**Who notices:** callers whose long answers ended after a minute. Operators: a
+long stream now holds its place among the provider's `max_concurrent` calls and
+the gateway's own calls in flight (all, and those of one organization), the size
+of its request, and its hold on a budget, for as long as it runs.
+**What to do:** nothing. For
+answers of more than 5 minutes, raise `server.max_request_timeout`. To end
+streams earlier, lower it, or send `x-agentcc-timeout`.
 
 ### A caller's time limit no longer takes a connected account out of use
 

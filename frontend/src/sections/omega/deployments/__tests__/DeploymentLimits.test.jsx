@@ -45,11 +45,33 @@ afterEach(() => {
 const NEW = "/dashboard/deployments/new";
 const KB = 1024;
 
+/** What every server answers about the plan, beside its own limits. */
+const PLAN_TABLE = {
+  plan: "developer",
+  tier: "developer",
+  limits: { tier: "developer", label: "Developer", maxReplicas: 2 },
+  hostMaxReplicas: 16,
+  effectiveMaxReplicas: 2,
+};
+
+/** What a server says to the app when its list of paths does not have this one. */
+const NOT_OFFERED = [
+  403,
+  {
+    error: "host_delegation_scope_denied",
+    reason: "route_not_in_manifest",
+    code: "host_delegation_scope_denied",
+    message: "The presented credential may not perform this operation.",
+  },
+];
+
 /**
- * The real client over an engine whose list says `limits`, or says nothing;
- * `state.limits` changes the answer later.
+ * The real client over an engine that says its `limits`, or says nothing: for a
+ * new deployment beside the plan's table, for an existing one in its detail.
+ * `state.limits` changes both later; `silent` leaves out one of them, and
+ * `refused` is the whole answer about a new one.
  */
-function engineWith({ limits, refusal, detail } = {}) {
+function engineWith({ limits, refusal, detail, silent, refused } = {}) {
   const creates = [];
   const state = { limits };
   const { api } = realApi((route, init = {}) => {
@@ -59,15 +81,13 @@ function engineWith({ limits, refusal, detail } = {}) {
       return refusal || [202, detailView({ status: "queued", revision: 1 })];
     }
     if (route === "/workspace/deployments")
-      return [
-        200,
-        {
-          deployments: detail ? [summaryOf(detail)] : [],
-          ...(state.limits ? { limits: state.limits } : {}),
-        },
-      ];
+      return [200, { deployments: detail ? [summaryOf(detail)] : [] }];
+    const said = (name, where) =>
+      state.limits && silent !== where ? { [name]: state.limits } : {};
+    if (route === "/workspace/deployments/limits")
+      return refused || [200, { ...PLAN_TABLE, ...said("server", "answer") }];
     if (route === `/workspace/deployments/${ID}` && detail)
-      return [200, detail];
+      return [200, { ...detail, ...said("limits", "detail") }];
     if (route === "/workspace/credentials") return [200, { credentials: [] }];
     return [404, { error: { code: "not_found", message: "Not found." } }];
   });
@@ -124,19 +144,25 @@ describe("How many replicas the form allows", () => {
     expect(replicaCapOf({ limit: null, plan: "team" }).off).toBe(true);
   });
 
-  it("sets no limit of its own when neither the server nor a plan names one", async () => {
-    const engine = engineWith();
-    await openSettings(engine);
+  it.each([
+    ["it answers with the plan's table only", undefined],
+    ["it does not offer that answer to the app", NOT_OFFERED],
+  ])(
+    "sets no limit of its own when neither the server nor a plan names one: %s",
+    async (_case, refused) => {
+      const engine = engineWith({ refused });
+      await openSettings(engine);
 
-    // What the server gives a deployment that asks for nothing.
-    expect(screen.getByTestId("scaling-min-replicas")).toHaveValue(1);
-    expect(maxBox()).toHaveValue(1);
-    type(maxBox(), "7");
-    expect(screen.queryByText(/plan cap/i)).toBeNull();
-    expect(next()).toBeEnabled();
+      // What the server gives a deployment that asks for nothing.
+      expect(screen.getByTestId("scaling-min-replicas")).toHaveValue(1);
+      expect(maxBox()).toHaveValue(1);
+      type(maxBox(), "7");
+      expect(screen.queryByText(/plan cap/i)).toBeNull();
+      expect(next()).toBeEnabled();
 
-    expect((await deploy(engine)).scale).toEqual({ min: 1, max: 7 });
-  });
+      expect((await deploy(engine)).scale).toEqual({ min: 1, max: 7 });
+    },
+  );
 
   it("leaves scaling out of an untouched request there, so a small server takes it", async () => {
     const engine = engineWith();
@@ -164,6 +190,20 @@ describe("How many replicas the form allows", () => {
 
     type(maxBox(), "3");
     expect((await deploy(engine)).scale).toEqual({ min: 0, max: 3 });
+  });
+
+  it("reads an existing deployment's limits from its detail, and a new name's from the server", async () => {
+    const engine = engineWith({
+      limits: { maxReplicas: 3 },
+      detail: detailView({ redeploy: { keepEnv: true } }),
+      silent: "answer",
+    });
+    await openSettings(engine);
+    expect(screen.queryByText(/This server allows/)).toBeNull();
+    type(screen.getByLabelText("Deployment name"), detailView().name);
+    expect(
+      await screen.findByText("This server allows up to 3"),
+    ).toBeInTheDocument();
   });
 
   it("lets a redeploy keep a maximum above the server's limit, but not another one", async () => {
@@ -271,28 +311,43 @@ describe("How many replicas the form allows", () => {
     );
   });
 
-  it("asks for the server's limits again after a refusal", async () => {
-    const message = 'The deployment request has unknown field "scale".';
-    const engine = engineWith({
-      refusal: [400, { error: { code: "validation", message } }],
-    });
-    await openSettings(engine);
-    type(maxBox(), "2");
-    await userEvent.click(next());
-    engine.state.limits = { maxReplicas: null };
-    await userEvent.click(screen.getByTestId("deploy-submit"));
-    expect(await screen.findByTestId("deploy-error")).toHaveTextContent(
-      message,
-    );
-    await userEvent.click(screen.getByRole("button", { name: "Back" }));
-    expect(await screen.findByTestId("scaling-off")).toBeInTheDocument();
+  it.each([
+    ["a new name", NEW, undefined],
+    [
+      "an existing deployment",
+      `${NEW}?deployment=${ID}`,
+      detailView({
+        redeploy: { keepEnv: true },
+        scale: { min: 1, max: 1, generation: 1 },
+        revisions: [revisionView(2, { status: "live", env: {} })],
+      }),
+    ],
+  ])(
+    "asks for the server's limits again after a refusal: %s",
+    async (_way, route, detail) => {
+      const message = 'The deployment request has unknown field "scale".';
+      const engine = engineWith({
+        refusal: [400, { error: { code: "validation", message } }],
+        detail,
+      });
+      await openSettings(engine, route);
+      type(maxBox(), "2");
+      await userEvent.click(next());
+      engine.state.limits = { maxReplicas: null };
+      await userEvent.click(screen.getByTestId("deploy-submit"));
+      expect(await screen.findByTestId("deploy-error")).toHaveTextContent(
+        message,
+      );
+      await userEvent.click(screen.getByRole("button", { name: "Back" }));
+      expect(await screen.findByTestId("scaling-off")).toBeInTheDocument();
 
-    await userEvent.click(next());
-    expect(screen.queryByTestId("deploy-error")).toBeNull();
-    await userEvent.click(screen.getByTestId("deploy-submit"));
-    await waitFor(() => expect(engine.creates).toHaveLength(2));
-    expect(engine.creates[1]).not.toHaveProperty("scale");
-  });
+      await userEvent.click(next());
+      expect(screen.queryByTestId("deploy-error")).toBeNull();
+      await userEvent.click(screen.getByTestId("deploy-submit"));
+      await waitFor(() => expect(engine.creates).toHaveLength(2));
+      expect(engine.creates[1]).not.toHaveProperty("scale");
+    },
+  );
 
   it("lets a number be cleared and typed anew", async () => {
     plan.current = "team";
