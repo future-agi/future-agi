@@ -6,7 +6,7 @@ import { ROLES } from "src/utils/rolePermissionMapping";
 vi.unmock("src/sections/simulate/environments/hooks/useSimulationAccess");
 
 const state = vi.hoisted(() => ({
-  role: ROLES.WORKSPACE_VIEWER,
+  role: null,
   status: null,
 }));
 
