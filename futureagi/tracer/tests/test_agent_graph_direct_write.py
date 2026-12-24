@@ -850,6 +850,42 @@ def test_exact_agent_graph_reader_executes_only_one_statement():
 
 
 @pytest.mark.unit
+def test_exact_agent_graph_reader_keeps_a_topics_read_to_its_period(monkeypatch):
+    """The reader hands the builder the topic's ids apart from the filters:
+    among them they would open the read to the project's whole history."""
+    from tracer.services.clickhouse import exact_graph_reads
+
+    named = {"column_id": "insights_topic", "filter_config": {}}
+    units = _topic_units("trace_id")
+    monkeypatch.setattr(
+        exact_graph_reads,
+        "_with_topic_units",
+        lambda _project_id, filters, _started: [
+            units if item is named else item for item in filters
+        ],
+    )
+    analytics = MagicMock()
+    analytics.execute_ch_query.return_value = SimpleNamespace(
+        data=[], columns=[], row_count=0
+    )
+
+    def prewhere(filters):
+        exact_graph_reads.read_exact_agent_graph(
+            analytics=analytics, project_id=PROJECT_ID, filters=filters
+        )
+        query = analytics.execute_ch_query.call_args.args[0]
+        return query.split("PREWHERE", 1)[1].split("GROUP BY", 1)[0]
+
+    read = prewhere([named])
+    assert "toStartOfHour(start_time) >= " in read
+    assert "trace_id IN %(" in read
+
+    read = prewhere([named, FINAL_STATUS_FILTER])
+    assert "start_time" not in read
+    assert "trace_id IN %(" in read
+
+
+@pytest.mark.unit
 def test_exact_aggregation_worker_routes_agent_graph_without_interval(monkeypatch):
     from tracer.services.clickhouse import exact_graph_reads
     from tracer.tasks import exact_aggregation
