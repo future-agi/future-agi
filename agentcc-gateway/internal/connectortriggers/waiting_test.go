@@ -542,6 +542,13 @@ func TestTriggerWaitingEventsKeepNoNewOnesOut(t *testing.T) {
 			t.Fatalf("%d and %d wait", a.WaitingCount, b.WaitingCount)
 		}
 	})
+	t.Run("all places taken, and nearly as many new ones as can be", func(t *testing.T) {
+		o := newOutage(t, 0)
+		o.queued(o.sub.ID, 1, 1, o.start.Add(time.Hour))
+		o.queued("another", maxWaitingEvents-firstWaitingEvents, 1, o.start.Add(time.Hour))
+		o.fresh("a third", maxNewEvents-1)
+		o.mustAccept("evt-last", `{"text":"hello"}`)
+	})
 	t.Run("a trigger with nothing waiting always finds room", func(t *testing.T) {
 		o := newOutage(t, 0)
 		o.fresh("another", maxNewEvents)
