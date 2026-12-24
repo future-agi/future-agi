@@ -394,7 +394,7 @@ def test_interactive_tools_keep_creation_and_latest_selection(
     root_args, root_kwargs = reader.root_ids_by_trace_ids.call_args
     assert root_args == ([tid],)
     assert str(project.pk) in root_kwargs["project_ids"]
-    scoring_followups[0].assert_called_once_with(tid)
+    scoring_followups[0].assert_called_once_with(tid, project_id=str(project.pk))
     scoring_followups[1].assert_called_once_with(tid, project_id=str(project.pk))
     scoring_followups[2].assert_called_once_with(str(project.pk))
     first.refresh_from_db()
