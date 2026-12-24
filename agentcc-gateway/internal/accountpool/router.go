@@ -31,6 +31,10 @@ type SelectRequest struct {
 	Tools           []string
 	OpeningMessages []string
 	ExcludeIDs      map[string]bool
+	// Allowed, when set, limits selection to the accounts it reports true for.
+	// It gets the account with its stored credentials, before any refresh. An
+	// account whose credentials cannot be read is left out too.
+	Allowed func(*SelectedAccount) bool
 	// AccountID, when set, pins selection to that one account. It is applied
 	// after CanAccess, so a caller can never reach an account it cannot see.
 	AccountID string
@@ -2502,6 +2506,12 @@ func (m *Manager) eligibleCandidates(caller Caller, req SelectRequest) []scoredC
 		}
 		if m.quota.IsCooling(a.ID) || m.quota.IsCapped(a) {
 			continue
+		}
+		if req.Allowed != nil {
+			mat, err := m.vault.Decrypt(a.WorkspaceID, a.ID, a.Ciphertext)
+			if err != nil || !req.Allowed(&SelectedAccount{Account: a, Credentials: mat}) {
+				continue
+			}
 		}
 		snap := m.quota.Snapshot(a)
 		out = append(out, scoredCandidate{acct: a, headroom: snap.HeadroomPct})

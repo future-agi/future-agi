@@ -1694,6 +1694,16 @@ does one whose only account belongs to another person or needs a new sign-in.
 **Who notices:** a client that handled this 404 or 403. **What to do:** wait for
 the time in `Retry-After`, then send the request again.
 
+### Connected accounts and the organization's rules
+
+A caller's request goes to a connected account only when the organization's
+rules, the key and its role allow its provider. With none left, the answer is the
+error of the last account that was called, with its `Retry-After`.
+
+The move to a next account after a rate limit or an overload is for a chat
+request, or a Messages request that the gateway translates, that is not streamed.
+The request's fallback models come before the last error.
+
 ### Org config loads: a failed page is asked for again, and a size limit
 
 - When the control plane does not answer one page of the org configs in time, or

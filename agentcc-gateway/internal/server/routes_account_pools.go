@@ -451,12 +451,13 @@ func (h *Handlers) resolveAccountPoolProvider(ctx context.Context, rc *models.Re
 // disables FallbackToBYOK, it returns why (accountHoldError), so the caller does not silently fall
 // back to BYOK / Credits. With fallback on it returns an accountsRestingError.
 func (h *Handlers) resolveAccountPoolProviderWithErr(ctx context.Context, rc *models.RequestContext, orgID, model string) (providers.Provider, string, bool, error) {
-	return h.resolveAccountPoolProviderExcluding(ctx, rc, orgID, model, nil)
+	return h.resolveAccountPoolProviderExcluding(ctx, rc, orgID, model, nil, nil)
 }
 
 // resolveAccountPoolProviderExcluding is resolveAccountPoolProviderWithErr
-// without the accounts in excludeIDs.
-func (h *Handlers) resolveAccountPoolProviderExcluding(ctx context.Context, rc *models.RequestContext, orgID, model string, excludeIDs map[string]bool) (providers.Provider, string, bool, error) {
+// without the accounts in excludeIDs and, when allowed is set, those it reports
+// false for.
+func (h *Handlers) resolveAccountPoolProviderExcluding(ctx context.Context, rc *models.RequestContext, orgID, model string, excludeIDs map[string]bool, allowed func(*accountpool.SelectedAccount) bool) (providers.Provider, string, bool, error) {
 	if h.accountPoolMgr == nil || h.orgProviderCache == nil || model == "" {
 		return nil, "", false, nil
 	}
@@ -534,7 +535,7 @@ func (h *Handlers) resolveAccountPoolProviderExcluding(ctx context.Context, rc *
 		UserID:      userID,
 		KeyID:       id.KeyID,
 	}
-	return h.selectAccountPoolProvider(ctx, rc, caller, model, excludeIDs)
+	return h.selectAccountPoolProvider(ctx, rc, caller, model, excludeIDs, allowed)
 }
 
 // codeAccountPoolExhausted is the code of a 429 for a model whose connected
@@ -590,13 +591,14 @@ func accountHoldError(hold accountpool.AccountHold) *models.APIError {
 	return nil
 }
 
-func (h *Handlers) selectAccountPoolProvider(ctx context.Context, rc *models.RequestContext, caller accountpool.Caller, model string, excludeIDs map[string]bool) (providers.Provider, string, bool, error) {
+func (h *Handlers) selectAccountPoolProvider(ctx context.Context, rc *models.RequestContext, caller accountpool.Caller, model string, excludeIDs map[string]bool, allowed func(*accountpool.SelectedAccount) bool) (providers.Provider, string, bool, error) {
 	if !h.accountPoolMgr.HasWorkspaceAccounts(caller.WorkspaceID) {
 		return nil, "", false, nil
 	}
 	selReq := accountpool.SelectRequest{
 		Model:      model,
 		ExcludeIDs: excludeIDs,
+		Allowed:    allowed,
 	}
 	if rc != nil && rc.Request != nil {
 		selReq.SystemPrompt, selReq.Tools, selReq.OpeningMessages = extractAccountPoolPrefixSignals(rc.Request)
@@ -647,10 +649,7 @@ func (h *Handlers) selectAccountPoolProvider(ctx context.Context, rc *models.Req
 		return nil, "", false, nil
 	}
 
-	upstreamModel := model
-	if _, suffix, hasPrefix := strings.Cut(model, "/"); hasPrefix && strings.EqualFold(sel.Account.Provider, strings.SplitN(model, "/", 2)[0]) {
-		upstreamModel = suffix
-	}
+	upstreamModel := accountUpstreamModel(sel.Account.Provider, model)
 	if rc != nil {
 		rc.Provider = sel.Account.Provider
 		if rc.Metadata == nil {
@@ -669,6 +668,15 @@ func (h *Handlers) selectAccountPoolProvider(ctx context.Context, rc *models.Req
 		}
 	}
 	return p, upstreamModel, true, nil
+}
+
+// accountUpstreamModel is model as an account of provider is sent it, without
+// that provider's prefix.
+func accountUpstreamModel(provider, model string) string {
+	if prefix, suffix, ok := strings.Cut(model, "/"); ok && strings.EqualFold(provider, prefix) {
+		return suffix
+	}
+	return model
 }
 
 // extractAccountPoolPrefixSignals pulls stable prompt-prefix inputs (system
@@ -810,7 +818,11 @@ func isRetryableAccountPoolError(err error) (int, http.Header, bool) {
 // pooled account (setting cooldown, unless the gateway itself refused the
 // call, and incrementing failover counters; neither for an account that was
 // not called) and selects the next healthy eligible pooled account for in-request failover.
-func (h *Handlers) failoverAccountPoolAttempt(ctx context.Context, rc *models.RequestContext, orgID, model string, excludeIDs map[string]bool, failedErr error) (providers.Provider, bool) {
+// An account is skipped when the eligibility rules under orgCfg, the config the
+// request runs with, or the plugins that judge the provider refuse it. The rules
+// judge the account's own instance: the gateway's or the organization's provider
+// of the same name may be of another type.
+func (h *Handlers) failoverAccountPoolAttempt(ctx context.Context, rc *models.RequestContext, orgID string, orgCfg *tenant.OrgConfig, model string, excludeIDs map[string]bool, failedErr error) (providers.Provider, bool) {
 	if h == nil || h.accountPoolMgr == nil || rc == nil || rc.Metadata == nil {
 		return nil, false
 	}
@@ -833,7 +845,15 @@ func (h *Handlers) failoverAccountPoolAttempt(ctx context.Context, rc *models.Re
 	excludeIDs[failedAcctID] = true
 
 	// Re-resolve next eligible pooled account (with failedAcctID now excluded).
-	nextProv, _, ok, selErr := h.resolveAccountPoolProviderExcluding(ctx, rc, orgID, model, excludeIDs)
+	nextProv, _, ok, selErr := h.resolveAccountPoolProviderExcluding(ctx, rc, orgID, model, excludeIDs, func(next *accountpool.SelectedAccount) bool {
+		p, err := buildAccountPoolProviderWithOptions(h.orgProviderCache, h.copilotPoolCache, next.Account.WorkspaceID, next, next.Credentials.ActiveSecret(), h.allowConfigBaseURLForOAuth)
+		if err != nil {
+			return false
+		}
+		provider := next.Account.Provider
+		return h.judge(rc, orgCfg, provider, accountUpstreamModel(provider, model), rc.Model, false, p).OK &&
+			h.engine.AdmitProvider(ctx, rc, provider) == nil
+	})
 	if selErr != nil || !ok || nextProv == nil {
 		return nil, false
 	}
