@@ -265,15 +265,16 @@ def short_name(name: str) -> str:
     return f"{cut or name[:SHORT_NAME_CHARS]}…"
 
 
-def short_summary(text: str | None) -> str:
-    """A dot's sentence, a long one ended at a word with "…". Text with no
-    space near the end (Chinese, a link) is ended where the room is."""
+def short_summary(text: str | None, chars: int = SUMMARY_CHARS) -> str:
+    """A summary in ``chars`` (a dot's sentence by default), a long one ended
+    at a word with "…". Text with no space near the end (Chinese, a link) is
+    ended where the room is."""
     text = (text or "").strip()
-    if len(text) <= SUMMARY_CHARS:
+    if len(text) <= chars:
         return text
-    room = text[:SUMMARY_CHARS]
+    room = text[:chars]
     at_word = room.rsplit(None, 1)[0].rstrip(" ,·:;-")
-    return f"{at_word if 2 * len(at_word) > SUMMARY_CHARS else room}…"
+    return f"{at_word if 2 * len(at_word) > chars else room}…"
 
 
 def _day(at: datetime) -> str:
