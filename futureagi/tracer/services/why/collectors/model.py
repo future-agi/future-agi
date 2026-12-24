@@ -73,6 +73,19 @@ def is_speech(event: dict) -> bool:
     return isinstance(diff, dict) and diff.get("part") in SPEECH
 
 
+def replaced(event: dict) -> str:
+    """The model an event's own took the place of; "" when it took none's."""
+    diff = event.get("diff")
+    # A prompt version's diff is the lines that changed, not named fields.
+    return str(diff.get("replaces") or "") if isinstance(diff, dict) else ""
+
+
+def is_return(event: dict) -> bool:
+    """Whether a model lane event is a model used again after a stop."""
+    diff = event.get("diff")
+    return isinstance(diff, dict) and diff.get("change") == BACK
+
+
 def _speech_rows(project, start, end, run, partial=None) -> list[dict]:
     """The voice spans' hourly speech-model rows. When the read cannot answer
     there are none, so the LLM models still do, and ``partial`` (a set) gets

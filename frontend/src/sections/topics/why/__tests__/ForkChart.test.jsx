@@ -1488,6 +1488,59 @@ describe("ForkChart", () => {
     expect(forkChartModel(usd, { bucket: "day" }).thinDays).toEqual([]);
   });
 
+  // Three sessions a day, 87% of them before and 13% after: the change is
+  // read from all of a side's sessions, so no day of it is called unread.
+  it("says that days of a few sessions were read together when the change was", () => {
+    const base = explanation().result;
+    const days = ["21", "22", "23", "24", "25", "26"];
+    const drop = (pooled) => ({
+      ...base,
+      comparisons: {},
+      series: {
+        unit: "%",
+        points: days.map((d, i) => ({
+          t: `2026-11-${d}T00:00:00+00:00`,
+          value: i < 3 ? 100 : 0,
+          n: 3,
+        })),
+      },
+      change: {
+        ...base.change,
+        onset: {
+          t: "2026-11-24T00:00:00+00:00",
+          direction: "down",
+          delta: -74,
+          p: 1e-6,
+        },
+        ...(pooled && { pooled }),
+      },
+    });
+    const metric = { type: "topic_measure", unit: "sessions" };
+    const legend = (pooled) => {
+      const { unmount } = render(
+        <ThemeProvider theme={themeFor("light")}>
+          <ForkChart result={drop(pooled)} bucket="day" metric={metric} />
+        </ThemeProvider>,
+      );
+      const text = screen.getByTestId("why-thin-legend").textContent;
+      unmount();
+      return text;
+    };
+    expect(legend(true)).toBe(
+      "Days of fewer than 5 sessions: read together, not one by one",
+    );
+    // Snapshots from before runs said so keep the words they had.
+    expect(legend(false)).toBe(
+      "Days of fewer than 5 sessions: too few to read",
+    );
+    const model = forkChartModel(drop(true), { bucket: "day", metric });
+    expect(readoutAt(model, at(25), "%").rows).toContainEqual({
+      key: "thin",
+      label: "Read with the other days",
+      text: "3 sessions",
+    });
+  });
+
   it("draws no range that nearly any value sits in, and says why", () => {
     const base = noise();
     const wide = withRangeThatSays({

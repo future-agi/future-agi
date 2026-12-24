@@ -67,13 +67,19 @@ def cell(
     llm=0,
     tokens=0,
     tools=0,
+    by_hour=None,
+    own=None,
     **levels,
 ):
     """One balance cell of traces with one pass/fail item each; the other
     measures are the cell's sums over its traces, and every trace has a root
     span unless ``rooted`` says how many do. Each lane's set is empty unless
-    given."""
+    given. ``by_hour`` is its items by hour (``hours``), ``own`` whether they
+    ran the change or what it replaced: a trace of either group, unless
+    said."""
     return {
+        "item_hours": by_hour,
+        "own_hours": by_hour if (member if own is None else own) else None,
         "side_levels": [],
         "model_set": "",
         "prompt_set": "",
@@ -116,10 +122,17 @@ def reads(cells):
     return run, seen
 
 
-def run_compare(cells, dims=(), candidate=MODEL, metric=PASS_RATE):
+def run_compare(cells, dims=(), candidate=MODEL, metric=PASS_RATE, after=None):
     run, seen = reads(cells)
-    result = compare.compare(PROJECT, metric, START, END, candidate, dims, run)
+    result = compare.compare(PROJECT, metric, START, END, candidate, dims, run, after)
     return result, seen
+
+
+def hours(day, first, last, each):
+    """``each`` items in every hour of the UTC ``day`` from ``first`` up to
+    ``last``, as the statement returns a cell's items by hour."""
+    at = int(day.replace(tzinfo=UTC).timestamp())
+    return ([at + 3600 * h for h in range(first, last)], [each] * (last - first))
 
 
 def ci(q, n):
@@ -275,8 +288,63 @@ def test_the_share_counts_every_item_of_the_metric_on_the_same_days():
     assert result["without"]["n"] == 10 and result["without"]["value"] == 90.0
     # 10 items had the change, out of 10 + 10 + 20 on that day.
     assert result["share"] == pytest.approx(0.25)
-    # None of the later day's items did.
-    assert result["later_share"] == 0.0
+    # Nobody said which stretch of time the level after the change is over.
+    assert result["later_share"] is None
+
+
+def test_the_later_share_is_counted_by_the_hour_over_the_level_after():
+    """What the change held over a stretch of time: every item of it by the
+    hour, in or out of either group, whatever ran before or after it."""
+    cells = [
+        # Shipped at 06:00 of the first day to every session, and taken back
+        # at 18:00 of the next.
+        cell(DAY1, True, 900, 900, by_hour=hours(DAY1, 6, 24, 100)),
+        cell(DAY1, False, 540, 60, by_hour=hours(DAY1, 0, 6, 100)),
+        cell(DAY2, True, 900, 900, by_hour=hours(DAY2, 0, 18, 100)),
+        cell(DAY2, False, 540, 60, by_hour=hours(DAY2, 18, 24, 100)),
+        # Traces in neither group.
+        cell(DAY2, False, 600, 0, member=False, by_hour=hours(DAY2, 0, 24, 25)),
+    ]
+
+    def held(*after):
+        stretches = [
+            (START + timedelta(hours=since), START + timedelta(hours=until))
+            for since, until in after
+        ]
+        return run_compare(cells, after=stretches)[0]["later_share"]
+
+    # Every item from the hour it shipped, then 100 of 125 an hour.
+    assert held((6, 24)) == 1.0
+    assert held((30, 42)) == pytest.approx(0.8)
+    assert held((6, 48)) == pytest.approx(3600 / 4800)
+    # It was gone by then, and what it replaced ran again.
+    assert held((42, 48)) == 0.0
+    # Of two stretches, the one it held more of.
+    assert held((6, 48), (6, 24)) == 1.0
+    assert held((48, 72)) is None and held() is None
+
+
+def test_a_stretch_neither_the_change_nor_what_it_replaced_ran_in_is_not_read():
+    """A model took another's place on a Friday, the agent has no traffic at
+    the weekend, and another agent's job ran on the Saturday: the Saturday
+    says nothing of how far the switch reached, so it is not a share of 0.
+    With the model it replaced back on that day, it is."""
+    saturday = [(START + timedelta(days=1), START + timedelta(days=2))]
+
+    def later(own):
+        cells = [
+            cell(DAY1, True, 300, 300, by_hour=hours(DAY1, 12, 24, 50)),
+            cell(DAY1, False, 540, 60, by_hour=hours(DAY1, 0, 12, 50)),
+            cell(DAY2, False, 90, 10, by_hour=hours(DAY2, 2, 3, 100), own=own),
+        ]
+        switched = {**MODEL, "replaces": "openai/gpt-4o"}
+        found, seen = run_compare(cells, candidate=switched, after=saturday)
+        assert seen[0][1]["replaces"] == "openai/gpt-4o"
+        assert found["share"] == pytest.approx(0.5)
+        return found["later_share"]
+
+    assert later(own=False) is None
+    assert later(own=True) == 0.0
 
 
 @pytest.mark.parametrize("hour", [1, 18])
@@ -286,18 +354,21 @@ def test_a_model_that_took_over_is_credited_the_same_whatever_the_hour(hour):
     on, not the part of that one day left after the switch."""
     per_hour = 100
     had, left = per_hour * (24 - hour), per_hour * hour
+    before, since = hours(DAY1, 0, hour, per_hour), hours(DAY1, hour, 24, per_hour)
+    all_day = hours(DAY2, 0, 24, per_hour)
+    good, fair = round(0.89 * had), round(0.62 * left)
     cells = [
-        cell(DAY1, True, round(0.89 * had), had - round(0.89 * had)),
-        cell(DAY1, False, round(0.62 * left), left - round(0.62 * left)),
-        cell(DAY2, True, 2136, 264),
+        cell(DAY1, True, good, had - good, by_hour=since),
+        cell(DAY1, False, fair, left - fair, by_hour=before),
+        cell(DAY2, True, 2136, 264, by_hour=all_day),
         # Sessions that name no model.
-        cell(DAY2, False, 25, 25, member=False),
+        cell(DAY2, False, 24, 24, member=False, by_hour=hours(DAY2, 0, 24, 2)),
     ]
-    found, _ = run_compare(cells)
-    assert found["share"] == pytest.approx((24 - hour) / 24)
-    assert found["later_share"] == pytest.approx(2400 / 2450)
-
     at = START + timedelta(hours=hour)
+    found, _ = run_compare(cells, after=[(at, START + timedelta(days=2))])
+    assert found["share"] == pytest.approx((24 - hour) / 24)
+    assert found["later_share"] == pytest.approx((had + 2400) / (had + 2448))
+
     switch = lanes.event("model", "b", at, "a → b", "from spans", "b")
     switch["diff"] = {"replaces": "a", "model": "b"}
     moved = {
@@ -313,9 +384,9 @@ def test_a_model_that_took_over_is_credited_the_same_whatever_the_hour(hour):
     result = explain.explain(moved, sources, [switch], {switch["id"]: found}, unit="%")
     assert result["cause_event_id"] == switch["id"]
     [part] = [step for step in result["waterfall"] if step["kind"] == "step"]
-    assert part["d"] == pytest.approx(26.5, abs=0.2)
-    # A change that took no other's place keeps its share of the same days: a
-    # model with no diff, or a prompt version, whose diff is a list of lines.
+    assert part["d"] == pytest.approx(26.65, abs=0.1)
+    # So is any other kind of change: a model that took no other's place, or a
+    # prompt version, whose diff is a list of lines.
     lines = [{"kind": "add", "text": "Check the policy first."}]
     for kind, diff in (("model", None), ("prompt", lines)):
         other = {**switch, "kind": kind, "diff": diff}
@@ -323,6 +394,11 @@ def test_a_model_that_took_over_is_credited_the_same_whatever_the_hour(hour):
         result = explain.explain(
             moved, connected, [other], {other["id"]: found}, unit="%"
         )
+        [part] = [step for step in result["waterfall"] if step["kind"] == "step"]
+        assert part["d"] == pytest.approx(26.65, abs=0.1)
+        # With no later share read, what it held on the same days stands in.
+        unread = {other["id"]: {**found, "later_share": None}}
+        result = explain.explain(moved, connected, [other], unread, unit="%")
         [part] = [step for step in result["waterfall"] if step["kind"] == "step"]
         assert part["d"] == pytest.approx(27 * (24 - hour) / 24, abs=0.3)
 

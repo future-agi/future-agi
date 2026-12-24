@@ -15,6 +15,7 @@ import {
   shownConfidence,
   snapshotNotes,
   timeOf,
+  useCountsAfterRuns,
   verdictSentence,
 } from "./whyApi";
 import {
@@ -74,7 +75,7 @@ export async function fetchExplanations(projectId, signal) {
 }
 
 export function useWhyExplanations(projectId, { enabled = true } = {}) {
-  return useQuery({
+  const query = useQuery({
     queryKey: whyListKeys.list(projectId),
     queryFn: ({ signal }) => fetchExplanations(projectId, signal),
     enabled: enabled && Boolean(projectId),
@@ -82,6 +83,8 @@ export function useWhyExplanations(projectId, { enabled = true } = {}) {
     refetchOnWindowFocus: false,
     retry: shouldRetry,
   });
+  useCountsAfterRuns(projectId, query.data);
+  return query;
 }
 
 /** Starts an explanation: `{id, status}`, or null when none came back. */
@@ -187,6 +190,7 @@ export const GROUP = Object.freeze({
   NO_EFFECT: "no_effect",
   UNEXPLAINED: "unexplained",
   NOISE: "noise",
+  TOO_FEW: "too_few",
   UNFINISHED: "unfinished",
   HISTORY: "history",
 });
@@ -199,6 +203,7 @@ export const GROUP_ORDER = [
   GROUP.NO_EFFECT,
   GROUP.UNEXPLAINED,
   GROUP.NOISE,
+  GROUP.TOO_FEW,
   GROUP.UNFINISHED,
   GROUP.HISTORY,
 ];
@@ -208,6 +213,7 @@ export const GROUP_TITLE = {
   [GROUP.NO_EFFECT]: "No effect found",
   [GROUP.UNEXPLAINED]: "Not tied to a number",
   [GROUP.NOISE]: "Not a real change",
+  [GROUP.TOO_FEW]: "Not enough data",
   [GROUP.UNFINISHED]: "In progress or failed",
   [GROUP.HISTORY]: "Saved history",
 };
@@ -216,6 +222,7 @@ export const GROUP_TITLE = {
 export const GROUP_TIP = {
   [GROUP.UNEXPLAINED]: "Changes no explanation names as moving a number",
   [GROUP.NOISE]: "Moves inside the normal range",
+  [GROUP.TOO_FEW]: "Finished with too few readings to say if the number moved",
 };
 
 /** The empty list's title when the days it covers had no change. */
@@ -291,9 +298,9 @@ export function readMove(snapshot) {
  * - "Moved your numbers": every other completed one, also one whose cause
  *   was not found (the number still moved), once its snapshot is read only
  *   when it read a number moving (readMove);
- * - "In progress or failed": still working, failed, or completed with no
- *   number read to explain ("No topic readings"), which has no number to
- *   show among the moves;
+ * - "Not enough data": completed with no number read to explain ("Too few to
+ *   tell", "No topic readings"), which has none to show among the moves;
+ * - "In progress or failed": still working, or failed;
  * - "Not tied to a number" holds the changes no explanation names as moving
  *   one. The list holds explanations, not changes, so nothing is put there:
  *   the page fills it from the change events.
@@ -320,25 +327,68 @@ export function groupExplanations(rows, since = null, snapshots = null) {
     } else if (row.family === "noise") {
       groups[GROUP.NOISE].push(row);
     } else if (snapshot && !readMove(snapshot)) {
-      groups[GROUP.UNFINISHED].push(row);
+      groups[GROUP.TOO_FEW].push(row);
     } else {
-      const cause = causeName(snapshot);
-      moved.push({
-        row,
-        key: numberKey(row, snapshot),
-        day: moveDay(at),
-        cause,
-        rank: (row.saved_at ? 2 : 0) + (cause || row.family ? 1 : 0),
-      });
+      moved.push(moveRun(row, snapshot, at));
     }
   });
   groups[GROUP.NOISE] = oneNoiseCard(groups[GROUP.NOISE], snapshots);
-  // One card a move: runs of one number whose onsets are a day apart or
-  // less, or that name the same change as the cause, read the same move.
-  // The card shows the saved run, else one that named a cause (a newer
-  // "Not sure yet" does not hide it), else the first (newest) one.
+  const shown = shownRows(moved);
+  groups[GROUP.MOVED] = moved
+    .map(({ row }) => row)
+    .filter((row) => shown.has(row));
+  return groups;
+}
+
+/**
+ * The ids of the runs whose move is shown by another run's card
+ * (groupExplanations): what one of them named as moving the number stands no
+ * longer, as the page shows a newer answer, or the saved one, for that move
+ * (eventRoles). The runs of a move from before `since` are read alike. The
+ * server's changes summary leaves out the same runs (`_behind`).
+ */
+export function hiddenRuns(rows, since = null, snapshots = null) {
+  const from = timeOf(since);
+  const moved = [];
+  const earlier = [];
+  (Array.isArray(rows) ? rows : []).filter(hasId).forEach((row) => {
+    if (row.status !== "completed" || row.family === "noise") return;
+    const snapshot = snapshots?.get?.(String(row.id));
+    if (snapshot && !readMove(snapshot)) return;
+    const at = movedAt(row, snapshot);
+    const before = from !== null && at !== null && at < from;
+    (before ? earlier : moved).push(moveRun(row, snapshot, at));
+  });
+  return new Set(
+    [moved, earlier].flatMap((runs) => {
+      const shown = shownRows(runs);
+      return runs
+        .filter(({ row }) => !shown.has(row))
+        .map(({ row }) => String(row.id));
+    }),
+  );
+}
+
+// What a completed run says of the move it read, to put the runs of one move
+// on one card (shownRows).
+function moveRun(row, snapshot, at) {
+  const cause = causeName(snapshot);
+  return {
+    row,
+    key: numberKey(row, snapshot),
+    day: moveDay(at),
+    cause,
+    rank: (row.saved_at ? 2 : 0) + (cause || row.family ? 1 : 0),
+  };
+}
+
+// One card a move: runs of one number whose onsets are a day apart or less,
+// or that name the same change as the cause, read the same move. The rows
+// their cards show: of each move the saved run, else one that named a cause
+// (a newer "Not sure yet" does not hide it), else the first (newest) one.
+function shownRows(runs) {
   const cards = new Map();
-  moved.forEach(({ row, key, day, cause, rank }, index) => {
+  runs.forEach(({ row, key, day, cause, rank }, index) => {
     const held = cards.get(key) ?? [];
     const near = (one) =>
       (cause !== null && one.causes.has(cause)) ||
@@ -366,13 +416,9 @@ export function groupExplanations(rows, since = null, snapshots = null) {
     });
     cards.set(key, [...held.filter((one) => !joined.includes(one)), card]);
   });
-  const shown = new Set(
+  return new Set(
     [...cards.values()].flatMap((held) => held.map((card) => card.row)),
   );
-  groups[GROUP.MOVED] = moved
-    .map(({ row }) => row)
-    .filter((row) => shown.has(row));
-  return groups;
 }
 
 // The change a run named as its cause, by its kind and name ("prompt ·

@@ -456,17 +456,19 @@ def test_a_change_is_read_from_its_settled_days():
     assert result["onset"]["t"] == points[7]["t"] and "thin" not in result
     before, after = result["segments"]
     assert before["mean"] == pytest.approx(90) and after["mean"] == pytest.approx(56)
+    assert "pooled" not in result
 
 
 def test_a_rate_of_a_few_rows_every_day_moves_by_all_its_rows():
     """Three sessions a day hold no settled day. Fifteen days of them on each
     side are 45 sessions a side, which can tell a drop, and the levels are the
-    sessions' own. Four days a side are not."""
+    sessions' own; the result says the days were read together, so the chart
+    does. Four days a side are not."""
     before = [(100, 3), (67, 3), (100, 3), (100, 3), (67, 3)]
     after = [(0, 3), (33, 3), (0, 3), (33, 3), (0, 3)]
     points = counted(*before * 3, *after * 3)
     result = change_points.detect(points, largest=True, fewest=FEW)
-    assert result["onset"]["t"] == points[15]["t"]
+    assert result["onset"]["t"] == points[15]["t"] and result["pooled"] is True
     was, now = (segment["mean"] for segment in result["segments"])
     assert was == pytest.approx(87, abs=0.5) and now == pytest.approx(13, abs=0.5)
     assert result["onset"]["delta"] == pytest.approx(now - was)

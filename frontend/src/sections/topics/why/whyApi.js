@@ -1,4 +1,9 @@
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useEffect, useRef } from "react";
+import {
+  useInfiniteQuery,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import axios from "src/utils/axios";
 import { apiPath, isContractedApiPath } from "src/api/contracts/api-surface";
 import {
@@ -41,6 +46,8 @@ export const whyKeys = {
   ],
   promptVersion: (versionId) => ["why", "prompt-version", versionId],
   evalMeasures: (projectId) => ["why", "eval-measures", projectId],
+  // Every read of a project's changes summary starts with this key.
+  changesSummary: (projectId) => ["why", "changes-summary", projectId],
 };
 
 // A run still working: the page polls until it completes or fails.
@@ -114,8 +121,31 @@ export async function fetchExplanation(explanationId, signal, config = {}) {
   return withRangeThatSays(response?.data?.result ?? null);
 }
 
+/**
+ * Reads the project's changes summary again (the Reports badge, the Topics
+ * pill) once a run this browser saw working completes: a change counts there
+ * once an explanation names it. `runs` is one run or a list of them.
+ */
+export function useCountsAfterRuns(projectId, runs) {
+  const queryClient = useQueryClient();
+  const working = useRef(new Set());
+  useEffect(() => {
+    const rows = [runs].flat().filter((run) => run?.id);
+    const idsOf = (list) => list.map((run) => String(run.id));
+    const done = idsOf(rows.filter((run) => run.status === "completed"));
+    const finished = done.some((id) => working.current.has(id));
+    working.current = new Set(
+      idsOf(rows.filter((run) => OPEN_STATUSES.includes(run.status))),
+    );
+    if (!finished || !projectId) return;
+    queryClient.invalidateQueries({
+      queryKey: whyKeys.changesSummary(projectId),
+    });
+  }, [projectId, runs, queryClient]);
+}
+
 export function useWhyExplanation(explanationId, { enabled = true } = {}) {
-  return useQuery({
+  const query = useQuery({
     queryKey: whyKeys.explanation(explanationId),
     queryFn: ({ signal }) => fetchExplanation(explanationId, signal),
     enabled: enabled && Boolean(explanationId),
@@ -126,6 +156,8 @@ export function useWhyExplanation(explanationId, { enabled = true } = {}) {
     // …", or an error with a retry): no toast on top of it.
     meta: { errorHandled: true },
   });
+  useCountsAfterRuns(query.data?.project_id, query.data);
+  return query;
 }
 
 // ---------------------------------------------------------------- lanes

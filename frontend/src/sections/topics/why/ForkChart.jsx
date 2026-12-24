@@ -720,6 +720,9 @@ export function forkChartModel(
     lastPoint,
     offset,
     thinDays,
+    // The change was read from every day's rows together, as no day of it
+    // holds enough to be read by itself.
+    pooled: Boolean(change) && result?.change?.pooled === true,
     rowsWord: metric?.type === "topic_measure" ? metric.unit || "sessions" : "",
   };
 }
@@ -838,7 +841,7 @@ export function readoutAt(model, t, unit) {
   if (point.thin) {
     rows.push({
       key: "thin",
-      label: "Too few to read",
+      label: model.pooled ? "Read with the other days" : "Too few to read",
       text: rowsText(point.n, model.rowsWord),
     });
   }
@@ -2464,7 +2467,9 @@ export default function ForkChart({
             }}
           />
           <Typography variant="s1" sx={{ color: "text.secondary" }}>
-            {`Days of fewer than ${rowsText(FEW_ROWS, model.rowsWord)}: too few to read`}
+            {`Days of fewer than ${rowsText(FEW_ROWS, model.rowsWord)}: ${
+              model.pooled ? "read together, not one by one" : "too few to read"
+            }`}
           </Typography>
         </Stack>
       )}

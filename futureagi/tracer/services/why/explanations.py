@@ -1158,6 +1158,55 @@ def _compare_window(event, onset, start, end) -> tuple[datetime, datetime]:
     return max(start, at - explain.FIT_BEFORE), min(end, until)
 
 
+def _followers(explanation, event: dict, added: list[dict], peers) -> list[dict]:
+    """The changes first seen after this one that may have taken its place,
+    oldest first: each later model, version of its template (``peers``) or
+    named release. What ran them says nothing of what this one changed, as
+    they were not there when it came. Going back to a model used before is
+    not one: that is what this one is held against. ``added`` are changes
+    read since the snapshot's own."""
+    at, kind = lanes.utc(event["at"]), event["kind"]
+
+    def follows(other: dict) -> bool:
+        if other["kind"] != kind or lanes.utc(other["at"]) <= at:
+            return False
+        if kind == "agent":
+            return _named_release(other) and other["label"] != event["label"]
+        if not _named_version(other) or other["ref"] == event["ref"]:
+            return False
+        if kind == "prompt":
+            return str(other["ref"]) in peers
+        return not model_lane.is_return(other)
+
+    found = [*_events_back(explanation.result.get("events") or []), *added]
+    return [other for other in _by_time(found) if follows(other)]
+
+
+def _held_over(explanation, event: dict, followers: list[dict]) -> list[tuple]:
+    """The stretches of time a change's share of the metric is counted over,
+    for its part of the move (``compare._later_share``). First the days the
+    level after the move is read from, the ones the headline's change is
+    measured over: no later one, on which the change may be rolled back and
+    the number back where it was. Then the part of them before the next change
+    of its lane came (``followers``), when one did: a version, a model or a
+    release that went out on top of it takes nothing from what it did, and a
+    part larger than the move is held to the move (``explain._decide``). A
+    question that sets two stretches of days apart (``split_at``) is measured
+    over the whole of the second, whatever happened in it, so there the first
+    alone counts."""
+    start, end, bucket = _window(explanation)
+    change = _change_back(explanation.result.get("change") or {})
+    onset = _onset(change)
+    if onset is None:
+        return []
+    _, (since, until) = split_windows(change, onset, start, end, bucket)
+    if followers and not explanation.request.get("split_at"):
+        landed = max(since, lanes.utc(event["at"]))
+        followed = min(until, lanes.utc(followers[0]["at"]))
+        return [(since, until), (landed, followed)]
+    return [(since, until)]
+
+
 def _topic_comparisons(
     explanation: WhyExplanation, metric: dict, onset: dict | None, window, bucket
 ) -> tuple[dict[str, dict], dict[str, str], str | None, dict[str, dict | None]]:
@@ -1187,10 +1236,11 @@ def _topic_comparisons(
     return comparisons, skipped, None, left_out
 
 
-def _topic_reads(explanation, metric, picked, at, window, shares):
+def _topic_reads(explanation, metric, picked, at, window, shares, added=()):
     """``(comparisons, skipped)``: each picked change's same-days comparison
     over the topic's own sessions, with its ``shares`` of two compared
-    stretches of days, or why it has none."""
+    stretches of days, or why it has none. ``added`` are changes the snapshot
+    does not hold yet."""
     from tracer.services.why import topic_compare
 
     comparisons: dict[str, dict] = {}
@@ -1204,9 +1254,17 @@ def _topic_reads(explanation, metric, picked, at, window, shares):
                 skipped[event["id"]] = NOT_FOUND
                 continue
         since, until = _compare_window(event, at, start, end)
+        followers = _followers(explanation, event, added, peers)
         try:
             read = topic_compare.compare_change(
-                explanation.project, metric, since, until, event, peers
+                explanation.project,
+                metric,
+                since,
+                until,
+                event,
+                peers,
+                after=_held_over(explanation, event, followers),
+                followers=followers,
             )
         except ValueError:
             # A filtered topic whose sessions could not all be resolved.
@@ -1246,9 +1304,10 @@ def _stretch_shares(explanation, metric, changes) -> dict[str, dict]:
         return {}
 
 
-def _project_reads(explanation, metric, module, picked, at, window):
+def _project_reads(explanation, metric, module, picked, at, window, added=()):
     """``(comparisons, skipped)``: each picked change's same-days comparison
-    over the project's traces, or why it has none."""
+    over the project's traces, or why it has none. ``added`` are changes the
+    snapshot does not hold yet."""
     comparisons: dict[str, dict] = {}
     skipped: dict[str, str] = {}
     start, end = window
@@ -1259,12 +1318,23 @@ def _project_reads(explanation, metric, module, picked, at, window):
             # A release splits traces by the name their spans carry.
             kind, value = module.why_compare.RELEASE, released
         candidate: dict = {"kind": kind, "value": value}
+        peers: list[str] | None = []
         if kind == "prompt":
             peers = module.prompt_peers(explanation.project, value)
-            if peers is None:
-                skipped[event["id"]] = NOT_FOUND
-                continue
-            candidate["peers"] = peers
+        if peers is None:
+            skipped[event["id"]] = NOT_FOUND
+            continue
+        followers = _followers(explanation, event, added, peers)
+        if released is not None:
+            later = [name for other in followers if (name := span_release(other))]
+        else:
+            later = [str(other["ref"]) for other in followers]
+        if kind == "prompt":
+            candidate["peers"] = [peer for peer in peers if peer not in later]
+        elif later:
+            candidate["later"] = later
+        if replaced := model_lane.replaced(event):
+            candidate["replaces"] = replaced
         since, until = _compare_window(event, at, start, end)
         try:
             comparisons[event["id"]] = module.compare(
@@ -1274,6 +1344,7 @@ def _project_reads(explanation, metric, module, picked, at, window):
                 until,
                 candidate,
                 module.default_balance(kind),
+                after=_held_over(explanation, event, followers),
             )
         except module.SessionsOnly:
             skipped[event["id"]] = SESSIONS_ONLY
@@ -2569,7 +2640,8 @@ def _compare_added(explanation, change: dict, added: list[dict]) -> dict:
         if metric.get("run_id") or not topic_compare.supported(topic):
             return {}
         picked, _, shares = _topic_picks(explanation, topic, added, at, bucket)
-        found, _ = _topic_reads(explanation, topic, picked, at, (start, end), shares)
+        window = (start, end)
+        found, _ = _topic_reads(explanation, topic, picked, at, window, shares, added)
         return cast(dict, found)
     if scope_filters(explanation.request) or metric.get("type") == series.ASK_ANSWER:
         return {}
@@ -2577,7 +2649,8 @@ def _compare_added(explanation, change: dict, added: list[dict]) -> dict:
     if not _per_item(metric, module.why_compare.SYSTEM_METRICS):
         return {}
     picked = candidates(added, at, bucket)
-    found, _ = _project_reads(explanation, metric, module, picked, at, (start, end))
+    window = (start, end)
+    found, _ = _project_reads(explanation, metric, module, picked, at, window, added)
     return cast(dict, found)
 
 

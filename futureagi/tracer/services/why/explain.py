@@ -351,26 +351,21 @@ def _fraction(value) -> float | None:
     return None
 
 
-def _weight(cmp: dict, event: dict | None = None) -> float:
-    """How much of the metric the with group holds: the comparison's
-    ``share`` of all the metric's items on the same days when it is a number
-    from 0 to 1, otherwise the with group's share of both groups' sessions.
-    The fallback overstates a change that only part of the traffic could
-    have: a prompt version's without group holds only the template's other
-    versions.
-
-    A model that took another's place (``diff.replaces``) holds what it held
-    on the days after the switch (``later_share``): on the one day both ran,
-    its share says only at what hour the switch fell."""
-    diff = event.get("diff") if event else None
-    # A prompt version's diff is the lines that changed, not named fields.
-    if isinstance(diff, dict) and diff.get("replaces"):
-        later = _fraction(cmp.get("later_share"))
-        if later is not None:
-            return later
-    share = _fraction(cmp.get("share"))
-    if share is not None:
-        return share
+def _weight(cmp: dict) -> float:
+    """How much of the metric the change held once the metric had moved: the
+    move is the gap between the groups times that share, whether the change
+    reached every session at once or a few more each day. It is the
+    comparison's ``later_share`` when that was read, otherwise its ``share``
+    of all the metric's items on the days both groups ran (for a change that
+    reached every session at once that is the one day it shipped, so it says
+    little but the hour), otherwise the with group's share of both groups'
+    sessions. The last overstates a change that only part of the traffic
+    could have: a prompt version's without group holds only the template's
+    other versions."""
+    for key in ("later_share", "share"):
+        share = _fraction(cmp.get(key))
+        if share is not None:
+            return share
     n_with, n_without = (float(side["n"]) for side in _sides(cmp))
     return n_with / (n_with + n_without)
 
@@ -517,13 +512,13 @@ def _between(
     return role, gap * more if role == PARTLY else 0.0
 
 
-def _at_most(cmp: dict, event: dict | None = None) -> float:
-    """The most of the metric a change can hold, for ruling it out: what
-    ``_weight`` gives it, or the share it went on to hold where that is more,
-    all of it when that was not read. A version that reached every session
-    late in the day may hold a fifth of that day and all of the later ones."""
+def _at_most(cmp: dict) -> float:
+    """The most of the metric a change can hold, for ruling it out: its
+    ``later_share``, and all of it when that was not read. A version that
+    reached every session late in the day holds a fifth of that day and may
+    hold all of the later ones."""
     later = _fraction(cmp.get("later_share"))
-    return max(_weight(cmp, event), 1.0 if later is None else later)
+    return 1.0 if later is None else later
 
 
 def _leaves_room(cmp: dict, gap: float, delta: float, most: float) -> bool:
@@ -541,23 +536,18 @@ def _leaves_room(cmp: dict, gap: float, delta: float, most: float) -> bool:
     return widest * most >= CAUSE_SHARE * abs(delta)
 
 
-def _read(
-    cmp: dict | None,
-    delta: float,
-    event: dict | None = None,
-    most: float | None = None,
-) -> str:
+def _read(cmp: dict | None, delta: float, most: float | None = None) -> str:
     """PARTLY when the comparison separates the groups the way the metric
-    moved, NOT_IT when it rules the change (``event``) out, otherwise
-    NOT_TESTED. ``most`` is the most of the metric the change can hold, where
-    the caller knows it (``_at_most`` otherwise)."""
+    moved, NOT_IT when it rules the change out, otherwise NOT_TESTED.
+    ``most`` is the most of the metric the change can hold, where the caller
+    knows it (``_at_most`` otherwise)."""
     gap = _gap(cmp)
     if cmp is None or gap is None:
         return NOT_TESTED
     same_way, p = gap * delta > 0, float(cmp["p"])
     if same_way and p < SAME_DAYS_ALPHA:
         return PARTLY
-    held = _at_most(cmp, event) if most is None else most
+    held = _at_most(cmp) if most is None else most
     if (same_way and p < RULE_OUT_ALPHA) or _leaves_room(cmp, gap, delta, held):
         return NOT_TESTED
     return NOT_IT
@@ -708,13 +698,13 @@ def _decide(
             if role == PARTLY:
                 parts[event["id"]] = part
             continue
-        roles[event["id"]] = _read(cmp, delta, event)
+        roles[event["id"]] = _read(cmp, delta)
         gap = _gap(cmp)
         if roles[event["id"]] == PARTLY and cmp is not None and gap is not None:
             # The gap between the groups times the with group's share of the
             # metric. A gap is only set when both sides have sessions, so the
             # fallback never divides by zero.
-            part = gap * _weight(cmp, event)
+            part = gap * _weight(cmp)
             if part:
                 parts[event["id"]] = part
             else:
@@ -1535,15 +1525,15 @@ def explain(
     check sets new requests against the same requests.
 
     ``comparisons`` maps an event id to its same-days comparison. A change
-    that separates the groups explains its gap times the comparison's
-    ``share`` of the metric; without a usable ``share``, the with group's
-    share of both groups' sessions stands in. A model that took another's
-    place is weighed by ``later_share``, what it held once it had. A part of
-    zero (a ``share`` of 0) explains none of the change, so that change is
-    ``not_it``. Between two stretches it explains its gap times how much more
-    of the sessions ran it in the second (``shares``, ``{before, after}``),
-    as it may have run in both; one both ran alike is ``not_it``, and its row
-    says so.
+    that separates the groups explains its gap times what it held of the
+    metric once that had moved: the comparison's ``later_share``, or its
+    ``share`` on the days both groups ran when that was not read; without a
+    usable one, the with group's share of both groups' sessions stands in
+    (``_weight``). A part of zero (a share of 0) explains none of the change,
+    so that change is ``not_it``. Between two stretches it explains its gap
+    times how much more of the sessions ran it in the second (``shares``,
+    ``{before, after}``), as it may have run in both; one both ran alike is
+    ``not_it``, and its row says so.
 
     ``bucket`` is ``hour`` or ``day``; ``metric`` names the metric in the text;
     ``latest``, the last value, is read against the normal band when there is
@@ -1630,7 +1620,7 @@ def explain(
             for event in events:
                 if event["id"] in roles:
                     continue
-                if _read(comparisons.get(event["id"]), delta, event) == NOT_IT:
+                if _read(comparisons.get(event["id"]), delta) == NOT_IT:
                     roles[event["id"]] = NOT_IT
                 elif shipped_at(event) >= late:
                     roles[event["id"]] = AFTER
