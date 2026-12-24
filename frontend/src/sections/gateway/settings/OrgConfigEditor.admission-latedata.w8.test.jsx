@@ -4,8 +4,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "src/utils/test-utils";
 import OrgConfigEditor from "./OrgConfigEditor";
 import {
-  CREATE_URL,
+  UPDATE_URL,
   createFakeBackend,
+  isCapSave,
 } from "../budgets/admission/testing/serverFake";
 
 // Late data: the Cache and Routing pages open Org Config with
@@ -78,7 +79,6 @@ vi.mock("./BudgetsConfigTab", async (importOriginal) => {
   };
 });
 
-const UPDATE_URL = "/agentcc/gateways/gw-1/update-config/";
 // The spellings the backend reads as active: the canonical key when present,
 // else its camelCase alias.
 const ACTIVE = [
@@ -142,7 +142,7 @@ function openBeforeLoad(config) {
   const backend = createFakeBackend({ config });
   get.mockImplementation(backend.get);
   post.mockImplementation((url, body, options) =>
-    url === UPDATE_URL
+    !isCapSave(url, body)
       ? Promise.resolve({ data: { result: { gateway_synced: true } } })
       : backend.post(url, body, options),
   );
@@ -212,6 +212,7 @@ describe("Org Config opened before its config loads, admission caps active", () 
       await save(onClose);
       expectNoEnforcementOffPost();
       expect(post).toHaveBeenCalledTimes(1);
+      // No version: the draft was not made from the config that arrived.
       expect(post).toHaveBeenCalledWith(
         UPDATE_URL,
         { cost_tracking: { enabled: true } },
@@ -278,10 +279,9 @@ describe("Org Config opened before its config loads, admission caps active", () 
       await screen.findByText("Daily caps inactive");
       expect(post).toHaveBeenCalledTimes(1);
       expect(post).toHaveBeenCalledWith(
-        CREATE_URL,
+        UPDATE_URL,
         expect.objectContaining({
           budgets: expect.objectContaining({
-            enabled: true,
             admission_caps_enabled: false,
             policy_revision: 3,
           }),
@@ -297,7 +297,7 @@ describe("Org Config opened before its config loads, admission caps active", () 
       await save(onClose);
       expect(post).toHaveBeenLastCalledWith(
         UPDATE_URL,
-        { budgets: { enabled: false } },
+        { budgets: { enabled: false }, expected_version: 5 },
         expect.anything(),
       );
     },

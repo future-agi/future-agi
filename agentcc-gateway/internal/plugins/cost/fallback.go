@@ -67,22 +67,13 @@ func (p *Plugin) priceAfterMiss(rc *models.RequestContext, a *models.Attempt, us
 // aliases and server-tool fees apply alike. A model that list states as free
 // is recorded as the first list's are: from the catalogue, without a cost.
 func (p *Plugin) priceFromFallbackDB(rc *models.RequestContext, a *models.Attempt, usage *models.Usage, serving, modality bool, orgPricing *tenant.CostTrackingConfig, c *attemptCost) bool {
-	if p.fallbackDB == nil {
+	second := p.secondPricer(rc, a, modality)
+	if second == nil {
 		return false
 	}
-	db := p.fallbackDB()
-	second := New(true, func() *modeldb.ModelDB { return db }, nil, p.aliasCostFactors)
-	second.priceTables = p.priceTables
 
 	priced := *c
 	if modality {
-		// A unit price of 0 an operator set reads as no price, so here any
-		// entry in the first list counts as its answer.
-		for _, model := range modelCandidates(rc, a.Model) {
-			if _, listed := p.pricer().modelDB().ForProvider(a.Provider, model); listed {
-				return false
-			}
-		}
 		usd, source, ok, _ := second.priceEndpoint(rc, a)
 		if !ok {
 			return false
@@ -104,6 +95,28 @@ func (p *Plugin) priceFromFallbackDB(rc *models.RequestContext, a *models.Attemp
 	}
 	*c = priced
 	return true
+}
+
+// secondPricer is a plugin that prices from the second list alone an attempt
+// the first has no price for, or nil when a is not to be priced from it.
+func (p *Plugin) secondPricer(rc *models.RequestContext, a *models.Attempt, modality bool) *Plugin {
+	if p.fallbackDB == nil {
+		return nil
+	}
+	if modality {
+		// A unit price of 0 an operator set reads as no price, so here any
+		// entry in the first list counts as its answer. A managed provider's
+		// listing is not one: it has no price for these units.
+		for _, model := range modelCandidates(rc, a.Model) {
+			if _, listed := p.pricer().modelDB().WithoutManaged().ForProvider(a.Provider, model); listed {
+				return nil
+			}
+		}
+	}
+	db := p.fallbackDB()
+	second := New(true, func() *modeldb.ModelDB { return db }, nil, p.aliasCostFactors)
+	second.priceTables = p.priceTables
+	return second
 }
 
 // responseCost is the cost in USD that a's response states in usage.cost, a
