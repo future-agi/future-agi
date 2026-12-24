@@ -397,6 +397,13 @@ def start_evaluation(
         training_run = training_run_of(
             target_request, run_name, target_key=target.run_target_key
         )
+        if (training_run.trains == "agent") != (mode == HOSTED_AGENT):
+            raise _refuse(
+                "training_run_kind_mismatch",
+                f"Training run '{run_name}' trains {training_run.trains}; a {mode}"
+                " evaluation is not its held-out test.",
+                409,
+            )
     if not target.test_keys:
         raise _refuse(
             "evaluation_no_test_tasks",

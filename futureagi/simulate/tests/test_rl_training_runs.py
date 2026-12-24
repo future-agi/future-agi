@@ -492,6 +492,29 @@ def test_a_hosted_evaluation_is_saved_on_the_agent_run_it_names(
     )
 
 
+def test_an_evaluation_of_the_other_kind_is_refused_for_a_run(
+    trainer, released_chat_agent, provider, started, settings
+):
+    settings.RL_TEST_EVALUATION_HOSTED_AGENT = True
+    settings.RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY = True
+    _open_with_headers(trainer, HTTP_X_FI_TRAINING_RUN="model-run")
+    _start(trainer, {"env_name": RELEASED, "training_run": "agent-run"})
+    assert set(RlTrainingRun.no_workspace_objects.values_list("name", "trains")) == {
+        ("model-run", "model"),
+        ("agent-run", "agent"),
+    }
+
+    refused = [
+        _evaluate(trainer, env_name=RELEASED, training_run="model-run", **_HOSTED),
+        _evaluate(trainer, training_run="agent-run"),
+    ]
+
+    assert [(r.status_code, r.json()["error"]) for r in refused] == [
+        (409, "training_run_kind_mismatch")
+    ] * 2
+    assert not RlEvaluation.no_workspace_objects.exists()
+
+
 def test_test_evaluation_sessions_are_isolated_from_trainer_reads(
     user, trainer, lock, provider, settings, monkeypatch
 ):
