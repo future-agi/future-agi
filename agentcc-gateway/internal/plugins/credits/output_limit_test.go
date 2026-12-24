@@ -26,6 +26,7 @@ func chatWithoutLimit(id string) *models.RequestContext {
 
 func TestOutputLimitsStayInsideTheModelTheEndpointsAndTheContext(t *testing.T) {
 	long := json.RawMessage(`"` + strings.Repeat("abcd", 30_000) + `"`) // about 30,000 tokens
+	margin := billing.EstimateInputTokens(&models.ChatCompletionRequest{Messages: []models.Message{{Role: "user", Content: long}}}) * 3 / 2
 	for _, tc := range []struct {
 		name  string
 		setup func(p *Plugin, rc *models.RequestContext)
@@ -65,12 +66,30 @@ func TestOutputLimitsStayInsideTheModelTheEndpointsAndTheContext(t *testing.T) {
 		{"the context left by the prompt", func(_ *Plugin, rc *models.RequestContext) {
 			rc.Billing.EndpointContext = 100_000
 			rc.Request.Messages[0].Content = long
-		}, []int{100_000 - 2*billing.EstimateInputTokens(&models.ChatCompletionRequest{Messages: []models.Message{{Role: "user", Content: long}}}), 16_384, 4_096}},
+		}, []int{100_000 - margin, 16_384, 4_096}},
+		{"the context decides over the org's estimate", func(p *Plugin, rc *models.RequestContext) {
+			rc.Billing.EndpointContext = 100_000
+			rc.Request.Messages[0].Content = long
+			p.SetOrgMaxTokens(func(string) int { return 60_000 })
+		}, []int{100_000 - margin}},
+		{"too little room for the org's estimate", func(p *Plugin, rc *models.RequestContext) {
+			rc.Billing.EndpointContext = margin + 10_000
+			rc.Request.Messages[0].Content = long
+			p.SetOrgMaxTokens(func(string) int { return 12_000 })
+		}, nil},
+		{"a small maximum fits", func(_ *Plugin, rc *models.RequestContext) {
+			rc.Billing.EndpointContext, rc.Billing.EndpointMaxOutput = margin+8_000, 8_000
+			rc.Request.Messages[0].Content = long
+		}, []int{8_000, 4_096}},
+		{"a small maximum does not fit", func(_ *Plugin, rc *models.RequestContext) {
+			rc.Billing.EndpointContext, rc.Billing.EndpointMaxOutput = margin+7_999, 8_000
+			rc.Request.Messages[0].Content = long
+		}, []int{0, 4_096}},
 		{"the catalog's context without endpoints", func(p *Plugin, _ *models.RequestContext) {
-			p.SetContextLength(func(string, string) int { return 10_020 })
-		}, []int{10_000, 4_096}},
+			p.SetContextLength(func(string, string) int { return 20_015 })
+		}, []int{20_000, 16_384, 4_096}},
 		{"no room: no limit", func(_ *Plugin, rc *models.RequestContext) {
-			rc.Billing.EndpointContext = 60_000
+			rc.Billing.EndpointContext = margin + 4_095
 			rc.Request.Messages[0].Content = long
 		}, nil},
 		{"the org's estimate alone", func(p *Plugin, _ *models.RequestContext) {
@@ -120,7 +139,13 @@ func TestOutputLimitsStayInsideTheModelTheEndpointsAndTheContext(t *testing.T) {
 			rc := chatWithoutLimit("req-1")
 			defer rc.Release()
 			tc.setup(g.plugin, rc)
-			if got, _ := g.plugin.outputLimits(rc, rc.Provider, "m"); fmt.Sprint(got) != fmt.Sprint(tc.want) {
+			got, room, _ := g.plugin.outputLimits(rc, rc.Provider, "m")
+			for i := range got {
+				if got[i] > room {
+					got[i] = 0 // allowed by the balance, but not sent
+				}
+			}
+			if fmt.Sprint(got) != fmt.Sprint(tc.want) {
 				t.Fatalf("limits = %v, want %v", got, tc.want)
 			}
 		})

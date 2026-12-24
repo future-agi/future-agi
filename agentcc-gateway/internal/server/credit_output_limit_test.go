@@ -304,6 +304,8 @@ func TestAnswerCutAtTheGatewaysLimitIsNotCached(t *testing.T) {
 		{"complete, lowered limit", small, "", "stop", 1},
 		{"cut, full default", plentyMicros, "", "length", 2},
 		{"cut, lowered limit", small, "", "length", 2},
+		{"tool calls, full default", plentyMicros, "", "tool_calls", 1},
+		{"tool calls, lowered limit", small, "", "tool_calls", 2},
 		{"cut at the caller's own limit", plentyMicros, `,"max_tokens":50`, "length", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -466,22 +468,28 @@ func TestNextHopStepsDownBesideAHoldThatIsKept(t *testing.T) {
 // A limit too large for the context is refused by the provider, and one above a
 // host's maximum shuts that host out. The limit that is sent fits both.
 func TestLimitFitsTheContextAndTheSmallestHost(t *testing.T) {
-	long := strings.Repeat("abcd", 4_000) // about 4,000 tokens, 8,000 with the margin
+	long := strings.Repeat("abcd", 4_000) // an estimate of 4,007 tokens, 6,010 with the margin
+	small := 2 * holdAt(16_384)           // holds 4,096 tokens, but not 16,384 at a quarter of it
 	for _, tc := range []struct {
 		name    string
 		context int
 		hosts   string
 		prompt  string
+		balance int64
 		sent    int
 	}{
-		{"room for a part of the default", 20_000, "", long, 11_986},
-		{"no room for the smallest limit", 12_000, "", long, 0},
+		{"room for a part of the default", 26_010, "", long, plentyMicros, 20_000},
+		{"room for the least that a context may set", 22_394, "", long, plentyMicros, 16_384},
+		{"one token less", 22_393, "", long, plentyMicros, 0},
+		{"one token less and a small balance", 22_393, "", long, small, 4_096},
+		{"room for the smallest limit", 10_106, "", long, small, 4_096},
+		{"no room for it", 10_105, "", long, small, 0},
 		{"a small host", 1_000_000, `{"tag":"small","max_completion_tokens":7168,"pricing":{"prompt":"0.000002","completion":"0.00001"}},
-			{"tag":"large","max_completion_tokens":64000,"pricing":{"prompt":"0.000002","completion":"0.00001"}}`, "hi", 7_168},
+			{"tag":"large","max_completion_tokens":64000,"pricing":{"prompt":"0.000002","completion":"0.00001"}}`, "hi", plentyMicros, 7_168},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			g := newLimitGateway(t, managedOptIn())
-			g.grant(t, "org-m", plentyMicros)
+			g.grant(t, "org-m", tc.balance)
 			m := *g.srv.handlers.catalog.Load().Snapshots()[0].Models[limitModel]
 			m.ContextLength = tc.context
 			if tc.hosts != "" {

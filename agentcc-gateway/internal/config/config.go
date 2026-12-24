@@ -203,7 +203,8 @@ type ManagedConfig struct {
 	// that sets none is held for and sent with, at most the model's own
 	// maximum. When its hold is more than a quarter of the free balance, the
 	// call steps down to 16,384 tokens and then to ReserveDefaultOutputTokens.
-	// 0 sends no limit and holds for ReserveDefaultOutputTokens.
+	// 0 sends no limit and holds for ReserveDefaultOutputTokens, as does a
+	// prompt that leaves too little of the context.
 	DefaultMaxOutputTokens int `yaml:"default_max_output_tokens" json:"default_max_output_tokens"`
 	// ReserveDefaultOutputTokens is the output a budget's hold and the spend
 	// guard assume when the request sets no max_tokens, and the least a credit

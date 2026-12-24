@@ -25,10 +25,12 @@ const (
 	// call's larger default may hold, so calls that run at the same time are
 	// not refused for it.
 	balanceShare = 4
-	// inputMargin widens the prompt estimate (about four bytes to a token)
-	// where the context must fit the prompt and the limit: a limit too large
-	// for the context is a provider's refusal.
-	inputMargin = 2
+	// inputMargin widens the prompt estimate where the context must fit the
+	// prompt and the limit: a provider refuses a limit that does not fit. The
+	// tokenizers of 7 open models count at most 1.06 times the estimate for
+	// prose and 1.45 times for numbers, JSON, hex and emoji; only random letters
+	// and digits go above 1.5. Claude and Gemini publish no such counts.
+	inputMargin = 1.5
 )
 
 // holdOutput holds a request that sets no output limit for the largest one its
@@ -40,7 +42,7 @@ const (
 // from the gateway (outputLimits) is held at base.
 func (p *Plugin) holdOutput(rc *models.RequestContext, providerID, model string, base admission.Estimate, mode billing.ReserveMode) (*models.APIError, error) {
 	clearOutputLimit(rc)
-	limits, full := p.outputLimits(rc, providerID, model)
+	limits, room, full := p.outputLimits(rc, providerID, model)
 	if len(limits) == 0 {
 		return p.hold(rc, model, base, mode)
 	}
@@ -69,6 +71,9 @@ func (p *Plugin) holdOutput(rc *models.RequestContext, providerID, model string,
 		est := admission.WorstCase(rc, providerID, model, p.prices, p.settings.markupBps(), limit)
 		if !lowest && est.Micros > free/balanceShare {
 			continue
+		}
+		if limit > room {
+			break // the balance allows more than the context does
 		}
 		est.UnansweredMicros = &owed
 		refused, err := p.hold(rc, model, est, mode)
@@ -108,20 +113,25 @@ func clearOutputLimit(rc *models.RequestContext) {
 // the caller's thinking budget is not below any of them. The last entry is 0, a
 // hold without a limit, when only the smallest one is too small for that budget.
 //
-// Every limit is at most the model's maximum, the lowest maximum of the
-// endpoints the call is pinned to, and what the prompt leaves of the context.
+// Every limit is at most the model's maximum and the lowest maximum of the
+// endpoints the call is pinned to. room is what the prompt leaves of the
+// context. A larger limit becomes room when room is at least 16,384 tokens or
+// the model's maximum; below that it would cut answers that a caller with
+// enough credits gets today, so it stays above room and is not sent. A smaller
+// balance still gets the limits that fit into room.
+//
 // A model without a known maximum gets only the smallest one: a provider refuses
 // a limit above its maximum.
 //
 // An org's default_max_tokens_estimate is the only limit when it is set. full
 // is the limit without that estimate, the balance and an unsized part; a lower
 // one is named in the response header.
-func (p *Plugin) outputLimits(rc *models.RequestContext, providerID, model string) (limits []int, full int) {
+func (p *Plugin) outputLimits(rc *models.RequestContext, providerID, model string) (limits []int, room, full int) {
 	req, b := rc.Request, &rc.Billing
 	if req == nil || req.MaxTokens != nil || req.MaxCompletionTokens != nil || p.settings.DefaultMaxOutputTokens <= 0 ||
 		b.OwnedRequired || b.OwnedRequest || (b.ReservePrice != nil && b.ReservePrice.Inclusive != nil) ||
 		p.listedFree(rc, providerID, model) {
-		return nil, 0
+		return nil, 0, 0
 	}
 	most := math.MaxInt
 	if p.maxOutput != nil {
@@ -132,13 +142,13 @@ func (p *Plugin) outputLimits(rc *models.RequestContext, providerID, model strin
 	if b.EndpointMaxOutput > 0 {
 		most = min(most, b.EndpointMaxOutput)
 	}
-	room := math.MaxInt
+	room = math.MaxInt
 	window := b.EndpointContext
 	if window <= 0 && p.contextLength != nil {
 		window = p.contextLength(providerID, model)
 	}
 	if window > 0 {
-		room = window - inputMargin*billing.EstimateInputTokens(req)
+		room = window - int(inputMargin*float64(billing.EstimateInputTokens(req)))
 	}
 	full = min(p.settings.DefaultMaxOutputTokens, most, room)
 	want := []int{p.settings.DefaultMaxOutputTokens, middleOutputTokens, p.settings.ReserveDefaultOutputTokens}
@@ -154,14 +164,17 @@ func (p *Plugin) outputLimits(rc *models.RequestContext, providerID, model strin
 	}
 	least := min(want[len(want)-1], most)
 	thinking := thinkingBudget(req)
-	if least > room {
-		return nil, 0
+	roomLimits := room >= min(middleOutputTokens, most)
+	if least > room && !roomLimits {
+		return nil, 0, 0
 	}
 	if hasUnsizedPart(req) && thinking < middleOutputTokens {
 		most = min(most, middleOutputTokens)
 	}
 	for _, n := range want {
-		n = min(n, most, room)
+		if n = min(n, most); roomLimits {
+			n = min(n, room)
+		}
 		if n > thinking && (len(limits) == 0 || n < limits[len(limits)-1]) {
 			limits = append(limits, n)
 		}
@@ -169,7 +182,7 @@ func (p *Plugin) outputLimits(rc *models.RequestContext, providerID, model strin
 	if len(limits) > 0 && least <= thinking {
 		limits = append(limits, 0)
 	}
-	return limits, full
+	return limits, room, full
 }
 
 // hasUnsizedPart reports whether a message carries a document, audio or video.
