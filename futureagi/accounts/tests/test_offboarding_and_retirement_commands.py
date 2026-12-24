@@ -34,17 +34,20 @@ from accounts.models.user import OrgApiKey, User
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.services.hard_erase import _GUARD_STATE
 from accounts.services.hard_erase_admin import HardEraseAdminMixin
+from accounts.services.offboarding import hard_erase_organization
 from accounts.services.service_grants import issue_person_grant
 from model_hub.apps import OPERATOR_STARTUP_MUTATION_COMMANDS
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 
+COMMAND = "accounts.management.commands.hard_erase_organization"
 REMOVE_STORED_CONTENT = "agentcc.services.gateway_admin.stored_content.remove"
 RESUME_STORED_CONTENT = "agentcc.services.gateway_admin.stored_content.resume"
 
 
 def _refusal(code: str) -> httpx.Response:
-    return httpx.Response(503, json={"error": {"code": code, "message": "no"}})
+    error = {"code": code, "message": f"why it is\n{code}"}
+    return httpx.Response(503, json={"error": error})
 
 
 TEST_SECRET = hashlib.sha256(b"commands-e2e-test-fixture-key").hexdigest()
@@ -401,12 +404,17 @@ class TestShippedRetireAndHardEraseCommands:
             models=["gpt-4o"],
         )
         org_out = io.StringIO()
-        removed = {"files": 2, "responses": 1, "damaged_left": 0}
+        org_err = io.StringIO()
+        removed = {"files": 2, "responses": 1, "damaged_left": 3}
         with patch(REMOVE_STORED_CONTENT, return_value=removed) as remove:
             call_command(
-                "hard_erase_organization", organization_id=str(org.pk), stdout=org_out
+                "hard_erase_organization",
+                organization_id=str(org.pk),
+                stdout=org_out,
+                stderr=org_err,
             )
         remove.assert_called_once_with(str(org.pk))
+        assert "3 damaged records" in org_err.getvalue()
         assert json.loads(org_out.getvalue())["erased"] is True
         assert json.loads(org_out.getvalue())["gateway"] == removed
         assert not Organization.objects.filter(pk=org.pk).exists()
@@ -421,9 +429,9 @@ class TestShippedRetireAndHardEraseCommands:
             (httpx.Response(403), "set AGENTCC_ADMIN_TOKEN for both", False),
             (httpx.Response(404), "too old for this: update it", False),
             (httpx.Response(405), "too old for this: update it", False),
-            (_refusal("state_folder_not_in_use"), "Start it again when", False),
-            (_refusal("state_folder_left_behind"), "the gateway's README", False),
-            (_refusal("stored_content_left"), "it answered 503", True),
+            (_refusal("state_folder_not_in_use"), "why it is state_folder_not", False),
+            (_refusal("state_folder_left_behind"), "why it is state_folder_le", False),
+            (_refusal("stored_content_left"), "content_left.*Put right", True),
             (httpx.ReadTimeout("slow"), "its answer did not come", True),
             (httpx.Response(204), "it answered 204", True),
             (httpx.Response(308), "it answered 308", True),
@@ -526,10 +534,7 @@ class TestShippedRetireAndHardEraseCommands:
                 raise OperationalError("the connection is lost")
 
         with (
-            patch(
-                "accounts.management.commands.hard_erase_organization.transaction",
-                SimpleNamespace(atomic=atomic),
-            ),
+            patch(f"{COMMAND}.transaction", SimpleNamespace(atomic=atomic)),
             patch(REMOVE_STORED_CONTENT, return_value={"files": 1, "responses": 0}),
             patch(RESUME_STORED_CONTENT) as resume,
             pytest.raises(CommandError, match="are gone. Run this again to finish"),
@@ -537,3 +542,63 @@ class TestShippedRetireAndHardEraseCommands:
             call_command("hard_erase_organization", organization_id=str(org.pk))
         resume.assert_called_once_with(str(org.pk))
         assert Organization.objects.filter(pk=org.pk).exists()
+
+    @pytest.mark.django_db(transaction=True)
+    @pytest.mark.parametrize("skip_gateway", [False, True])
+    @pytest.mark.parametrize("fault", ["database", "connection", "cache"])
+    def test_hard_erase_organization_tells_a_later_fault_from_a_failed_commit(
+        self, fault, skip_gateway
+    ):
+        """What runs after the commit fails inside the same block."""
+        org, _ws, _owner, _member = _make_org_with_owner_and_member(
+            uuid.uuid4().hex[:8]
+        )
+
+        def fail():
+            if fault == "cache":
+                raise ConnectionError("a later step")
+            if fault == "connection":
+                connection.connection.close()
+            raise OperationalError("a later step")
+
+        def erase(organization):
+            transaction.on_commit(fail)
+            return hard_erase_organization(organization)
+
+        with (
+            patch(f"{COMMAND}.hard_erase_organization", side_effect=erase),
+            patch(REMOVE_STORED_CONTENT, return_value={"files": 1, "responses": 0}),
+            patch(RESUME_STORED_CONTENT) as resume,
+            pytest.raises(CommandError, match="is erased.*Error: a later step"),
+        ):
+            call_command(
+                "hard_erase_organization",
+                organization_id=str(org.pk),
+                skip_gateway=skip_gateway,
+            )
+        resume.assert_not_called()
+        assert not Organization.objects.filter(pk=org.pk).exists()
+
+    def test_hard_erase_organization_does_not_guess_when_the_database_is_away(self):
+        org, _ws, _owner, _member = _make_org_with_owner_and_member(
+            uuid.uuid4().hex[:8]
+        )
+        away = OperationalError("the database is away")
+
+        @contextmanager
+        def atomic():
+            with transaction.atomic():
+                yield
+            model._base_manager.filter.side_effect = away
+            raise away
+
+        with (
+            patch(f"{COMMAND}.transaction", SimpleNamespace(atomic=atomic)),
+            patch(f"{COMMAND}.Organization") as model,
+            patch(REMOVE_STORED_CONTENT, return_value={"files": 1, "responses": 0}),
+            patch(RESUME_STORED_CONTENT) as resume,
+            pytest.raises(CommandError, match="not known whether it took the erase"),
+        ):
+            model._base_manager.filter.return_value.first.return_value = org
+            call_command("hard_erase_organization", organization_id=str(org.pk))
+        resume.assert_not_called()

@@ -85,12 +85,15 @@ type Store struct {
 	redis  *redisBackend
 	dir    *statedir.Dir
 	limits SharedLimits
+	// refused holds what RefuseOrg says when only memory keeps the files.
+	refused statedir.Refused
 }
 
 // NewStore creates a new in-memory file store.
 func NewStore() *Store {
 	return &Store{
-		files: make(map[string]*StoredFile),
+		files:   make(map[string]*StoredFile),
+		refused: make(statedir.Refused),
 	}
 }
 
@@ -188,9 +191,11 @@ func (s *Store) UploadErr(orgID, filename, purpose string, content []byte) (*mod
 	}
 
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.refused.Has(orgID) {
+		return nil, fmt.Errorf("file store upload: %w", statedir.ErrOwnerRemoved)
+	}
 	s.files[id] = stored
-	s.mu.Unlock()
-
 	return &meta, nil
 }
 
@@ -341,12 +346,20 @@ func (s *Store) DeleteErr(id, orgID string) (bool, error) {
 	return true, nil
 }
 
-// RefuseOrg makes a folder take no new file of orgID for an hour, or take them
-// again. The other stores know no such refusal.
-func (s *Store) RefuseOrg(orgID string, refuse bool) {
-	if s.dir != nil {
+// RefuseOrg makes the store take no new file of orgID for an hour, or take them
+// again. In Redis this holds for every replica.
+func (s *Store) RefuseOrg(orgID string, refuse bool) error {
+	switch {
+	case s.redis != nil:
+		return s.redis.refuse(orgID, refuse)
+	case s.dir != nil:
 		s.dir.RefuseOwner(orgID, refuse)
+	default:
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.refused.Set(orgID, refuse)
 	}
+	return nil
 }
 
 // RemoveOrg removes every file of orgID. others is the number of damaged records

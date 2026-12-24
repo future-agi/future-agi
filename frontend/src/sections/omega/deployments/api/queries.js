@@ -1,4 +1,10 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMemo } from "react";
+import {
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 
 import { useWorkspace } from "src/contexts/WorkspaceContext";
 import { OMEGA_STATE, OmegaError } from "src/sections/omega/shared";
@@ -6,6 +12,7 @@ import { OMEGA_STATE, OmegaError } from "src/sections/omega/shared";
 import { accessTokenSession, keepAccessToken } from "../lib/accessTokens";
 import { useTokenOwner } from "../lib/useAccessToken";
 import { isBusy } from "../lib/format";
+import { deleteFailureOf, restsAtZero } from "../lib/holdState";
 import { isRateLimited, rateLimitDelay } from "../lib/rateLimit";
 import { useDeploymentsApi } from "./DeploymentsApiContext";
 
@@ -78,6 +85,14 @@ export const deploymentKeys = {
   all: (scope) => ["omega-deployments", scope],
   list: (scope) => ["omega-deployments", scope, "list"],
   one: (scope, id) => ["omega-deployments", scope, "deployment", id],
+  afterDelete: (scope, id, state) => [
+    "omega-deployments",
+    scope,
+    "deployment",
+    id,
+    "after-delete",
+    ...state,
+  ],
   health: (scope, id) => [
     "omega-deployments",
     scope,
@@ -140,16 +155,16 @@ export function useDeploymentList(options = {}) {
   });
 }
 
-export function useDeployment(id, options = {}) {
+/** How one deployment is read: by its page, a dialog or a row of the list. */
+function useDetailQuery() {
   const api = useDeploymentsApi();
   const scope = useScope();
   const owner = useTokenOwner();
-  const valid = DEPLOYMENT_ID.test(id || "");
-  return useQuery({
+  return (id) => ({
     queryKey: deploymentKeys.one(scope, id),
     queryFn: () => {
       // A malformed id is simply not a deployment of this workspace.
-      if (!valid)
+      if (!DEPLOYMENT_ID.test(id || ""))
         throw new OmegaError({ state: OMEGA_STATE.NOT_FOUND, status: 404 });
       const session = accessTokenSession();
       return api
@@ -159,8 +174,58 @@ export function useDeployment(id, options = {}) {
     enabled: Boolean(id),
     refetchInterval: detailPollInterval,
     retry: retryRead,
-    ...options,
   });
+}
+
+export function useDeployment(id, options = {}) {
+  const detailQuery = useDetailQuery();
+  return useQuery({ ...detailQuery(id), ...options });
+}
+
+const statesAfterDelete = (details) =>
+  details.map(({ data }) =>
+    data
+      ? [
+          data.id,
+          {
+            operation: data.operation,
+            revisions: data.revisions,
+            // One that is asleep does not answer either and is not down.
+            health: restsAtZero(data) ? undefined : data.health,
+          },
+        ]
+      : null,
+  );
+
+/**
+ * The rows of the list, where a delete that failed comes with what only the
+ * detail says: whether a revision went live after it, and whether the agent
+ * runs. This rare row is read once for each state it is in, not with every
+ * poll, and until then it says no more than the list does.
+ */
+export function useRowsAfterDelete(deployments) {
+  const scope = useScope();
+  const detailQuery = useDetailQuery();
+  const states = useQueries({
+    queries: deployments
+      .filter(deleteFailureOf)
+      .map(({ id, deletion, updatedAt }) => ({
+        ...detailQuery(id),
+        queryKey: deploymentKeys.afterDelete(scope, id, [
+          deletion.id,
+          updatedAt,
+        ]),
+        refetchInterval: false,
+        staleTime: 60_000,
+      })),
+    combine: statesAfterDelete,
+  });
+  return useMemo(() => {
+    const byId = new Map(states.filter(Boolean));
+    return deployments.map((row) =>
+      byId.has(row.id) ? { ...row, ...byId.get(row.id) } : row,
+    );
+  }, [deployments, states]);
 }
 
 /**

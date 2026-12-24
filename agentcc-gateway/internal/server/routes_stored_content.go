@@ -38,7 +38,8 @@ type removedContentView struct {
 
 // handleRemoveStoredContent serves DELETE /-/orgs/{org_id}/stored-content
 // (admin): it removes the organization's uploaded files and stored responses,
-// and the state folder takes no new ones of it for an hour. The control plane
+// and takes no new ones of it for an hour, but responses in Redis, which expire
+// there. The control plane
 // calls it when an organization is erased. It answers 200 only when none is
 // left; after another answer the call can be repeated.
 func (s *Server) handleRemoveStoredContent(w http.ResponseWriter, r *http.Request) {
@@ -55,7 +56,10 @@ func (s *Server) handleRemoveStoredContent(w http.ResponseWriter, r *http.Reques
 		refuse(code, reason)
 		return
 	}
-	s.refuseStoredContent(orgID, true)
+	if err := s.refuseStoredContent(orgID, true); err != nil {
+		refuse(codeStoredContentLeft, fmt.Sprintf("removed nothing: %v", err))
+		return
+	}
 	files, damagedFiles, err := s.handlers.fileStore.RemoveOrg(orgID)
 	responses, damagedResponses := 0, 0
 	if err == nil {
@@ -74,7 +78,7 @@ func (s *Server) handleRemoveStoredContent(w http.ResponseWriter, r *http.Reques
 }
 
 // handleResumeStoredContent serves POST
-// /-/orgs/{org_id}/stored-content/resume (admin): the state folder takes files
+// /-/orgs/{org_id}/stored-content/resume (admin): the gateway takes files
 // and responses of the organization again. The control plane calls it when the
 // erase did not happen after all.
 func (s *Server) handleResumeStoredContent(w http.ResponseWriter, r *http.Request) {
@@ -82,13 +86,16 @@ func (s *Server) handleResumeStoredContent(w http.ResponseWriter, r *http.Reques
 	if orgID == "" {
 		return
 	}
-	s.refuseStoredContent(orgID, false)
+	if err := s.refuseStoredContent(orgID, false); err != nil {
+		models.WriteError(w, &models.APIError{Status: http.StatusServiceUnavailable, Type: models.ErrTypeServer, Code: "store_unavailable", Message: err.Error()})
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]string{"org_id": orgID})
 }
 
-func (s *Server) refuseStoredContent(orgID string, refuse bool) {
-	s.handlers.fileStore.RefuseOrg(orgID, refuse)
+func (s *Server) refuseStoredContent(orgID string, refuse bool) error {
 	s.handlers.responsesStore.RefuseOrg(orgID, refuse)
+	return s.handlers.fileStore.RefuseOrg(orgID, refuse)
 }
 
 // unusedStateDir looks after a state folder that is set and that this gateway

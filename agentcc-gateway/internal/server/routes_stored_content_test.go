@@ -118,6 +118,15 @@ func TestRemoveStoredContentWithoutAFolder(t *testing.T) {
 			if w := doReplicaHTTP(srv, http.MethodGet, "/v1/files/"+theirs, replicaForeignToken, nil, nil); w.Code != http.StatusOK {
 				t.Errorf("the other organization's file: %d", w.Code)
 			}
+
+			if w := uploadFile(t, srv, replicaOwnerToken, []byte("late")); w.Code != http.StatusServiceUnavailable {
+				t.Errorf("a late upload: %d %s", w.Code, w.Body)
+			}
+			uploadedID(t, uploadFile(t, srv, replicaForeignToken, []byte("theirs, too")))
+			if w := doReplicaHTTP(srv, http.MethodPost, "/-/orgs/alpha/stored-content/resume", replicaAdminToken, nil, nil); w.Code != http.StatusOK {
+				t.Fatalf("the resume: %d %s", w.Code, w.Body)
+			}
+			uploadedID(t, uploadFile(t, srv, replicaOwnerToken, []byte("again")))
 		})
 	}
 }
