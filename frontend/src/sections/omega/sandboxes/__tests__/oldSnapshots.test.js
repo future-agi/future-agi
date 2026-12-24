@@ -100,6 +100,7 @@ describe("old snapshots", () => {
       vanished: 0,
       failed: [{ snapshot: snapshots[0], error: broken }],
       unknown: [],
+      late: [],
       left: 0,
     });
     expect(deletedLine(result)).toBe(
@@ -131,6 +132,22 @@ describe("old snapshots", () => {
     });
     expect(unread.result).toMatchObject({ deleted: 0, gone: 0 });
     expect(unread.result.failed).toHaveLength(4);
+  });
+
+  it("doesn't call one failed that the server may still delete", async () => {
+    const slow = { a: refusal(504), b: refusal(504), c: refusal(500) };
+    const { result, snapshots } = await run(slow, async () => [
+      made("b"),
+      made("c"),
+    ]);
+    expect(result).toMatchObject({ deleted: 1, vanished: 1, unknown: [] });
+    expect(result.late.map((one) => one.snapshot)).toEqual([snapshots[1]]);
+    expect(result.failed.map((one) => one.snapshot)).toEqual([snapshots[2]]);
+    const unread = await run({ a: refusal(504) }, async () => {
+      throw new Error("No connection");
+    });
+    expect(unread.result).toMatchObject({ deleted: 3, unknown: [] });
+    expect(unread.result.late).toHaveLength(1);
   });
 
   it("counts one as deleted when only its answer was lost", async () => {

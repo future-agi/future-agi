@@ -6,7 +6,7 @@ import { createOmegaClient } from "src/sections/omega/shared/omegaClient";
 import { OmegaError, OMEGA_STATE } from "src/sections/omega/shared/omegaStates";
 import axios from "src/utils/axios";
 
-import { isUnanswered, maySendAgain } from "../api/makeOnce";
+import { isUnanswered, makeErrorText, maySendAgain } from "../api/makeOnce";
 import { createSandboxesApi } from "../api/sandboxesApi";
 import CreateSandboxDrawer from "../create/CreateSandboxDrawer";
 import DetailActions from "../detail/DetailActions";
@@ -80,6 +80,10 @@ const stillWorking = () =>
     message: "A request with this Idempotency-Key is already in progress.",
   });
 
+/** It was made at the first send, and the server started anew since then. */
+const noLongerKept = () =>
+  Object.assign(stillWorking(), { detail: { reason: "answer_not_kept" } });
+
 /**
  * A server that remembers keys, as the real one does: a key it has seen gets
  * the first answer again, also when that was a refusal. `answers` lists what
@@ -96,6 +100,7 @@ function server(answers, make) {
     const { idempotencyKey } = args[args.length - 1];
     const next = answers.shift() ?? "ok";
     if (next === "busy") throw stillWorking();
+    if (next === "not kept") throw noLongerKept();
     if (next === "full") throw full();
     if (next === "no key") throw noSignInKey();
     if (next === "restarts") throw gatewayRestarts();
@@ -243,6 +248,32 @@ describe("one click makes one thing", () => {
       await screen.findByText(/holds more files than can be copied/),
     ).toHaveTextContent("Delete large files");
     expect(fork).toHaveBeenCalledTimes(1);
+  });
+
+  it("Fork: says at once that the copy was made when only its answer is gone", async () => {
+    const { call, made } = server(["lost", "not kept"], copy);
+    renderSandboxes(<DetailActions sandbox={sandbox} />, {
+      api: fakeApi({ fork: call }),
+    });
+    fireEvent.click(screen.getByTestId("sandbox-fork"));
+    expect(
+      await screen.findByText(
+        /^The copy was made, but the answer did not arrive here\. Look in the list of sandboxes\./,
+        {},
+        { timeout: 3000 },
+      ),
+    ).toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    expect(call).toHaveBeenCalledTimes(2);
+    expect(made).toHaveLength(1);
+    expect(
+      makeErrorText(noLongerKept(), {
+        what: "The snapshot",
+        where: "this list",
+      }),
+    ).toBe(
+      "The snapshot was made, but the answer did not arrive here. Look in this list.",
+    );
   });
 
   it("Fork: stops asking before the server can have forgotten the request", async () => {
@@ -694,6 +725,7 @@ describe("when a request may be sent again", () => {
     ],
     ["a sandbox machine that is out", machineOut, false, true],
     ["work that still goes on", stillWorking(), true, true],
+    ["work that is done, without its answer", noLongerKept(), false, true],
     ["a server without room", full(), true, false],
     [
       "a refusal",
