@@ -60,7 +60,11 @@ import { getBillingV2Endpoint } from "src/sections/settings/BillingV2/retentionC
 import AddonSpendLimitWarning from "./AddonSpendLimitWarning";
 import SalesPlanCard from "./SalesPlanCard";
 import PlanSetupNotice from "./PlanSetupNotice";
-import { announceNewSpendLimit } from "./newSpendLimit";
+import {
+  announceChangedSpendLimit,
+  announceNewSpendLimit,
+} from "./newSpendLimit";
+import { forgetPurchase, readPurchase, savePurchase } from "./planPurchase";
 import {
   ENTERPRISE_SALES_URL,
   findCatalogPlan,
@@ -1176,8 +1180,8 @@ export default function PricingPage() {
     error: null,
     unavailable: false,
   });
-  // After the card page: null, "waiting" for the new plan, or "late".
-  const [planSetup, setPlanSetup] = useState(null);
+  // After the card page: the purchase whose plan the page still waits for.
+  const [purchase, setPurchase] = useState(null);
   const [downgradeOpen, setDowngradeOpen] = useState(false);
 
   const fetchPlanPreview = useCallback(async (targetPlan, interval) => {
@@ -1232,13 +1236,34 @@ export default function PricingPage() {
     let cancelled = false;
     let pollTimer = null;
 
+    const kept = readPurchase();
+    // The page was left or loaded again while the plan was being set up.
+    const isResumed = !upgrade && Boolean(kept?.since);
+
+    const waitForPlan = (bought) => {
+      savePurchase(bought);
+      if (!cancelled) setPurchase(bought);
+    };
+    const stopWaiting = () => {
+      forgetPurchase();
+      if (!cancelled) setPurchase(null);
+    };
+
     const MAX_PENDING_POLL_ATTEMPTS = 15;
     const PENDING_POLL_INTERVAL_MS = 2000;
+    const LATE_POLL_INTERVAL_MS = 15_000;
 
     const pollUntilPlanActive = async (expectedPlan, attempt = 0) => {
       if (cancelled) return;
+      if (isResumed && !readPurchase()) {
+        // The purchase failed after all, or is too long ago.
+        setPurchase(null);
+        return;
+      }
       try {
-        const pollRes = await axios.get(endpoints.settings.v2.plansAndAddons);
+        const pollRes = await axios.get(endpoints.settings.v2.plansAndAddons, {
+          timeout: LATE_POLL_INTERVAL_MS,
+        });
         if (cancelled) return;
         const planData = pollRes?.data?.result ?? pollRes?.data;
         const v2Plan = String(planData?.plan_v2 || "").toLowerCase();
@@ -1251,7 +1276,8 @@ export default function PricingPage() {
           enqueueSnackbar("Plan upgraded successfully!", {
             variant: "success",
           });
-          setPlanSetup(null);
+          announceChangedSpendLimit(readPurchase()?.cap, planData.hard_cap_usd);
+          stopWaiting();
           return;
         }
       } catch {
@@ -1263,13 +1289,18 @@ export default function PricingPage() {
           PENDING_POLL_INTERVAL_MS,
         );
       } else if (!cancelled) {
-        setPlanSetup("late");
+        pollTimer = setTimeout(
+          () => pollUntilPlanActive(expectedPlan, attempt + 1),
+          LATE_POLL_INTERVAL_MS,
+        );
       }
     };
 
     if (upgrade === "success" && sessionId) {
       let isStillPending = false;
-      setPlanSetup("waiting");
+      let isLimitSaid = false;
+      const bought = { ...kept, since: Date.now() };
+      waitForPlan(bought);
       axios
         .put(endpoints.settings.v2.upgradeToPayg, { session_id: sessionId })
         .then((res) => {
@@ -1277,6 +1308,7 @@ export default function PricingPage() {
           const result = res?.data?.result;
           if (res?.status === 202 || result?.status === "pending") {
             isStillPending = true;
+            waitForPlan({ ...bought, plan: result?.plan || "team" });
             enqueueSnackbar(
               result?.message ||
                 "Plan upgrade is activating — refreshing your plan status.",
@@ -1295,13 +1327,13 @@ export default function PricingPage() {
           enqueueSnackbar("Plan upgraded successfully!", {
             variant: "success",
           });
-          announceNewSpendLimit(result);
+          isLimitSaid = announceNewSpendLimit(result);
           queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
           queryClient.invalidateQueries({ queryKey: ["v2-billing-overview"] });
           queryClient.invalidateQueries({ queryKey: ["v2-usage-overview"] });
         })
         .catch((err) => {
-          setPlanSetup(null);
+          stopWaiting();
           if (cancelled) return;
           enqueueSnackbar(
             err?.response?.data?.result || "Failed to confirm upgrade",
@@ -1309,19 +1341,31 @@ export default function PricingPage() {
           );
         })
         .finally(async () => {
+          // Left meanwhile: the page goes on from the kept purchase next time.
+          if (cancelled) return;
           // Clean URL params
           window.history.replaceState({}, "", window.location.pathname);
-          if (cancelled || isStillPending) return;
+          if (isStillPending) return;
           // The waiting line goes when the page shows the answer.
           await queryClient.invalidateQueries(
             { queryKey: PLANS_QUERY_KEY },
             { cancelRefetch: false },
           );
-          if (!cancelled) setPlanSetup(null);
+          stopWaiting();
+          if (isLimitSaid) return;
+          announceChangedSpendLimit(
+            bought.cap,
+            queryClient.getQueryData(PLANS_QUERY_KEY)?.data?.result
+              ?.hard_cap_usd,
+          );
         });
     } else if (upgrade === "cancelled") {
+      forgetPurchase();
       enqueueSnackbar("Upgrade cancelled", { variant: "info" });
       window.history.replaceState({}, "", window.location.pathname);
+    } else if (isResumed) {
+      setPurchase(kept);
+      pollUntilPlanActive(kept.plan || "team");
     }
 
     return () => {
@@ -1382,6 +1426,7 @@ export default function PricingPage() {
       const result = res.data?.result;
       if (result?.checkout_url) {
         // Redirect to Stripe Checkout when no default payment method is on file
+        savePurchase({ plan: payload.plan, cap: data?.hard_cap_usd });
         window.location.href = result.checkout_url;
         return result;
       }
@@ -1589,8 +1634,15 @@ export default function PricingPage() {
     Boolean(!isLoading && !data?.custom_contract && !data?.scoped_credits),
   );
 
-  const planSetupNotice = planSetup && (
-    <PlanSetupNotice isLate={planSetup === "late"} />
+  // The page's own plan decides, however it got here. An address without a
+  // known purchase ends at any paid plan, so nothing false is said beside it.
+  const shownPlan = String(data?.plan_v2 || "").toLowerCase();
+  const isPlanThere = purchase?.plan
+    ? shownPlan === purchase.plan
+    : !["", "free", "developer"].includes(shownPlan);
+  const isWaitingForPlan = purchase !== null && !isPlanThere;
+  const planSetupNotice = isWaitingForPlan && (
+    <PlanSetupNotice since={purchase.since} />
   );
 
   if (isLoading) {
@@ -2047,7 +2099,7 @@ export default function PricingPage() {
                     isAnnual={isAnnual}
                     currentRank={currentPlanRank}
                     onUpgrade={handleUpgrade}
-                    isWaiting={planSetup !== null}
+                    isWaiting={isWaitingForPlan}
                     signupCreditEligible={
                       data?.signup_credit_eligible !== false
                     }
@@ -2061,7 +2113,7 @@ export default function PricingPage() {
                   pricingV2={data?.pricing_v2}
                   isCurrent={isActiveTier}
                   onUpgrade={handleUpgrade}
-                  isWaiting={planSetup !== null}
+                  isWaiting={isWaitingForPlan}
                   signupCreditEligible={data?.signup_credit_eligible !== false}
                 />
               );
