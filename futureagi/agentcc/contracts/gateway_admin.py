@@ -602,6 +602,7 @@ class BudgetsConfig(GatewayAdminContractModel):
     tags: dict[str, BudgetLevelConfig] | None = None
     fail_mode: Literal["closed", "open"] | None = Field(None, validation_alias=AliasChoices('fail_mode', 'failMode'))
     no_max_tokens: Literal["reserve_default", "clamp"] | None = Field(None, validation_alias=AliasChoices('no_max_tokens', 'noMaxTokens'))
+    admission_estimate: bool | None = Field(None, validation_alias=AliasChoices('admission_estimate', 'admissionEstimate'))
 
 
 class CustomPricing(GatewayAdminContractModel):

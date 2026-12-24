@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -106,7 +107,7 @@ func (h *Handlers) TextCompletion(w http.ResponseWriter, r *http.Request) {
 
 	// Resolve timeout.
 	timeout := h.resolveTimeout(rc, r)
-	ctx, cancel := context.WithTimeout(r.Context(), timeout)
+	ctx, cancel := withRequestTimeout(r.Context(), r, timeout, req.Stream)
 	defer cancel()
 	rc.Metadata["timeout_ms"] = fmt.Sprintf("%d", timeout.Milliseconds())
 
@@ -146,7 +147,7 @@ func (h *Handlers) TextCompletion(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Resolve provider.
-	provider, upstreamModel, err := h.resolveProvider(ctx, rc, req.Model)
+	provider, upstreamModel, err := h.resolveProvider(ctx, rc, orgCfg, req.Model)
 	if err != nil {
 		// If global registry doesn't know this model, try org provider model lists.
 		if orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
@@ -209,7 +210,9 @@ func (h *Handlers) TextCompletion(w http.ResponseWriter, r *http.Request) {
 		// The cache key is built from ToChatRequest, which drops echo and
 		// best_of (logprobs and suffix get their own partitions), so a cached
 		// answer could not be served losslessly to a request that sets them.
-		rc.Flags.CacheBypass = req.Echo || req.BestOf != nil
+		// It also joins a list of prompts into one text, which is another
+		// prompt with another answer.
+		rc.Flags.CacheBypass = req.Echo || req.BestOf != nil || !bytes.HasPrefix(req.Prompt, []byte(`"`))
 		if messages, inspectable := textInputMessages(req.Prompt); inspectable {
 			selected := *rc.Request
 			selected.Messages = messages
@@ -290,6 +293,10 @@ func (h *Handlers) handleCompletionNative(ctx context.Context, w http.ResponseWr
 	if req.Suffix != "" {
 		rc.Metadata["cache_native_suffix"] = "1"
 	}
+	// Without max_tokens the endpoint's own default applies, not chat's.
+	if req.MaxTokens == nil {
+		rc.Metadata["cache_native_default_limit"] = "1"
+	}
 
 	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
 		var resp *models.CompletionResponse
@@ -325,11 +332,11 @@ func (h *Handlers) handleCompletionNative(ctx context.Context, w http.ResponseWr
 	// block, and nativeResp is never served.
 	prepareTextInspection(ctx, rc, "completions")
 	if err := pipelineErr(rc, h.engine.Process(ctx, rc, providerCall)); err != nil {
-		h.recordAccountPoolOutcome(rc, err)
+		h.recordAccountPoolOutcome(ctx, rc, err)
 		models.WriteErrorFromError(w, providerFailure(rc, err))
 		return
 	}
-	h.recordAccountPoolOutcome(rc, nil)
+	h.recordAccountPoolOutcome(ctx, rc, nil)
 
 	if isConditionalCacheHit(rc) {
 		h.writeConditionalCacheHit(w, rc)
@@ -412,11 +419,11 @@ func (h *Handlers) handleCompletionNonStream(ctx context.Context, w http.Respons
 	// block, not answered 500 for the response it dropped.
 	prepareTextInspection(ctx, rc, "completions")
 	if err := pipelineErr(rc, h.engine.Process(ctx, rc, providerCall)); err != nil {
-		h.recordAccountPoolOutcome(rc, err)
+		h.recordAccountPoolOutcome(ctx, rc, err)
 		models.WriteErrorFromError(w, providerFailure(rc, err))
 		return
 	}
-	h.recordAccountPoolOutcome(rc, nil)
+	h.recordAccountPoolOutcome(ctx, rc, nil)
 
 	if isConditionalCacheHit(rc) {
 		h.writeConditionalCacheHit(w, rc)
@@ -509,7 +516,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 	// way.
 	prepareTextInspection(ctx, rc, "completions")
 	if err := pipelineErr(rc, h.engine.Process(ctx, rc, providerCall)); err != nil {
-		h.recordAccountPoolOutcome(rc, err)
+		h.recordAccountPoolOutcome(ctx, rc, err)
 		models.WriteErrorFromError(w, providerFailure(rc, err))
 		return
 	}
@@ -527,6 +534,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 		models.WriteError(w, models.ErrInternal("no stream from provider"))
 		return
 	}
+	models.StreamStarted(ctx)
 
 	// A stream that a blocking check on the answer reads is held until the
 	// checks have passed the whole answer (heldStream), as on a chat stream.
@@ -538,8 +546,17 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 	}
 	sseWriter.WriteHeaders()
 
-	// Track last usage from stream chunks for post-plugin cost/credits tracking.
-	var lastUsage *models.Usage
+	// Track the usage the upstream reports for post-plugin cost/credits
+	// tracking, and what was received, for a stream that ends before it.
+	var lastUsage, provisionalUsage *models.Usage
+	var streamed streamedOutput
+	begun := false // the model's output has begun, which is when a chat stream starts
+	streamAttemptID := latestStreamAttempt(rc)
+	// Whether the upstream closed its stream itself, and whether the client
+	// stopped taking it.
+	var upstreamEnded, clientWriteFailed bool
+	// The usage the request is billed on, once the stream has ended.
+	var metered *models.Usage
 	// The stream's id and created, for the final usage chunk.
 	var streamID string
 	var streamCreated int64
@@ -553,19 +570,34 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 
 	// finalizeStream populates rc.Response with accumulated usage and runs
 	// post-plugins (cost, credits, logging). Must be called before every return.
-	// It returns the usage the client sees, the one billed (nil when the
-	// upstream sent none).
+	// It returns the usage the client sees, the one billed: the upstream's, or,
+	// as on a chat stream, the estimate when the upstream sent none
+	// (meteredStreamUsage; nil when neither is known). A stream that ended
+	// before any output is no started one on chat: it is billed on what the
+	// upstream reported, and never on an estimate of its prompt.
 	finalizeStream := func(detach bool) *models.Usage {
+		reported := lastUsage
+		if reported == nil {
+			reported = provisionalUsage
+		}
+		bindStreamEvidence(rc, streamAttemptID, streamed.generation, reported)
+		metered = lastUsage
+		if begun {
+			metered = h.meteredStreamUsage(ctx, rc, streamAttemptID, reported, &streamed, upstreamEnded, clientWriteFailed)
+		}
 		rc.Response = &models.ChatCompletionResponse{
-			Object: "chat.completion",
-			Model:  rc.ResolvedModel,
-			Usage:  lastUsage,
+			ID:               streamID,
+			Object:           "chat.completion",
+			Created:          streamCreated,
+			Model:            rc.ResolvedModel,
+			Usage:            metered,
+			UpstreamProvider: streamed.provider,
 		}
 		capture.applyTo(rc.Response)
 		held.beforeChecks(rc, capture.complete())
 		h.engine.RunPostPlugins(checksContext(ctx, held, detach), rc)
-		h.recordAccountPoolOutcome(rc, nil)
-		return billedUsage(rc, lastUsage)
+		h.recordAccountPoolOutcome(ctx, rc, nil)
+		return billedUsage(rc, metered)
 	}
 
 	// writeChunk writes a chat chunk to the client as a legacy completion
@@ -579,7 +611,11 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 			)
 			return nil
 		}
-		return sseWriter.WriteRaw(data)
+		if err := sseWriter.WriteRaw(data); err != nil {
+			clientWriteFailed = true
+			return err
+		}
+		return nil
 	}
 	// For a client that did not ask for usage, each choice's finish chunk
 	// waits for the upstream's end and goes out with the billed usage
@@ -630,11 +666,16 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 		}
 		// Meter upstream usage but send only billed usage, on the final usage
 		// chunk or held finish chunk, according to the client's request.
+		if chunk.ProvisionalUsage != nil {
+			provisionalUsage = models.MergeUsage(provisionalUsage, chunk.ProvisionalUsage)
+		}
 		if chunk.Usage != nil {
-			lastUsage = chunk.Usage
+			lastUsage = models.MergeUsage(lastUsage, chunk.Usage)
 			chunk.Usage = nil
 		}
 		capture.observe(chunk)
+		streamed.observe(chunk)
+		begun = begun || chunkCarriesOutput(chunk)
 		if !clientGetsStreamChunk(chunk) {
 			return nil
 		}
@@ -652,6 +693,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 	observeTTFT(*firstChunk, upstreamStart.Add(firstChunkLatency))
 	if err := consumeChunk(*firstChunk); err != nil {
 		slog.Warn("error writing first completion stream chunk", "request_id", rc.RequestID, "error", err)
+		markShutdownCut(ctx, rc, false)
 		finalizeStream(false)
 		return
 	}
@@ -666,6 +708,10 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 		lease.Complete(ctx, outcome.err)
 		h.recordProviderOutcome(ctx, provider, firstChunkLatency, outcome.err)
 		apiErr := outcome.apiError(ctx)
+		if apiErr != nil && apiErr.BillingEvidence != nil {
+			streamed.generation.Observe(apiErr.BillingEvidence.Generation)
+			lastUsage = models.MergeUsage(lastUsage, apiErr.BillingEvidence.Usage)
+		}
 		if apiErr == nil {
 			finalizeStream(ctx.Err() != nil)
 			return
@@ -747,6 +793,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 				// stream with the guardrail's error event.
 				lease.Complete(ctx, nil)
 				h.recordProviderOutcome(ctx, provider, firstChunkLatency, nil)
+				upstreamEnded = true
 				usage := finalizeStream(false)
 				// A held stream whose answer is refused carries only the
 				// guardrail's error event, then the usage chunk when the
@@ -761,7 +808,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 				// metadata, gets it once, right before [DONE], with empty
 				// choices (OpenAI's streaming contract).
 				if wantsFinalStreamChunk(rc) {
-					final := models.CompletionStreamChunkFromChat(*h.buildStreamingMetadataChunk(rc, streamID, streamCreated, lastUsage))
+					final := models.CompletionStreamChunkFromChat(*h.buildStreamingMetadataChunk(rc, streamID, streamCreated, metered))
 					if data, err := json.Marshal(final); err == nil {
 						if err := sseWriter.WriteRaw(data); err != nil {
 							slog.Warn("error writing final completion usage chunk",
@@ -780,6 +827,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 					"request_id", rc.RequestID,
 					"error", err,
 				)
+				markShutdownCut(ctx, rc, false)
 				finalizeStream(false)
 				return
 			}
@@ -805,6 +853,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 								"request_id", rc.RequestID,
 								"error", writeErr,
 							)
+							markShutdownCut(ctx, rc, false)
 							finalizeStream(false)
 							return
 						}

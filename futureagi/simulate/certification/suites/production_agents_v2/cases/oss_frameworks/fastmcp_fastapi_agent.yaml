@@ -1,0 +1,19 @@
+case_key: fastmcp_fastapi_agent
+name: FastMCP + FastAPI two-process agent
+tiers:
+- full
+source:
+  kind: github
+  repository: ZhouhaoJiang/fastapi-with-fatmcp-agent
+  commit_sha: f6d4b179bf24eeaaea3da091cb886721fe45dd33
+agent:
+  connector: auto
+  credentials:
+  - openai-agentcc
+  env_preset: agentcc-openai
+authorization: futureagi
+expect:
+  outcome: completed
+known_issue:
+  url: https://github.com/future-agi/future-agi/issues/14909
+  reason: two_process_start_fastmcp_fastapi

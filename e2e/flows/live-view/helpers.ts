@@ -1619,31 +1619,6 @@ export function attachLiveT17BrowserAudit(
   };
 }
 
-/** Reads the real baseline reproduce run + AgentFixRun created by Run Epoch from an issue (E2E-16). */
-export function getIssueJobBaselineRun(issueJobId: string): {
-  issueJobId: string;
-  jobId: string | null;
-  runTestId: string | null;
-  testExecutionId: string | null;
-  fixRunId: string | null;
-  epochUrl: string | null;
-} {
-  return runLiveViewSeedScript({
-    SEED_SUFFIX: seedSuffix(),
-    LIVE_VIEW_SEED_OPTIONS: JSON.stringify({
-      action: 'get_issue_job_baseline_run',
-      issue_job_id: issueJobId,
-    }),
-  }) as {
-    issueJobId: string;
-    jobId: string | null;
-    runTestId: string | null;
-    testExecutionId: string | null;
-    fixRunId: string | null;
-    epochUrl: string | null;
-  };
-}
-
 /**
  * Submits a real run via POST /simulate/api/harness-environments/{id}/run/ with
  * an Idempotency-Key header. Under HARNESS_GUEST_DRIVER=fake, the backend dispatches

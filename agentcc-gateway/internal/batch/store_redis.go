@@ -148,7 +148,7 @@ if redis.call('HEXISTS', KEYS[1], 'accepted') == 1 then return -1 end
 if redis.call('HEXISTS', KEYS[1], 'completed_ns') == 1 then return -1 end
 if redis.call('EXISTS', KEYS[3]) == 1 then return -1 end
 if redis.call('EXISTS', KEYS[4]) == 1 then return -1 end
-redis.call('HSET', KEYS[1], 'status', 'cancelled', 'cancel', '1', 'completed_ns', ARGV[1])
+redis.call('HSET', KEYS[1], 'status', 'cancelled', 'cancel', '1', 'completed_ns', ARGV[1], 'kept_ms', ARGV[2])
 redis.call('DEL', KEYS[2])
 redis.call('PEXPIRE', KEYS[1], ARGV[2])
 return 1
@@ -215,7 +215,7 @@ end
 if redis.call('HGET', KEYS[1], 'status') == 'processing' then
   redis.call('HSET', KEYS[1], 'status', 'completed')
 end
-redis.call('HSET', KEYS[1], 'completed_ns', ARGV[3])
+redis.call('HSET', KEYS[1], 'completed_ns', ARGV[3], 'kept_ms', ARGV[4])
 redis.call('DEL', KEYS[3])
 redis.call('PEXPIRE', KEYS[1], ARGV[4])
 redis.call('PEXPIRE', KEYS[4], ARGV[4])
@@ -402,7 +402,7 @@ func (s *RedisStore) Meta(ctx context.Context, id string) (*Meta, error) {
 	}
 	if ns, err := strconv.ParseInt(fields["completed_ns"], 10, 64); err == nil {
 		t := time.Unix(0, ns)
-		m.CompletedAt = &t
+		m.CompletedAt, m.ExpiresAt = &t, expiryOf(t, fields)
 	}
 	return m, nil
 }
@@ -780,7 +780,18 @@ func listRowFromMetaFields(id string, fields map[string]string) ListRow {
 	}
 	if ns, err := strconv.ParseInt(fields["completed_ns"], 10, 64); err == nil {
 		t := time.Unix(0, ns)
-		row.CompletedAt = &t
+		row.CompletedAt, row.ExpiresAt = &t, expiryOf(t, fields)
 	}
 	return row
+}
+
+// expiryOf is until when a batch that ended at ended is kept, nil for one
+// that ended on a version that did not record it.
+func expiryOf(ended time.Time, fields map[string]string) *time.Time {
+	ms, err := strconv.ParseInt(fields["kept_ms"], 10, 64)
+	if err != nil {
+		return nil
+	}
+	at := ended.Add(time.Duration(ms) * time.Millisecond).UTC()
+	return &at
 }

@@ -160,7 +160,19 @@ export const CONTRACT_LISTS_COPY = {
     ]
       .filter(Boolean)
       .join(" · "),
+  objective: {
+    title: () => "Objective",
+    subtitle: "What the environment tests the agent for",
+    id: () => "",
+    idWidth: null,
+    idWeight: 400,
+    textWeight: 500,
+    noun: "objective",
+    field: "Objective",
+    empty: "No objective yet.",
+  },
   notTested: "Not tested",
+  set: "Set",
   edit: "Edit",
   remove: "Remove",
   busy: "The builder is busy. Try again once it finishes.",
@@ -174,13 +186,20 @@ export const CONTRACT_EDIT_COPY = {
     `${n.toLocaleString()} / ${CONTRACT_TEXT_MAX.toLocaleString()} characters`,
   tooLong: `Up to ${CONTRACT_TEXT_MAX.toLocaleString()} characters`,
   addTitle: (noun) => `Add ${noun}`,
-  editTitle: (noun, id) => `Edit ${noun} ${id}`,
-  removeTitle: (noun, id) => `Remove ${noun} ${id}`,
+  editTitle: (noun, id) => [`Edit ${noun}`, id].filter(Boolean).join(" "),
+  setTitle: (noun) => `Set ${noun}`,
+  removeTitle: (noun, id) => [`Remove ${noun}`, id].filter(Boolean).join(" "),
   explain:
-    "This asks the builder to make the change. It lands as a draft that you save as a new environment version, and the scenarios that depend on it are checked again.",
+    "The change waits with your unsaved changes until you save them as a new environment version. The scenarios that depend on it are checked again.",
   removeExplain: (noun) =>
-    `This asks the builder to remove the ${noun}. It lands as a draft that you save as a new environment version, and the scenarios that depend on it are checked again.`,
-  submit: "Ask the builder",
+    `The ${noun} is removed in your unsaved changes until you save them as a new environment version. The scenarios that depend on it are checked again.`,
+  submit: "Save change",
   removeAction: (noun) => `Remove ${noun}`,
-  sent: "The builder is updating the contract. The change shows as a draft for you to save.",
+  refused: "Couldn't make this change. Try again in a moment.",
+  tool: {
+    title: (name) => `Edit ${name}`,
+    description: "Description",
+    effects: "Effects",
+    refuses: "Refuses",
+  },
 };
