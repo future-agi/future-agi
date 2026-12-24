@@ -32,10 +32,10 @@ type Batch struct {
 	// with its cost, but its spend is not the org's.
 	Spend []SpendLine `json:"spend"`
 	MAC   string      `json:"mac"`
-	// Unsure is set when the webhook may have some of the batch: a send of it
-	// got no answer, or the gateway was killed before it knew one. A folder
-	// keeps the mark. Redis does not: an older replica would take a batch with
-	// a field it does not know for a damaged one.
+	// Unsure is set when the webhook may have some of the batch: it is being
+	// sent, a send of it got no answer, or the gateway was killed before it knew
+	// one. The mark is kept beside the batch: an older replica would take a batch
+	// with a field it does not know for a damaged one.
 	Unsure bool `json:"-"`
 }
 

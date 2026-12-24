@@ -16,12 +16,11 @@ type Spool interface {
 	// Acquire takes the drain lease, or returns nil when another holds it.
 	Acquire(ctx context.Context) (Lease, error)
 	Oldest(ctx context.Context, n int) ([]Stored, error)
-	// Unsure returns up to n batches that the webhook may have although they
-	// wait, but for those that skip names: the ones marked so (Batch.Unsure),
-	// and those that a gateway may have been sending when it was killed. It
-	// sends the oldest first, so these are the oldest one that was never sent
-	// and all before it.
-	Unsure(ctx context.Context, n int, skip func(id string) bool) ([]Stored, error)
+	// Unsure names the batches that the webhook may have although they wait
+	// (Batch.Unsure), by id and oldest first. Read returns those of the batches
+	// with these ids that are there.
+	Unsure(ctx context.Context) (ids []string, err error)
+	Read(ctx context.Context, ids []string) ([]Stored, error)
 	Stats(ctx context.Context) (Stats, error)
 	// Waiting names the batches that wait to be delivered, each as it is now:
 	// one that was delivered in part gets another name. Snapshot is the spend
@@ -40,6 +39,9 @@ type Spool interface {
 type Lease interface {
 	Renew(ctx context.Context) bool
 	Release(ctx context.Context)
+	// Sending marks a batch as one that the webhook may have. Delivered ends the
+	// mark, and Update makes it what the batch says.
+	Sending(ctx context.Context, id string) error
 	Delivered(ctx context.Context, id string) error
 	Remove(ctx context.Context, id string) error
 	Evict(ctx context.Context, id string) error

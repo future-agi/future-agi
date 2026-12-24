@@ -85,6 +85,8 @@ type Raw struct {
 	// spend of each: none for one that cannot be read or whose MAC is wrong.
 	waiting []string
 	lines   map[string][]SpendLine
+	// Unsure is set when the webhook may have one of them (Batch.Unsure).
+	Unsure bool
 	// dropped are the batches that left the spool undelivered before that
 	// moment: their spend is in Tombs.
 	dropped   []string

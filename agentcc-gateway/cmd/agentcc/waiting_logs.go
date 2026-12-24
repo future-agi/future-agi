@@ -37,7 +37,6 @@ type waitingLogs struct {
 	// sender sends those of the logs that the control plane may have already
 	// (LogFlusher). Nil when this gateway sends none.
 	sender interface {
-		Unsure() bool
 		SendUnsure(context.Context, logspool.Lease) bool
 	}
 
@@ -106,7 +105,7 @@ func (w *waitingLogs) tryAddTo(ctx context.Context, q spendQuery) (_ *tenant.Spe
 		return summary, false, err
 	}
 	sure := true
-	if q.holds() || w.unsure() {
+	if q.holds() || w.unsure(ctx) {
 		var resume func()
 		resume, sure = w.pause(ctx)
 		defer resume()
@@ -125,7 +124,7 @@ func (w *waitingLogs) tryAddTo(ctx context.Context, q spendQuery) (_ *tenant.Spe
 			slog.Warn("spend seed: the request-log spool could not be read; seeding without it", "error", cmp.Or(spoolErr, err))
 		}
 		return summary, false, nil
-	case now.Delivered(before), sure && w.unsure(): // or sent, and not answered
+	case now.Delivered(before), sure && now.Unsure: // or sent, and not answered
 		return nil, true, nil
 	case !sure:
 		w.pauses.countsTwice()
@@ -180,7 +179,12 @@ func (p *pauses) countsTwice() {
 	p.twice = time.Now()
 }
 
-func (w *waitingLogs) unsure() bool { return w.sender != nil && w.sender.Unsure() }
+// unsure reports whether the control plane may have some of the waiting logs, sent
+// by this gateway or by another one.
+func (w *waitingLogs) unsure(ctx context.Context) bool {
+	ids, err := w.spool.Unsure(ctx)
+	return err != nil || len(ids) > 0
+}
 
 // pause keeps every gateway on this spool from delivering waiting logs until
 // resume is called: they deliver under a lease, and the read then has it. Without
@@ -196,7 +200,7 @@ func (w *waitingLogs) pause(ctx context.Context) (resume func(), sure bool) {
 			return resume, sure
 		}
 		if err != nil || ctx.Err() != nil {
-			return func() {}, !w.unsure()
+			return func() {}, !w.unsure(ctx)
 		}
 		select {
 		case <-ctx.Done():
@@ -223,9 +227,9 @@ func (w *waitingLogs) tryPause(ctx context.Context, end time.Time) (resume func(
 		if lease != nil {
 			p.resume, p.from = logspool.Keep(lease), now
 			ours = true
-			p.sure = !w.unsure()
+			p.sure = !w.unsure(ctx)
 			// Not for each org's own read while the control plane takes none.
-			if !p.sure && now.Sub(p.twice) >= pauseTurn {
+			if !p.sure && w.sender != nil && now.Sub(p.twice) >= pauseTurn {
 				p.sure = w.sender.SendUnsure(ctx, lease)
 			}
 		}

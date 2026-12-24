@@ -62,12 +62,15 @@ func NewStore(client *redisstate.Client, prefix, period string, maxBytes int64) 
 func (s *Store) key(name string) string { return s.prefix + name }
 
 // keys of the spool: batches by id, ids by spool time, ids delivered but not
-// yet removed, each batch's spend and expiry, the byte count, the lease.
+// yet removed, each batch's spend and expiry, the byte count, the ids of the
+// batches that the webhook may have (Batch.Unsure), the lease. An older replica
+// does not know that set: it can leave an id there whose batch is gone.
 func (s *Store) bKey() string     { return s.key("b") }
 func (s *Store) tKey() string     { return s.key("t") }
 func (s *Store) dKey() string     { return s.key("d") }
 func (s *Store) sKey() string     { return s.key("s") }
 func (s *Store) bytesKey() string { return s.key("bytes") }
+func (s *Store) uKey() string     { return s.key("u") }
 func (s *Store) leaseKey() string { return s.key("lease") }
 func (s *Store) tombPrefix() string {
 	return s.key("tomb:")
@@ -88,6 +91,14 @@ type tombLine struct {
 }
 
 const fieldSep = "\x1f"
+
+// flag is b for a script.
+func flag(b bool) string {
+	if b {
+		return "1"
+	}
+	return "0"
+}
 
 func tombField(l SpendLine) string {
 	return strings.Join([]string{l.Org, l.KeyID, l.UserID, l.Model}, fieldSep)
@@ -158,6 +169,7 @@ local function evict(id, keepSpend)
   redis.call('ZREM', KEYS[2], id)
   redis.call('SREM', KEYS[3], id)
   redis.call('HDEL', KEYS[4], id)
+  redis.call('SREM', KEYS[6], id)
   if not j then return 0, 0 end
   local recs = 0
   local ok, batch = pcall(cjson.decode, j)
@@ -170,12 +182,14 @@ local function evict(id, keepSpend)
 end
 `
 
-// KEYS: b, t, d, s, bytes. ARGV: tomb prefix, now ms, id, batch, meta, score, max bytes.
+// KEYS: b, t, d, s, bytes, u. ARGV: tomb prefix, now ms, id, batch, meta, score,
+// max bytes, unsure.
 var putScript = redis.NewScript(evictLua + `
 local id = ARGV[3]
 redis.call('HSET', KEYS[1], id, ARGV[4])
 redis.call('HSET', KEYS[4], id, ARGV[5])
 redis.call('ZADD', KEYS[2], ARGV[6], id)
+if ARGV[8] == '1' then redis.call('SADD', KEYS[6], id) end
 local total = redis.call('INCRBY', KEYS[5], string.len(ARGV[4]))
 local evicted = 0
 local evictedRecords = 0
@@ -193,7 +207,7 @@ end
 return {evicted, evictedRecords}
 `)
 
-// KEYS: b, t, d, s, bytes, lease. ARGV: tomb prefix, now ms, id, token, mode.
+// KEYS: b, t, d, s, bytes, u, lease. ARGV: tomb prefix, now ms, id, token, mode.
 // mode "deliver": mark delivered, then remove if the lease is held.
 // mode "remove": remove without spend (delivered or refused) under the lease.
 // mode "evict": remove keeping its spend as tombstones, under the lease.
@@ -201,7 +215,7 @@ return {evicted, evictedRecords}
 var removeScript = redis.NewScript(evictLua + `
 local id, mode = ARGV[3], ARGV[5]
 if mode == 'deliver' and redis.call('HEXISTS', KEYS[1], id) == 1 then redis.call('SADD', KEYS[3], id) end
-if redis.call('GET', KEYS[6]) ~= ARGV[4] then return -1 end
+if redis.call('GET', KEYS[7]) ~= ARGV[4] then return -1 end
 local keep = 0
 if mode == 'evict' then keep = 1 end
 local n = evict(id, keep)
@@ -209,7 +223,7 @@ if n == 0 then redis.call('SREM', KEYS[3], id) end
 return n
 `)
 
-// KEYS: b, bytes, lease, s, t. ARGV: id, token, batch, meta.
+// KEYS: b, bytes, lease, s, t, u. ARGV: id, token, batch, meta, unsure.
 // A part of the batch can have been delivered, so it waits under another name
 // from now on (Waiting): that of a spool time one millisecond later.
 var updateScript = redis.NewScript(`
@@ -220,6 +234,14 @@ redis.call('HSET', KEYS[1], ARGV[1], ARGV[3])
 redis.call('HSET', KEYS[4], ARGV[1], ARGV[4])
 redis.call('INCRBY', KEYS[2], string.len(ARGV[3]) - string.len(old))
 redis.call('ZINCRBY', KEYS[5], 1, ARGV[1])
+redis.call(ARGV[5] == '1' and 'SADD' or 'SREM', KEYS[6], ARGV[1])
+return 1
+`)
+
+// KEYS: b, lease, u. ARGV: id, token.
+var sendingScript = redis.NewScript(`
+if redis.call('GET', KEYS[2]) ~= ARGV[2] then return -1 end
+if redis.call('HEXISTS', KEYS[1], ARGV[1]) == 1 then redis.call('SADD', KEYS[3], ARGV[1]) end
 return 1
 `)
 
@@ -253,8 +275,8 @@ func (s *Store) Put(ctx context.Context, b *Batch) (evictedBatches, evictedRecor
 		return 0, 0, err
 	}
 	err = s.do(ctx, func(rdb redis.UniversalClient) error {
-		res, err := putScript.Run(ctx, rdb, []string{s.bKey(), s.tKey(), s.dKey(), s.sKey(), s.bytesKey()},
-			s.tombPrefix(), s.now().UnixMilli(), b.ID, raw, m, b.SpooledAt.UnixMilli(), s.maxBytes).Int64Slice()
+		res, err := putScript.Run(ctx, rdb, []string{s.bKey(), s.tKey(), s.dKey(), s.sKey(), s.bytesKey(), s.uKey()},
+			s.tombPrefix(), s.now().UnixMilli(), b.ID, raw, m, b.SpooledAt.UnixMilli(), s.maxBytes, flag(b.Unsure)).Int64Slice()
 		if err != nil {
 			return err
 		}
@@ -320,7 +342,7 @@ func (l *redisLease) remove(ctx context.Context, id, mode string) (bool, error) 
 	err := s.do(ctx, func(rdb redis.UniversalClient) error {
 		var err error
 		n, err = removeScript.Run(ctx, rdb,
-			[]string{s.bKey(), s.tKey(), s.dKey(), s.sKey(), s.bytesKey(), s.leaseKey()},
+			[]string{s.bKey(), s.tKey(), s.dKey(), s.sKey(), s.bytesKey(), s.uKey(), s.leaseKey()},
 			s.tombPrefix(), s.now().UnixMilli(), id, l.token, mode).Int()
 		return err
 	})
@@ -331,6 +353,21 @@ func (l *redisLease) remove(ctx context.Context, id, mode string) (bool, error) 
 		return false, ErrLeaseLost
 	}
 	return n == 1, nil
+}
+
+// Sending marks the batch, so that every replica knows it after a kill of this one.
+func (l *redisLease) Sending(ctx context.Context, id string) error {
+	s := l.store
+	var n int
+	err := s.do(ctx, func(rdb redis.UniversalClient) error {
+		var err error
+		n, err = sendingScript.Run(ctx, rdb, []string{s.bKey(), s.leaseKey(), s.uKey()}, id, l.token).Int()
+		return err
+	})
+	if err == nil && n < 0 {
+		return ErrLeaseLost
+	}
+	return err
 }
 
 // Delivered marks the batch delivered, in the same script that then removes
@@ -376,7 +413,8 @@ func (l *redisLease) Update(ctx context.Context, b *Batch) error {
 	var n int
 	err = s.do(ctx, func(rdb redis.UniversalClient) error {
 		var err error
-		n, err = updateScript.Run(ctx, rdb, []string{s.bKey(), s.bytesKey(), s.leaseKey(), s.sKey(), s.tKey()}, b.ID, l.token, raw, m).Int()
+		n, err = updateScript.Run(ctx, rdb, []string{s.bKey(), s.bytesKey(), s.leaseKey(), s.sKey(), s.tKey(), s.uKey()},
+			b.ID, l.token, raw, m, flag(b.Unsure)).Int()
 		return err
 	})
 	if err == nil && n < 0 {
@@ -411,19 +449,40 @@ func (s *Store) Oldest(ctx context.Context, n int) ([]Stored, error) {
 	return out, err
 }
 
-// Unsure returns the batches, of the n oldest, that the webhook may have.
-func (s *Store) Unsure(ctx context.Context, n int, skip func(id string) bool) ([]Stored, error) {
-	oldest, err := s.Oldest(ctx, n)
-	if err != nil {
-		return nil, err
-	}
-	oldest = slices.DeleteFunc(oldest, func(st Stored) bool { return skip(st.ID) })
-	for i, st := range oldest {
-		if st.Batch != nil && st.Batch.Attempts == 0 {
-			return oldest[:i+1], nil
+// Unsure names the batches that the webhook may have.
+func (s *Store) Unsure(ctx context.Context) ([]string, error) {
+	var out []string
+	err := s.do(ctx, func(rdb redis.UniversalClient) error {
+		marked, err := rdb.SMembersMap(ctx, s.uKey()).Result()
+		if err != nil || len(marked) == 0 {
+			return err
 		}
+		waiting, err := rdb.ZRange(ctx, s.tKey(), 0, -1).Result()
+		if err != nil {
+			return err
+		}
+		done, err := rdb.SMembersMap(ctx, s.dKey()).Result()
+		for _, id := range waiting {
+			_, unsure := marked[id]
+			if _, delivered := done[id]; unsure && !delivered {
+				out = append(out, id)
+			}
+		}
+		return err
+	})
+	return out, err
+}
+
+// Read returns the batches with these ids.
+func (s *Store) Read(ctx context.Context, ids []string) (out []Stored, err error) {
+	if len(ids) == 0 {
+		return nil, nil
 	}
-	return oldest, nil
+	err = s.do(ctx, func(rdb redis.UniversalClient) error {
+		out, err = s.read(ctx, rdb, ids)
+		return err
+	})
+	return out, err
 }
 
 // Waiting names the batches that wait to be delivered, by id and spool time.
@@ -481,10 +540,16 @@ func (s *Store) look(ctx context.Context) (*Raw, error) {
 		tx := rdb.TxPipeline()
 		spooled, done := tx.ZRangeWithScores(ctx, s.tKey(), 0, -1), tx.SMembersMap(ctx, s.dKey())
 		dropped, tombs := tx.ZRange(ctx, s.tombPrefix()+"ids", 0, -1), tx.HGetAll(ctx, s.tombKey(r.TombStart))
+		marked := tx.SMembersMap(ctx, s.uKey())
 		if _, err := tx.Exec(ctx); err != nil {
 			return err
 		}
 		r.waiting, r.dropped = undelivered(spooled.Val(), done.Val()), dropped.Val()
+		r.Unsure = slices.ContainsFunc(r.waiting, func(name string) bool {
+			id, _, _ := strings.Cut(name, "@")
+			_, ok := marked.Val()[id]
+			return ok
+		})
 		var err error
 		r.Tombs, err = tombstones(tombs.Val())
 		return err
@@ -526,6 +591,10 @@ func (s *Store) read(ctx context.Context, rdb redis.UniversalClient, ids []strin
 	for _, id := range delivered {
 		done[id] = true
 	}
+	marked, err := rdb.SMembersMap(ctx, s.uKey()).Result()
+	if err != nil {
+		return nil, err
+	}
 	out := make([]Stored, 0, len(ids))
 	for i, id := range ids {
 		raw, ok := raws[i].(string)
@@ -537,6 +606,7 @@ func (s *Store) read(ctx context.Context, rdb redis.UniversalClient, ids []strin
 		if err := json.Unmarshal([]byte(raw), &b); err != nil || b.ID != id {
 			st.Corrupt = true
 		} else {
+			_, b.Unsure = marked[id]
 			st.Batch = &b
 		}
 		if m, ok := metas[i].(string); ok {

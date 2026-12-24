@@ -1420,12 +1420,13 @@ workspace.
   that waited, with their spend.
 - After a restart the budgets count the recorded spend and that of the logs that
   wait, also when the control plane comes back late. While the gateway reads the
-  recorded spend it sends no waiting logs, but for those that it was sending when
-  it was killed. They go first, as the control plane may have them already: it
-  keeps one log for each request, also when one is sent twice. When it does not
-  take them at that moment, the budgets do not wait for it. Such a log can then
-  count twice until the next restart, and the gateway's log says so. With Redis
-  too.
+  recorded spend it sends no waiting logs, but for those that the control plane
+  may have already: a gateway was sending them when it was killed, or their send
+  got no answer. They go first. The control plane keeps one log for each request,
+  also when one is sent twice. When it does not take them at that moment, or
+  refuses them because of a wrong webhook secret, the budgets do not wait for it.
+  Such a log can then count twice until the next restart, and the gateway's log
+  says so. With Redis too, for the logs of every gateway that shares it.
 - The copy has no request or answer body and no headers, so a log that comes
   back this way shows none, as with Redis. It does hold the client's address,
   the user id, the key's name, metadata, and the text of errors and guardrail

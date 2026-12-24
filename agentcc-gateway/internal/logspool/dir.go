@@ -106,6 +106,14 @@ func NewDirStore(dir, refused *statedir.Dir, period string) *DirStore {
 			slog.Error("log spool: a dropped batch cannot be removed", "error", err)
 		}
 	}
+	// The gateway before may have been sending one when it was killed. The oldest
+	// go first, so that is the oldest one that was never sent, or one before it.
+	for i := range s.batches {
+		s.batches[i].Unsure = true
+		if s.batches[i].Attempts == 0 {
+			break
+		}
+	}
 	return s
 }
 
@@ -275,17 +283,26 @@ func (s *DirStore) Oldest(ctx context.Context, n int) ([]Stored, error) {
 	return s.first(ctx, n, func(dirBatch) bool { return true })
 }
 
-// Unsure returns up to n batches that the webhook may have.
-func (s *DirStore) Unsure(ctx context.Context, n int, skip func(id string) bool) ([]Stored, error) {
-	sent := true // the batches so far were all sent before
-	return s.first(ctx, n, func(b dirBatch) bool {
-		if skip(b.ID) {
-			return false
+// Unsure names the batches that the webhook may have.
+func (s *DirStore) Unsure(ctx context.Context) ([]string, error) {
+	return run(ctx, s, func() (ids []string, _ error) {
+		for _, b := range s.batches {
+			if s.unsure(b) {
+				ids = append(ids, b.ID)
+			}
 		}
-		unsure := sent || b.Unsure
-		sent = sent && b.Attempts > 0
-		return unsure
+		return ids, nil
 	})
+}
+
+func (s *DirStore) unsure(b dirBatch) bool {
+	return b.Unsure && !slices.Contains(s.notes.Batches, b.ID)
+}
+
+// Read returns the batches with these ids, but for those that the disk does not
+// give.
+func (s *DirStore) Read(ctx context.Context, ids []string) ([]Stored, error) {
+	return s.first(ctx, len(ids), func(b dirBatch) bool { return slices.Contains(ids, b.ID) })
 }
 
 // first reads the first n batches that want accepts.
@@ -401,6 +418,7 @@ func (s *DirStore) look() *Raw {
 			r.dropped = append(r.dropped, b.name())
 		} else {
 			r.waiting = append(r.waiting, b.name())
+			r.Unsure = r.Unsure || b.Unsure
 		}
 	}
 	return r
@@ -443,6 +461,16 @@ func (l *dirLease) Release(context.Context) {
 func (l *dirLease) do(ctx context.Context, work func(s *DirStore) error) error {
 	_, err := run(ctx, l.store, func() (struct{}, error) { return struct{}{}, work(l.store) })
 	return err
+}
+
+// Sending marks the batch in memory: after a kill, NewDirStore finds it.
+func (l *dirLease) Sending(ctx context.Context, id string) error {
+	return l.do(ctx, func(s *DirStore) error {
+		if i := slices.IndexFunc(s.batches, func(b dirBatch) bool { return b.ID == id }); i >= 0 {
+			s.batches[i].Unsure = true
+		}
+		return nil
+	})
 }
 
 // Delivered removes a batch that the webhook took.
