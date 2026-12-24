@@ -29,7 +29,7 @@ func TestADoubtOfAnEndedPeriodDoesNotLowerTheNextOne(t *testing.T) {
 	}
 
 	bc.periodStart = bc.periodStart.AddDate(0, 0, -1)
-	p.recordOrgHierarchicalSpend(budgets, orgID, &models.RequestContext{Model: "m"}, 7)
+	p.recordOrgHierarchicalSpend(budgets, orgID, &models.RequestContext{Model: "m", Metadata: map[string]string{}}, 7)
 	p.LowerDoubt(orgID, 1, func(string, string) budgetpkg.Spend {
 		return budgetpkg.Spend{Total: 5, Models: map[string]float64{"m": 5}}
 	}, true)

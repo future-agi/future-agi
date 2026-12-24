@@ -452,6 +452,27 @@ func TestAnOrgWhoseLogsAreRefusedDoesNotHoldUpTheOthers(t *testing.T) {
 	g.wantLeft("after 6 calls of 10", paidCall{org: neighbour}, 4)
 }
 
+// The second read asks for one org, and another one was seeded with logs in doubt
+// meanwhile. The answer does not have that one's spend, and says nothing of it.
+func TestASecondReadOfOneOrgLeavesTheOthersAlone(t *testing.T) {
+	arrived := calls(4, "arrived", paidCall{})
+	plane := newLoggedCalls(t, append(calls(3, "earlier", paidCall{org: neighbour}), arrived...)...)
+	plane.status = http.StatusUnauthorized
+	g := newRecountGateway(t, plane, config.BudgetsConfig{}, map[string]*tenant.BudgetsConfig{recountOrg: blocking(10, "monthly"), neighbour: blocking(10, "monthly")})
+	g.seeder.recountFirst = time.Hour // the test does it
+	g.wait(true, arrived...)
+	g.wait(true, calls(2, "lost", paidCall{org: neighbour})...)
+	g.seeder.run()
+	plane.set(func() { plane.status = 0 })
+	g.seeder.waiting.pause(g.seeder.ctx, true, true).resume() // sends the logs
+	g.seeder.recountPeriod("monthly", []string{recountOrg})
+	if open := g.seeder.waiting.doubts.open()["monthly"]; !slices.Equal(open, []string{neighbour}) {
+		t.Errorf("%v are not settled, want %v", open, neighbour)
+	}
+	g.wantLeft("after 4 calls of 10", paidCall{}, 6)
+	g.wantLeft("after 5 calls of 10", paidCall{org: neighbour}, 5)
+}
+
 // The read takes longer than the logs of later calls wait for it, so they can be in
 // it or not. It is read again then.
 func TestASecondReadThatIsSlowIsNotTheLast(t *testing.T) {
@@ -672,6 +693,33 @@ func TestADoubtEndsWithItsPeriod(t *testing.T) {
 	}
 	if d.Watching() {
 		t.Error("the logs that come in are still counted")
+	}
+}
+
+// The settings of an org change while the second read of an earlier seed runs. That
+// read says nothing of the new seed, which waits for the next one.
+func TestASeedNewerThanTheSecondReadIsNotSettledByIt(t *testing.T) {
+	summary := func(total float64) *tenant.SpendSummary {
+		return &tenant.SpendSummary{Period: "monthly", PeriodStart: logspool.PeriodStart("monthly", time.Now()).Format(time.RFC3339),
+			Orgs: map[string]tenant.OrgSpendSummary{recountOrg: {TotalSpend: total}}}
+	}
+	var d doubts
+	begin := func(recorded, doubt float64) uint64 {
+		return d.begin(spendQuery{org: recountOrg, period: "monthly"}, logspool.PeriodStart("monthly", time.Now()), summary(recorded), summary(recorded+doubt),
+			&logspool.Spend{Orgs: map[string]*tenant.OrgSpendSummary{recountOrg: {TotalSpend: doubt}}}, 0)
+	}
+	never := func(string) bool { return false }
+	begin(10, 3)
+	d.cut("monthly")
+	newer := begin(12, 3) // two were recorded meanwhile, and the 3 are really missing
+	d.settle("monthly", summary(10), never, 0, true)
+	if twice, open := d.known(newer, true); len(twice) > 0 || !open[recountOrg] {
+		t.Errorf("%v counts twice of the newer seed, and %v is open", twice, open)
+	}
+	d.cut("monthly")
+	d.settle("monthly", summary(15), never, 0, true)
+	if twice, open := d.known(newer, true); twice[recountOrg].at("org", "").Total != 0 || len(open) > 0 {
+		t.Errorf("%v counts twice of the newer seed after its own read, and %v is open", twice, open)
 	}
 }
 

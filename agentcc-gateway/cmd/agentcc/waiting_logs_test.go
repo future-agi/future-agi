@@ -377,6 +377,54 @@ func TestABudgetSetDuringDeliveriesThatDoNotPauseCountsWhatIsRecorded(t *testing
 	})
 }
 
+// A gateway of an earlier version does not mark the logs that it sends. They can be
+// in the recorded spend while they still wait, and count once all the same.
+func TestLogsThatAnOlderGatewayIsSendingCountOnce(t *testing.T) {
+	ctx := context.Background()
+	redis, _, _ := fourWaitingCalls(t)
+	plane := newPeriodPlane(t)
+	plane.spent[waitingOrg] = 5
+	g := bootGateway(t, plane, redis, config.BudgetsConfig{DefaultPeriod: "monthly"}, map[string]*tenant.BudgetsConfig{waitingOrg: {}})
+	g.seeder.run()
+	g.waitForTheEnd()
+	lease, err := redis.logs.Acquire(ctx)
+	if err != nil || lease == nil {
+		t.Fatalf("no lease: %v", err)
+	}
+	release := sync.OnceFunc(logspool.Keep(lease))
+	defer release()
+	plane.during = func(read string, n int) func() {
+		if read != "daily "+waitingOrg || n != 1 {
+			return nil
+		}
+		names, err := redis.logs.Waiting(ctx)
+		if err != nil || len(names) != 1 {
+			t.Errorf("the logs %v wait (%v), want one batch", names, err)
+			return nil
+		}
+		plane.spent[waitingOrg] = 9 // they have arrived, and the answer comes later
+		return func() {
+			time.AfterFunc(300*time.Millisecond, func() {
+				id, _, _ := strings.Cut(names[0], "@")
+				if err := lease.Delivered(ctx, id); err != nil {
+					t.Error(err)
+				}
+				release()
+			})
+		}
+	}
+	g.push(waitingOrg, blocking(20, "daily"))
+	g.orgs.orgChanged(waitingOrg)
+	waitFor(t, "the org's spend", 20*time.Second, func() bool {
+		g.orgs.mu.Lock()
+		defer g.orgs.mu.Unlock()
+		return len(g.orgs.running) == 0
+	})
+	if got, _, _ := redis.counters.GetSpend(waitingOrg, "org", "", "daily"); got != 9 {
+		t.Errorf("counted %v, 9 are spent", got)
+	}
+}
+
 func TestNoLogsAreDeliveredDuringAReadAfterTheStart(t *testing.T) {
 	redis, _, _ := fourWaitingCalls(t)
 	plane := newPeriodPlane(t)
