@@ -2,6 +2,7 @@ package redisstate
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 )
@@ -375,4 +376,95 @@ func TestCreditStore_Redis_HoldSentTwiceBelowZeroIsNoRefusal(t *testing.T) {
 	if bal, _ := cs.ReleaseKeyHold("key1", "hold-1"); bal != 95_000 {
 		t.Errorf("balance after the release = %d, want 95000", bal)
 	}
+}
+
+// deadHolds is a key of 1,000,000 micros on a clock that the test moves.
+func deadHolds(t *testing.T) (cs *CreditStore, pass func(time.Duration), listed func() int64) {
+	client := skipIfNoRedis(t)
+	ctx, rdb := context.Background(), client.Redis()
+	now := time.Now()
+	cs = NewCreditStore(client, "test:credits:"+t.Name()+":")
+	cs.now = func() time.Time { return now }
+	key := cs.prefix + "key1"
+	t.Cleanup(func() {
+		rdb.Del(ctx, key, key+":holds", key+":holdexp", key+":settled")
+		client.Close()
+	})
+	cs.SetBalance("key1", 1_000_000)
+	return cs, func(d time.Duration) { now = now.Add(d) }, func() int64 {
+		return max(rdb.HLen(ctx, key+":holds").Val(), rdb.ZCard(ctx, key+":holdexp").Val())
+	}
+}
+
+// The hold of a gateway that died comes back once. What that gateway still
+// sent, and Redis runs late, does not add it again, and the charge counts once.
+func TestCreditStore_Redis_DeadHoldComesBackOnce(t *testing.T) {
+	cs, pass, listed := deadHolds(t)
+	cs.ReserveKeyHold("key1", "dead", 1_000_000, 5*time.Minute)
+	pass(4 * time.Minute)
+	if bal, _ := cs.GetBalance("key1"); bal != 0 {
+		t.Fatalf("balance before the hold ends = %d, want 0", bal)
+	}
+	pass(2 * time.Minute)
+	// The next call needs the whole balance.
+	if bal, ok := cs.ReserveKeyHold("key1", "next", 1_000_000, 5*time.Minute); !ok || bal != 0 {
+		t.Fatalf("next call = (%d, %v), want (0, true)", bal, ok)
+	}
+	for _, step := range []struct {
+		name string
+		run  func() (int64, bool)
+		want int64
+	}{
+		{"next call ends", func() (int64, bool) { return cs.ReleaseKeyHold("key1", "next") }, 1_000_000},
+		{"second read", func() (int64, bool) { return cs.GetBalance("key1") }, 1_000_000},
+		{"late release", func() (int64, bool) { return cs.ReleaseKeyHold("key1", "dead") }, 1_000_000},
+		{"late charge", func() (int64, bool) { return cs.SettleKeyHold("key1", "dead", 30_000) }, 970_000},
+		{"late charge again", func() (int64, bool) { return cs.SettleKeyHold("key1", "dead", 30_000) }, 970_000},
+		{"release after the charge", func() (int64, bool) { return cs.ReleaseKeyHold("key1", "dead") }, 970_000},
+	} {
+		if bal, ok := step.run(); !ok || bal != step.want {
+			t.Errorf("%s: balance (%d, %v), want (%d, true)", step.name, bal, ok, step.want)
+		}
+	}
+	if n := listed(); n != 0 {
+		t.Errorf("%d holds listed, want none", n)
+	}
+}
+
+// The lists have no expiry, so the calls on the key must empty them. One call
+// gives at most 64 holds back.
+func TestCreditStore_Redis_DeadHoldsDoNotPileUp(t *testing.T) {
+	t.Run("many at once", func(t *testing.T) {
+		cs, pass, listed := deadHolds(t)
+		for i := range 200 {
+			cs.ReserveKeyHold("key1", fmt.Sprint("dead-", i), 1_000, 5*time.Minute)
+		}
+		pass(6 * time.Minute)
+		for _, want := range []int64{864_000, 928_000, 992_000, 1_000_000} {
+			if bal, _ := cs.GetBalance("key1"); bal != want {
+				t.Errorf("balance %d, want %d", bal, want)
+			}
+		}
+		if n := listed(); n != 0 {
+			t.Errorf("%d holds listed, want none", n)
+		}
+	})
+	t.Run("one with each call", func(t *testing.T) {
+		cs, pass, listed := deadHolds(t)
+		most := int64(0)
+		for i := range 500 {
+			cs.ReserveKeyHold("key1", fmt.Sprint("dead-", i), 1_000, 5*time.Minute)
+			cs.ReserveKeyHold("key1", fmt.Sprint("live-", i), 1_000, 5*time.Minute)
+			cs.SettleKeyHold("key1", fmt.Sprint("live-", i), 100)
+			most = max(most, listed())
+			pass(time.Minute)
+		}
+		if most > 5 {
+			t.Errorf("%d holds listed at once, want the 5 of the last 5 minutes", most)
+		}
+		pass(6 * time.Minute)
+		if bal, _ := cs.GetBalance("key1"); bal != 950_000 || listed() != 0 {
+			t.Errorf("balance %d and %d holds listed, want 950000 and none", bal, listed())
+		}
+	})
 }
