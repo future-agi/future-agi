@@ -2162,7 +2162,12 @@ export default function EnvironmentWorkspace() {
         )}
       </Box>
       {runDialogEl}
-      {rlOn && !rlBlockedReason && <RlTrainingDrawer env={displayEnv} />}
+      {rlOn && !rlBlockedReason && (
+        <RlTrainingDrawer
+          env={displayEnv}
+          channelLoading={evalDetailQuery.isLoading}
+        />
+      )}
       {backed && (
         <LogsDrawer
           open={buildLogsOpen}

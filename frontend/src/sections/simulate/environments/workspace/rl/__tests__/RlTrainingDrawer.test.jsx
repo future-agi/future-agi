@@ -29,19 +29,31 @@ const theme = createTheme({ palette: palette("light") });
 const MESSAGE = "RL training isn't available for voice environments";
 
 describe("RlTrainingDrawer", () => {
+  const renderDrawer = (surface, channelLoading) => {
+    reads.enabled = [];
+    render(
+      <MemoryRouter initialEntries={["/?rlSetup=1"]}>
+        <ThemeProvider theme={theme}>
+          <RlTrainingDrawer
+            env={{ id: "env-1", surface }}
+            channelLoading={channelLoading}
+          />
+        </ThemeProvider>
+      </MemoryRouter>,
+    );
+  };
+
+  it("reads nothing until it knows whether the environment is voice", () => {
+    renderDrawer(undefined, true);
+    expect(reads.enabled.some(Boolean)).toBe(false);
+  });
+
   it.each([
     ["voice", false],
     ["chat", true],
     [undefined, true],
   ])("for a %s environment, shows the setup steps: %s", (surface, steps) => {
-    reads.enabled = [];
-    render(
-      <MemoryRouter initialEntries={["/?rlSetup=1"]}>
-        <ThemeProvider theme={theme}>
-          <RlTrainingDrawer env={{ id: "env-1", surface }} />
-        </ThemeProvider>
-      </MemoryRouter>,
-    );
+    renderDrawer(surface, false);
     expect(Boolean(screen.queryByText("setup steps"))).toBe(steps);
     expect(Boolean(screen.queryByText(MESSAGE))).toBe(!steps);
     expect(reads.enabled.every((enabled) => enabled === steps)).toBe(true);

@@ -29,11 +29,11 @@ const TRAINING_RUNS_TAB = "rl-training";
   actions need the versions read and the lock preview beside rl-access, as the
   Overview's locked-version card does.
 */
-export default function RlTrainingDrawer({ env }) {
+export default function RlTrainingDrawer({ env, channelLoading = false }) {
   const [params, setParams] = useSearchParams();
   const open = params.get(RL_SETUP_PARAM) === "1";
   const isVoice = env.surface === "voice";
-  const enabled = open && !isVoice;
+  const enabled = open && !isVoice && !channelLoading;
   const access = useRlAccess(env.id, { enabled });
   const versions = useEnvironmentVersions(env.id, { enabled });
   const preview = useLockPreview(env.id, { enabled });
@@ -41,7 +41,7 @@ export default function RlTrainingDrawer({ env }) {
 
   const reads = [access, versions, preview];
   const failed = reads.filter((read) => read.isLoadingError);
-  const loading = reads.some((read) => read.isPending);
+  const loading = channelLoading || reads.some((read) => read.isPending);
 
   const leave = (tab) =>
     setParams(
@@ -201,6 +201,7 @@ export default function RlTrainingDrawer({ env }) {
   );
 }
 RlTrainingDrawer.propTypes = {
+  channelLoading: PropTypes.bool,
   env: PropTypes.shape({
     id: PropTypes.string.isRequired,
     name: PropTypes.string,
