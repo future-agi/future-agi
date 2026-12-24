@@ -84,6 +84,9 @@ const answerWith = (limit) =>
               estimated_charge_today_usd: 1,
               recurring_usd: 1,
               preview_source: "stripe",
+              amount_due_cents: 100,
+              currency: "usd",
+              proration_date: 1_760_000_000,
             }
           : { action: "updated", spend_limit: limit },
       },

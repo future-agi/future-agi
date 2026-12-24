@@ -1,22 +1,11 @@
-import React, { useEffect, useState } from "react";
+import React from "react";
 import PropTypes from "prop-types";
 import { Alert, AlertTitle, CircularProgress, Link } from "@mui/material";
 
-const LATE_AFTER_MS = 60_000;
-
 // Back from the card page the plan is not there yet: the server still has to
 // charge the card and switch the plan. Says so until the page shows the plan.
-export default function PlanSetupNotice({ since }) {
-  const [isLate, setIsLate] = useState(false);
-
-  useEffect(() => {
-    const timer = setTimeout(
-      () => setIsLate(true),
-      since + LATE_AFTER_MS - Date.now(),
-    );
-    return () => clearTimeout(timer);
-  }, [since]);
-
+// Once it is late the page cannot know why, so it names what the person can do.
+export default function PlanSetupNotice({ isLate }) {
   if (isLate) {
     return (
       <Alert
@@ -26,9 +15,11 @@ export default function PlanSetupNotice({ since }) {
         sx={{ mb: 3 }}
       >
         <AlertTitle>Your plan is not ready yet</AlertTitle>
-        This takes longer than usual. Please do not buy it again. Your new plan
-        appears here when it is ready. If your plan is still the old one in half
-        an hour, write to{" "}
+        This takes longer than usual. Your new plan appears here when it is
+        ready. You can also choose the same plan and billing period again. This
+        does not buy it twice: it takes you to your bank if the payment needs
+        your confirmation, or tells you if your card was refused. If your plan
+        is still the old one in half an hour, write to{" "}
         <Link href="mailto:support@futureagi.com">support@futureagi.com</Link>.
       </Alert>
     );
@@ -49,5 +40,5 @@ export default function PlanSetupNotice({ since }) {
 }
 
 PlanSetupNotice.propTypes = {
-  since: PropTypes.number.isRequired,
+  isLate: PropTypes.bool,
 };

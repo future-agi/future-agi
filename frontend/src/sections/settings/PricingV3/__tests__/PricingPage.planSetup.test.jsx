@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
-import { act, fireEvent, render, screen } from "src/utils/test-utils";
+import { act, fireEvent, render, screen, within } from "src/utils/test-utils";
 import PricingPage from "../PricingPage";
 
 const { mockGet, mockPost, mockPut } = vi.hoisted(() => ({
@@ -78,25 +78,50 @@ const openPage = async (search) => {
 };
 const comeBackFromTheCardPage = () =>
   openPage("?upgrade=success&session_id=cs_test_1");
-const buy = async (name) => {
+const onChoosing = (answer) =>
   mockPost.mockImplementation((url) =>
-    Promise.resolve({
-      data: {
-        result: String(url).includes("preview")
-          ? { estimated_charge_today_usd: 1, recurring_usd: 1 }
-          : { checkout_url: "#card-page" },
-      },
-    }),
+    String(url).includes("preview")
+      ? Promise.resolve({
+          data: { result: { estimated_charge_today_usd: 1, recurring_usd: 1 } },
+        })
+      : answer(),
   );
-  const { unmount } = await openPage("");
+const choose = async (name) => {
   fireEvent.click(upgradeTo(name));
   await tick();
   fireEvent.click(screen.getByRole("button", { name: "Confirm upgrade" }));
   await tick();
+};
+const buy = async (name, { yearly = false } = {}) => {
+  onChoosing(() =>
+    Promise.resolve({ data: { result: { checkout_url: "#card-page" } } }),
+  );
+  const { unmount } = await openPage("");
+  if (yearly) fireEvent.click(yearlySwitch());
+  await choose(name);
   expect(window.location.hash).toBe("#card-page");
   unmount();
   mockPut.mockClear();
+  mockPost.mockClear();
 };
+const yearlySwitch = () =>
+  within(screen.getByTestId("annual-billing-toggle")).getByRole("checkbox");
+const bankAsks = {
+  status: 200,
+  data: {
+    result: {
+      plan: "team",
+      action: "requires_action",
+      requires_action: true,
+      checkout_url: "#bank",
+    },
+  },
+};
+// How the shared client rejects: the reply itself with its status.
+const refusal = (statusCode, message) => ({ statusCode, message });
+const messages = () => enqueueSnackbar.mock.calls.map(([text]) => text);
+const successMessages = () =>
+  messages().filter((text) => text === "Plan upgraded successfully!");
 const stillPending = (plan) => ({
   status: 202,
   data: { result: { status: "pending", plan } },
@@ -106,9 +131,11 @@ const comeBackToTheTab = async () => {
   await act(() => client.refetchQueries({ queryKey: ["v2-plans-and-addons"] }));
   await tick();
 };
-const spendLimitMessages = () =>
-  enqueueSnackbar.mock.calls.filter(([text]) =>
-    /^Your monthly spend limit is now \$40\b.*Billing page\.$/.test(text),
+const spendLimitMessages = (limit = 40) =>
+  messages().filter((text) =>
+    new RegExp(
+      `^Your monthly spend limit is now \\$${limit}\\b.*Billing page\\.$`,
+    ).test(text),
   );
 
 describe("Plans page after the card page", () => {
@@ -192,8 +219,12 @@ describe("Plans page after the card page", () => {
     await tick(60_000);
 
     expect(notice()).toHaveTextContent("Your plan is not ready yet");
-    expect(notice()).toHaveTextContent("Please do not buy it again.");
-    expect(upgradeTo("Team")).toBeDisabled();
+    expect(notice()).toHaveTextContent(
+      "You can also choose the same plan and billing period again.",
+    );
+    expect(notice()).toHaveTextContent("This does not buy it twice");
+    expect(notice()).not.toHaveTextContent(/do not buy/i);
+    expect(upgradeTo("Team")).toBeEnabled();
 
     // It keeps looking.
     plans = () => Promise.resolve(plansOn("team"));
@@ -239,7 +270,6 @@ describe("Plans page after the card page", () => {
 
     await openPage("");
     expect(notice()).toBeInTheDocument();
-    expect(upgradeTo("Team")).toBeDisabled();
     expect(mockPut).toHaveBeenCalledTimes(1);
 
     plans = () => Promise.resolve(plansOn("team"));
@@ -348,16 +378,236 @@ describe("Plans page after the card page", () => {
     expect(notice()).not.toBeInTheDocument();
   });
 
-  it("gives the buttons back after half an hour on a page that stayed open", async () => {
-    await comeBackFromTheCardPage();
-    confirmation.resolve(stillPending("team"));
-    await tick(29 * 60_000);
-    expect(notice()).toBeInTheDocument();
-    expect(upgradeTo("Team")).toBeDisabled();
+  it.each([
+    ["the server is still busy", () => stillPending("team")],
+    ["the server never answers", () => null],
+    [
+      "the plans cannot be read any more",
+      () => {
+        plans = () => new Promise(() => {});
+        return { status: 200, data: { result: { plan: "team" } } };
+      },
+    ],
+  ])(
+    "gives the buttons back after a minute and ends the line after half an hour, while %s",
+    async (_name, answer) => {
+      await comeBackFromTheCardPage();
+      const reply = answer();
+      if (reply) confirmation.resolve(reply);
+      await tick(61_000);
+      expect(notice()).toHaveTextContent("Your plan is not ready yet");
+      expect(upgradeTo("Team")).toBeEnabled();
 
-    await tick(2 * 60_000);
+      await tick(28 * 60_000);
+      expect(notice()).toBeInTheDocument();
+      await tick(60_000);
+      expect(notice()).not.toBeInTheDocument();
+      expect(upgradeTo("Team")).toBeEnabled();
+
+      // An answer that comes now does not bring the line back.
+      confirmation.resolve(stillPending("team"));
+      await tick(1000);
+      expect(notice()).not.toBeInTheDocument();
+    },
+  );
+
+  // The payment provider's notice was at work when the page asked, and it ended
+  // without a plan. The list of the plans cannot say that.
+  describe("when the purchase ended at the bank or the card and the page did not hear it", () => {
+    const answers = {
+      "the server was busy": async () => {
+        await comeBackFromTheCardPage();
+        await tick(13_000);
+        confirmation.resolve(stillPending("team"));
+        await tick(2000);
+      },
+      "the server was busy and the page was left": async () => {
+        const { unmount } = await comeBackFromTheCardPage();
+        unmount();
+        await openPage("");
+        await tick(13_000);
+        confirmation.resolve(stillPending("team"));
+        await tick(2000);
+      },
+      "the answer got lost with a reload": async () => {
+        const { unmount } = await comeBackFromTheCardPage();
+        unmount();
+        await openPage("");
+        await tick(61_000);
+      },
+      "no answer comes": async () => {
+        await comeBackFromTheCardPage();
+        await tick(61_000);
+      },
+    };
+
+    it.each(Object.keys(answers))(
+      "leaves the way to the bank open, %s",
+      async (name) => {
+        await buy("Team");
+        await answers[name]();
+        expect(notice()).toBeInTheDocument();
+
+        onChoosing(() => Promise.resolve(bankAsks));
+        await choose("Team");
+        expect(window.location.hash).toBe("#bank");
+      },
+    );
+
+    it.each([
+      ["the card was refused", 402, "Your card was declined."],
+      [
+        "the server is still at work",
+        409,
+        "Another billing change is in progress. Try again shortly.",
+      ],
+    ])("says why when %s", async (_name, status, message) => {
+      await buy("Team");
+      await answers["the server was busy"]();
+
+      onChoosing(() => Promise.reject(refusal(status, message)));
+      await choose("Team");
+      const said = [...messages(), document.body.textContent].join(" ");
+      expect(said).toContain(message);
+      expect(notice()).toBeInTheDocument();
+    });
+
+    it("asks for the billing period that was bought, also after a reload", async () => {
+      plans = () => {
+        const reply = plansOn("developer");
+        // Invented amounts: the switch shows only when a year costs less.
+        reply.data.result.pricing_v2 = {
+          plans: Object.entries(NAMES).map(([key, display_name], rank) => ({
+            key,
+            display_name,
+            rank,
+            monthly_usd: rank,
+            annual_usd: rank * 10,
+          })),
+        };
+        return Promise.resolve(reply);
+      };
+      await buy("Team", { yearly: true });
+      const { unmount } = await comeBackFromTheCardPage();
+      unmount();
+      await openPage("");
+      await tick(61_000);
+      expect(yearlySwitch()).toBeChecked();
+
+      onChoosing(() => Promise.resolve(bankAsks));
+      await choose("Team");
+      expect(mockPost.mock.calls.map(([, body]) => body)).toEqual([
+        { plan: "team", billing_interval: "annual" },
+        { plan: "team", billing_interval: "annual" },
+      ]);
+    });
+
+    it("stops waiting for the first plan when another one is chosen", async () => {
+      await buy("Team");
+      await answers["the server was busy"]();
+
+      onChoosing(() =>
+        Promise.resolve({ data: { result: { plan: "business" } } }),
+      );
+      plans = () => Promise.resolve(plansOn("business"));
+      await choose("Business");
+      expect(screen.getByText("Current: Business")).toBeInTheDocument();
+      expect(notice()).not.toBeInTheDocument();
+
+      await tick(60_000);
+      expect(notice()).not.toBeInTheDocument();
+      expect(successMessages()).toHaveLength(0);
+    });
+  });
+
+  it.each([
+    ["with the plan", { status: 200, data: { result: { plan: "team" } } }],
+    ["that it is still busy", stillPending("team")],
+    ["with an error", null],
+  ])(
+    "finds the plan although the answer is late, and says it once when the server then answers %s",
+    async (_name, reply) => {
+      await buy("Team");
+      await comeBackFromTheCardPage();
+      await tick(50_000);
+      plans = () => Promise.resolve(plansOn("team", 40));
+      await tick(11_000);
+      expect(screen.getByText("Current: Team")).toBeInTheDocument();
+      expect(notice()).not.toBeInTheDocument();
+      expect(successMessages()).toHaveLength(1);
+      expect(spendLimitMessages()).toHaveLength(1);
+
+      if (reply) confirmation.resolve(reply);
+      else confirmation.reject(refusal(503, "Try again later."));
+      await tick(60_000);
+      expect(messages()).toHaveLength(2);
+      expect(notice()).not.toBeInTheDocument();
+      expect(window.location.search).toBe("");
+    },
+  );
+
+  it("says it once when the answer comes while the page is looking", async () => {
+    await buy("Team");
+    await comeBackFromTheCardPage();
+    const reading = deferred();
+    plans = () => reading.promise;
+    await tick(61_000);
+    confirmation.resolve({ status: 200, data: { result: { plan: "team" } } });
+    await tick();
+    plans = () => Promise.resolve(plansOn("team"));
+    reading.resolve(plansOn("team"));
+    await tick(30_000);
+
+    expect(screen.getByText("Current: Team")).toBeInTheDocument();
+    expect(successMessages()).toHaveLength(1);
+  });
+
+  it("ends the line at once when the bank asks, also when the plans are slow", async () => {
+    await comeBackFromTheCardPage();
+    plans = () => new Promise(() => {});
+    confirmation.resolve(bankAsks);
+    await tick();
+
     expect(notice()).not.toBeInTheDocument();
     expect(upgradeTo("Team")).toBeEnabled();
+  });
+
+  it("counts from the first return when the return address is loaded again", async () => {
+    const first = await comeBackFromTheCardPage();
+    await tick(20 * 60_000);
+    first.unmount();
+    await comeBackFromTheCardPage();
+    await tick(1000);
+    expect(notice()).toHaveTextContent("Your plan is not ready yet");
+
+    await tick(10 * 60_000);
+    expect(notice()).not.toBeInTheDocument();
+  });
+
+  it("takes any paid plan when it does not know which one was bought", async () => {
+    const { unmount } = await comeBackFromTheCardPage();
+    unmount();
+    await openPage("");
+    expect(notice()).toBeInTheDocument();
+
+    plans = () => Promise.resolve(plansOn("business"));
+    await tick(2000);
+    expect(screen.getByText("Current: Business")).toBeInTheDocument();
+    expect(notice()).not.toBeInTheDocument();
+    expect(successMessages()).toHaveLength(1);
+  });
+
+  it("does not take the paid plan from before for the bought one", async () => {
+    plans = () => Promise.resolve(plansOn("team"));
+    const { unmount } = await comeBackFromTheCardPage();
+    await tick(62_000);
+    unmount();
+    await openPage("");
+    await tick(62_000);
+
+    expect(screen.getByText("Current: Team")).toBeInTheDocument();
+    expect(notice()).not.toBeInTheDocument();
+    expect(successMessages()).toHaveLength(0);
   });
 
   it("does not wait for a plan whose card page was left long ago", async () => {
@@ -437,6 +687,46 @@ describe("Plans page after the card page", () => {
       expect(spendLimitMessages()).toHaveLength(1);
     },
   );
+
+  it("does not name a limit that the person set while the plan was set up", async () => {
+    await buy("Team");
+    const { unmount } = await comeBackFromTheCardPage();
+    confirmation.resolve(stillPending("team"));
+    await tick();
+    unmount();
+    plans = () => Promise.resolve(plansOn("developer", 25));
+    await openPage("");
+    await tick(1000);
+
+    plans = () => Promise.resolve(plansOn("team", 25));
+    await tick(10_000);
+    expect(screen.getByText("Current: Team")).toBeInTheDocument();
+    expect(spendLimitMessages(25)).toHaveLength(0);
+  });
+
+  it("names a limit once when the next plan is chosen right away", async () => {
+    await buy("Team");
+    await comeBackFromTheCardPage();
+    confirmation.resolve(stillPending("team"));
+    plans = () => Promise.resolve(plansOn("team", 10));
+    await tick(2000);
+    expect(screen.getByText("Current: Team")).toBeInTheDocument();
+
+    onChoosing(() =>
+      Promise.resolve({
+        data: {
+          result: {
+            plan: "business",
+            spend_limit: { hard_cap_usd: 40, applied_default: true },
+          },
+        },
+      }),
+    );
+    plans = () => Promise.resolve(plansOn("business", 40));
+    await choose("Business");
+    await tick(10_000);
+    expect(spendLimitMessages()).toHaveLength(1);
+  });
 
   it("says nothing about a spend limit that stays after a purchase", async () => {
     plans = () => Promise.resolve(plansOn("developer", 40));
