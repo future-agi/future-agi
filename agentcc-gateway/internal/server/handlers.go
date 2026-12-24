@@ -1053,17 +1053,10 @@ func (h *Handlers) applyOrgCacheOverrides(orgCfg *tenant.OrgConfig, rc *models.R
 	}
 
 	// Semantic caching is opt-in per org: default OFF unless the org explicitly
-	// enables cache.semantic.enabled so a different prompt is never answered
-	// with another prompt's cached reply by default.
-	const (
-		minOrgSemanticThreshold = 0.50
-		maxOrgSemanticThreshold = 1.00
-	)
+	// enables cache.semantic.enabled, so by default only an identical prompt
+	// is answered from the cache.
 	if cache.Semantic != nil && cache.Semantic.Enabled {
 		rc.Metadata["org_cache_semantic_enabled"] = "true"
-		if cache.Semantic.Threshold >= minOrgSemanticThreshold && cache.Semantic.Threshold <= maxOrgSemanticThreshold {
-			rc.Metadata["org_cache_semantic_threshold"] = strconv.FormatFloat(cache.Semantic.Threshold, 'f', 4, 64)
-		}
 	} else {
 		rc.Metadata["org_cache_semantic_enabled"] = "false"
 	}
@@ -1349,8 +1342,8 @@ func orgModelTimeoutFor(orgCfg *tenant.OrgConfig, model string) (time.Duration, 
 
 // appliedTimeoutMs narrows the resolved timeout to the one that really bounded
 // the call. The provider holds its own client timeout, which covers the whole
-// exchange including a streamed body, so the shorter of the two is what the
-// caller gets. Reporting the resolved value alone advertises a limit nothing
+// exchange, or for a streamed answer each wait for more of it
+// (common.DoStream), so the shorter of the two is what the caller gets. Reporting the resolved value alone advertises a limit nothing
 // enforces, which is how a per-model timeout above a provider's own came to
 // look like it had been applied.
 //
@@ -1490,6 +1483,26 @@ func (h *Handlers) resolveTimeout(rc *models.RequestContext, r *http.Request) ti
 // ceiling.
 func (h *Handlers) resolveTimeoutFor(rc *models.RequestContext, r *http.Request, orgCfg *tenant.OrgConfig) time.Duration {
 	return h.clampTimeout(h.requestTimeoutFor(rc, r, orgCfg))
+}
+
+// withRequestTimeout bounds a request at its resolved timeout. For a streamed
+// answer that is the longest wait for its first words, and then for more of
+// them: a stream that still arrives goes on, up to server.max_request_timeout
+// (middleware.Timeout) or the time the caller set itself, which bounds the
+// whole answer, also in a handler that is called without that middleware.
+func withRequestTimeout(ctx context.Context, r *http.Request, timeout time.Duration, stream bool) (context.Context, context.CancelFunc) {
+	if !stream {
+		return context.WithTimeout(ctx, timeout)
+	}
+	release := func() {}
+	if _, asked := middleware.RequestTimeoutHeader(r); asked {
+		ctx, release = context.WithTimeout(ctx, timeout)
+	}
+	ctx, cancel := models.WithStreamLimit(ctx, timeout)
+	return ctx, func() {
+		cancel()
+		release()
+	}
 }
 
 // clampTimeout holds d at server.max_request_timeout, the ceiling
@@ -1682,7 +1695,7 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 			outerTimeout = ot
 		}
 	}
-	ctx, cancel := context.WithTimeout(routing.WithRetryOverrides(r.Context(), retryOverrides), outerTimeout)
+	ctx, cancel := withRequestTimeout(routing.WithRetryOverrides(r.Context(), retryOverrides), r, outerTimeout, req.Stream)
 	defer cancel()
 
 	// --- Phase 12A: Advanced routing pipeline ---

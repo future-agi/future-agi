@@ -216,7 +216,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 		p.setHeaders(httpReq)
 		httpReq.Header.Set("Accept", "text/event-stream")
 
-		resp, err := p.httpClient.Do(httpReq)
+		resp, err := common.DoStream(p.httpClient, httpReq)
 		if err != nil {
 			if common.TimedOut(ctx, err) {
 				errs <- models.ErrGatewayTimeout("anthropic: request timed out")
@@ -394,7 +394,7 @@ func (p *Provider) StreamAnthropicMessage(ctx context.Context, reqBody []byte, h
 
 	p.setNativeHeaders(httpReq, headers)
 
-	resp, err := p.httpClient.Do(httpReq)
+	resp, err := common.DoStream(p.httpClient, httpReq)
 	if err != nil {
 		p.releaseSemaphore()
 		if common.TimedOut(ctx, err) {

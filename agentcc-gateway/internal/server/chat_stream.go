@@ -155,7 +155,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 		if !callerStoppedStream(ctx, clientWriteFailed) && !isServerShutdown(ctx) {
 			// The request's deadline-ms bounds the upstream call's context, not ctx.
 			callCtx := ctx
-			if errors.Is(context.Cause(opened.ctx), models.ErrRequestTimeLimit) {
+			if errors.Is(models.EndCause(opened.ctx), models.ErrRequestTimeLimit) {
 				callCtx = opened.ctx
 			}
 			opened.lease.Complete(callCtx, upstreamErr)
@@ -191,24 +191,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 		if callerStoppedStream(ctx, clientWriteFailed) {
 			rc.SetMetadata("stream_outcome", "cancelled")
 		}
-		if !upstreamEnded && !callerStoppedStream(ctx, clientWriteFailed) && !isServerShutdown(ctx) && effectiveUsage.NeedsTokenEstimate() {
-			markDispatchedWithoutUsage(rc, streamAttemptID)
-		}
-		metered := effectiveUsage // nil is OK — means provider didn't send usage
-		if metered.NeedsTokenEstimate() {
-			metered = billing.CompleteUsage(metered, relayedStreamUsage(rc, effectiveUsage, &streamed, h.keyBudgeted(rc)))
-		}
-		if metered != nil && metered.TotalTokens == 0 {
-			// Split reports may measure both dimensions without sending a
-			// total. Match Messages: settle and return their sum, without
-			// mutating the provider's shared usage object.
-			usage := *metered
-			usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
-			metered = &usage
-		}
-		if metered != nil && metered.Estimated {
-			rc.Metadata["usage_estimated"] = "true"
-		}
+		metered := h.meteredStreamUsage(ctx, rc, streamAttemptID, effectiveUsage, &streamed, upstreamEnded, clientWriteFailed)
 		rc.Response = &models.ChatCompletionResponse{
 			ID:               streamID,
 			Object:           "chat.completion",
@@ -786,6 +769,37 @@ func (o *streamedOutput) observe(chunk models.StreamChunk) {
 			}
 		}
 	}
+}
+
+// meteredStreamUsage is the usage a stream of chat chunks (chat,
+// completions) is billed on, once it has ended: the reported one, completed
+// with the estimate of what was received (relayedStreamUsage) where the
+// upstream measured nothing. nil means that neither is known. A stream cut
+// before the upstream reported its usage, for a reason that is not its
+// caller's stop, is marked for its hold (markDispatchedWithoutUsage).
+func (h *Handlers) meteredStreamUsage(ctx context.Context, rc *models.RequestContext, attemptID string, reported *models.Usage, o *streamedOutput, upstreamEnded, clientWriteFailed bool) *models.Usage {
+	if !upstreamEnded && !callerStoppedStream(ctx, clientWriteFailed) && !isServerShutdown(ctx) && reported.NeedsTokenEstimate() {
+		markDispatchedWithoutUsage(rc, attemptID)
+	}
+	metered := reported
+	if metered.NeedsTokenEstimate() {
+		metered = billing.CompleteUsage(metered, relayedStreamUsage(rc, reported, o, h.keyBudgeted(rc)))
+	}
+	if metered == nil {
+		return nil
+	}
+	if metered.TotalTokens == 0 {
+		// Split reports may measure both dimensions without sending a
+		// total. Match Messages: settle and return their sum, without
+		// mutating the provider's shared usage object.
+		usage := *metered
+		usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
+		metered = &usage
+	}
+	if metered.Estimated {
+		rc.Metadata["usage_estimated"] = "true"
+	}
+	return metered
 }
 
 // estimatedStreamUsage bills a managed stream that ended before the

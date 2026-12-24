@@ -6,6 +6,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { settleOmegaConsoleSwitch } from "src/sections/omega/shell/flags";
 import { resetGatewayProbe } from "src/sections/omega/shell/gatewayProbe";
 import {
+  OMEGA_NO_ANSWER_AFTER_MS,
+  OMEGA_NO_ANSWER_TITLE,
+} from "src/sections/omega/shell/OmegaNotEnabledPage";
+import {
   ShellTestProviders,
   ensureWebStorage,
   installViewport,
@@ -24,7 +28,8 @@ import {
 // opened while the probe is out keeps its URL and shows the loading screen,
 // never the 404; when the gateway answers, the same URL becomes the Console;
 // when the answer is "no gateway", or the switch is "0", the same URL shows
-// the not-enabled page, never the 404. Every Omega product is admitted
+// the not-enabled page, never the 404. When nothing answers, the page says that
+// and becomes the Console as soon as the gateway is back. Every Omega product is admitted
 // (ShellTestProviders' default), so only the switch decides.
 
 vi.mock("src/auth/hooks", () => ({
@@ -132,7 +137,9 @@ function renderAt(url) {
   render(
     <ShellTestProviders>
       <MemoryRouter initialEntries={[url]}>
-        <Suspense fallback={null}><Router /></Suspense>
+        <Suspense fallback={null}>
+          <Router />
+        </Suspense>
         <CurrentUrl />
       </MemoryRouter>
     </ShellTestProviders>,
@@ -205,6 +212,48 @@ describe("an Omega deep link while the gateway probe is out", () => {
     expect(
       screen.queryByTestId("omega-console-layout"),
     ).not.toBeInTheDocument();
+  });
+
+  it("says that nothing answered, never that it isn't turned on, and becomes the Console by itself", async () => {
+    let back = false;
+    const fetchMock = vi.fn(async (url) => {
+      if (url !== PROBE_URL) throw new TypeError("Failed to fetch");
+      return back
+        ? gatewayLive()
+        : response(502, "<h1>502 Bad Gateway</h1>", "text/html");
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      settleOmegaConsoleSwitch();
+      renderAt(CONSOLE_URL);
+      // One lost question: still loading.
+      await act(() => vi.advanceTimersByTimeAsync(500));
+      expect(
+        screen.getByRole("status", { name: "Loading" }),
+      ).toBeInTheDocument();
+      await act(() => vi.advanceTimersByTimeAsync(OMEGA_NO_ANSWER_AFTER_MS));
+      expect(screen.getByText(OMEGA_NO_ANSWER_TITLE)).toBeInTheDocument();
+      expect(screen.queryByText(NOT_ENABLED)).not.toBeInTheDocument();
+      // In the app's own frame, with its sidebar and a way back.
+      expect(screen.getByTestId("dashboard-shell")).toContainElement(
+        screen.getByText(OMEGA_NO_ANSWER_TITLE),
+      );
+      expect(screen.getByTestId("url")).toHaveTextContent(CONSOLE_URL);
+
+      back = true;
+      await act(() => vi.advanceTimersByTimeAsync(10_000));
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(
+      await screen.findByTestId(
+        "omega-console-layout",
+        {},
+        { timeout: 10_000 },
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("url")).toHaveTextContent(CONSOLE_URL);
   });
 
   // Where "/" lands depends on the switch (usePostLoginPath), so it waits.
