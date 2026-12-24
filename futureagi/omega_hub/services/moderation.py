@@ -1,4 +1,4 @@
-"""Graded exits (SPEC §3.3, §5.5): yank, unlist, unrank, remove, restore, suspend, verify."""
+"""Graded exits (SPEC §3.3, §5.5): yank and its undo, unlist, unrank, remove, restore, suspend, verify."""
 
 from __future__ import annotations
 
@@ -30,14 +30,23 @@ def text(value, name: str, low: int = 1, high: int = 2000) -> str:
     return value.strip()
 
 
+def _locked(version: Version) -> Version:
+    """The version and its entry as they are now, both locked. The entry comes first, as when a
+    version is published or the entry unlisted, so what somebody else just saved is not lost."""
+    entry = (
+        Entry.objects.select_for_update(of=("self",))
+        .select_related("publisher")
+        .get(pk=version.entry_id)
+    )
+    version = Version.objects.select_for_update(of=("self",)).get(pk=version.pk)
+    version.entry = entry
+    return version
+
+
 @transaction.atomic
 def yank_version(user, version: Version, reason, *, by_maintainer: bool) -> Version:
     reason = text(reason, "reason", 4, 500)
-    version = (
-        Version.objects.select_for_update(of=("self",))
-        .select_related("entry__publisher")
-        .get(pk=version.pk)
-    )
+    version = _locked(version)
     if version.status != Version.Status.APPROVED:
         raise HubError("OMEGA_HUB_BAD_STATE", 409, f"version is {version.status}")
     version.status = Version.Status.YANKED
@@ -67,6 +76,32 @@ def yank_version(user, version: Version, reason, *, by_maintainer: bool) -> Vers
             ref=f"{version.entry.ref}@{version.version}",
             reason=reason,
         )
+    return version
+
+
+@transaction.atomic
+def unyank_version(user, version: Version, note) -> Version:
+    """Undo a yank, by a maintainer: the same approved files count for `latest` again."""
+    note = text(note, "note")
+    version = _locked(version)
+    if version.status != Version.Status.YANKED:
+        raise HubError("OMEGA_HUB_BAD_STATE", 409, f"version is {version.status}")
+    if blocklist.is_blocked(version.digest, version.bundle_sha256):
+        raise HubError("OMEGA_HUB_BAD_STATE", 409, "lift its block first")
+    version.status = Version.Status.APPROVED
+    version.yanked_reason, version.yanked_by, version.yanked_at = "", None, None
+    version.save()
+    refresh_entry(version.entry)
+    ref = f"{version.entry.ref}@{version.version}"
+    audit.record(
+        "version.unyanked",
+        target_type="version",
+        target_id=version.pk,
+        actor=user,
+        publisher=version.entry.publisher,
+        data={"ref": ref, "note": note[:500]},
+    )
+    notify.moderation("yank undone", publisher=version.entry.publisher, ref=ref)
     return version
 
 

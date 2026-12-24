@@ -122,7 +122,8 @@ function Wizard({ linked = null, initialBundle = null }) {
     base: current,
     lookup,
   } = useRedeployTarget(linked, edits.name);
-  const serverLimits = current?.limits || newLimits;
+  // What the deployment's own detail says counts first, limit by limit.
+  const serverLimits = { ...newLimits, ...current?.limits };
   const replicaLimit = serverLimits.maxReplicas;
   const currentCap = useMemo(
     () => replicaCapOf({ limit: replicaLimit, plan: workspacePlan }),
@@ -177,9 +178,11 @@ function Wizard({ linked = null, initialBundle = null }) {
         setTracked({ id: detail.id, revision: detail.revision });
       },
       // The limits the review was held to may be the reason: Settings shows
-      // today's. Not awaited, so the refusal shows at once.
+      // today's, from both places that say them. Not awaited, so the refusal
+      // shows at once.
       onError: () => {
         rereadLimits();
+        if (existing) lookup.retry();
       },
     },
   );

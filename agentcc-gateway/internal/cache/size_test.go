@@ -70,13 +70,13 @@ func eachMemStore(t *testing.T, maxEntries int, maxBytes int64, run func(*testin
 		})
 	})
 	t.Run("semantic", func(t *testing.T) {
-		s := NewSemanticStoreWithMaxBytes(0.9, 64, maxEntries, maxBytes)
-		vec := Vectorize("what is the capital of France", 64)
+		s := NewSemanticStoreWithMaxBytes(maxEntries, maxBytes)
+		const text = "what is the capital of France"
 		run(t, memStore{
 			set: func(key string, resp *models.ChatCompletionResponse, ttl time.Duration) {
-				s.Set(key, key, vec, "m", resp, ttl)
+				s.Set(key, key, text, "m", resp, ttl)
 			},
-			has:   func(key string) bool { return s.Search(key, vec, "m") != nil },
+			has:   func(key string) bool { return s.Search(key, text, "m") != nil },
 			len:   s.Len,
 			bytes: func() int64 { return s.bytes },
 		})
@@ -200,6 +200,32 @@ func TestMemoryStoresExpiredEntriesGiveTheirBytesBack(t *testing.T) {
 			t.Errorf("%d bytes, want %d", got, before)
 		}
 	})
+}
+
+// The limit is for the whole store, so one tenant's reply can take the room of
+// another's. It never takes its place: a tenant whose entry went gets a miss.
+func TestSemanticStoreByteLimitKeepsTenantsApart(t *testing.T) {
+	s := NewSemanticStoreWithMaxBytes(100, 10*unit)
+	set := func(scope string, id, n int) { s.Set(scope, "k", "hello", "m", textResp(t, id, n), time.Minute) }
+	id := func(scope string) string {
+		if resp := s.Search(scope, "hello", "m"); resp != nil {
+			return resp.ID
+		}
+		return ""
+	}
+	set("org-a", 1, 4*unit)
+	set("org-b", 2, 4*unit)
+	if a, b := id("org-a"), id("org-b"); a != "chatcmpl-1" || b != "chatcmpl-2" {
+		t.Errorf("the same key and text: org-a got %q, org-b got %q", a, b)
+	}
+	set("org-b", 3, 8*unit) // replaces its own entry, and needs the room of org-a's
+	if a, b := id("org-a"), id("org-b"); a != "" || b != "chatcmpl-3" {
+		t.Errorf("after the eviction: org-a got %q, want a miss; org-b got %q", a, b)
+	}
+	set("org-b", 4, 11*unit) // too large to store
+	if a, b := id("org-a"), id("org-b"); a != "" || b != "" || s.bytes != 0 {
+		t.Errorf("org-a got %q, org-b got %q, %d bytes left", a, b, s.bytes)
+	}
 }
 
 func TestMemoryStoresWithoutAByteLimit(t *testing.T) {
@@ -335,7 +361,6 @@ func TestResponseSizeCountsEveryField(t *testing.T) {
 
 // The size is checked against what the heap really grows by.
 func TestStoreSizeMatchesTheHeap(t *testing.T) {
-	const dims = 256
 	exact := func(count int) (func(int, *models.ChatCompletionResponse), func() int64) {
 		s := NewStoreWithMaxBytes(count, 0)
 		return func(i int, resp *models.ChatCompletionResponse) {
@@ -343,9 +368,9 @@ func TestStoreSizeMatchesTheHeap(t *testing.T) {
 		}, func() int64 { return s.bytes }
 	}
 	semantic := func(count int) (func(int, *models.ChatCompletionResponse), func() int64) {
-		s := NewSemanticStoreWithMaxBytes(0.9, dims, count, 0)
+		s := NewSemanticStoreWithMaxBytes(count, 0)
 		return func(i int, resp *models.ChatCompletionResponse) {
-			s.SetWithText(fmt.Sprintf("org-%032d", i), fmt.Sprintf("%032d", i), "hello", make([]float32, dims),
+			s.Set(fmt.Sprintf("org-%032d", i), fmt.Sprintf("%032d", i), "hello",
 				fmt.Sprintf("m|ctx=%032d", i), resp, time.Hour)
 		}, func() int64 { return s.bytes }
 	}

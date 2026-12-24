@@ -22,6 +22,7 @@ from omega_hub.models import (
 )
 from omega_hub.services import (
     audit,
+    blocklist,
     cache_keys,
     email_verification,
     moderation,
@@ -45,7 +46,7 @@ AFTER_AN_APPEAL = {
     ("submission", "rejected"): "The publisher can upload the version again.",
     ("entry", "removed"): "Restore the entry on its page.",
     ("entry", "unranked"): "Rank the entry again on its page.",
-    ("version", "yanked"): "The publisher can upload a new version.",
+    ("version", "yanked"): "Undo the yank on the entry's page.",
     ("publisher", "suspended"): f"{UNSUSPEND}.",
 }
 # The most entries a next step names one by one.
@@ -257,6 +258,11 @@ def appealed(target_type: str, target_id: str) -> dict:
             step = None if entry.ranked else AFTER_AN_APPEAL[("entry", "unranked")]
         elif entry.publisher.suspended_at is not None:
             step = _unsuspend_first(entry)
+    elif target_type == "version" and state == "yanked":
+        version = Version.objects.get(pk=target_id)
+        if blocklist.is_blocked(version.digest, version.bundle_sha256):
+            # The yank cannot be undone while its files are blocked.
+            step = f"Lift its block on the Blocklist page. {step}"
     return {"state": state, "nextStep": step}
 
 
