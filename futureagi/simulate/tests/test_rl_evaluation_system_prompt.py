@@ -42,3 +42,19 @@ def test_a_corpus_episode_keeps_its_own_instruction_after_the_brief():
     corpus = _prompt(listing={"agent_brief": BRIEF}, speech=None, terminal_arg="answer")
     assert corpus == f"{BRIEF}\n\n{CORPUS_SYSTEM_PROMPT}"
     assert _prompt(speech=None, terminal_arg="answer") == CORPUS_SYSTEM_PROMPT
+
+
+def test_the_generic_lines_are_the_ones_the_kit_trains_under():
+    """agent-learning-kit pins the same two strings (``DEFAULT_EVAL_SYSTEM_PROMPT`` in its trainer
+    adapter, ``CORPUS_SYSTEM_PROMPT`` in its trainer SDK); change them together."""
+    assert DEFAULT_PROMPT == (
+        "You are an agent helping a customer. Use the tools to act. {speech_line}"
+        "When the conversation is over, call {terminal}."
+    )
+    assert CORPUS_SYSTEM_PROMPT == (
+        "Follow the instructions in the prompt carefully and provide your final answer directly."
+    )
+
+
+def test_an_answer_episode_with_a_speech_tool_keeps_the_customer_line():
+    assert _prompt(terminal_arg="answer") == HOW

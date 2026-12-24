@@ -1331,9 +1331,13 @@ def system_prompt_for(
 
     The caller's own ``agent_prompt`` wins. Otherwise it is the environment's agent brief when the
     tool listing serves one (``agent_brief``: the agent's role, the world's clock, its policy),
-    then how to speak and end: the same prompt agent-learning-kit's trainer adapter builds
-    (``fi/alk/trainer_adapters/trl.py`` ``_default_system_prompt``), so a checkpoint is never
-    evaluated under a different prompt than it trained on.
+    then how to speak and end, in the words agent-learning-kit's trainer adapter trains under
+    (``fi/alk/trainer_adapters/trl.py`` ``_default_system_prompt``; the two strings are pinned in
+    both repos' tests).
+
+    One difference from the kit remains: an episode that takes its answer in the terminal call
+    *and* publishes a speech tool gets the customer line here, and the corpus line in the kit
+    (which looks at the terminal argument alone).
     """
     if agent_prompt:
         return agent_prompt
