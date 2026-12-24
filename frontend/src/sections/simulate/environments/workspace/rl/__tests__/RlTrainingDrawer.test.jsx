@@ -58,6 +58,7 @@ describe("RlTrainingDrawer", () => {
     [{ surface: "chat", rlAvailable: false }, true],
     [{ rlAvailable: true, detailRead: { isPending: true } }, true],
     [{ rlAvailable: false, detailRead: { isPending: true } }, false],
+    [{ rlAvailable: false, detailRead: { isSuccess: true } }, true],
   ])("for %o, reads the setup once it isn't voice: %s", (state, ready) => {
     renderDrawer(state);
     expect(screen.getByText("setup steps")).toBeInTheDocument();

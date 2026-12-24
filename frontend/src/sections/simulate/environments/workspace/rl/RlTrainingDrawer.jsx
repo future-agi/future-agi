@@ -35,7 +35,9 @@ export default function RlTrainingDrawer({ env, detailRead }) {
   const isVoice = env.surface === "voice";
   const access = useRlAccess(env.id, { enabled: open && !isVoice });
   const channelKnown =
-    Boolean(env.surface) || access.data?.rlAvailable === true;
+    Boolean(env.surface) ||
+    detailRead.isSuccess ||
+    access.data?.rlAvailable === true;
   const enabled = open && !isVoice && channelKnown;
   const versions = useEnvironmentVersions(env.id, { enabled });
   const preview = useLockPreview(env.id, { enabled });
