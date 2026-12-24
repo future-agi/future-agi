@@ -375,18 +375,28 @@ MoveCardBody.propTypes = {
 
 /**
  * The production move card for a skill. `eventId` comes from the URL
- * (`?tab=runtime&move=<event_id>&window=24h`) or from the tab's latest move.
+ * (`?tab=runtime&move=<event_id>&window=24h`) or from the tab's latest move,
+ * which `latest` says.
  * "Roll back to vN" opens a previewed rollback of this move once the server
  * serves the rollback route. On an older server, `onRollback(version)` opens
  * the Versions tab flow instead; without it the action links to that tab.
  */
-export default function ProductionMoveCard({ skillId, eventId, window: moveWindow = '24h', onRollback, projectIds = [] }) {
+export default function ProductionMoveCard({ skillId, eventId, latest = false, window: moveWindow = '24h', onRollback, projectIds = [] }) {
   // The move the operator chose to roll back, copied when the dialog opens.
   // A refetch that brings a newer move never retargets an open dialog.
   const [rollbackMove, setRollbackMove] = useState(null);
   const inlineRollback = labelRollbackAvailable();
-  const paging = useRuntimePagination([skillId, eventId, moveWindow, projectIds]);
-  const query = useSkillComparison(skillId, { eventId, window: moveWindow, projectIds, cursor: paging.cursor });
+  // The page header asks for the latest production move as soon as the page
+  // opens; this card mounts only after the tab's own read. For that same move it
+  // takes the header's answer, so nobody waits for a second slow read of it.
+  // The tab's read still decides which move is shown: when the header's answer
+  // is about another one (production moved between the two reads), the card asks
+  // for its move by id.
+  const latestMove = useSkillComparison(skillId, { window: moveWindow, projectIds, enabled: latest });
+  const askLatest = latest && (!latestMove.data || latestMove.data.eventId === eventId);
+  // A cursor belongs to the question it was made for, with or without the id.
+  const paging = useRuntimePagination([skillId, eventId, askLatest, moveWindow, projectIds]);
+  const query = useSkillComparison(skillId, { eventId: askLatest ? undefined : eventId, window: moveWindow, projectIds, cursor: paging.cursor });
   const versions = query.data ? [query.data.fromVersionId, query.data.toVersionId].filter(Boolean) : [];
   const series = useSkillRuntimeSeries(skillId, {
     window: '7d',
@@ -420,6 +430,7 @@ export default function ProductionMoveCard({ skillId, eventId, window: moveWindo
 ProductionMoveCard.propTypes = {
   skillId: PropTypes.string.isRequired,
   eventId: PropTypes.string,
+  latest: PropTypes.bool,
   window: PropTypes.string,
   onRollback: PropTypes.func,
   projectIds: PropTypes.array,
