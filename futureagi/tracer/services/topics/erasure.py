@@ -6,6 +6,11 @@ facts read from the listed sessions or traces (tombstoned ones included),
 their topic assignments and map points (``store.erase_units``), and the
 quotes and root-cause evidence that cite them. The ``topics_erase`` command
 runs it, as no general customer-erasure entry point exists.
+
+A session is read once, and turning Topics off keeps what was read, so a
+project's stored readings and topics stay as they were made.
+``erase_project`` removes them all while Topics is off: turned on again, the
+project is read from the start.
 """
 
 from __future__ import annotations
@@ -202,4 +207,72 @@ def erase_for_request(project_id, unit_ids) -> int:
     with transaction.atomic():
         erased = store.erase_units(str(project_id), sorted(ids))
         erased += scrub_quotes(project_id, ids)
+    return erased
+
+
+class TopicsOn(ValueError):
+    """Topics is on for the project, so its readings are still being made."""
+
+
+def _lock_off(project_id) -> None:
+    """Locks the project, then its Topics settings, for the caller's
+    transaction. TopicsOn unless Topics is off: a start waits for the lock,
+    and a reading still on its way is not stored once Topics is off."""
+    from tracer.models.topics import TopicConfig, TopicConfigStatus
+    from tracer.services.topics import store
+
+    store.lock_project(project_id)
+    config = (
+        TopicConfig._base_manager.select_for_update()
+        .filter(project_id=project_id)
+        .first()
+    )
+    if config is not None and (
+        config.enabled or config.status != TopicConfigStatus.OFF
+    ):
+        raise TopicsOn("Topics is on for this project.")
+
+
+def erase_project(project_id) -> int:
+    """Removes for good all that Topics made of the project: its readings,
+    tombstoned ones included, their places on the maps, its topics and the
+    suggestions for new ones. Topics must be off (TopicsOn otherwise). Turned
+    on again, it finds the topics anew and reads the last 30 days from the
+    start. The project's settings, the list of changes people made and what
+    was billed stay. The readings go CHUNK at a time, so an erasure that was
+    cut short is run again. Returns the rows removed."""
+    from tracer.models.topics import (
+        Topic,
+        TopicAssignment,
+        TopicCentroid,
+        TopicMapLayout,
+        TopicMapPoint,
+        TopicReviewItem,
+        TopicSessionFact,
+        TopicTaxonomyVersion,
+    )
+
+    erased = 0
+    # The hours these rows were counted in are marked by the tables' triggers,
+    # and counted again on their schedule.
+    facts = TopicSessionFact._base_manager.filter(project_id=project_id)
+    while True:
+        with transaction.atomic():
+            _lock_off(project_id)
+            ids = list(facts.order_by("pk").values_list("pk", flat=True)[:CHUNK])
+            for model in (TopicMapPoint, TopicAssignment):
+                erased += model._base_manager.filter(fact_id__in=ids).delete()[0]
+            erased += facts.filter(pk__in=ids).only("pk").delete()[0]
+        if len(ids) < CHUNK:
+            break
+    with transaction.atomic():
+        _lock_off(project_id)
+        for model in (
+            TopicMapLayout,
+            TopicCentroid,
+            TopicReviewItem,
+            Topic,
+            TopicTaxonomyVersion,
+        ):
+            erased += model._base_manager.filter(project_id=project_id).delete()[0]
     return erased
