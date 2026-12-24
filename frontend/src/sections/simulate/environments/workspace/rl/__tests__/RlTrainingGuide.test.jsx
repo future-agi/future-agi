@@ -290,7 +290,7 @@ describe("RlTrainingGuide", () => {
     // Another scope isn't what the key was made for: back to placeholders.
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     await userEvent.click(
-      screen.getByRole("combobox", { name: "Key works on" }),
+      screen.getByRole("combobox", { name: "New key works on" }),
     );
     await userEvent.click(
       await screen.findByRole("option", { name: /^Only / }),
@@ -300,12 +300,32 @@ describe("RlTrainingGuide", () => {
 
     // Back to the first scope: its key is kept.
     await userEvent.click(
-      screen.getByRole("combobox", { name: "Key works on" }),
+      screen.getByRole("combobox", { name: "New key works on" }),
     );
     await userEvent.click(
       await screen.findByRole("option", { name: /^All RL/ }),
     );
     expect(screen.getByText(/FI_API_KEY="fi-api-full"/)).toBeInTheDocument();
+  });
+
+  it("says where the key there is works, whatever scope the next key gets", async () => {
+    renderGuide({
+      ...ACCESS,
+      trainerKey: { maskedApiKey: "a1b2****c3d4", scope: "environment" },
+    });
+    expect(screen.getByText("a1b2****c3d4")).toBeInTheDocument();
+    const worksOn = `Works only on ${ENV.name}`;
+    expect(screen.getByText(worksOn)).toBeInTheDocument();
+    expect(
+      screen.getByRole("combobox", { name: "New key works on" }),
+    ).toHaveTextContent("All RL environments in this workspace");
+    await userEvent.click(
+      screen.getByRole("combobox", { name: "New key works on" }),
+    );
+    await userEvent.click(
+      await screen.findByRole("option", { name: /^Only / }),
+    );
+    expect(screen.getByText(worksOn)).toBeInTheDocument();
   });
 
   it("allows creating a workspace key when unlocked, and gates environment-scoped keys on Lock versions first", async () => {
@@ -325,7 +345,7 @@ describe("RlTrainingGuide", () => {
     expect(screen.getByText(/FI_API_KEY="fi-ws-api"/)).toBeInTheDocument();
 
     await userEvent.click(
-      screen.getByRole("combobox", { name: "Key works on" }),
+      screen.getByRole("combobox", { name: "New key works on" }),
     );
     await userEvent.click(
       await screen.findByRole("option", { name: /^Only / }),

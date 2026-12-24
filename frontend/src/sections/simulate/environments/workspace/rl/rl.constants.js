@@ -165,10 +165,7 @@ export const RL_COPY = {
     },
     key: {
       title: "Add your trainer key",
-      body: (scope, envName) =>
-        scope === "environment"
-          ? `This key works only on ${envName}. The secret shows once.`
-          : "One key works on every RL environment in this workspace. The secret shows once.",
+      body: "Your trainer signs in with a key. The secret shows once.",
     },
     run: {
       title: "Run your trainer on this environment",
@@ -188,7 +185,11 @@ export const RL_COPY = {
     },
   },
   key: {
-    scopeLabel: "Key works on",
+    worksOn: (scope, envName) =>
+      scope === "environment"
+        ? `Works only on ${envName}`
+        : "Works on all RL environments",
+    newScope: "New key works on",
     scopeWorkspace: "All RL environments in this workspace",
     scopeEnvironment: (envName) => `Only ${envName}`,
     none: "No key yet",

@@ -192,7 +192,7 @@ export default function RlTrainingGuide({
     },
     {
       title: RL_COPY.steps.key.title,
-      body: RL_COPY.steps.key.body(scope, env.name),
+      body: RL_COPY.steps.key.body,
       extra: (
         <FormProvider
           methods={methods}
