@@ -121,7 +121,7 @@ func TestAccountPoolAnthropicOAuth_SelectAndTestProbe(t *testing.T) {
 					Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"hi"`)}},
 				},
 			}
-			p, upstreamModel, ok, err := srv.handlers.selectAccountPoolProvider(context.Background(), rc, tc.caller, "anthropic/"+tc.model, nil)
+			p, upstreamModel, ok, err := srv.handlers.selectAccountPoolProvider(context.Background(), rc, tc.caller, "anthropic/"+tc.model, nil, nil)
 			if err != nil || !ok || p == nil || upstreamModel != tc.model {
 				t.Fatalf("selectAccountPoolProvider ok=%v model=%q err=%v", ok, upstreamModel, err)
 			}

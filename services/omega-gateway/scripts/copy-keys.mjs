@@ -21,6 +21,11 @@ const SECRETS = "OMEGA_HOST_EVENTS_SECRETS_FILE";
 const JWKS = "OMEGA_ASSERTION_JWKS_FILE";
 const PRIVATE_KEY = "OMEGA_ISSUER_PRIVATE_KEY_PATH";
 const OMEGA_USER = 1000;
+// The end of the names of files this run is still writing. Another run may be at the same volumes.
+const UNFINISHED = `.${crypto.randomUUID()}.new`;
+// What a public RSA key is made of, and what only a private or a shared one has (RFC 7518).
+const PUBLIC_FIELDS = ["kty", "kid", "alg", "use", "n", "e"];
+const PRIVATE_FIELDS = ["d", "p", "q", "dp", "dq", "qi", "oth", "k"];
 
 class Refused extends Error {}
 const refuse = (message) => {
@@ -51,11 +56,8 @@ function parseKeys(raw, setting) {
 
 const count = (keys) => (keys.length === 1 ? "1 key" : `${keys.length} keys`);
 
-/**
- * The bare secret Future AGI signs its messages to Omega with, or null when it cannot.
- * `keyIdSetting` is the setting `keyId` comes from.
- */
-function eventSecret(raw, keyId, keyIdSetting) {
+/** The secret `keyId` names in the shared file. `keyIdSetting` is where that name comes from. */
+function namedSecret(raw, keyId, keyIdSetting) {
   const { keys } = parseKeys(raw, SECRETS);
   const chosen = keys.filter((key) => key?.keyId === keyId);
   if (chosen.length === 0)
@@ -71,10 +73,27 @@ function eventSecret(raw, keyId, keyIdSetting) {
     refuse(
       `The secret in ${SECRETS} that ${keyIdSetting} (default: selfhost-1) names has to be 32 bytes or more.`,
     );
+  return secret;
+}
+
+/**
+ * The bare secret Future AGI signs its messages to Omega with, or null when it cannot. The
+ * gateway and Omega EE work without it, so a fault that is only here does not stop them.
+ */
+function futureAgiSecret(raw, keyId, gatewaySecret) {
+  let secret = gatewaySecret;
+  try {
+    if (keyId) secret = namedSecret(raw, keyId, "OMEGA_HOST_EVENTS_KEY_ID");
+  } catch (error) {
+    if (!(error instanceof Refused)) throw error;
+    note(
+      `${error.message} Omega works, but until then Future AGI cannot tell it who was removed.`,
+    );
+    return null;
+  }
   // Future AGI drops spaces around it and the others do not, so what it signs would be refused.
-  // The gateway and Omega EE work with such a secret, so this does not stop them.
   if (secret !== secret.trim()) {
-    console.log(
+    note(
       `The secret in ${SECRETS} has a space at its start or end. Omega works, but Future AGI cannot tell it who was removed: use a secret without one, here and at Omega EE.`,
     );
     return null;
@@ -102,14 +121,21 @@ function checkIssuer(issuer) {
     );
 }
 
-/** The public keys, as the file has them. A private key in it would reach every Omega service. */
+/** The public fields of the keys in the file: every Omega service gets them. */
 function publicKeySet(raw) {
   const { parsed, keys } = parseKeys(raw, JWKS);
-  if (keys.some((key) => ["d", "p", "q", "k"].some((part) => key?.[part])))
+  if ([parsed, ...keys].some((key) => PRIVATE_FIELDS.some((name) => key?.[name])))
     refuse(
       `The file in ${JWKS} holds a private key. Leave only the public half in it.`,
     );
-  return { parsed, keys };
+  return keys.map((key) =>
+    Object.fromEntries(
+      PUBLIC_FIELDS.filter((name) => key?.[name] !== undefined).map((name) => [
+        name,
+        key[name],
+      ]),
+    ),
+  );
 }
 
 /** The private key, or null when .env names none. */
@@ -145,28 +171,37 @@ function issuerKey(publicKeys, signingKeyId) {
   return pem;
 }
 
+let noted = false;
+/** Something to put right that does not stop Omega. bin/install repeats the last line of the log. */
+function note(message) {
+  noted = true;
+  console.log(message);
+}
+
 /** What each volume holds: { volume: { owner, files: { name: content } } }. */
 function plan(env) {
   const secrets = readNamedFile("host-events-secrets.json", SECRETS);
-  const jwks = readNamedFile("jwks.json", JWKS);
-  const secret = eventSecret(
+  const publicKeys = publicKeySet(readNamedFile("jwks.json", JWKS));
+  const gatewaySecret = namedSecret(
     secrets,
-    env.KEY_ID,
-    env.APP_KEY_ID
-      ? "OMEGA_HOST_EVENTS_KEY_ID"
-      : "OMEGA_GATEWAY_HOST_EVENTS_KEY_ID",
+    env.GATEWAY_KEY_ID,
+    "OMEGA_GATEWAY_HOST_EVENTS_KEY_ID",
   );
-  const { parsed: publicSet, keys: publicKeys } = publicKeySet(jwks);
   checkIssuer(env.ISSUER);
   const pem = issuerKey(publicKeys, env.SIGNING_KEY_ID);
   if (!pem && !env.SIGNING_KEY_ELSEWHERE)
     console.log(
       `If you give Future AGI a signing key of your own in another way, nothing is to be done. If not, set ${PRIVATE_KEY} in .env: nobody can open Omega without it.`,
     );
+  const secret = futureAgiSecret(secrets, env.APP_KEY_ID, gatewaySecret);
+  const publicSet = { keys: publicKeys };
   return {
     gateway: {
       owner: OMEGA_USER,
-      files: { "host-events-secrets.json": secrets, "jwks.json": jwks },
+      files: {
+        "host-events-secrets.json": secrets,
+        "jwks.json": JSON.stringify(publicSet),
+      },
     },
     "omega-ee": {
       owner: OMEGA_USER,
@@ -202,8 +237,7 @@ function fill(volume, owner, files) {
   if (asRoot) fs.chownSync(folder, owner, owner);
   fs.chmodSync(folder, 0o700);
   for (const [name, content] of Object.entries(files)) {
-    const next = path.join(folder, `${name}.new`);
-    fs.rmSync(next, { force: true });
+    const next = path.join(folder, name + UNFINISHED);
     fs.writeFileSync(next, content, { mode: 0o400, flag: "wx" });
     if (asRoot) fs.chownSync(next, owner, owner);
     fs.renameSync(next, path.join(folder, name));
@@ -214,15 +248,26 @@ function fill(volume, owner, files) {
 /** A key that is no longer configured does not stay in a volume. */
 function keepOnly(volume, wanted) {
   const folder = path.join(OUT, volume);
-  for (const name of fs.readdirSync(folder))
-    if (!wanted.includes(name))
-      fs.rmSync(path.join(folder, name), { recursive: true, force: true });
+  for (const name of fs.readdirSync(folder)) {
+    const file = path.join(folder, name);
+    if (!wanted.includes(name) && !isWrittenByAnother(name, file))
+      fs.rmSync(file, { recursive: true, force: true });
+  }
+}
+
+/** After a minute an unfinished file is what a run that was killed left behind. */
+function isWrittenByAnother(name, file) {
+  if (!name.endsWith(".new") || name.endsWith(UNFINISHED)) return false;
+  const stat = fs.statSync(file, { throwIfNoEntry: false });
+  return Boolean(stat) && Date.now() - stat.mtimeMs < 60_000;
 }
 
 process.umask(0o077);
 try {
   for (const [volume, { owner, files }] of Object.entries(plan(process.env)))
     fill(volume, owner, files);
+  // The log goes on from start to start, so the end of a good one is told from an old fault.
+  if (!noted) console.log("The key files are in place.");
 } catch (error) {
   process.exitCode = 1;
   console.error(
