@@ -6,8 +6,9 @@
 //     a deterministic tar (./tar.js) that is gzipped here;
 //   - a .tar.gz that `omega deploy bundle --out` wrote, or any other: it is
 //     inflated and checked, and its own bytes are sent unchanged, unless the
-//     tool that packed it added members the control plane refuses (./tar.js).
-//     Then its files are packed again here, as for a picked folder.
+//     tool that packed it added members the control plane refuses (./tar.js):
+//     then its files are packed again here, as for a picked folder. One that is
+//     fine but holds .env or key files is packed again without those.
 // Either way the result carries what the control plane verifies: the gzip
 // bytes, their sha256, the uncompressed tar's sha256 (contentSha256), the
 // size and a root omega.studio.json that names at least one entry, or, without
@@ -53,6 +54,8 @@ const EXCLUDED_DIRECTORIES = {
   ".hg": "version control",
   ".svn": "version control",
 };
+/** The reason of a file that may hold a password, a token or a private key. */
+export const MAY_HOLD_SECRETS = "may hold secrets";
 const SECRET_FILES = new Set([
   ".npmrc",
   ".netrc",
@@ -66,10 +69,9 @@ const SECRET_FILES = new Set([
 export function fileExclusion(name) {
   if (name === ".DS_Store" || name === "Thumbs.db") return "system file";
   if ((name === ".env" || name.startsWith(".env.")) && name !== ".env.example")
-    return "may hold secrets";
-  if (SECRET_FILES.has(name)) return "may hold secrets";
-  if (/\.(pem|key|p12|pfx|jks|keystore)$/i.test(name))
-    return "may hold secrets";
+    return MAY_HOLD_SECRETS;
+  if (SECRET_FILES.has(name)) return MAY_HOLD_SECRETS;
+  if (/\.(pem|key|p12|pfx|jks|keystore)$/i.test(name)) return MAY_HOLD_SECRETS;
   return undefined;
 }
 
@@ -345,9 +347,22 @@ const archiveExclusion = (path) =>
   path.split("/").pop().startsWith("._") ? "system file" : exclusionFor(path);
 
 /**
- * Check a .tar.gz. One that `omega deploy bundle --out` wrote is sent as it is;
- * one with extra members of another tool is packed again, without the files a
- * picked folder leaves out.
+ * A .env or key file of the project itself, in any folder. A package in
+ * node_modules is published with its files, and may need them to run.
+ */
+const isSecretFile = (path) => {
+  const parts = path.split("/");
+  return (
+    !parts.includes("node_modules") &&
+    fileExclusion(parts[parts.length - 1]) === MAY_HOLD_SECRETS
+  );
+};
+
+/**
+ * Check a .tar.gz. One that `omega deploy bundle --out` wrote is sent as it is.
+ * One with extra members of another tool is packed again without the files a
+ * picked folder leaves out, and one that only holds .env or key files without
+ * those: the rest of it is what somebody packed on purpose.
  */
 export async function readBundleArchive(file) {
   if (!file) throw new BundleError("Choose a .tar.gz bundle.");
@@ -368,12 +383,15 @@ export async function readBundleArchive(file) {
   try {
     const read = readTar(tar, archiveExclusion);
     members = read.files;
-    if (!read.plain) {
+    const left = read.plain
+      ? ({ path }) => isSecretFile(path)
+      : ({ reason }) => Boolean(reason);
+    if (!read.plain || members.some(left)) {
       excluded = members
-        .filter((member) => member.reason)
+        .filter(left)
         .map(({ path, reason }) => ({ path, reason }));
       members = members
-        .filter((member) => !member.reason)
+        .filter((member) => !left(member))
         .sort((a, b) => compareBundlePaths(a.path, b.path));
       tar = writeTar(members);
       archive = await gzip(tar);

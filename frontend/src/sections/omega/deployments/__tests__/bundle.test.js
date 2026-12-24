@@ -563,6 +563,53 @@ describe("archives of other tools", () => {
     ).rejects.toThrow(BundleError);
   });
 
+  it("leaves .env and key files out of an archive that is fine otherwise", async () => {
+    const secret = [
+      member(".env", "0", "STORE_KEY=not-a-real-key"),
+      member("certs/server.key", "0", "not a real key"),
+      member("config/.env.production", "0", "x"),
+    ];
+    const bundle = await readBundleArchive(await pack(...secret, ...project()));
+    // The same bundle as without them, so nothing of them is sent.
+    expect(await gunzip(bundle.archive)).toEqual(await clean());
+    expect(bundle.files.map((file) => file.path)).toEqual([
+      "omega.studio.json",
+      "run.sh",
+    ]);
+    expect(bundle.excluded).toEqual([
+      { path: ".env", reason: "may hold secrets" },
+      { path: "certs/server.key", reason: "may hold secrets" },
+      { path: "config/.env.production", reason: "may hold secrets" },
+    ]);
+  });
+
+  it("leaves only those out: dependencies packed on purpose stay", async () => {
+    const packed = [
+      member("node_modules/tls/roots.pem", "0", "published"),
+      member("node_modules/tls/index.js", "0", "x"),
+      member(".env.example", "0", "STORE_KEY="),
+    ];
+    const file = await pack(...packed, ...project());
+    const untouched = await readBundleArchive(file);
+    expect(untouched.archive).toEqual(await readBytes(file));
+    expect(untouched.files).toHaveLength(5);
+    expect(untouched.excluded).toEqual([]);
+
+    const bundle = await readBundleArchive(
+      await pack(...packed, member(".env", "0", "x"), ...project()),
+    );
+    expect(bundle.files.map((item) => item.path)).toEqual([
+      ".env.example",
+      "node_modules/tls/index.js",
+      "node_modules/tls/roots.pem",
+      "omega.studio.json",
+      "run.sh",
+    ]);
+    expect(bundle.excluded).toEqual([
+      { path: ".env", reason: "may hold secrets" },
+    ]);
+  });
+
   it("sends an archive that needs nothing changed as it came", async () => {
     const file = await pack(...project());
     const bundle = await readBundleArchive(file);
