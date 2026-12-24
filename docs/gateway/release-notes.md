@@ -155,7 +155,8 @@ connections to Redis helped: in a test with bursts of 1,200 calls,
 `AGENTCC_REDIS_POOL_SIZE=192` (`redis.pool_size`) had none of these errors in
 three runs. The default is now 16 for each CPU, and at least 64; the last release
 opened 10. Each replica can open that many connections, so keep replicas times
-this value below the connection limit of your Redis.
+this value, plus the connections of a Redis response cache if you use one (its
+own `pool_size`, 10 if not set), below the connection limit of your Redis.
 
 Proof: `TestPerOrgInFlightCapProtectsHealthyOrgFromFailingAndSlowProviders`,
 `TestInFlightLimitsFromTheEnvironment`,
