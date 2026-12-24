@@ -40,6 +40,7 @@ export function redeployBase(detail) {
     scaling: detail.scaling || detail.scale || null,
     tracing: detail.tracing,
     observe: detail.observe,
+    limits: detail.limits,
   };
 }
 

@@ -1,0 +1,135 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "src/utils/test-utils";
+import BillingPageV2 from "../BillingPage";
+
+const mockGet = vi.fn();
+
+vi.mock("src/utils/axios", () => ({
+  default: { get: (...args) => mockGet(...args) },
+  endpoints: {
+    settings: {
+      v2: {
+        billingOverview: "/usage/v2/billing-overview/",
+        invoices: "/usage/v2/invoices/",
+        invoiceDetail: (id) => `/usage/v2/invoices/${id}/`,
+        notifications: "/usage/v2/notifications/",
+        budgets: "/usage/v2/budgets/",
+        paymentMethods: "/usage/v2/payment-methods/",
+      },
+    },
+  },
+}));
+vi.mock("src/pages/dashboard/settings/stripeVariables", () => ({
+  stripePromise: Promise.resolve({}),
+}));
+
+const planInvoice = {
+  id: "in_1",
+  period_start: "2027-10-01",
+  period_end: "2027-10-31",
+  plan: "team",
+  total: 10,
+  status: "paid",
+  hosted_invoice_url: "https://invoice.example/in_1",
+};
+const creditPayment = {
+  id: "ch_1",
+  kind: "credits",
+  period_start: "2027-10-05",
+  period_end: "2027-10-05",
+  plan: null,
+  plans: [],
+  total: 10,
+  amount_refunded: 0,
+  status: "paid",
+  hosted_invoice_url: null,
+  receipt_url: "https://receipt.example/ch_1",
+};
+
+let older;
+
+async function renderInvoices(...invoices) {
+  mockGet.mockImplementation((url) =>
+    url === "/usage/v2/invoices/"
+      ? Promise.resolve({
+          data: { result: { invoices, older_payments_left_out: older } },
+        })
+      : Promise.resolve({ data: { result: { plan: "team", line_items: [] } } }),
+  );
+  render(<BillingPageV2 />);
+  await screen.findByText("Invoice History");
+  await screen.findAllByText(/2027-10-0/);
+}
+
+describe("the receipt of a payment", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    older = undefined;
+  });
+
+  it("opens the receipt of credits, and does not open the row", async () => {
+    await renderInvoices(creditPayment);
+
+    expect(screen.getByTestId("invoice-plan-ch_1")).toHaveTextContent(
+      "Credits",
+    );
+    const receipt = screen.getByRole("link", { name: "Receipt" });
+    expect(receipt).toHaveAttribute("href", "https://receipt.example/ch_1");
+    // The address is personal: session replay keeps only a blocked box.
+    expect(receipt).toHaveAttribute("data-sentry-block", "");
+    expect(receipt).toHaveClass("ph-no-capture");
+
+    fireEvent.click(receipt);
+    expect(mockGet).not.toHaveBeenCalledWith("/usage/v2/invoices/ch_1/");
+  });
+
+  it("opens the page of a paid plan invoice, which holds its receipt", async () => {
+    await renderInvoices(planInvoice);
+
+    expect(screen.getByRole("link", { name: "Receipt" })).toHaveAttribute(
+      "href",
+      "https://invoice.example/in_1",
+    );
+  });
+
+  it("offers no receipt where nothing was paid", async () => {
+    await renderInvoices(
+      { ...planInvoice, id: "in_2", status: "open" },
+      { ...planInvoice, id: "in_3", total: 0 },
+      { ...planInvoice, id: "in_4", hosted_invoice_url: null },
+    );
+
+    expect(
+      screen.queryByRole("link", { name: "Receipt" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it.each([
+    [10, "Refunded"],
+    [4, "Partly refunded"],
+  ])("says when %s of 10 was given back", async (refunded, label) => {
+    await renderInvoices({ ...creditPayment, amount_refunded: refunded });
+
+    expect(screen.getByText(label)).toBeInTheDocument();
+    expect(screen.queryByText("Paid")).not.toBeInTheDocument();
+  });
+
+  it("says when the bank questions a payment", async () => {
+    await renderInvoices({ ...creditPayment, disputed: true });
+
+    expect(screen.getByText("Disputed")).toBeInTheDocument();
+    expect(screen.queryByText("Paid")).not.toBeInTheDocument();
+  });
+
+  it("says when older payments are not in the list", async () => {
+    await renderInvoices(creditPayment);
+    expect(screen.queryByText(/most recent payments/)).toBeNull();
+    cleanup();
+
+    older = true;
+    await renderInvoices(creditPayment);
+    expect(
+      screen.getByText(/Only the most recent payments are listed/),
+    ).toBeInTheDocument();
+  });
+});
