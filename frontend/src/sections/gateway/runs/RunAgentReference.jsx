@@ -31,6 +31,7 @@ export default function RunAgentReference({ value, compact }) {
   return (
     <Button
       size="small"
+      variant="outlined"
       onClick={copy}
       sx={{ [`@media ${CARD_QUERY}`]: { minHeight: 44 } }}
     >

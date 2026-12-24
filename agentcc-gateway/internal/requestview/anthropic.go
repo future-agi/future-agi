@@ -198,7 +198,11 @@ func (r *anthropicReader) block(m *message, raw json.RawMessage, at path) error 
 		}
 		m.addText(text{at: at.to("text"), value: s, part: at})
 	case "image":
-		m.addImage(anthropicImageURL(r.d, o["source"]))
+		url := anthropicImageURL(r.d, o["source"])
+		if url == "" {
+			r.d.skipMedia(raw)
+		}
+		m.addImage(url)
 	case "document":
 		return r.document(m, o, at)
 	case "search_result":
@@ -309,6 +313,8 @@ func (r *anthropicReader) document(m *message, o map[string]json.RawMessage, at 
 			return nil
 		}
 		return r.blocks(m, source["content"], sat.to("content"))
+	default:
+		r.d.skipMedia(o["source"])
 	}
 	return nil
 }

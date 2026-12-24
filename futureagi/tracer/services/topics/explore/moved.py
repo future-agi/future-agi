@@ -46,6 +46,8 @@ FOLD_POINTS = 0.005
 # Named steps at most; topic items at most (named plus folded children).
 CAP = 6
 CAP_ALL = 40
+# Sub-topics named when counting how often a falls-short topic happens.
+COUNT_CAP = 4
 # Percentiles don't add up over topics, so they can't be split into steps.
 NON_ADDITIVE = {"latency_p50", "latency_p95"}
 CACHE_S = 120
@@ -60,6 +62,8 @@ WANT = "want"
 BRIDGE_NOTE = "A report has no last week to compare with"
 OFF_NOTE = "Turn on Topics to see this"
 NO_BEFORE_NOTE = "Nothing last week to compare with"
+# What the note names when the compare is not last week.
+NO_BEFORE_WORDS = {"prev30": "in the previous 30 days"}
 FILTER_NOTE = "With this filter there is no before to compare"
 NO_SUBTOPICS_NOTE = "This topic has no sub-topics yet"
 GONE_NOTE = "This topic is no longer here"
@@ -68,8 +72,20 @@ THIS_TOPIC = "This topic"
 NO_PROBLEM = "No problem found"
 OTHER = "Other"
 # A day's start step when the compare window has no label of its own: the
-# same day a week (30 days) before, as analytics.compare_window names it.
-DAY_BEFORE = {"prev7": "Same day last week", "prev30": "Same day, 30 days before"}
+# same day a week before, as analytics.compare_window names it. Previous 30
+# days is the 30 days before the window, whatever its length.
+DAY_BEFORE = {"prev7": "Same day last week"}
+
+
+def no_before_note(compare: str, cw: dict | None) -> str:
+    """The note when there is nothing to compare with, naming the compare:
+    last week, in the previous 30 days, or before the release."""
+    marker = (cw or {}).get("marker") or {}
+    if str(compare).startswith("release:") and marker.get("name"):
+        return f"Nothing before {marker['name']} to compare with"
+    words = NO_BEFORE_WORDS.get(compare)
+    return f"Nothing {words} to compare with" if words else NO_BEFORE_NOTE
+
 
 # The unit a step is printed in, per measure unit, and its decimals.
 STEP_UNIT = {"pct": "points", "usd": "usd", "ms": "ms", "score": "score"}
@@ -541,14 +557,18 @@ def _nameable(step: dict) -> bool:
     return not (step.get("hidden") or step.get("is_other") or step.get("sorting"))
 
 
-def fold(steps: list[dict], delta: float, *, pct: bool, cap: int = CAP):
+def fold(
+    steps: list[dict], delta: float, *, pct: bool, cap: int = CAP, every: bool = False
+):
     """Splits steps into (named, listed, unlisted) (explore.js:526-536).
 
     Named: the biggest steps by |d|, at least the threshold (half a point for
     pct, else 3% of the change), at most ``cap``; hidden topics, the Other
-    pool and topics still sorting are never named. Listed: the other topic
-    steps, sent as items so the card can unfold them (all items stay within
-    CAP_ALL). Unlisted: what the Others step holds without an item.
+    pool and topics still sorting are never named. ``every`` names the
+    biggest ``cap`` whatever their size, as the how-often view does
+    (explore.js t3Freq). Listed: the other topic steps, sent as items so
+    the card can unfold them (all items stay within CAP_ALL). Unlisted:
+    what the Others step holds without an item.
     """
     threshold = FOLD_POINTS if pct else abs(delta) * 0.03
     named: list[dict] = []
@@ -557,8 +577,7 @@ def fold(steps: list[dict], delta: float, *, pct: bool, cap: int = CAP):
         if (
             _nameable(step)
             and len(named) < cap
-            and abs(step["d"]) >= threshold
-            and step["d"] != 0
+            and (every or (abs(step["d"]) >= threshold and step["d"] != 0))
         ):
             named.append(step)
         else:
@@ -629,7 +648,14 @@ def answer_for(
         [s for s in steps if not s.get("np")], key=lambda s: -abs(s["value"])
     )
     if mode == "pull":
-        worse = [s for s in named if (s["value"] < 0 if hib else s["value"] > 0)]
+        # A topic where handing over is expected pulls the average down by
+        # design: it is drawn, but never named as what pulls it.
+        worse = [
+            s
+            for s in named
+            if (s["value"] < 0 if hib else s["value"] > 0)
+            and not s.get("expected_handoff")
+        ]
         if worse:
             names = ", ".join(s["name"] for s in worse[:2])
             text = f"Pulled {'down' if hib else 'up'} most by {names}"
@@ -670,10 +696,10 @@ def answer_for(
 
 
 def labels_for(compare: str, cw: dict | None, window) -> tuple[str, str, str]:
-    """(start label, end label, title) for the compare mode and window. The
-    compare is as long as the window (analytics.compare_window): prev30 on a
-    shorter window is the same span 30 days before, not the last 30 days,
-    and a day is set against one day ("Same day last week"), never a week."""
+    """(start label, end label, title) for the compare mode and window
+    (analytics.compare_window): on prev7 a day is set against one day ("Same
+    day last week"), never a week; prev30 is the 30 days before the window
+    ("Last 30 days", explore.js:658), or the span before a longer one."""
     cw = cw or {}
     days = (window[1] - window[0]).total_seconds() / 86400
     if compare in DAY_BEFORE and days <= 1:
@@ -681,12 +707,7 @@ def labels_for(compare: str, cw: dict | None, window) -> tuple[str, str, str]:
     elif compare == "prev7":
         start = "Last week" if days <= 8 else (cw.get("label") or "Previous 7 days")
     elif compare == "prev30":
-        if days < 29:
-            start = "30 days before"
-        elif days <= 31:
-            start = "Last 30 days"
-        else:
-            start = cw.get("label") or "Last 30 days"
+        start = "Last 30 days" if days <= 31 else (cw.get("label") or "Last 30 days")
     elif str(compare).startswith("release:"):
         marker = cw.get("marker") or {}
         start = (
@@ -749,10 +770,17 @@ def assemble(
     end_label: str,
     with_end: bool,
 ) -> tuple[list[dict], list[dict], dict]:
-    """(items, named items, numbers) for a decomposition result."""
+    """(items, named items, numbers) for a decomposition result. Counting
+    how often a falls-short topic happens names its four biggest sub-topics
+    and folds the rest into "Everything else (N)" (explore.js t3Freq)."""
     start, end = res["start"], res["end"]
     delta = end - start
-    named, listed, unlisted = fold(res["steps"], delta, pct=pct)
+    count = mode == "count"
+    named, listed, unlisted = (
+        fold(res["steps"], delta, pct=pct, cap=COUNT_CAP, every=True)
+        if count
+        else fold(res["steps"], delta, pct=pct)
+    )
     anchor_decimals = 3 if pct else decimals
     a_start = round_to(start, anchor_decimals)
     a_end = round_to(end, anchor_decimals)
@@ -782,7 +810,9 @@ def assemble(
             {
                 "kind": "others",
                 "topic_id": None,
-                "name": f"Others ({folded})",
+                "name": (
+                    f"Everything else ({folded})" if count else f"Others ({folded})"
+                ),
                 "value": printed[-1],
                 "parts": None,
                 "is_new": False,
@@ -949,7 +979,7 @@ def _compute(
             cw = analytics.compare_window(project, window, compare)
         except compare_errors():
             cw = None
-            note = NO_BEFORE_NOTE
+            note = no_before_note(compare, None)
         if cw and cw.get("start") and cw.get("end"):
             prior_window = (cw["start"], cw["end"])
             # None, a set of unit ids, or the _NO_PRIOR marker.
@@ -989,10 +1019,15 @@ def _compute(
         if prev is None:
             return envelope(
                 state="weak",
-                note=note or NO_BEFORE_NOTE,
+                note=note or no_before_note(compare, cw),
                 title=title,
                 scope_tag=scope_tag,
             )
+        # A compare longer than the window (the 30 days before a week) is
+        # counted at the window's length, so the steps compare like for like.
+        scale = (cw or {}).get("scale") or 1
+        if scale != 1:
+            prev = [{**p, "n": round((p.get("n") or 0) * scale)} for p in prev]
         res, mode = count_steps(now, prev), "count"
         pct, step_unit, with_end = False, "count", True
     else:
@@ -1017,7 +1052,7 @@ def _compute(
             if prev is not None:
                 res = decompose(now, prev)
                 if res is None and note is None:
-                    note = NO_BEFORE_NOTE
+                    note = no_before_note(compare, cw)
             if res is None:
                 res = pull(now)
                 mode = "pull"

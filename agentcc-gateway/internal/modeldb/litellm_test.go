@@ -452,3 +452,41 @@ func TestBundledModels_PriceModelsDevEntries(t *testing.T) {
 		}
 	}
 }
+
+func TestBundledModels_SafetyClassifiersMappedToModeration(t *testing.T) {
+	db := New(BundledModels, nil)
+	classifiers := []string{
+		"groq/meta-llama/llama-prompt-guard-2-22m",
+		"groq/meta-llama/llama-prompt-guard-2-86m",
+		"groq/meta-llama/llama-guard-4-12b",
+		"groq/llama-guard-3-8b",
+		"groq/openai/gpt-oss-safeguard-20b",
+		"watsonx/ibm/granite-guardian-3-2-2b",
+		"openrouter/nvidia/nemotron-3.5-content-safety",
+	}
+	for _, id := range classifiers {
+		info, ok := db.Get(id)
+		if !ok {
+			t.Errorf("%s missing from bundled modeldb", id)
+			continue
+		}
+		if info.Mode != ModeModeration {
+			t.Errorf("%s Mode = %q, want %q", id, info.Mode, ModeModeration)
+		}
+	}
+
+	chatModels := []string{
+		"groq/llama-3.3-70b-versatile",
+		"gpt-4o",
+	}
+	for _, id := range chatModels {
+		info, ok := db.Get(id)
+		if !ok {
+			t.Errorf("%s missing from bundled modeldb", id)
+			continue
+		}
+		if info.Mode != ModeChat {
+			t.Errorf("%s Mode = %q, want %q", id, info.Mode, ModeChat)
+		}
+	}
+}

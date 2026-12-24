@@ -163,7 +163,7 @@ def preview(monkeypatch):
         force_authenticate(
             request,
             user=(
-                SimpleNamespace(is_authenticated=True)
+                SimpleNamespace(is_authenticated=True, pk="user-1")
                 if authenticated
                 else AnonymousUser()
             ),

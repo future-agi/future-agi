@@ -26,6 +26,7 @@ from model_hub.services.skills_hub.checks import (
     run_checks,
 )
 from model_hub.services.skills_hub.errors import SkillsHubError
+from model_hub.services.skills_hub.events import outbox
 from model_hub.services.skills_hub.file_refs import (
     expand_file_refs,
     recheck_file_refs,
@@ -617,6 +618,12 @@ def persist_immutable_version_locked(
             "updated_at",
         ]
     )
+    outbox.enqueue_version_events(
+        skill=skill,
+        version=version,
+        restored=always_new
+        and (source.get("operation") == "restore" or source.get("type") == "restore"),
+    )
     return version, False
 
 
@@ -1170,3 +1177,4 @@ def archive_skill(
     skill.deleted_at = timezone.now()
     skill.updated_by = actor.user
     skill.save(update_fields=["deleted", "deleted_at", "updated_by", "updated_at"])
+    outbox.enqueue_archive_event(skill=skill)

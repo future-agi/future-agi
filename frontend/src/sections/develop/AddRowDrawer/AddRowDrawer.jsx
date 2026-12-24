@@ -31,6 +31,8 @@ import {
   isSurfaceShown,
 } from "src/launch/launchSwitch";
 import { gridWritesClassic } from "../realBackendCaps";
+import { usesClassicDatasetWrites } from "src/sections/develop-detail/DataTab/dataAccessGate";
+import { endpoints } from "src/utils/axios";
 import SideDrawer from "src/components/side-drawer";
 
 // SDK instructions stay visible; Hugging Face follows its server capability.
@@ -199,9 +201,14 @@ const AddRowDrawer = ({ open, onClose }) => {
                         setUploadFileModalOpen(true);
                       if (option.id === "paste") setPasteOpen(true);
                       if (option.id === "empty-row") {
+                        // Follow the Row view's write mode: a staged `new-`
+                        // row can't take update_cell_value/ writes.
                         if (
                           dataset &&
-                          !gridWritesClassic() &&
+                          !usesClassicDatasetWrites(
+                            gridWritesClassic(),
+                            endpoints,
+                          ) &&
                           isSurfaceShown("dataset.versions")
                         ) {
                           addBlankRow();

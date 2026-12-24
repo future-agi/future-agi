@@ -48,9 +48,29 @@ REPORTED_COST_KEYS = (
 # marks only a profiled producer's or a non-additive span (converter.go trackCost);
 # the other copies carry no marker, and their cost keys say whether a cost was reported.
 COST_KIND_KEY = "fi.cost.kind"
-# The ASCII whitespace Go's strings.TrimSpace trims from a cost text. Go also trims
-# Unicode spaces such as U+00A0; this does not.
-_COST_TEXT_SPACE = " \\t\\n\\v\\f\\r"
+# Go's unicode.IsSpace characters trimmed by strings.TrimSpace (ASCII + Unicode
+# spaces U+0085, U+00A0, U+1680, U+2000-U+200A, U+2028-U+2029, U+202F, U+205F, U+3000).
+# Escaped with doubled backslashes for ClickHouse SQL string literals so RE2 receives
+# \x09, \x{00A0}, etc. rather than SQL-unescaped raw bytes.
+_COST_TEXT_SPACE_CLASS = (
+    r"[\\x09-\\x0D\\x20\\x{0085}\\x{00A0}\\x{1680}\\x{2000}-\\x{200A}"
+    r"\\x{2028}\\x{2029}\\x{202F}\\x{205F}\\x{3000}]"
+)
+_COST_TEXT_SPACE_REGEX = f"^{_COST_TEXT_SPACE_CLASS}+|{_COST_TEXT_SPACE_CLASS}+$"
+# Go strconv.ParseFloat grammar for finite decimal and hexadecimal float strings
+# with underscore digit separators (matching fi-collector/pkg/adapter/adapter.go).
+_GO_DECIMAL_FLOAT_SQL_REGEX = (
+    r"^[+-]?(?:[0-9](?:_?[0-9])*(?:\\.(?:[0-9](?:_?[0-9])*)?)?"
+    r"|\\.[0-9](?:_?[0-9])*)(?:[eE][+-]?[0-9](?:_?[0-9])*)?$"
+)
+_GO_HEX_FLOAT_SQL_REGEX = (
+    r"^[+-]?0[xX](?:_?[0-9a-fA-F](?:_?[0-9a-fA-F])*(?:\\.(?:[0-9a-fA-F](?:_?[0-9a-fA-F])*)?)?"
+    r"|\\.[0-9a-fA-F](?:_?[0-9a-fA-F])*)[pP][+-]?[0-9](?:_?[0-9])*$"
+)
+# Go strconv.ParseFloat also parses case-insensitive NaN and [+-]Inf(inity); preserving
+# those as Float64 NaN/Inf ensures _reported_cost_sql's arrayAll(isFinite(...)) still
+# flags non-finite text totals alongside valid numeric cost parts.
+_GO_SPECIAL_FLOAT_SQL_REGEX = r"^(?i)(?:nan|[+-]?inf(?:inity)?)$"
 READ_TIMEOUT_MS = 2000
 RUN_USAGE_MAX_TIMEOUT_MS = 15_000
 _RUN_USAGE_BASE_CALLS = 50
@@ -365,11 +385,26 @@ def _cost_kind_sql() -> str:
     return f"{cols.ATTRS_STRING}['{COST_KIND_KEY}']"
 
 
+def _cost_text_float_sql(expr: str) -> str:
+    """Parse a cost text value in ClickHouse SQL as Go's ``strconv.ParseFloat(strings.TrimSpace(s), 64)``."""
+    trimmed = f"replaceRegexpAll({expr}, '{_COST_TEXT_SPACE_REGEX}', '')"
+    # Strip valid Go underscore digit separators only after validating Go's decimal or
+    # hex-float grammar (ClickHouse toFloat64OrNull supports both decimal and 0x...p... hex
+    # floats once underscores are removed, and rejects non-matching strings as NULL).
+    valid_go_float = (
+        f"(match({trimmed}, '{_GO_DECIMAL_FLOAT_SQL_REGEX}') "
+        f"OR match({trimmed}, '{_GO_HEX_FLOAT_SQL_REGEX}') "
+        f"OR match({trimmed}, '{_GO_SPECIAL_FLOAT_SQL_REGEX}'))"
+    )
+    normalized = f"replaceAll({trimmed}, '_', '')"
+    return f"if({valid_go_float}, toFloat64OrNull({normalized}), CAST(NULL, 'Nullable(Float64)'))"
+
+
 def _cost_values_sql() -> str:
     """The numbers a span row's cost keys hold, as the collector reads them (adapter.go
-    firstNumber: a number, or text with its whitespace trimmed)."""
+    firstNumber: a number, or text with Unicode whitespace trimmed and Go float syntax)."""
     attrs, numbers = cols.ATTRS_STRING, cols.ATTRS_NUMBER
-    text = f"toFloat64OrNull(trimBoth(value, '{_COST_TEXT_SPACE}'))"
+    text = _cost_text_float_sql("value")
     return (
         f"arrayConcat(mapValues(mapFilter((key, value) -> has(%(reported_cost_keys)s, key), {numbers})), "
         "arrayMap(value -> assumeNotNull(value), arrayFilter(value -> isNotNull(value), "

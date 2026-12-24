@@ -1,36 +1,45 @@
 import uuid
 from collections.abc import Mapping, Sequence
+from datetime import timedelta
 from typing import Any, cast
 
 import structlog
-from django.db import transaction
+from django.core import signing
+from django.core.exceptions import ValidationError
+from django.db import IntegrityError, transaction
 from django.db.models import Q
+from django.urls import reverse
 from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
 from model_hub.models.annotation_queues import QueueItem
-from model_hub.models.choices import QueueItemStatus
+from model_hub.models.choices import AnnotationTypeChoices, QueueItemStatus, ScoreSource
 from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.models.score import SCORE_SOURCE_FK_MAP, Score
 from model_hub.serializers.scores import (
     BulkCreateScoresResponseSerializer,
     BulkCreateScoresSerializer,
     CreateScoreSerializer,
+    FeedbackAcceptedResponseSerializer,
+    FeedbackTokenResponseSerializer,
+    FeedbackTokenSerializer,
     ScoreDeleteResponseSerializer,
     ScoreForSourceQuerySerializer,
     ScoreForSourceResponseSerializer,
     ScoreListQuerySerializer,
     ScoreResponseSerializer,
     ScoreSerializer,
+    SubmitFeedbackSerializer,
     UpdateScoreSerializer,
 )
 from model_hub.utils.annotation_queue_helpers import (
     DEFAULT_QUEUE_ARCHIVED_MESSAGE,
     DefaultQueueArchived,
+    get_or_create_source_queue_item,
     pinned_source_project_ids,
     resolve_default_queue_item_for_source,
     resolve_source_object,
@@ -41,6 +50,7 @@ from model_hub.utils.annotation_queue_helpers import (
 )
 from model_hub.utils.score_recording_gate import ScoreRecordingGate, ScoreTarget
 from tfc.constants.roles import OrganizationRoles
+from tfc.middleware.workspace_context import workspace_context
 from tfc.utils.api_contracts import ExplicitQueryAutoSchema, validated_request
 from tfc.utils.api_errors import ApiErrorCode
 from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
@@ -53,6 +63,10 @@ from tracer.services.derived_metrics.pg_response_hooks import (
 )
 
 logger = structlog.get_logger(__name__)
+
+FEEDBACK_TOKEN_SALT = "model_hub.scores.end_user_feedback.v1"
+FEEDBACK_TOKEN_MAX_AGE = 7 * 24 * 60 * 60
+FEEDBACK_TOKEN_ERROR = "Invalid or expired feedback token."
 
 ERROR_RESPONSES = {
     400: ApiTextErrorResponseSerializer,
@@ -245,6 +259,7 @@ def _auto_create_queue_items_for_default_queues(
     several projects.
     """
     from model_hub.models.annotation_queues import (
+        PROJECT_SCOPED_QUEUE_FKS,
         SOURCE_TYPE_FK_MAP,
         AnnotationQueue,
     )
@@ -348,20 +363,27 @@ def _auto_create_queue_items_for_default_queues(
     ).distinct()
 
     for queue in default_queues:
-        item, _ = QueueItem.no_workspace_objects.get_or_create(
-            queue=queue,
-            source_type=source_type,
-            **{f"{fk_field}_id": source_obj.pk},
-            deleted=False,
+        # A tracer default queue is over the source's project; the item
+        # records it, as resolve_default_queue_item_for_source does. Other
+        # default queues have no project. A queue can hold a stamped and a
+        # legacy unknown-project row for one collector ID; the shared lookup
+        # picks one instead of raising MultipleObjectsReturned.
+        project_id = queue.project_id
+        if not project_id and fk_field in PROJECT_SCOPED_QUEUE_FKS:
+            project_id = getattr(project, "id", None) or getattr(
+                source_obj, "project_id", None
+            )
+        item, _ = get_or_create_source_queue_item(
+            queue,
+            source_type,
+            source_obj.pk,
+            project_id=project_id,
             defaults={
                 "organization": source_org,
                 "workspace": queue.workspace,
-                "project_id": (
-                    getattr(project, "id", None)
-                    or getattr(source_obj, "project_id", None)
-                ),
                 "status": QueueItemStatus.PENDING.value,
             },
+            manager=QueueItem.no_workspace_objects,
         )
         scores = Score.no_workspace_objects.filter(
             source_type=source_type,
@@ -411,6 +433,200 @@ class ScoreViewSet(viewsets.ModelViewSet):
     serializer_class = ScoreSerializer
     pagination_class = _ScorePagination
     _gm = GeneralMethods()
+
+    @validated_request(
+        request_serializer=FeedbackTokenSerializer,
+        responses={200: FeedbackTokenResponseSerializer, **ERROR_RESPONSES},
+    )
+    @action(detail=False, methods=["post"], url_path="feedback-token")
+    def feedback_token(self, request):
+        """Mint a write-only, single-use capability for a trace/span feedback key.
+
+        Keys reuse an unambiguous project label by name. New keys get a numeric
+        label (ratings/thumbs can be numbers); structured values remain JSON.
+        Neither the API key nor any trace content is included in the token.
+        """
+        data = request.validated_data
+        organization = getattr(request, "organization", None)
+        if organization is None:
+            return self._gm.bad_request("Invalid feedback source or key.")
+        source_type = "observation_span" if data["source_type"] == "span" else "trace"
+        source = resolve_source_object(
+            source_type,
+            data["source_id"],
+            organization=organization,
+            workspace=getattr(request, "workspace", None),
+        )
+        if source is None:
+            return self._gm.bad_request("Invalid feedback source or key.")
+        project = source_project(source, organization)
+        if project is None:
+            return self._gm.bad_request("Invalid feedback source or key.")
+
+        try:
+            with transaction.atomic():
+                # Serialize our key provisioning within the project, avoiding
+                # competing get_or_create/full_clean calls for a brand-new key.
+                type(project).no_workspace_objects.select_for_update().get(
+                    pk=project.pk
+                )
+                labels = list(
+                    AnnotationsLabels.objects.filter(
+                        organization=organization,
+                        project=project,
+                        name=data["key"],
+                        deleted=False,
+                    )[:2]
+                )
+                if len(labels) > 1:
+                    return self._gm.bad_request("Invalid feedback source or key.")
+                label = (
+                    labels[0]
+                    if labels
+                    else AnnotationsLabels.objects.create(
+                        name=data["key"],
+                        type=AnnotationTypeChoices.NUMERIC.value,
+                        settings={},
+                        allow_notes=True,
+                        organization=organization,
+                        workspace=project.workspace
+                        or getattr(request, "workspace", None),
+                        project=project,
+                    )
+                )
+                item = _resolve_queue_item(
+                    None, source_type, source, organization, request.user
+                )
+                if item is None or str(item.project_id) != str(project.pk):
+                    raise ValidationError("No feedback queue for this project.")
+                payload = {
+                    "source_type": source_type,
+                    "source_id": str(getattr(source, "pk", None) or source.id),
+                    "key": data["key"],
+                    "label_id": str(label.pk),
+                    "organization_id": str(organization.pk),
+                    "workspace_id": (
+                        str(item.workspace_id) if item.workspace_id else None
+                    ),
+                    "project_id": str(project.pk),
+                    "queue_item_id": str(item.pk),
+                    "score_id": str(uuid.uuid4()),
+                    "expires_in": data["expires_in"],
+                }
+                token = signing.dumps(payload, salt=FEEDBACK_TOKEN_SALT)
+        except (ValidationError, IntegrityError, DefaultQueueArchived):
+            return self._gm.bad_request("Invalid feedback source or key.")
+        response = self._gm.success_response(
+            {
+                "token": token,
+                "url_path": reverse("scores-feedback"),
+                "expires_at": (
+                    timezone.now().replace(microsecond=0)
+                    + timedelta(seconds=data["expires_in"])
+                ).isoformat(),
+            }
+        )
+        response["Cache-Control"] = "no-store"
+        return response
+
+    @validated_request(
+        request_serializer=SubmitFeedbackSerializer,
+        responses={200: FeedbackAcceptedResponseSerializer, **ERROR_RESPONSES},
+    )
+    @action(
+        detail=False,
+        methods=["post"],
+        url_path="feedback",
+        authentication_classes=[],
+        permission_classes=[AllowAny],
+    )
+    def feedback(self, request):
+        """Accept only the signed capability; never return source or score data."""
+        data = request.validated_data
+        try:
+            payload = signing.loads(
+                data["token"], salt=FEEDBACK_TOKEN_SALT, max_age=FEEDBACK_TOKEN_MAX_AGE
+            )
+            # The shorter, per-token lifetime is itself signature-protected.
+            signing.loads(
+                data["token"], salt=FEEDBACK_TOKEN_SALT, max_age=payload["expires_in"]
+            )
+        except (signing.BadSignature, ValueError, TypeError, KeyError):
+            return self._gm.bad_request(FEEDBACK_TOKEN_ERROR)
+
+        source_type = payload["source_type"]
+        fk_field = SCORE_SOURCE_FK_MAP[source_type]
+        item = (
+            QueueItem.no_workspace_objects.select_related(
+                "organization", "workspace", "queue"
+            )
+            .filter(
+                pk=payload["queue_item_id"],
+                organization_id=payload["organization_id"],
+                workspace_id=payload["workspace_id"],
+                project_id=payload["project_id"],
+                queue__organization_id=payload["organization_id"],
+                queue__project_id=payload["project_id"],
+                queue__deleted=False,
+                source_type=source_type,
+                **{f"{fk_field}_id": payload["source_id"]},
+                deleted=False,
+            )
+            .first()
+        )
+        label = AnnotationsLabels.no_workspace_objects.filter(
+            pk=payload["label_id"],
+            name=payload["key"],
+            organization_id=payload["organization_id"],
+            project_id=payload["project_id"],
+            deleted=False,
+        ).first()
+        if item is None or label is None:
+            return self._gm.bad_request(FEEDBACK_TOKEN_ERROR)
+
+        # Scope all resolver/model hooks to the capability, not browser headers,
+        # cookies or an ambient authenticated workspace.
+        with workspace_context(item.workspace, organization=item.organization):
+            source = resolve_source_object(
+                source_type,
+                payload["source_id"],
+                organization=item.organization,
+                workspace=item.workspace,
+                project_id=payload["project_id"],
+            )
+            if source is None or str(source.project_id) != payload["project_id"]:
+                return self._gm.bad_request(FEEDBACK_TOKEN_ERROR)
+            value: Any
+            if "score" in data and "value" in data:
+                value = {"score": data["score"], "value": data["value"]}
+            else:
+                value = data.get("value", data.get("score"))
+                if not isinstance(value, dict):
+                    value = {"value": value}
+            trace_id = _span_source_trace_id(source_type, source)
+            try:
+                with transaction.atomic():
+                    # A token's random Score PK makes retries single-use, even
+                    # concurrently or after soft deletion. Different tokens can
+                    # collect independent anonymous feedback on the same key.
+                    Score.no_workspace_objects.create(
+                        id=payload["score_id"],
+                        source_type=source_type,
+                        **{f"{fk_field}_id": payload["source_id"]},
+                        **({"trace_id": trace_id} if trace_id else {}),
+                        label=label,
+                        queue_item=item,
+                        annotator=None,
+                        score_source=ScoreSource.END_USER.value,
+                        value=value,
+                        notes=data.get("comment", ""),
+                        organization=item.organization,
+                        workspace=item.workspace,
+                        tracer_project_id=payload["project_id"],
+                    )
+            except IntegrityError:
+                return self._gm.bad_request(FEEDBACK_TOKEN_ERROR)
+        return self._gm.success_response({"accepted": True})
 
     def get_queryset(self):
         qs = Score.objects.filter(
@@ -776,13 +992,22 @@ class ScoreViewSet(viewsets.ModelViewSet):
                 request.user, request.organization
             ):
                 if span_notes:
+                    from tracer.models.observation_span import ObservationSpan
+
+                    note_defaults = {
+                        "notes": span_notes,
+                        "created_by_annotator": request.user.email,
+                        "organization": request.organization,
+                    }
+                    if (
+                        isinstance(span_notes_target, ObservationSpan)
+                        and span_notes_target.project_id is not None
+                    ):
+                        note_defaults["project"] = span_notes_target.project
                     SpanNotes.objects.update_or_create(
                         span_id=span_notes_pk,
                         created_by_user=request.user,
-                        defaults={
-                            "notes": span_notes,
-                            "created_by_annotator": request.user.email,
-                        },
+                        defaults=note_defaults,
                     )
                 else:
                     # User explicitly cleared the notes field — delete the SpanNote

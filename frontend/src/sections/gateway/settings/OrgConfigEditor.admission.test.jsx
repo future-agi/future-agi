@@ -25,6 +25,7 @@ vi.mock("src/utils/axios", () => ({
   default: { get, post },
   endpoints: {
     gateway: {
+      updateConfig: (id) => `/agentcc/gateways/${id}/update-config/`,
       orgConfig: {
         active: "/agentcc/org-configs/active/",
         create: "/agentcc/org-configs/",
@@ -48,9 +49,9 @@ vi.mock("../providers/hooks/useGatewayConfig", () => ({
     data: { org_sections_enforced: ["budgets", "routing"] },
   }),
 }));
-vi.mock("../hooks/useConfigPatch", () => ({
+vi.mock("../hooks/useConfigPatch", async (importOriginal) => ({
+  ...(await importOriginal()),
   useConfigPatch: () => ({ mutate: legacySave, isPending: false }),
-  buildConfigPatch: (_saved, draft) => draft,
   guardrailsForSave: (value) => value,
 }));
 vi.mock("./ProviderConfigTab", stub);
@@ -284,6 +285,29 @@ describe("Org Config admission activation", () => {
     expect(post).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId("admission-activate")).toBeNull();
   });
+  it("shows the server's sentence when another setting changed, and reads the policy again", async () => {
+    const refusal =
+      "These settings changed after you opened them, so your change was not saved. Check the latest values, then make your change again.";
+    render(editor());
+    await ready();
+    fireEvent.click(screen.getByTestId("admission-edit"));
+    await keysSettled();
+    post.mockRejectedValue({
+      statusCode: 409,
+      code: "conflict",
+      message: refusal,
+      result: refusal,
+    });
+    readsAs(response(active(12)));
+    fireEvent.click(screen.getByTestId("admission-activate"));
+    expect(await screen.findByText(refusal)).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByTestId("admission-policy-current")).toHaveTextContent(
+        "Revision 12",
+      ),
+    );
+    expect(screen.queryByTestId("admission-activate")).toBeNull();
+  });
   it("deactivation requires confirmation and carries CAS while preserving legacy budgets", async () => {
     render(editor());
     await ready();
@@ -303,9 +327,10 @@ describe("Org Config admission activation", () => {
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
     expect(post.mock.calls[0][1].budgets).toMatchObject({
       policy_revision: 7,
-      enabled: true,
       admission_caps_enabled: false,
     });
+    // Left out of the patch, so budgets stay on.
+    expect(post.mock.calls[0][1].budgets).not.toHaveProperty("enabled");
     await screen.findByText("Daily caps inactive");
   });
   it.each(["Member", "Viewer"])("keeps %s read-only", async () => {

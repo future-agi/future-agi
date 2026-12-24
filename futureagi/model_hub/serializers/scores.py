@@ -1,3 +1,6 @@
+import json
+import math
+
 from rest_framework import serializers
 
 from model_hub.models.choices import ScoreSource
@@ -82,6 +85,83 @@ class CreateScoreSerializer(StrictInputSerializer):
     # row has a non-null queue_item — required by the new (source, label,
     # annotator, queue_item) uniqueness.
     queue_item_id = serializers.UUIDField(required=False, allow_null=True, default=None)
+
+
+class FeedbackTokenSerializer(StrictInputSerializer):
+    source_type = serializers.ChoiceField(choices=["trace", "span"])
+    source_id = serializers.CharField(max_length=255)
+    key = serializers.CharField(max_length=255)
+    expires_in = serializers.IntegerField(default=86400, min_value=1, max_value=604800)
+
+    def validate(self, attrs):
+        if attrs["source_type"] == "trace":
+            attrs["source_id"] = str(
+                serializers.UUIDField().run_validation(attrs["source_id"])
+            )
+        return attrs
+
+
+def _contains_nul(value) -> bool:
+    if isinstance(value, str):
+        return "\x00" in value
+    if isinstance(value, list):
+        return any(_contains_nul(item) for item in value)
+    if isinstance(value, dict):
+        return any(_contains_nul(k) or _contains_nul(v) for k, v in value.items())
+    return False
+
+
+class SubmitFeedbackSerializer(StrictInputSerializer):
+    token = serializers.CharField(max_length=8192, trim_whitespace=False)
+    score = serializers.FloatField(required=False)
+    value = serializers.JSONField(required=False)
+    comment = serializers.CharField(required=False, allow_blank=True, max_length=10000)
+
+    def validate_score(self, value):
+        if not math.isfinite(value):
+            raise serializers.ValidationError("Score must be finite.")
+        return value
+
+    def validate_value(self, value):
+        try:
+            json.dumps(value, allow_nan=False)
+        except (ValueError, TypeError):
+            raise serializers.ValidationError("Value must be valid JSON.") from None
+        if _contains_nul(value):
+            raise serializers.ValidationError("Value must not contain NUL characters.")
+        return value
+
+    def validate_comment(self, value):
+        if "\x00" in value:
+            raise serializers.ValidationError(
+                "Comment must not contain NUL characters."
+            )
+        return value
+
+    def validate(self, attrs):
+        if "score" not in attrs and "value" not in attrs:
+            raise serializers.ValidationError("A score or value is required.")
+        return attrs
+
+
+class FeedbackTokenResultSerializer(serializers.Serializer):
+    token = serializers.CharField()
+    url_path = serializers.CharField()
+    expires_at = serializers.DateTimeField()
+
+
+class FeedbackTokenResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = FeedbackTokenResultSerializer()
+
+
+class FeedbackAcceptedResultSerializer(serializers.Serializer):
+    accepted = serializers.BooleanField()
+
+
+class FeedbackAcceptedResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = FeedbackAcceptedResultSerializer()
 
 
 class UpdateScoreSerializer(StrictInputSerializer):

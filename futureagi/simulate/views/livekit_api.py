@@ -1230,6 +1230,10 @@ LIVEKIT_CLEANUP_RESERVE_SECONDS = 2
 LIVEKIT_AGENT_MISSING_STATUSES = frozenset({404, 503})
 
 
+class LiveKitDispatchFailed(Exception):
+    """Raised when dispatching the named LiveKit agent fails."""
+
+
 class LiveKitAgentMissing(Exception):
     """The named agent worker is not registered on the LiveKit server."""
 
@@ -1405,14 +1409,41 @@ class ValidateLiveKitCredentialsView(APIView):
                         )
                     except SsrfBlocked:
                         raise
-                    except (ValueError, TimeoutError):
-                        # An unavailable worker does not invalidate the credentials.
+                    except TimeoutError as exc:
+                        raise LiveKitDispatchFailed(
+                            f"dispatch_timeout:Dispatching agent '{agent_name}' on "
+                            f"{http_url} timed out, so the agent could not be "
+                            "confirmed. Check that the agent worker is running "
+                            "and try again."
+                        ) from exc
+                    except ValueError:
+                        # An unreadable 200 body does not invalidate the credentials.
                         pass
                     else:
                         if 300 <= dispatched < 400:
                             raise ValueError(LIVEKIT_CHECK_FAILED_MESSAGE)
                         if dispatched in LIVEKIT_AGENT_MISSING_STATUSES:
                             raise LiveKitAgentMissing()
+                        if dispatched in (401, 403):
+                            raise LiveKitDispatchFailed(
+                                "dispatch_permission_denied:These credentials are "
+                                f"not allowed to dispatch agent '{agent_name}' on "
+                                f"{http_url}. Check that the API key has agent "
+                                "dispatch permission."
+                            )
+                        if dispatched in (408, 504):
+                            raise LiveKitDispatchFailed(
+                                f"dispatch_timeout:Dispatching agent '{agent_name}' "
+                                f"on {http_url} timed out, so the agent could not be "
+                                "confirmed. Check that the agent worker is running "
+                                "and try again."
+                            )
+                        if not 200 <= dispatched < 300:
+                            raise LiveKitDispatchFailed(
+                                f"dispatch_failed:Could not dispatch agent "
+                                f"'{agent_name}' on {http_url}, so the agent could "
+                                "not be confirmed. Try again."
+                            )
             finally:
                 try:
                     deleted = call(
@@ -1433,6 +1464,16 @@ class ValidateLiveKitCredentialsView(APIView):
                 {"valid": False, "error": message}
             )
             return missing
+        except LiveKitDispatchFailed as exc:
+            logger.warning(
+                "livekit_validate_credentials_dispatch_failed",
+                error=str(exc),
+                url=livekit_url,
+            )
+            dispatch_failed: Response = self.gm.success_response(
+                {"valid": False, "error": str(exc)}
+            )
+            return dispatch_failed
         except Exception as exc:
             logger.warning(
                 "livekit_validate_credentials_failed",

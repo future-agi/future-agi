@@ -76,14 +76,18 @@ class TestResolvePrivateBucket:
 
         assert private_storage.resolve_private_bucket() == "futureagi-private-private"
 
-    @pytest.mark.parametrize("backend", ["s3", "minio"])
+    @pytest.mark.parametrize(
+        ("backend", "bundled"),
+        [("s3", False), ("s3", True), ("minio", False)],
+        ids=["s3-unbundled", "s3-with-compose-storage-bundled", "minio-external"],
+    )
     def test_external_s3_or_minio_unset_falls_back_with_one_error_log(
-        self, settings, monkeypatch, backend
+        self, settings, monkeypatch, backend, bundled
     ):
         settings.UPLOAD_BUCKET_NAME = "fi-content"
         settings.PRIVATE_STORAGE_BUCKET = ""
         monkeypatch.setattr(storage_client, "STORAGE_BACKEND", backend)
-        monkeypatch.setattr(storage_client, "STORAGE_BUNDLED", False)
+        monkeypatch.setattr(storage_client, "STORAGE_BUNDLED", bundled)
 
         with patch.object(private_storage.logger, "error") as log_error:
             assert private_storage.resolve_private_bucket() == "fi-content"
@@ -92,12 +96,13 @@ class TestResolvePrivateBucket:
         log_error.assert_called_once()
         assert log_error.call_args.args[0] == "private_storage_bucket_unset_deprecated"
 
-    def test_external_gcs_unset_fails_closed(self, settings, monkeypatch):
+    @pytest.mark.parametrize("bundled", [False, True], ids=["unbundled", "bundled"])
+    def test_external_gcs_unset_fails_closed(self, settings, monkeypatch, bundled):
         settings.UPLOAD_BUCKET_NAME = "futureagi-eu-uploads"
         settings.PRIVATE_STORAGE_BUCKET = ""
         settings.ALLOW_INSECURE_GCS_SINGLE_BUCKET = False
         monkeypatch.setattr(storage_client, "STORAGE_BACKEND", "gcs")
-        monkeypatch.setattr(storage_client, "STORAGE_BUNDLED", False)
+        monkeypatch.setattr(storage_client, "STORAGE_BUNDLED", bundled)
 
         with pytest.raises(
             private_storage.PrivateStorageConfigurationError,
@@ -217,6 +222,31 @@ class TestDualReadWriteDeleteList:
             private_storage.put_private_object(
                 "tempcust/org/file.png", io.BytesIO(b"x"), 1, client=client
             )
+
+    def test_put_external_s3_with_storage_bundled_true_and_unset_private_bucket_uses_upload_bucket_without_make_bucket(
+        self, settings, monkeypatch
+    ):
+        """Compose sets STORAGE_BUNDLED=true; switching STORAGE_BACKEND=s3 without
+        PRIVATE_STORAGE_BUCKET must fall back to UPLOAD_BUCKET_NAME and never call make_bucket.
+        """
+        settings.UPLOAD_BUCKET_NAME = "fi-content-dev"
+        settings.PRIVATE_STORAGE_BUCKET = ""
+        monkeypatch.setattr(storage_client, "STORAGE_BACKEND", "s3")
+        monkeypatch.setattr(storage_client, "STORAGE_BUNDLED", True)
+        client = MagicMock()
+        client.bucket_exists.return_value = True
+
+        bucket = private_storage.put_private_object(
+            "harness-sources/org-1/src-1.tar.gz",
+            io.BytesIO(b"abc"),
+            3,
+            content_type="application/gzip",
+            client=client,
+        )
+
+        assert bucket == "fi-content-dev"
+        assert client.put_object.call_args.kwargs["bucket_name"] == "fi-content-dev"
+        client.make_bucket.assert_not_called()
 
     def test_get_stat_fget_fall_back_to_upload_bucket_and_emit_telemetry(
         self, settings, monkeypatch
@@ -709,6 +739,19 @@ class TestAuditFixesAndOssBoundary:
 
         assert storage_client.ensure_bundled_private_bucket_on_startup() is True
         client.make_bucket.assert_called_once_with("futureagi-private-private")
+
+    def test_check_private_storage_on_startup_external_s3_with_storage_bundled_true_skips_storage_client(
+        self, settings, monkeypatch
+    ):
+        settings.UPLOAD_BUCKET_NAME = "fi-content-dev"
+        settings.PRIVATE_STORAGE_BUCKET = ""
+        monkeypatch.setattr(storage_client, "STORAGE_BACKEND", "s3")
+        monkeypatch.setattr(storage_client, "STORAGE_BUNDLED", True)
+
+        with patch.object(storage_client, "build_storage_client") as build_client:
+            private_storage.check_private_storage_on_startup()
+
+        build_client.assert_not_called()
 
     def test_setup_checks_fails_closed_on_misconfigured_gcs_and_probes_private_bucket(
         self, settings, monkeypatch

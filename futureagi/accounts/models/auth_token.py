@@ -95,6 +95,10 @@ class AuthToken(BaseModel):
     # A refresh, an SSO/invite sign-in, a support session, and a reset link leave
     # it null. The Omega session exchange enforces recency against this timestamp.
     interactive_auth_at = models.DateTimeField(null=True, blank=True)
+    # The IdP's `amr` for an SSO step-up, passed through to the host assertion
+    # only while `interactive_auth_at` stands (accounts.services.step_up).
+    # Null when none was sent or when a non-SSO step-up replaced it.
+    interactive_amr = models.JSONField(null=True, blank=True)
 
     def __str__(self):
         return f"Auth Token {self.id}"
@@ -112,6 +116,14 @@ REFRESH_TOKEN_EXPIRATION_TIME_IN_SECONDS = 7 * 24 * 60 * 60  # 7 days
 # Only such a token sets a password, and it never signs a request in; a
 # sign-in token carries no purpose.
 PASSWORD_RESET_PURPOSE: str = "password_reset"
+
+# The welcome email's set-password link is a reset link (same purpose, origin
+# and confirm endpoint) whose encrypted payload also sets this claim to true.
+# Such a link lives for WELCOME_LINK_EXPIRATION_MINUTES, which the email states;
+# every other reset link keeps PASSWORD_RESET_TOKEN_EXPIRATION_MINUTES. A new
+# reset request still retires it, like any other reset link.
+WELCOME_LINK_CLAIM: str = "welcome"
+WELCOME_LINK_EXPIRATION_MINUTES = 2 * 24 * 60  # 2 days
 
 # The ``auth_origin`` of the row a password reset link names. Such a row only
 # backs the link: it is never a session, so it never authenticates a request

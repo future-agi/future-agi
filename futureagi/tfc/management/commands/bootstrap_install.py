@@ -9,7 +9,7 @@ same order, so every install path prepares the datastores the same way:
   1. wait until Postgres, ClickHouse, Redis and Temporal accept connections
   2. createcachetable (a failure other than an authorization refusal is
      logged, not fatal, as in entrypoint.sh)
-  3. migrate, then seed_system_evals, then seed_ready_environments (the ready
+  3. migrate, then seed_system_evals, then seed_system_personas, then seed_ready_environments (the ready
      environments simulate/ready_environments.json pins, downloaded and
      registered once each; a failure is logged, not fatal)
   4. ClickHouse native schema (``oss_cdc_install --phase native --apply``)
@@ -348,6 +348,7 @@ def migrate_and_seed(log: Callable[[str], None]) -> list[str]:
         log(f"createcachetable failed (continuing): {exc}")
     call("migrate", log, interactive=False, verbosity=1)
     call("seed_system_evals", log)
+    call("seed_system_personas", log)
     if not ready_environments(log):
         failed.append("seed_ready_environments")
     return failed

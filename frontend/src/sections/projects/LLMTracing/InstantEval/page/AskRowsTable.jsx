@@ -25,16 +25,17 @@ import { answerText, isFailure } from "../instantEvalAnswers";
 import { formatWhen, unitMeta } from "../instantEvalUnits";
 import { answerColor } from "../results/answerColors";
 import { answerState } from "./viz";
-import { facetLine } from "./askFormat";
+import {
+  HUB_FIRST_ROWS,
+  HUB_MORE_ROWS,
+  answerReason,
+  facetLine,
+} from "./askFormat";
 
 // The table never holds more rows than this; past it, export them.
 const TABLE_MAX_ROWS = 1500;
 // More questions than this share one column.
 const MAX_ANSWER_COLUMNS = 3;
-// In the hub the table opens on a short first page, then grows by
-// MORE_ROWS a click; the server still sends its pages of 50 behind it.
-export const FIRST_ROWS = 10;
-export const MORE_ROWS = 25;
 
 const pulse = keyframes`
   0%, 100% { opacity: 0.35; }
@@ -68,12 +69,17 @@ function sessionsBehind(entry, answer) {
   };
 }
 
-function AnswerCell({ record, question, isUser }) {
+function AnswerCell({ record, question, isUser, showReason = false }) {
   const theme = useTheme();
   const { state, answer, unsure, confidence } = answerState(
     record,
     question.configId,
   );
+  // Inside the hub, hovering the answer gives Jev's reason for it.
+  const reason =
+    showReason && state === "answered"
+      ? answerReason(record, question.configId)
+      : "";
   const behind =
     isUser && state === "answered" && !isFailure(answer)
       ? sessionsBehind(record.answers?.[question.configId], answer)
@@ -114,15 +120,40 @@ function AnswerCell({ record, question, isUser }) {
           opacity: unsure ? 0.5 : 1,
         }}
       />
-      <Typography
-        variant="body2"
-        fontWeight={600}
-        title={answerText(answer)}
-        color={state === "answered" ? "text.primary" : "text.secondary"}
-        sx={{ lineHeight: 1.3, wordBreak: "break-word" }}
-      >
-        {answerText(answer)}
-      </Typography>
+      {reason ? (
+        <Tooltip
+          arrow
+          describeChild
+          placement="top-start"
+          title={`Why Jev answered this: ${reason}`}
+        >
+          <Typography
+            variant="body2"
+            fontWeight={600}
+            tabIndex={0}
+            color="text.primary"
+            sx={{
+              lineHeight: 1.3,
+              wordBreak: "break-word",
+              cursor: "help",
+              borderBottom: "1px dotted",
+              borderColor: "divider",
+            }}
+          >
+            {answerText(answer)}
+          </Typography>
+        </Tooltip>
+      ) : (
+        <Typography
+          variant="body2"
+          fontWeight={600}
+          title={answerText(answer)}
+          color={state === "answered" ? "text.primary" : "text.secondary"}
+          sx={{ lineHeight: 1.3, wordBreak: "break-word" }}
+        >
+          {answerText(answer)}
+        </Typography>
+      )}
       {behind && (
         <Typography
           variant="caption"
@@ -163,6 +194,7 @@ AnswerCell.propTypes = {
   record: PropTypes.object.isRequired,
   question: PropTypes.object.isRequired,
   isUser: PropTypes.bool,
+  showReason: PropTypes.bool,
 };
 
 /**
@@ -183,6 +215,7 @@ export default function AskRowsTable({
   total,
   runTotal,
   loading,
+  counting = false,
   waiting = false,
   paused = false,
   error,
@@ -195,22 +228,25 @@ export default function AskRowsTable({
   resetKey,
 }) {
   const meta = unitMeta(unit);
+  const { inHub } = useInsightsHub();
   const isUser = unit === "users";
   const answerColumns = questions.slice(0, MAX_ANSWER_COLUMNS);
   const count = total ?? records.length;
-  const heading =
-    filterLabel && runTotal != null
+  // While a new selection's rows are read, the count on screen is the last
+  // selection's: say it is being counted instead.
+  const heading = counting
+    ? `Counting ${meta.plural}…`
+    : filterLabel && runTotal != null
       ? `${count.toLocaleString()} of ${runTotal.toLocaleString()} ${meta.plural}`
       : `${count.toLocaleString()} ${count === 1 ? meta.noun : meta.plural}`;
   const full = records.length >= TABLE_MAX_ROWS;
-  const { inHub } = useInsightsHub();
-  // Hub only: how many rows are shown, back to the first page on every
-  // change of selection (`resetKey`), clearing it included, in the same
-  // render.
+  // Hub only: the first 10 rows, then 25 more a click (the server still
+  // sends its pages of 50 behind them), back to the first 10 on every change
+  // of selection (`resetKey`), clearing it included, in the same render.
   const pageKey = resetKey ?? filterLabel;
-  const [shown, setShown] = useState({ key: pageKey, rows: FIRST_ROWS });
-  if (shown.key !== pageKey) setShown({ key: pageKey, rows: FIRST_ROWS });
-  const visible = shown.key === pageKey ? shown.rows : FIRST_ROWS;
+  const [shown, setShown] = useState({ key: pageKey, rows: HUB_FIRST_ROWS });
+  if (shown.key !== pageKey) setShown({ key: pageKey, rows: HUB_FIRST_ROWS });
+  const visible = shown.key === pageKey ? shown.rows : HUB_FIRST_ROWS;
   const limit = inHub ? Math.min(visible, TABLE_MAX_ROWS) : TABLE_MAX_ROWS;
   // The rows on screen: fewer than `limit` while (or after failing) to read
   // the next page.
@@ -223,17 +259,25 @@ export default function AskRowsTable({
   const left =
     (hasMore ? Math.max(count, records.length) : records.length) - onScreen;
   const moreCount = Math.min(
-    MORE_ROWS,
+    HUB_MORE_ROWS,
     TABLE_MAX_ROWS - onScreen,
-    left > 0 ? left : MORE_ROWS,
+    left > 0 ? left : HUB_MORE_ROWS,
   );
   const showMore = () => {
-    const next = Math.min(onScreen + MORE_ROWS, TABLE_MAX_ROWS);
+    const next = Math.min(onScreen + HUB_MORE_ROWS, TABLE_MAX_ROWS);
     setShown({ key: pageKey, rows: next });
     // Past the rows loaded so far, read the server's next page (again, if
     // it failed).
     if (next > records.length && hasMore) onLoadMore?.();
   };
+  // Inside the hub the columns read as the design names them: Time, User,
+  // First message (the row's first user message) and Answer.
+  const firstColumn = inHub ? "Time" : "When";
+  const rowColumn = isUser
+    ? "User"
+    : inHub && unit !== "spans"
+      ? "First message"
+      : `${meta.noun[0].toUpperCase()}${meta.noun.slice(1)}`;
 
   return (
     // On the page with hairline rows, no card around it (design system ·
@@ -242,19 +286,33 @@ export default function AskRowsTable({
       component="section"
       ref={sectionRef}
       aria-label={`${meta.title} asked about`}
+      sx={{ scrollMarginTop: 16 }}
     >
       <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1.25 }}>
         <Typography variant="m3" component="h2" fontWeight={500}>
-          {meta.title}
+          {inHub ? "Answers" : meta.title}
         </Typography>
         <Typography
           variant="caption"
           color="text.secondary"
-          sx={{ fontVariantNumeric: "tabular-nums" }}
+          noWrap
+          title={inHub && filterLabel ? filterLabel : undefined}
+          sx={{ fontVariantNumeric: "tabular-nums", minWidth: 0 }}
         >
           {heading}
+          {inHub && filterLabel ? ` · ${filterLabel}` : ""}
         </Typography>
-        {filterLabel && (
+        {inHub && filterLabel && (
+          <Button
+            size="small"
+            color="inherit"
+            onClick={onClearFilter}
+            sx={{ flexShrink: 0 }}
+          >
+            Show all
+          </Button>
+        )}
+        {filterLabel && !inHub && (
           <Chip
             size="small"
             label={filterLabel}
@@ -293,13 +351,9 @@ export default function AskRowsTable({
         <Table size="small" sx={{ tableLayout: "fixed", minWidth: 760 }}>
           <TableHead>
             <TableRow>
-              <TableCell sx={{ width: 132 }}>When</TableCell>
+              <TableCell sx={{ width: 132 }}>{firstColumn}</TableCell>
               {!isUser && <TableCell sx={{ width: 150 }}>User</TableCell>}
-              <TableCell>
-                {isUser
-                  ? "User"
-                  : `${meta.noun[0].toUpperCase()}${meta.noun.slice(1)}`}
-              </TableCell>
+              <TableCell>{rowColumn}</TableCell>
               {answerColumns.map((question, index) => (
                 <TableCell
                   key={question.configId || index}
@@ -395,6 +449,7 @@ export default function AskRowsTable({
                       record={record}
                       question={question}
                       isUser={isUser}
+                      showReason={inHub}
                     />
                   </TableCell>
                 ))}
@@ -432,13 +487,14 @@ export default function AskRowsTable({
       )}
       {canShowMore && (
         <Box sx={{ px: 0.5, py: 1 }}>
+          {/* Its tooltip says how many rows are left, as the design does. */}
           <Button
             size="small"
             variant="outlined"
             color="inherit"
             disabled={loadingMore}
             onClick={showMore}
-            title={`${Math.max(count, records.length).toLocaleString()} in all`}
+            title={left > 0 ? `${left.toLocaleString()} more` : undefined}
             startIcon={
               loadingMore ? (
                 <CircularProgress size={14} color="inherit" />
@@ -492,6 +548,8 @@ AskRowsTable.propTypes = {
   total: PropTypes.number,
   runTotal: PropTypes.number,
   loading: PropTypes.bool,
+  // A new selection's rows are being read: the count shown is not its own.
+  counting: PropTypes.bool,
   // The run hasn't finished: no rows yet means none read so far.
   waiting: PropTypes.bool,
   // With `waiting`: the run is paused or stalled, so nothing more is read

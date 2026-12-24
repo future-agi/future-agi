@@ -1,7 +1,8 @@
 import React from "react";
 import PropTypes from "prop-types";
-import Box from "@mui/material/Box";
 import { useTheme } from "@mui/material/styles";
+
+import { LogoMark } from "../../components/frame";
 
 import { curlSnippet, pythonSnippet, typescriptSnippet } from "../snippets";
 
@@ -41,50 +42,15 @@ export function resolveVendorLogo(vendorOrModelId, mode = "light") {
 
 export function ProviderLogoBadge({ vendor, modelId, size = 40 }) {
   const theme = useTheme();
-  const src = resolveVendorLogo(vendor || modelId, theme.palette.mode);
-  const label = String(vendor || modelId || "AI")
-    .split("/")[0]
-    .slice(0, 2)
-    .toUpperCase();
-
+  const name = vendor || modelId || "AI";
+  const src = resolveVendorLogo(name, theme.palette.mode);
   return (
-    <Box
-      aria-hidden="true"
-      sx={{
-        width: size,
-        height: size,
-        borderRadius: size >= 36 ? 1.5 : 1,
-        border: "1px solid",
-        borderColor: "divider",
-        bgcolor: "background.paper",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        flexShrink: 0,
-        overflow: "hidden",
-      }}
-    >
-      {src ? (
-        <img
-          src={src}
-          alt=""
-          width={Math.round(size * 0.6)}
-          height={Math.round(size * 0.6)}
-          style={{ display: "block", objectFit: "contain" }}
-        />
-      ) : (
-        <Box
-          component="span"
-          sx={{
-            fontSize: Math.round(size * 0.34),
-            fontWeight: 600,
-            color: "text.primary",
-          }}
-        >
-          {label}
-        </Box>
-      )}
-    </Box>
+    <LogoMark
+      name={String(name).split("/")[0]}
+      src={src || undefined}
+      size={size}
+      framed
+    />
   );
 }
 
@@ -93,6 +59,8 @@ ProviderLogoBadge.propTypes = {
   modelId: PropTypes.string,
   size: PropTypes.number,
 };
+
+const shellQuote = (text) => `'${String(text ?? "").replace(/'/g, "'\\''")}'`;
 
 export function buildModelQuickstartSnippets({
   modelId,
@@ -122,7 +90,7 @@ export function buildModelQuickstartSnippets({
       model: modelId,
       messages,
       stream,
-      params,
+      ...params,
     },
   };
 
@@ -130,6 +98,15 @@ export function buildModelQuickstartSnippets({
     "# Export AGENTCC_API_KEY (starts with sk-agentcc-...) from Gateway keys";
   const tsHint =
     "// Set AGENTCC_API_KEY (starts with sk-agentcc-...) from Gateway keys";
+  const cliLines = [
+    pyHint,
+    "# Stream a live response directly from your terminal",
+    `omega chat --model ${shellQuote(modelId)} \\`,
+    ...(params.max_tokens !== undefined
+      ? [`  --max-output-tokens ${params.max_tokens} \\`]
+      : []),
+    `  ${shellQuote(prompt)}`,
+  ];
 
   return {
     python: {
@@ -146,12 +123,7 @@ export function buildModelQuickstartSnippets({
     },
     cli: {
       label: "Omega CLI",
-      code: `${pyHint}
-# Stream a live response directly from your terminal
-omega chat --model "${modelId}" \\
-  --temperature ${temperature} \\
-  --max-tokens ${maxTokens} \\
-  "${prompt.replace(/"/g, '\\"')}"`,
+      code: cliLines.join("\n"),
     },
   };
 }

@@ -117,7 +117,7 @@ def test_missing_local_pointer_fails_with_reason(opened_urls):
     passed, reason = validate_json({"a": 1}, {"$ref": "#/$defs/missing"})
 
     assert passed is False
-    assert reason.startswith("Unresolvable schema reference: ")
+    assert reason == "Unresolvable schema reference: #/$defs/missing"
     assert opened_urls == []
 
 

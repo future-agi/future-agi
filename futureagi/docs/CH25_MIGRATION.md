@@ -413,6 +413,10 @@ The settings, all off by default (Helm values in brackets):
 | `FI_TRAJECTORY_MAX_REUSE_AGE` (`fiCollector.trajectory.maxReuseAge`) | collector | `24h` |
 | `FI_TRAJECTORY_SEEN_REDIS` | collector | `on` (Standalone: `off`) |
 | `FI_TRAJECTORY_SEEN_REDIS_MAX_MB` (`fiCollector.extraEnv`) | collector | `0`: no absolute cap; 70% of Redis `maxmemory` |
+| `FI_TRAJECTORY_SEEN_REDIS_ADDR` (`fiCollector.trajectory.seenRedis.address`) | collector | unset: the store shares `FI_AUTH_REDIS_ADDR` |
+| `FI_TRAJECTORY_SEEN_REDIS_PASSWORD` (a Secret: `fiCollector.trajectory.seenRedis.existingSecret`) | collector | unset |
+| `FI_TRAJECTORY_SEEN_REDIS_TLS` (`fiCollector.trajectory.seenRedis.tls`) | collector | `false` |
+| `FI_TRAJECTORY_SEEN_REDIS_URL` (a Secret: `config.extraEnvFrom`) | API, workers, gate | unset: the collectors' Redis (the `REDIS_URL` host, database `FI_TRAJECTORY_SEEN_REDIS_DB`, 0 by default) |
 | `FI_REDIS_TLS` (set by Helm with dedup on over `redis.external.tls`) | collector | `false` |
 | `FI_TRAJECTORY_STORE_READ_ENABLED` (`backend.trajectoryStore.readMode`) | API, workers, gate | unset: off, as before the store (any unrecognised value too); `auto` probes the 040 schema (S3a) |
 | `FI_TRAJECTORY_READ_PROBE_CLUSTER` (`backend.trajectoryStore.probeCluster`) | API, workers, gate | empty |
@@ -632,6 +636,72 @@ over-age reuse; it sends SELECT statements only. Rollback: nothing to undo.
   billing has been measured with more than one collector.
 
 Rollback as in S5.
+
+**The seen store's own Redis (optional).** By default the seen store shares
+the collectors' Redis (`FI_AUTH_REDIS_ADDR` on the collector, `REDIS_URL` on
+the backend) with metering, the usage stream and the dedup gate key. It can
+use its own Redis. Then the seen sets (`traj:seen:v2:*`), `traj:epoch`, the
+reservation ledger (`traj:budget:reservations:1`, `traj:budget:initialized:1`)
+and the reuse contract (`traj:contract:v2`) move there. The dedup gate key,
+metering, the usage stream, the billed claims (`traj:billed:v2:*`) and the
+location keys `traj:store:location` and `traj:store:last` stay on the
+collectors' Redis. The collector reads `FI_TRAJECTORY_SEEN_REDIS_ADDR` only
+while dedup is active, so it takes effect with the release that turns dedup on.
+With dedup active, an address set while `FI_TRAJECTORY_SEEN_REDIS=off`, or an
+unrecognised `FI_TRAJECTORY_SEEN_REDIS_TLS` value, stops the collector at
+startup.
+
+Prepare that Redis first. Its startup memory check needs Redis `maxmemory` or
+`FI_TRAJECTORY_SEEN_REDIS_MAX_MB`, and a `noeviction` or `volatile-*` eviction
+policy. With any other policy (`allkeys-*` included), or no limit to measure,
+the collector keeps dedup off and logs a warning.
+
+The store keeps a random id, `traj:store:id`, on its own Redis. At startup and
+every minute each collector writes that id to its own field of the hash
+`traj:store:location` on the collectors' Redis, and the last id named to
+`traj:store:last`. It removes its field on shutdown. `trajectory_seen_reset`
+and `trajectory_store_gate --open` and `--status` compare the id on the store's
+Redis (`FI_TRAJECTORY_SEEN_REDIS_URL`, else `REDIS_URL`) with the location
+fields written in the last five minutes. When none are that fresh (the
+collectors are stopped), they compare with `traj:store:last`. A field that
+cannot be parsed is skipped. The check answers no with one of these codes:
+`seen_store_location_unreadable` (a Redis cannot be read),
+`seen_store_id_unreadable` (a running collector could not read its own store
+id), `seen_store_location_split` (running collectors name different stores),
+`seen_store_has_no_id` (the store holds no id although collectors named one) and
+`seen_store_location_mismatch` (the ids differ). The reset also refuses a
+separate store that no collector has ever named
+(`seen_store_location_unverified`). The reset refuses with advice for each
+case, and `--open` declines by code. `--status` reports `seen_store_location`
+as `verified`, `unverified` or a code.
+
+To switch:
+
+1. Prepare the new Redis as above.
+2. Run `trajectory_store_gate --close` (as an operator one-shot, as elsewhere
+   in this section).
+3. In one change, set `FI_TRAJECTORY_SEEN_REDIS_ADDR` (with
+   `FI_TRAJECTORY_SEEN_REDIS_PASSWORD` and `FI_TRAJECTORY_SEEN_REDIS_TLS` as
+   needed) on every collector and `FI_TRAJECTORY_SEEN_REDIS_URL` on the
+   backend, and roll both out. The URL must name the same host and database
+   as the collectors' address: another database holds another store id, and
+   the checks answer no.
+4. Run `trajectory_store_gate --status` until `seen_store_location` reads
+   `verified` and its contract writers are the collectors you run (each writes
+   its contract field at startup).
+5. Run `trajectory_store_gate --open --expect-collectors <n>`. It declines
+   while the collectors name another store.
+
+On the old Redis, nothing reads the store's earlier keys afterwards. The seen
+sets expire on their own and `traj:contract:v2` within 24 hours, while
+`traj:epoch` and `traj:budget:*` never expire, so delete those by hand if the
+space matters. Never delete `traj:store:*`, `traj:billed:v2:*` or the gate key
+on the collectors' Redis. Moving back is the same steps with the settings
+unset; if ClickHouse was restored since the switch, run `trajectory_seen_reset`
+on the old store before `--open`.
+
+For restores, finish a switch-over before stopping the collectors. With them
+stopped, the reset compares with the last store they named.
 
 OSS releases: release N, which adds the named 040 upgrade, keeps
 `FI_TRAJECTORY_DEDUP_MODE` at `off` in both compose files (Standalone also runs

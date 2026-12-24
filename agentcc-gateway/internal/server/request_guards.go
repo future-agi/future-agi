@@ -3,13 +3,17 @@ package server
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
 
 const (
@@ -65,6 +69,42 @@ func validateCallerMetadataMap(parsed map[string]json.RawMessage, keys map[strin
 	return nil
 }
 
+// hideBodyReadAddresses gives every reader of a request body a fixed message
+// for a failed network read. Go's own text names both socket addresses, and
+// handlers put a body's read error into their answer.
+func hideBodyReadAddresses(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Body != nil && r.Body != http.NoBody {
+			r.Body = addressFreeBody{r.Body}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+type addressFreeBody struct{ io.ReadCloser }
+
+func (b addressFreeBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	var opErr *net.OpError
+	if errors.As(err, &opErr) {
+		err = &bodyReadError{cause: err}
+	}
+	return n, err
+}
+
+// bodyReadError keeps its cause for errors.Is and errors.As, so a timeout is
+// still recognized as one, and never prints it.
+type bodyReadError struct{ cause error }
+
+func (e *bodyReadError) Error() string {
+	if common.ReadTimedOut(e.cause) {
+		return "the request body did not arrive in time; send the request again"
+	}
+	return "the connection failed before the whole request body arrived; send the request again"
+}
+
+func (e *bodyReadError) Unwrap() error { return e.cause }
+
 // rejectDisabledCORSPreflight answers browser CORS preflight requests with 403
 // before authentication runs when CORS is disabled, rather than returning 401
 // missing_api_key.
@@ -78,6 +118,25 @@ func rejectDisabledCORSPreflight(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// bodyReadRefusal answers a request whose body could not be read: a 503 when
+// the in-flight request body byte budget was exceeded, a 408 when it did not
+// arrive within the server's read limit, else a 400 with code and message.
+func bodyReadRefusal(err error, code, message string) *models.APIError {
+	if errors.Is(err, middleware.ErrInFlightBodyBudgetExceeded) {
+		return &models.APIError{
+			Status:     http.StatusServiceUnavailable,
+			Type:       models.ErrTypeServer,
+			Code:       "server_overloaded",
+			Message:    "Gateway in-flight request body limit exceeded; please retry after backoff",
+			RetryAfter: "1",
+		}
+	}
+	if common.ReadTimedOut(err) {
+		return models.ErrRequestTimeout("The request body did not arrive in time. Check your connection and send the request again.")
+	}
+	return models.ErrBadRequest(code, message)
 }
 
 // enforceCallerMetadataLimits rejects requests whose caller metadata, in the
@@ -107,7 +166,7 @@ func enforceCallerMetadataLimits(maxBodySize int64) func(http.Handler) http.Hand
 				}
 				raw, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
 				if err != nil {
-					models.WriteError(w, models.ErrBadRequest("invalid_request", "failed to read request body"))
+					models.WriteError(w, bodyReadRefusal(err, "invalid_request", "failed to read request body"))
 					return
 				}
 				r.Body.Close()

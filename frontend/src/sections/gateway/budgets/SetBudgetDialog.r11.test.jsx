@@ -26,7 +26,7 @@ describe("Set budget alert level unit", () => {
 
   it("shows whole and fractional percent examples under the alert input", () => {
     expect(renderDialog()).toHaveAccessibleDescription(
-      "80 means 80% of the limit; 0.8 means 0.8%. From that point each request's log carries a budget warning.",
+      "80 means 80% of the limit, 0.8 means 0.8%; past it, each request log carries a budget warning.",
     );
   });
 

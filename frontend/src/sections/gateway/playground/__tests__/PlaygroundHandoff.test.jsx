@@ -256,7 +256,7 @@ describe("the gateway playground URL opens the Prompts playground", () => {
         "/dashboard/gateway/playground?model=azure%2Fgpt-4&prompt=Hello&system=Be%20brief",
       );
       expect(
-        await screen.findByText(/could not be checked/),
+        await screen.findByText(/Couldn.t check the Prompts model list/),
       ).toBeInTheDocument();
       expect(
         screen.queryByText(/not in the Prompts model list/),

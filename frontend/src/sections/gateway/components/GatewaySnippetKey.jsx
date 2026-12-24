@@ -66,9 +66,8 @@ function Session({ gatewayId, route, children }) {
       )}
       {blocked ? (
         <Alert severity="warning">
-          The selected model does not match this key&apos;s access lists. Choose an
-          allowed model above or select Discover models. Your new key is still
-          shown here; no request has been sent.
+          The selected model does not match this key&apos;s access lists. Choose
+          an allowed model or Discover models; no request was sent.
         </Alert>
       ) : (
         children(secret)

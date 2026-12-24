@@ -213,7 +213,9 @@ type CallBudget struct {
 	USDRemaining   *float64
 }
 
-// GuardrailState lists the checks that ran on the call.
+// GuardrailState lists the checks that ran on the call, by name
+// (guard_verdict.go). No check masks or runs in shadow yet, so Masked and
+// Shadow stay empty.
 type GuardrailState struct {
 	Checked []string
 	Blocked []string

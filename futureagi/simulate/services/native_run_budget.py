@@ -194,6 +194,15 @@ def resume_native_voice_run(
                 voice=True,
                 org_id=org_id,
             )
+            # A legacy $0.01-credit limit resolves below what was sent; the limit
+            # it resolves to must still be above the spend.
+            if resolved_limit is not None and resolved_limit <= spent:
+                raise HostedHarnessError(
+                    "run_limit_too_low",
+                    f"Raise the limit above the {spent:g} credits already used.",
+                    status_code=422,
+                    details={"current_usage": spent},
+                )
             from simulate.services.harness_usage import json_credit_value
 
             budget["max_credits"] = json_credit_value(resolved_limit)

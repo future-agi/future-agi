@@ -4,6 +4,10 @@ from accounts.models import Organization
 
 URL_MAX_LENGTH = 2048
 
+# The codes of a call that a guardrail blocked: on its arguments or its result.
+# denied_by cannot tell: it is "policy" for an access rule's refusal too.
+GUARDRAIL_BLOCK_CODES = ("tool_call_blocked", "tool_result_blocked")
+
 
 class AgentccToolCall(models.Model):
     """One MCP ``tools/call``: allowed, denied, failed or errored. Every call is metered.

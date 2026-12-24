@@ -163,6 +163,28 @@ class HarnessTargetMetricsSerializer(serializers.Serializer):
     )
 
 
+class HarnessCliHarnessSerializer(serializers.Serializer):
+    """Typed Path B CLI harness summary attached to a call receipt."""
+
+    harness = serializers.CharField(max_length=64)
+    version = serializers.CharField(
+        max_length=128, required=False, allow_blank=True, allow_null=True
+    )
+    stop_reason = serializers.ChoiceField(
+        choices=("completed", "call_limit", "timeout", "exited_nonzero"),
+        required=False,
+        allow_null=True,
+    )
+    exit_code = serializers.IntegerField(required=False, allow_null=True)
+    tool_calls = serializers.IntegerField(min_value=0, required=False, allow_null=True)
+    dropped_tools = serializers.ListField(
+        child=serializers.CharField(max_length=128), required=False, default=list
+    )
+    transcript_artifact = serializers.RegexField(
+        _SHA256, required=False, allow_null=True
+    )
+
+
 class HarnessCallSerializer(serializers.Serializer):
     started_at = serializers.DateTimeField()
     ended_at = serializers.DateTimeField()
@@ -193,6 +215,8 @@ class HarnessCallSerializer(serializers.Serializer):
     )
     # The reward definition ALK scored the episode under, e.g. "futureagi.reward.v2".
     reward_definition = serializers.CharField(max_length=128, required=False)
+    # Multi-harness Path B CLI summary (additive, omitted for non-harness runs).
+    cli_harness = HarnessCliHarnessSerializer(required=False, allow_null=True)
 
 
 HARNESS_FAILURE_DOMAINS = (

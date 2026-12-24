@@ -63,9 +63,9 @@ describe("MCPGuardrailsTab", () => {
       />,
     );
 
-    // The save button only shows once the form is dirty.
+    // The save button is enabled once the form is dirty.
     await user.click(screen.getByLabelText("Validate tool outputs"));
-    await user.click(screen.getByRole("button", { name: "Save Changes" }));
+    await user.click(screen.getByRole("button", { name: "Save guardrails" }));
 
     expect(mockMutate.mock.calls[0][0]).toEqual({
       gatewayId: "default",

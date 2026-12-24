@@ -110,10 +110,11 @@ const costCell = (row) => {
   return row.querySelectorAll("td")[headers.indexOf("Cost")];
 };
 
+// The summary strip's Cost item: its term, figure and hint.
 const summaryCost = () =>
   screen
     .getAllByText("Cost")
-    .map((el) => el.closest("li"))
+    .map((el) => el.closest("dt")?.parentElement)
     .find(Boolean);
 
 const billingRow = (label) => screen.getByText(label).parentElement;

@@ -45,6 +45,39 @@ class LicenseDetailsSerializer(serializers.Serializer):
     )
 
 
+class ExperimentRunSourceCapabilitySerializer(serializers.Serializer):
+    available = serializers.BooleanField()
+    reason = serializers.CharField(allow_null=True)
+
+    def validate(self, attrs):
+        if attrs["available"] != (attrs["reason"] is None):
+            raise serializers.ValidationError(
+                "Unavailable sources must include a reason; available sources must not."
+            )
+        return attrs
+
+
+class ExperimentRunSourceKindsSerializer(serializers.Serializer):
+    prompt = ExperimentRunSourceCapabilitySerializer()
+    agent = ExperimentRunSourceCapabilitySerializer(
+        help_text="Agent Playground graph versions, not Console-agent targets."
+    )
+    http = ExperimentRunSourceCapabilitySerializer()
+    a2a = ExperimentRunSourceCapabilitySerializer()
+    mcp_tool = ExperimentRunSourceCapabilitySerializer()
+    traces = ExperimentRunSourceCapabilitySerializer(
+        help_text="Score traces already sent to an Observe project."
+    )
+    voice = ExperimentRunSourceCapabilitySerializer()
+
+
+class ExperimentRunSourcesSerializer(serializers.Serializer):
+    """Which experiment run sources the request's workspace can create and run."""
+
+    workspace_id = serializers.UUIDField(allow_null=True)
+    sources = ExperimentRunSourceKindsSerializer()
+
+
 class HostedRunLimitsSerializer(serializers.Serializer):
     max_executions_per_run = serializers.IntegerField()
 
@@ -67,5 +100,7 @@ class CapabilitiesResponseSerializer(serializers.Serializer):
     coding_agent_attempts_enabled = serializers.BooleanField(default=False)
     # Managed voice provider call-log import into Observe (deployment switch, not plan).
     voice_provider_import_enabled = serializers.BooleanField(default=False)
+    # Experiment run sources this server can create and run for the workspace.
+    experiment_run_sources = ExperimentRunSourcesSerializer()
     license = LicenseDetailsSerializer(required=False, allow_null=True)
     instance_id = serializers.UUIDField(required=False, allow_null=True)

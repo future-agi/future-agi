@@ -55,6 +55,7 @@ def _active_admins():
         OrganizationMembership.no_workspace_objects.filter(
             is_active=True,
             deleted=False,
+            removed_at__isnull=True,
             user__is_active=True,
         )
         .filter(

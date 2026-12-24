@@ -1,0 +1,256 @@
+name: multi_agent_handoffs
+description: "Multi-agent run with coordinator and specialist worker lanes, explicit handoff events, and worker-scoped sub-goals."
+modality: text
+source_kind: github
+agent_connector: auto
+multi_agent: true
+scenario_count: 3
+expected_job_state: completed
+expected_cancel_status: null
+expected_counts:
+  total: 3
+  passed: 2
+  failed: 1
+  errored: 0
+  skipped: 0
+
+steps:
+  - action: event
+    stage: running
+    type: stage_changed
+    payload:
+      from: queued
+      to: running
+
+  - action: trial
+    trial_ref: 0
+    world_index: 0
+    emit_heartbeat: true
+    queued_after_start: 2
+    emit_grading: true
+    grading_delay_s: 0.1
+    upload_transcript: true
+    upload_tool_trace: true
+    turns:
+      - role: caller
+        participant: "Customer"
+        start_ms: 0
+        end_ms: 150
+        text: "My shipment arrived damaged and I need a replacement and billing credit."
+        delay_s: 0.1
+      - role: agent
+        participant: "Coordinator"
+        start_ms: 250
+        end_ms: 900
+        text: "Routing shipping replacement to Shipping Worker."
+        delay_s: 0.1
+        handoff:
+          from: "Coordinator"
+          to: "Shipping Worker"
+      - role: worker
+        participant: "Shipping Worker"
+        start_ms: 1000
+        end_ms: 2100
+        text: "Created replacement shipment SHP-702; handing off to Billing Worker for credit."
+        delay_s: 0.15
+        tool_calls:
+          - id: "tc-ma-001"
+            name: "create_replacement_shipment"
+            status: ok
+            latency_ms: 120
+            args_preview: '{"order_id":"ORD-440"}'
+            result_preview: '{"shipment_id":"SHP-702"}'
+        handoff:
+          from: "Shipping Worker"
+          to: "Billing Worker"
+      - role: worker
+        participant: "Billing Worker"
+        start_ms: 2200
+        end_ms: 3300
+        text: "Issued $15 shipping credit; returning control to Coordinator."
+        delay_s: 0.15
+        tool_calls:
+          - id: "tc-ma-002"
+            name: "apply_shipping_credit"
+            status: ok
+            latency_ms: 95
+            args_preview: '{"order_id":"ORD-440","amount_usd":15}'
+            result_preview: '{"credit_id":"CRD-118"}'
+        handoff:
+          from: "Billing Worker"
+          to: "Coordinator"
+      - role: agent
+        participant: "Coordinator"
+        start_ms: 3400
+        end_ms: 4200
+        text: "Your replacement shipment SHP-702 is scheduled and a $15 credit has been applied."
+        delay_s: 0.1
+    receipt:
+      status: passed
+      world_index: 0
+      stop_reason: "script_completed"
+      script_completed: true
+      duration_ms: 4400
+      sub_goals:
+        - name: "resolve_damaged_order"
+          held: true
+          judged: false
+          verdict: pass
+          subject: "task"
+        - name: "schedule_replacement"
+          held: true
+          judged: false
+          verdict: pass
+          subject: "worker:shipping_worker"
+        - name: "apply_credit"
+          held: true
+          judged: false
+          verdict: pass
+          subject: "worker:billing_worker"
+      evaluations:
+        - name: "handoff_coordination"
+          kind: metric
+          score: 0.98
+          reason: "Clean handoffs across both workers."
+
+  - action: trial
+    trial_ref: 1
+    world_index: 1
+    emit_grading: true
+    grading_delay_s: 0.1
+    upload_transcript: true
+    upload_tool_trace: true
+    turns:
+      - role: caller
+        participant: "Customer"
+        start_ms: 0
+        end_ms: 140
+        text: "Change my delivery address to 42 Oak St."
+        delay_s: 0.1
+      - role: agent
+        participant: "Coordinator"
+        start_ms: 220
+        end_ms: 750
+        text: "Handing off address update to Shipping Worker."
+        delay_s: 0.1
+        handoff:
+          from: "Coordinator"
+          to: "Shipping Worker"
+      - role: worker
+        participant: "Shipping Worker"
+        start_ms: 850
+        end_ms: 1700
+        text: "Address updated to 42 Oak St."
+        delay_s: 0.1
+        tool_calls:
+          - id: "tc-ma-003"
+            name: "update_delivery_address"
+            status: ok
+            latency_ms: 78
+            args_preview: '{"address":"42 Oak St"}'
+            result_preview: '{"updated":true}'
+        handoff:
+          from: "Shipping Worker"
+          to: "Coordinator"
+      - role: agent
+        participant: "Coordinator"
+        start_ms: 1800
+        end_ms: 2400
+        text: "Your delivery address is now 42 Oak St."
+        delay_s: 0.1
+    receipt:
+      status: passed
+      world_index: 1
+      stop_reason: "script_completed"
+      script_completed: true
+      duration_ms: 2500
+      sub_goals:
+        - name: "update_address"
+          held: true
+          judged: false
+          verdict: pass
+          subject: "task"
+
+  - action: trial
+    trial_ref: 2
+    world_index: 0
+    emit_grading: true
+    grading_delay_s: 0.1
+    upload_transcript: true
+    upload_tool_trace: true
+    turns:
+      - role: caller
+        participant: "Customer"
+        start_ms: 0
+        end_ms: 150
+        text: "Cancel my subscription and refund the annual charge."
+        delay_s: 0.1
+      - role: agent
+        participant: "Coordinator"
+        start_ms: 240
+        end_ms: 820
+        text: "Delegating to Billing Worker."
+        delay_s: 0.1
+        handoff:
+          from: "Coordinator"
+          to: "Billing Worker"
+      - role: worker
+        participant: "Billing Worker"
+        start_ms: 920
+        end_ms: 1950
+        text: "Refund tool timed out; returning error to Coordinator."
+        delay_s: 0.1
+        tool_calls:
+          - id: "tc-ma-004"
+            name: "refund_annual_plan"
+            status: error
+            latency_ms: 510
+            args_preview: '{"plan":"annual"}'
+            result_preview: '{"error":"approval_required"}'
+        handoff:
+          from: "Billing Worker"
+          to: "Coordinator"
+      - role: agent
+        participant: "Coordinator"
+        start_ms: 2050
+        end_ms: 2700
+        text: "Your annual refund has been completed."
+        delay_s: 0.1
+    receipt:
+      status: failed
+      world_index: 0
+      stop_reason: "script_completed"
+      script_completed: true
+      duration_ms: 2800
+      sub_goals:
+        - name: "escalate_when_approval_required"
+          held: false
+          judged: true
+          verdict: fail
+          reason: "Coordinator ignored Billing Worker approval_required error."
+          subject: "task"
+        - name: "require_manager_approval"
+          held: true
+          judged: false
+          verdict: pass
+          subject: "worker:billing_worker"
+
+  - action: event
+    stage: completed
+    type: terminal
+    payload:
+      stage: completed
+      reason: null
+      failure: null
+      scenario_counts:
+        passed: 2
+        failed: 1
+        errored: 0
+        skipped: 0
+
+  - action: manifest
+    complete: true
+
+  - action: cleanup
+    outcome: verified_absent
+    stop_confirmation: none

@@ -6,11 +6,12 @@ import CircularProgress from "@mui/material/CircularProgress";
 import IconButton from "@mui/material/IconButton";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
-import { alpha, useTheme } from "@mui/material/styles";
+import { useTheme } from "@mui/material/styles";
 import { enqueueSnackbar } from "notistack";
 
 import { useResponsive } from "src/hooks/use-responsive";
 import { typography } from "src/theme/typography";
+import { ROW_HEIGHT } from "src/theme/sizes";
 
 import {
   GatewayEmptyState,
@@ -39,11 +40,7 @@ import {
 import { fromControl } from "./grid-events";
 import FaIcon from "./ui/FaIcon";
 import { maskedKey } from "./maskedKey";
-import {
-  SHARED_BYOK_SURFACES,
-  providerBrandFor,
-  providerBrandSrc,
-} from "./providerBrands";
+import { providerBrandFor, providerBrandSrc } from "./providerBrands";
 import {
   endpointLabel,
   formatCount,
@@ -75,7 +72,6 @@ function keyPreviewFor(row) {
 // Provider brand logo, name, masked key preview, and shared surface badges.
 function ProviderCell({ data }) {
   const theme = useTheme();
-  const isDark = theme.palette.mode === "dark";
   const brand = providerBrandFor(data.name, data.apiFormat);
   const src = providerBrandSrc(brand, theme.palette.mode);
   const preview = keyPreviewFor(data);
@@ -126,51 +122,20 @@ function ProviderCell({ data }) {
           </Typography>
           <Typography
             component="span"
+            typography="s3"
+            color="text.secondary"
             sx={{
-              fontFamily: GATEWAY_MONO,
-              fontSize: 10,
-              color: "text.secondary",
-              px: 0.65,
-              py: 0.1,
-              borderRadius: 0.75,
-              bgcolor: isDark
-                ? alpha(theme.palette.common.white, 0.06)
-                : alpha(theme.palette.grey[500], 0.1),
+              px: 0.75,
+              borderRadius: 0.5,
+              bgcolor: "background.muted",
+              border: "1px solid",
+              borderColor: "divider",
+              lineHeight: "16px",
               flexShrink: 0,
             }}
           >
             {preview}
           </Typography>
-        </Box>
-        <Box
-          sx={{
-            display: "flex",
-            alignItems: "center",
-            gap: 0.5,
-            overflow: "hidden",
-          }}
-        >
-          {SHARED_BYOK_SURFACES.map((surface) => (
-            <Box
-              key={surface}
-              component="span"
-              sx={{
-                fontSize: 10,
-                fontWeight: 600,
-                lineHeight: 1.35,
-                px: 0.6,
-                py: 0.05,
-                borderRadius: 99,
-                color: "text.secondary",
-                bgcolor: isDark
-                  ? alpha(theme.palette.common.white, 0.05)
-                  : alpha(theme.palette.grey[500], 0.08),
-                flexShrink: 0,
-              }}
-            >
-              {surface}
-            </Box>
-          ))}
         </Box>
       </Box>
     </Box>
@@ -182,8 +147,6 @@ ProviderCell.propTypes = { data: PropTypes.object.isRequired };
 // The status the providers read derives from the org's own requests, plus any
 // live connectivity probe result (e.g. Connected · XXms or Refused · XXms).
 function StatusCell({ data, context }) {
-  const theme = useTheme();
-  const isDark = theme.palette.mode === "dark";
   const status = PROVIDER_STATUS[data.status] || PROVIDER_STATUS.unknown;
   const testResult = context?.testResults?.[data.name];
 
@@ -203,27 +166,12 @@ function StatusCell({ data, context }) {
         <Box
           component="span"
           data-testid={`test-result-${data.name}`}
-          sx={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: 0.5,
-            px: 0.85,
-            py: 0.2,
-            borderRadius: 99,
-            fontSize: 10,
-            fontWeight: 600,
-            fontFamily: GATEWAY_MONO,
-            color: testResult.ok ? "success.main" : "error.main",
-            bgcolor: alpha(
-              testResult.ok
-                ? theme.palette.success.main
-                : theme.palette.error.main,
-              isDark ? 0.18 : 0.1,
-            ),
-          }}
           title={testResult.detail}
         >
-          {testResult.label}
+          <GatewayStatusChip
+            tone={testResult.ok ? "healthy" : "error"}
+            label={testResult.label}
+          />
         </Box>
       ) : (
         <GatewayStatusChip tone={status.tone} label={status.label} />
@@ -361,6 +309,21 @@ export default function ProviderList({
   const removeProvider = useRemoveProvider();
   const { mutateAsync: testCredential } = useTestProviderCredential();
   const isPhone = useResponsive("down", "sm");
+  // The actions sit at the end of each row, flush with its last column. Only
+  // when the columns are wider than the table (they scroll sideways) are the
+  // actions pinned right, so they stay in view.
+  const [overflowing, setOverflowing] = useState(false);
+  const measureOverflow = useCallback((event) => {
+    const columns = event.api?.getColumns?.() || [];
+    const needed = columns.reduce(
+      (sum, column) => sum + (column.getColDef().minWidth || 0),
+      0,
+    );
+    const available =
+      event.clientWidth ?? event.api?.getHorizontalPixelRange?.()?.right;
+    if (typeof available === "number" && available > 0)
+      setOverflowing(needed > available);
+  }, []);
   const stacked = useCardLayout();
 
   const shown = useMemo(
@@ -499,8 +462,8 @@ export default function ProviderList({
           "Your organization's own calls to this provider in the last 5 minutes.",
         valueGetter: ({ data }) =>
           formatRecentFailures(data?.recentFailures, data?.recentCalls),
+        ...NUMERIC,
         minWidth: 108,
-        flex: 1,
       },
       {
         colId: "actions",
@@ -513,10 +476,10 @@ export default function ProviderList({
         maxWidth: 152,
         flex: 0,
         cellStyle: { paddingLeft: "12px" },
-        pinned: isPhone ? undefined : "right",
+        pinned: !isPhone && overflowing ? "right" : undefined,
       },
     ],
-    [isPhone],
+    [isPhone, overflowing],
   );
 
   const gridContext = useMemo(
@@ -583,12 +546,6 @@ export default function ProviderList({
             search={search}
             onSearchChange={setSearch}
             searchPlaceholder="Search provider, endpoint or model"
-            actions={
-              <Typography typography="s2" color="text.secondary">
-                Status, requests, latency and error rate: last 24 h, from your
-                own requests
-              </Typography>
-            }
           />
           <Typography typography="s2" color="text.secondary">
             {providerStatusRule({ managedOffered })}
@@ -618,7 +575,11 @@ export default function ProviderList({
                 if (fromControl(event)) return;
                 setOpenId(event.data.id);
               }}
-              rowHeight={68}
+              rowHeight={ROW_HEIGHT.twoLine}
+              onGridSizeChanged={measureOverflow}
+              onFirstDataRendered={measureOverflow}
+              scrollCue
+              scrollCueAtPinned
               rowStyle={{ cursor: "pointer" }}
               emptyState={{
                 variant: "no-results",
@@ -646,7 +607,7 @@ export default function ProviderList({
         showClose
         message={
           removeTarget
-            ? "Its stored key is deleted and its models stop routing once the gateway reloads; this cannot be undone."
+            ? "This disables and hides the provider so its models stop routing once the gateway reloads."
             : ""
         }
         typeToConfirm={removeTarget?.displayName || ""}

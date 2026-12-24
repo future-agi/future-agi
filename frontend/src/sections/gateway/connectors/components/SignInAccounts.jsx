@@ -269,6 +269,7 @@ export default function SignInAccounts({
           {ownBlocked &&
             (ownRetry ? (
               <Button
+                variant="outlined"
                 disabled={disconnect.isPending}
                 onClick={() => performOwnDisconnect(ownRetry)}
               >
@@ -276,6 +277,7 @@ export default function SignInAccounts({
               </Button>
             ) : (
               <Button
+                variant="outlined"
                 disabled={ownRead?.isFetching}
                 onClick={() => ownRead?.refetch()}
               >
@@ -298,7 +300,7 @@ export default function SignInAccounts({
               <Button
                 size="small"
                 variant="outlined"
-                color="warning"
+                color="inherit"
                 disabled={disconnect.isPending}
                 onClick={retry}
               >
@@ -390,7 +392,7 @@ export default function SignInAccounts({
                   <Button
                     size="small"
                     variant="outlined"
-                    color="error"
+                    color="inherit"
                     aria-label={`Disconnect ${account.label}`}
                     disabled={
                       (account.mine === true && !ownCurrent) ||
@@ -425,6 +427,7 @@ export default function SignInAccounts({
             : "Disconnect"
         }
         isLoading={disconnect.isPending}
+        confirmColor="error"
       />
     </Box>
   );

@@ -271,6 +271,30 @@ describe("Highlights in the hub", () => {
     expect(tip).toHaveTextContent("Ignored request");
   });
 
+  // The design's titles are rewritten short ("Offer repeated, cancel
+  // ignored"), not cut mid-phrase; a cut stays the fallback.
+  it("shows a highlight's short title, the full one leading its tooltip", async () => {
+    const [first, ...rest] = SUMMARY.highlights;
+    renderWithReport(
+      <Highlights
+        highlights={[
+          {
+            ...first,
+            title: "Asked to cancel and got the retention offer three times",
+            short_title: "Offer repeated, cancel ignored",
+          },
+          ...rest,
+        ]}
+      />,
+      { hub: true },
+    );
+    const title = screen.getByText("Offer repeated, cancel ignored");
+    fireEvent.mouseOver(title);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      /^Asked to cancel and got the retention offer three times · /,
+    );
+  });
+
   it("keeps the Observe grid outside the hub", () => {
     renderWithReport(<Highlights highlights={SUMMARY.highlights} />);
     expect(
@@ -326,12 +350,22 @@ describe("Report body in the hub", () => {
     const dialog = await screen.findByRole("dialog", {
       name: "How this report was made",
     });
+    // The design's short Checks line, with what was dropped ("3 findings
+    // verified · 0 dropped"); it was the long line under Observe's findings.
     expect(within(dialog).getByText("Checks")).toBeInTheDocument();
     expect(
-      within(dialog).getByText(
-        "5 findings checked against the report's statistics",
-      ),
+      within(dialog).getByText("5 findings checked · 0 dropped"),
     ).toBeInTheDocument();
+  });
+
+  it("names the checks in the ⓘ's tooltip", () => {
+    renderBody({ hub: true });
+    expect(
+      screen.getByRole("button", { name: "How this report was made" }),
+    ).toHaveAttribute(
+      "title",
+      "How this report was made · 5 findings checked · 0 dropped",
+    );
   });
 
   it("keeps the question, the full meta line and the method card on Observe", () => {
@@ -454,6 +488,13 @@ describe("Reports rail in the hub", () => {
     );
     const foot = screen.getByText("100 of 100 sessions");
     expect(foot).toHaveAttribute("title", "100 of 100 sessions analysed");
+  });
+
+  // As the design: a renamed report's card still says what it asks.
+  it("puts the full question, not the name, first in the title's tooltip", () => {
+    renderRail({ hub: true });
+    const title = screen.getByText(config.name).getAttribute("title");
+    expect(title.split("\n")[0]).toBe(config.question);
   });
 
   it("has no icon shortcuts beside the templates", async () => {

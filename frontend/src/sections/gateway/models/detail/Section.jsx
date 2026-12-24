@@ -2,24 +2,20 @@ import React from "react";
 import PropTypes from "prop-types";
 import { Box, IconButton, Tooltip, Typography } from "@mui/material";
 
-import SvgColor from "src/components/svg-color";
+import Iconify from "src/components/iconify";
 
 import { GatewayGrid } from "../../components/frame";
 import { copyText } from "../copyText";
 import { GATEWAY_MONO } from "../../utils/fonts";
 
-// A bordered block of the model page, with an s1 medium title, an optional
-// one-line note and actions on the right.
+// A block of the model page on the page surface (no card), with an s1 medium
+// title, an optional one-line note and actions on the right.
 export function Section({ title, note, actions, children, sx }) {
   return (
     <Box
       component="section"
       aria-label={title}
       sx={{
-        border: 1,
-        borderColor: "divider",
-        borderRadius: 1,
-        p: 2,
         display: "flex",
         flexDirection: "column",
         gap: 1.5,
@@ -74,12 +70,8 @@ export function CopyButton({ text, label = "Copy", message }) {
           e.stopPropagation();
           copyText(text, message);
         }}
-        sx={{ p: 0.5 }}
       >
-        <SvgColor
-          src="/assets/icons/ic_copy.svg"
-          sx={{ width: 14, height: 14 }}
-        />
+        <Iconify icon="solar:copy-linear" width={16} />
       </IconButton>
     </Tooltip>
   );

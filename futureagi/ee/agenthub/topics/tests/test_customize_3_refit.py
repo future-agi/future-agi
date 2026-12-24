@@ -265,6 +265,79 @@ def test_absorb_merged_moves_close_unsorted_units_into_the_target(project):
     assert _row(project, near_stale).topic_id is None
 
 
+def test_a_merged_suggestion_brings_every_unit_it_was_found_in(project):
+    """The units the nightly run grouped into a suggestion are marked on
+    their reading: a merge moves all of them, with or without a vector,
+    from Other and from a catch-all "Other" topic, never a person's, and
+    never one already in a topic."""
+    target = Topic.objects.create(project=project, lens=LENS, name="Discounts")
+    catch_all = Topic.objects.create(project=project, lens=LENS, name="Other")
+    elsewhere = Topic.objects.create(project=project, lens=LENS, name="Refunds")
+    item = _merged(project, target, E1, version=3)
+    far = unit(project, E2)
+    no_vector = unit(project, [], model="")
+    in_catch_all = unit(project, E3, catch_all)
+    person = unit(project, E2, assigned_by="human")
+    sorted_already = unit(project, E2, elsewhere)
+    not_marked = unit(project, E2)
+    members = [far, no_vector, in_catch_all, person, sorted_already]
+
+    assert store.mark_suggestion(LENS, [f.id for f in members], item.id) == 5
+    far.refresh_from_db()
+    assert far.lens_readings[LENS]["suggestion"] == str(item.id)
+    assert far.lens_readings[LENS]["answer"] == "first thing"
+    claimable = store.suggestion_units(project, LENS, item.id)
+    assert {row.fact_id for row in claimable} == {
+        far.id,
+        no_vector.id,
+        in_catch_all.id,
+    }
+
+    moved = refit_module.absorb_merged(project, LENS, timezone.now(), "hash-v1")
+
+    assert moved == 3
+    for fact in (far, no_vector, in_catch_all):
+        row = _row(project, fact)
+        assert str(row.topic_id) == str(target.id)
+        assert row.assigned_by == "refit"
+        assert row.taxonomy_version == 3
+    assert _row(project, person).topic_id is None
+    assert str(_row(project, sorted_already).topic_id) == str(elsewhere.id)
+    assert _row(project, not_marked).topic_id is None
+
+
+def test_an_added_suggestion_takes_every_unit_it_was_found_in(project):
+    """Adding a suggestion as a topic sorts the last 30 days into it; the
+    units it was found in go to it whatever their vector, so it holds the
+    island the map drew."""
+    from tfc.temporal.topics import resort
+
+    item = TopicReviewItem.objects.create(
+        project=project, lens=LENS, proposed_name="Price match", sessions=3
+    )
+    added = Topic.objects.create(
+        project=project,
+        lens=LENS,
+        name="Price match",
+        origin="review",
+        origin_ref={"review_id": str(item.id)},
+    )
+    marked = [unit(project, E2), unit(project, [], model=""), unit(project, E3)]
+    left = unit(project, E2)
+    store.mark_suggestion(LENS, [f.id for f in marked], item.id)
+    now = timezone.now()
+    window = (now - timedelta(days=30), now)
+
+    moved = resort._claim_members(store, project, LENS, [added], window, 2, now)
+
+    assert moved == 3
+    for fact in marked:
+        row = _row(project, fact)
+        assert str(row.topic_id) == str(added.id)
+        assert row.taxonomy_version == 2
+    assert _row(project, left).topic_id is None
+
+
 def test_mark_handoffs_needs_the_words_and_mostly_escalated(project):
     human = Topic.objects.create(project=project, lens=LENS, name="Talk to a human")
     billing = Topic.objects.create(project=project, lens=LENS, name="Billing questions")

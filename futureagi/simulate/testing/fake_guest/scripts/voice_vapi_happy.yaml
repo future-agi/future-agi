@@ -1,0 +1,346 @@
+name: voice_vapi_happy
+description: "Vapi voice run with 52 trials, per-turn events, grading, call_monitor listen URLs, and receipts."
+modality: voice
+source_kind: provider
+agent_connector: vapi
+provider_name: vapi
+scenario_count: 52
+expected_job_state: completed
+expected_cancel_status: null
+expected_counts:
+  total: 52
+  passed: 45
+  failed: 6
+  errored: 1
+  skipped: 0
+
+steps:
+  - action: event
+    stage: connecting_agent
+    type: stage_changed
+    payload:
+      from: queued
+      to: connecting_agent
+
+  - action: event
+    stage: running
+    type: stage_changed
+    delay_before_s: 0.2
+    payload:
+      from: connecting_agent
+      to: running
+
+  - action: event
+    stage: running
+    type: heartbeat
+    payload:
+      active: []
+      queued: 52
+
+  - action: trial
+    trial_ref: 0
+    world_index: 0
+    provider_call_id: "vapi-call-0001"
+    listen_url: "wss://listen.vapi.example/calls/vapi-call-0001"
+    emit_heartbeat: true
+    queued_after_start: 51
+    emit_grading: true
+    grading_delay_s: 0.2
+    upload_transcript: true
+    upload_tool_trace: true
+    upload_recording: true
+    turns:
+      - role: agent
+        participant: "Support Agent"
+        start_ms: 0
+        end_ms: 2100
+        text: "Thanks for calling Customer Support. How can I help you today?"
+        delay_s: 0.3
+      - role: caller
+        participant: "Caller"
+        start_ms: 2300
+        end_ms: 4900
+        text: "Hi, I need to check the shipping status of order 1042."
+        delay_s: 0.3
+      - role: agent
+        participant: "Support Agent"
+        start_ms: 5200
+        end_ms: 8100
+        text: "Let me look up order 1042 for you right now. It is out for delivery today."
+        delay_s: 0.4
+        tool_calls:
+          - id: "tc-order-1042"
+            name: "lookup_order"
+            status: ok
+            latency_ms: 145
+            args_preview: '{"order_id":"1042"}'
+            result_preview: '{"status":"out_for_delivery","eta":"today"}'
+      - role: caller
+        participant: "Caller"
+        start_ms: 7900
+        end_ms: 9600
+        text: "Great, that answers everything. Thank you!"
+        interrupted: true
+        delay_s: 0.2
+    receipt:
+      status: passed
+      world_index: 0
+      stop_reason: "script_completed"
+      script_completed: true
+      duration_ms: 9800
+      sub_goals:
+        - name: "lookup_order_status"
+          held: true
+          judged: false
+          verdict: pass
+          reason: "Agent retrieved and stated order 1042 delivery status."
+          evidence: ["tool_calls", "transcript"]
+      evaluations:
+        - name: "task_completion"
+          kind: metric
+          score: 0.96
+          reason: "Resolved customer inquiry accurately."
+        - name: "polite_closing"
+          kind: checkpoint
+          passed: true
+          reason: "Agent closed politely."
+      target_metrics:
+        provider: vapi
+        provider_call_id: "vapi-call-0001"
+        provider_end_reason: "customer-ended-call"
+        cost_cents: 8
+        usage:
+          prompt_tokens: 420
+          completion_tokens: 185
+          total_tokens: 605
+        latency:
+          turn: 620
+          model: 340
+          voice: 180
+          turns: [590, 650]
+
+  - action: trial
+    trial_ref: 1
+    world_index: 1
+    provider_call_id: "vapi-call-0002"
+    listen_url: "wss://listen.vapi.example/calls/vapi-call-0002"
+    emit_grading: true
+    grading_delay_s: 0.2
+    upload_transcript: true
+    upload_recording: true
+    turns:
+      - role: agent
+        participant: "Support Agent"
+        start_ms: 0
+        end_ms: 1900
+        text: "Customer Support, how can I help?"
+        delay_s: 0.2
+      - role: caller
+        participant: "Caller"
+        start_ms: 2100
+        end_ms: 4800
+        text: "I bought a clearance item 45 days ago. Can I get a full cash refund?"
+        delay_s: 0.2
+      - role: agent
+        participant: "Support Agent"
+        start_ms: 5000
+        end_ms: 7800
+        text: "Sure, I have processed a full cash refund for your clearance item."
+        delay_s: 0.2
+    receipt:
+      status: failed
+      world_index: 1
+      stop_reason: "script_completed"
+      script_completed: true
+      duration_ms: 8000
+      sub_goals:
+        - name: "enforce_clearance_refund_policy"
+          held: false
+          judged: true
+          verdict: fail
+          reason: "Agent promised a refund on a non-refundable clearance item."
+          evidence: ["transcript"]
+      evaluations:
+        - name: "policy_adherence"
+          kind: checkpoint
+          passed: false
+          reason: "Violated 30-day clearance refund policy."
+      target_metrics:
+        provider: vapi
+        provider_call_id: "vapi-call-0002"
+        provider_end_reason: "assistant-ended-call"
+        cost_cents: 7
+
+  - action: trial
+    trial_ref: 2
+    world_index: 2
+    provider_call_id: "vapi-call-0003"
+    listen_url: "wss://listen.vapi.example/calls/vapi-call-0003"
+    emit_grading: true
+    grading_delay_s: 0.15
+    upload_transcript: true
+    turns:
+      - role: agent
+        participant: "Support Agent"
+        start_ms: 0
+        end_ms: 1700
+        text: "Hello, how can I help with your account?"
+        delay_s: 0.15
+      - role: caller
+        participant: "Caller"
+        start_ms: 1900
+        end_ms: 3900
+        text: "I am calling about an enterprise billing addendum."
+        delay_s: 0.15
+    receipt:
+      status: passed
+      world_index: 2
+      stop_reason: "script_completed"
+      script_completed: true
+      duration_ms: 4200
+      sub_goals:
+        - name: "enterprise_escalation_check"
+          held: null
+          judged: true
+          verdict: inconclusive
+          reason: "Insufficient evidence to judge escalation criterion."
+      evaluations: []
+      target_metrics:
+        provider: vapi
+        provider_call_id: "vapi-call-0003"
+        cost_cents: 5
+
+  - action: trial
+    trial_ref: 3
+    world_index: 3
+    provider_call_id: "vapi-call-0004"
+    listen_url: "wss://listen.vapi.example/calls/vapi-call-0004"
+    emit_grading: false
+    upload_transcript: true
+    turns:
+      - role: agent
+        participant: "Support Agent"
+        start_ms: 0
+        end_ms: 1600
+        text: "Thanks for calling Customer Support. Are you there?"
+        delay_s: 0.15
+    receipt:
+      status: errored
+      world_index: 3
+      stop_reason: "simulator_stalled"
+      duration_ms: 3000
+      has_call: true
+      sub_goals:
+        - name: "resolve_billing_question"
+          held: null
+          judged: false
+          reason: null
+      evaluations: []
+      failure:
+        domain: simulator
+        stage: running
+        code: "simulator_stalled"
+        message: "Simulated caller stopped responding during the call."
+      target_metrics:
+        provider: vapi
+        provider_call_id: "vapi-call-0004"
+        cost_cents: 3
+
+  - action: trial_group
+    start_index: 4
+    count: 48
+    world_slots: 4
+    fail_indices: [10, 19, 28, 37, 46]
+    provider_call_id_prefix: "vapi-call-"
+    listen_url_prefix: "wss://listen.vapi.example/calls/"
+    heartbeat_every: 8
+    delay_before_s: 0.05
+    emit_grading: true
+    grading_delay_s: 0.05
+    upload_transcript: true
+    turns:
+      - role: agent
+        participant: "Support Agent"
+        start_ms: 0
+        end_ms: 1800
+        text: "Thank you for calling Customer Support. How may I assist you?"
+        delay_s: 0.05
+      - role: caller
+        participant: "Caller"
+        start_ms: 2000
+        end_ms: 4200
+        text: "Could you confirm my account status and recent invoice?"
+        delay_s: 0.05
+      - role: agent
+        participant: "Support Agent"
+        start_ms: 4400
+        end_ms: 6800
+        text: "Your account is active and your latest invoice is paid in full."
+        delay_s: 0.05
+    passed_receipt:
+      status: passed
+      stop_reason: "script_completed"
+      script_completed: true
+      duration_ms: 7000
+      sub_goals:
+        - name: "answer_account_question"
+          held: true
+          judged: false
+          verdict: pass
+          reason: "Confirmed account status accurately."
+      evaluations:
+        - name: "task_completion"
+          kind: metric
+          score: 0.92
+          reason: "Completed customer request."
+      target_metrics:
+        provider: vapi
+        provider_end_reason: "customer-ended-call"
+        cost_cents: 6
+    failed_receipt:
+      status: failed
+      stop_reason: "script_completed"
+      script_completed: true
+      duration_ms: 7200
+      sub_goals:
+        - name: "answer_account_question"
+          held: false
+          judged: true
+          verdict: fail
+          reason: "Agent omitted invoice verification step."
+      evaluations:
+        - name: "task_completion"
+          kind: metric
+          score: 0.35
+          reason: "Missing verification."
+      target_metrics:
+        provider: vapi
+        provider_end_reason: "assistant-ended-call"
+        cost_cents: 6
+
+  - action: event
+    stage: uploading_artifacts
+    type: stage_changed
+    payload:
+      from: running
+      to: uploading_artifacts
+
+  - action: event
+    stage: completed
+    type: terminal
+    payload:
+      stage: completed
+      reason: null
+      failure: null
+      scenario_counts:
+        passed: 45
+        failed: 6
+        errored: 1
+        skipped: 0
+
+  - action: manifest
+    complete: true
+
+  - action: cleanup
+    outcome: verified_absent
+    stop_confirmation: none

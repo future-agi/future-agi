@@ -6,11 +6,13 @@ import Link from "@mui/material/Link";
 import MenuItem from "@mui/material/MenuItem";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
+import { useQueryClient } from "@tanstack/react-query";
 import { useSnackbar } from "notistack";
 
 import { RouterLink } from "src/routes/components";
+import { useOmegaProducts } from "src/sections/omega/shell/useOmegaProducts";
 
-import { useSandboxMutation } from "../api/queries";
+import { sandboxKeys, useSandboxMutation, useScope } from "../api/queries";
 import Section, { Facts } from "../components/Section";
 import { ttlOptions } from "../lib/createForm";
 import {
@@ -32,7 +34,6 @@ import AuthProxyPanel from "./AuthProxyPanel";
 import CommandLimit from "./CommandLimit";
 import DeletedOverview from "./DeletedOverview";
 import IsolationBillingPanel from "./IsolationBillingPanel";
-import LivePreviewPanel from "./LivePreviewPanel";
 import LiveResizePanel from "./LiveResizePanel";
 import PortsPanel from "./PortsPanel";
 
@@ -155,6 +156,15 @@ UsedBy.propTypes = { uses: PropTypes.array.isRequired };
 
 export default function OverviewTab({ sandbox, caps }) {
   const now = useNow();
+  const queryClient = useQueryClient();
+  const scope = useScope();
+  // Only hosted Future AGI charges for a sandbox by the hour.
+  const { isHosted } = useOmegaProducts();
+  const showResized = (resized) => {
+    if (resized?.id === sandbox.id)
+      queryClient.setQueryData(sandboxKeys.one(scope, sandbox.id), resized);
+    queryClient.invalidateQueries({ queryKey: sandboxKeys.all(scope) });
+  };
   const { provider } = sandbox;
   if (sandbox.state === "destroyed") {
     return (
@@ -233,9 +243,8 @@ export default function OverviewTab({ sandbox, caps }) {
           </Typography>
         </Section>
         <IsolationBillingPanel sandbox={sandbox} provider={provider} caps={caps} />
-        <LivePreviewPanel sandbox={sandbox} />
         <AuthProxyPanel sandbox={sandbox} caps={caps} />
-        <PortsPanel sandbox={sandbox} caps={caps} />
+        <PortsPanel sandbox={sandbox} />
         {/* Only agent-run sandboxes carry runs today, and those leave the list
             when their run ends: an always-empty panel is hidden. */}
         {sandbox.usedBy?.length > 0 && (
@@ -351,7 +360,12 @@ export default function OverviewTab({ sandbox, caps }) {
             ]}
           />
         </Section>
-        <LiveResizePanel sandbox={sandbox} caps={caps} />
+        <LiveResizePanel
+          sandbox={sandbox}
+          caps={caps}
+          onResized={showResized}
+          showRate={isHosted}
+        />
         <Section title="Lifecycle">
           <Facts rows={lifecycle} />
         </Section>

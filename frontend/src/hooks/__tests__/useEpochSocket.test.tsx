@@ -1,5 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { enqueueSnackbar } from "notistack";
 
 const mocks = vi.hoisted(() => ({
   auth: {
@@ -26,6 +27,8 @@ vi.mock("src/utils/axios", () => ({
 vi.mock("src/utils/recaptchaService", () => ({
   getRecaptchaToken: vi.fn(),
 }));
+
+vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
 
 vi.mock("src/utils/logger", () => ({
   default: {
@@ -74,9 +77,9 @@ class FakeWebSocket {
     this.onmessage?.({ data: JSON.stringify(payload) } as MessageEvent);
   }
 
-  emitClose(code: number) {
+  emitClose(code: number, reason = "") {
     this.readyState = FakeWebSocket.CLOSED;
-    this.onclose?.({ code } as CloseEvent);
+    this.onclose?.({ code, reason } as CloseEvent);
   }
 }
 
@@ -98,6 +101,7 @@ describe("useEpochSocket", () => {
     sessionStorage.setItem("currentUserId", "u1");
     sessionStorage.setItem("wsAuthUidSupported", "1");
     mocks.get.mockReset();
+    vi.mocked(enqueueSnackbar).mockClear();
     mocks.auth = {
       user: { id: "u1", accessToken: "tok-1==", organization: { id: "org-1" } },
       authenticated: true,
@@ -300,5 +304,34 @@ describe("useEpochSocket", () => {
 
     envA.unmount();
     envB.unmount();
+  });
+
+  it("shows the reload message on a 4001 account_switched close and stays silent on plain 4001", () => {
+    const { unmount } = renderHook(() => useEpochSocket());
+    const ws = FakeWebSocket.instances[0];
+
+    act(() => {
+      ws.emitClose(4001, "account_switched");
+    });
+
+    expect(enqueueSnackbar).toHaveBeenCalledTimes(1);
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "Another account signed in from a different tab. Reload this page to continue.",
+      {
+        variant: "error",
+        key: "account_switched",
+        preventDuplicate: true,
+      },
+    );
+    unmount();
+    __resetEpochSocketForTests();
+    vi.mocked(enqueueSnackbar).mockClear();
+
+    const second = renderHook(() => useEpochSocket());
+    act(() => {
+      FakeWebSocket.instances[1].emitClose(4001);
+    });
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
+    second.unmount();
   });
 });

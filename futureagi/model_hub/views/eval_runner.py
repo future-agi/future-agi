@@ -15,7 +15,7 @@ import structlog
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db import Error as DjangoDbError
 from django.db import close_old_connections, models, transaction
-from drf_yasg.utils import swagger_auto_schema
+from rest_framework.exceptions import APIException
 from rest_framework.generics import CreateAPIView
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
@@ -26,7 +26,10 @@ from agentic_eval.core.utils.model_config import ModelConfigs
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from agentic_eval.core_evals.fi_evals.grounded.similarity import *  # noqa: F403
 from agentic_eval.core_evals.fi_utils.exceptions import EvalConfigError
-from agentic_eval.core_evals.fi_utils.token_count_helper import known_total_cost
+from agentic_eval.core_evals.fi_utils.token_count_helper import (
+    cost_is_unknown,
+    known_total_cost,
+)
 from analytics.utils import (
     MixpanelEvents,
     MixpanelSources,
@@ -67,6 +70,7 @@ from model_hub.serializers.contracts import (
     DatasetEvalStatsResponseSerializer,
     ModelHubStringResultResponseSerializer,
 )
+from model_hub.serializers.dataset_summary import DatasetSummaryQuerySerializer
 from model_hub.serializers.develop_optimisation import UserEvalMetricSerializer
 from model_hub.serializers.eval_runner import (
     CustomEvalTemplateCreateSerializer,
@@ -74,6 +78,7 @@ from model_hub.serializers.eval_runner import (
     EvalUserTemplateSerializer,
 )
 from model_hub.services import eval_template_audit
+from model_hub.services.dataset_summary_scope import resolve_summary_row_ids
 from model_hub.services.eval_template_audit import audit_eval_template_change
 from model_hub.services.http_evaluation_fence import (  # noqa: E402
     fence_http_evaluation_write,
@@ -93,10 +98,15 @@ from model_hub.utils.evals import prepare_user_eval_config  # noqa: E402
 from model_hub.utils.evaluation_connections import (  # noqa: E402
     evaluation_connection_budget,
 )
+from model_hub.utils.feedback_run_scope import (  # noqa: E402
+    STARTED_BY_SCHEDULE,
+    feedback_workspace_for_run,
+)
 from model_hub.utils.json_path_resolver import (  # noqa: E402
     parse_json_safely,
     resolve_json_path,
 )
+from model_hub.utils.workspace_scope import request_organization
 from sdk.utils.helpers import (
     _ROUTABLE_TURING_MODELS,
     _emit_jev_usage,
@@ -123,6 +133,7 @@ from tfc.utils.safe_traceback import sanitized_exception_traceback
 
 logger = structlog.get_logger(__name__)
 _UNSET = object()
+_FEEDBACK_WORKSPACE_UNSET = object()
 
 
 def _resolve_column_completion_status(column, dataset):
@@ -287,7 +298,7 @@ def _holds_usage_limit_error(value_infos):
 
 
 def _request_organization(request):
-    return getattr(request, "organization", None) or request.user.organization
+    return request_organization(request)
 
 
 def _request_workspace_filter(request, field_name="workspace"):
@@ -312,15 +323,23 @@ def _request_workspace_filter(request, field_name="workspace"):
 
 
 def _request_dataset_queryset(request):
+    organization = _request_organization(request)
+    if organization is None:
+        return Dataset.objects.none()
     return Dataset.objects.filter(
         _request_workspace_filter(request),
-        organization=_request_organization(request),
+        organization=organization,
         deleted=False,
     )
 
 
 def _request_eval_template_queryset(request):
     organization = _request_organization(request)
+    if organization is None:
+        return EvalTemplate.no_workspace_objects.filter(
+            deleted=False,
+            owner=OwnerChoices.SYSTEM.value,
+        )
     return EvalTemplate.no_workspace_objects.filter(deleted=False).filter(
         models.Q(owner=OwnerChoices.SYSTEM.value)
         | (
@@ -1130,6 +1149,7 @@ class EvaluationRunner:
         organization_id=None,
         workspace_id=None,
         version_number=None,
+        feedback_workspace_id=_FEEDBACK_WORKSPACE_UNSET,
         update_metric_status=True,
         use_working_copy=False,
         log_version_lookup_failure=True,
@@ -1147,6 +1167,7 @@ class EvaluationRunner:
         self.base_column = None  # Base column for "output" resolution in base evals
         self.eval_template = None
         self.eval_class = None
+        self.eval_instance = None
         self.optimize = optimize
         self.replace_column_id = None
         self.is_only_eval = is_only_eval
@@ -1170,6 +1191,15 @@ class EvaluationRunner:
         self.source_configs = {} if source_configs is None else source_configs
         self.organization_id = organization_id
         self.workspace_id = workspace_id
+        # Keep admitted run scope separate from template-derived display context.
+        # feedback_workspace_id binds feedback only; workspace_id still selects
+        # provider keys and knowledge bases.
+        self._feedback_run_scope = (
+            organization_id,
+            workspace_id
+            if feedback_workspace_id is _FEEDBACK_WORKSPACE_UNSET
+            else feedback_workspace_id,
+        )
         self.actor_user_id = actor_user_id
         self.version_number = version_number
         self.use_working_copy = bool(use_working_copy)
@@ -1202,9 +1232,67 @@ class EvaluationRunner:
         """
         if self.eval_template is None:
             return []
+        # Dataset runs use the persisted metric/dataset binding, not ambient
+        # workspace context or the (possibly SYSTEM-owned) eval template.
+        run_organization_id, run_workspace_id = getattr(
+            self, "_feedback_run_scope", (None, None)
+        )
+        organization_id = run_organization_id
+        workspace_id = run_workspace_id
+        metric = self.user_eval_metric
+        if self.user_eval_metric_id and metric is None:
+            logger.warning("feedback_retrieval_missing_metric_binding")
+            return []
+        if metric is not None:
+            organization_id = getattr(metric, "organization_id", None)
+            dataset = getattr(metric, "dataset", None)
+            dataset_workspace_id = getattr(dataset, "workspace_id", None)
+            same_org = bool(organization_id) and str(
+                getattr(dataset, "organization_id", None)
+            ) == str(organization_id)
+            # A metric run is scheduled: its stored metric workspace, else the
+            # organization's default workspace. A dataset with no workspace is
+            # bound only to the default workspace; ambient context and run
+            # input never choose the workspace.
+            workspace_id = (
+                feedback_workspace_for_run(
+                    organization_id,
+                    dataset_workspace_id,
+                    started_by=STARTED_BY_SCHEDULE,
+                    workspace_id=getattr(metric, "workspace_id", None),
+                )
+                if same_org
+                else None
+            )
+            if (
+                not same_org
+                or not workspace_id
+                or (
+                    self.dataset is not None
+                    and (
+                        str(self.dataset.organization_id) != str(organization_id)
+                        or str(self.dataset.workspace_id) != str(dataset_workspace_id)
+                    )
+                )
+                or (
+                    run_organization_id
+                    and str(run_organization_id) != str(organization_id)
+                )
+                or (run_workspace_id and str(run_workspace_id) != str(workspace_id))
+                or (
+                    self.user_eval_metric_id
+                    and str(getattr(metric, "id", None))
+                    != str(self.user_eval_metric_id)
+                )
+                or (
+                    self.organization_id
+                    and str(self.organization_id) != str(organization_id)
+                )
+                or (self.workspace_id and str(self.workspace_id) != str(workspace_id))
+            ):
+                logger.warning("feedback_retrieval_invalid_metric_binding")
+                return []
         feedback_ids: list[str] | None = None
-        organization_id = self.organization_id
-        workspace_id = None
         dataset = None
         if self.optimize is not None:
             from model_hub.utils.optimization_scope import optimization_feedback_ids
@@ -1232,22 +1320,29 @@ class EvaluationRunner:
             # workspaces also retain the exact vector workspace predicate.
             if dataset.workspace_id and not dataset.workspace.is_default:
                 workspace_id = dataset.workspace_id
-        embedding_manager = EmbeddingManager()
-        if feedback_ids is not None:
-            from model_hub.utils.optimization_feedback import DatasetFeedbackVectorDB
-
-            # Searches return only vectors of this dataset's eligible feedback.
-            embedding_manager.db_client.close()
-            embedding_manager.db_client = DatasetFeedbackVectorDB(feedback_ids)
-
+            else:
+                workspace_id = None
         all_examples = FewShotExamples()
+        if not organization_id:
+            logger.warning(
+                "No organization_id available for filtering in get_few_shot_examples - returning empty examples"
+            )
+            return all_examples
+        if feedback_ids is None and not workspace_id:
+            logger.warning("feedback_retrieval_missing_workspace")
+            return all_examples
+
+        embedding_manager = None
         try:
-            if not organization_id:
-                logger.warning(
-                    "No organization_id available for filtering in get_few_shot_examples - returning empty examples"
+            embedding_manager = EmbeddingManager()
+            if feedback_ids is not None:
+                from model_hub.utils.optimization_feedback import (
+                    DatasetFeedbackVectorDB,
                 )
-                # print(f"[FEEDBACK RAG] Skipped — no organization_id", flush=True)
-                return all_examples
+
+                # Searches return only vectors of this dataset's eligible feedback.
+                embedding_manager.db_client.close()
+                embedding_manager.db_client = DatasetFeedbackVectorDB(feedback_ids)
 
             start_time = datetime.now()
             examples = embedding_manager.retrieve_avg_rag_based_examples(
@@ -1291,11 +1386,24 @@ class EvaluationRunner:
                 all_examples.example_count += len(examples or [])
 
         except Exception as e:
-            logger.info(f"Error processing dataset {str(e)}")
+            logger.warning(
+                "eval_runner_feedback_dataset_error",
+                error_type=type(e).__name__,
+                error=str(e),
+            )
 
-        # get_fewshots.close()
-        embedding_manager.close()
+        finally:
+            if embedding_manager is not None:
+                # Retrieval owns the vector client, not the caller's Django
+                # connections (which may be inside a request transaction).
+                try:
+                    embedding_manager.close()
+                except Exception:
+                    logger.exception("Error closing feedback vector client")
         return all_examples
+
+    def _preview_diagnostics(self, log, value, response, mappings):
+        """Overridden by NativeEvaluationRunner for write-free preview diagnostics."""
 
     def _initialize_eval_metric(self, *, update_status=True):
         """Load metric metadata; batch row runners leave status to their task."""
@@ -1563,10 +1671,45 @@ class EvaluationRunner:
                 id=dataset.id
             )
 
+            # HTTP source labels can change without replacing their output IDs.
+            # Keep non-HTTP evaluation column behavior unchanged.
+            http_source = (
+                getattr(self.experiment_dataset, "legacy_prompt_config", None) or {}
+            ).get("target_type") == "http"
+            lookup = column_config
+            if http_source:
+                if column_config["source"] == SourceChoices.EVALUATION_REASON.value:
+                    from model_hub.services.http_reason_columns import (
+                        resolve_http_reason_twins,
+                    )
+
+                    metric_name = (
+                        self.user_eval_metric.name
+                        if self.user_eval_metric is not None
+                        else ""
+                    )
+                    reason = resolve_http_reason_twins(
+                        column_config,
+                        canonical_name=column_config["name"],
+                        historical_name=f"{metric_name}-{column_config['name']}",
+                    )
+                    if reason is not None:
+                        self.experiment_dataset.columns.add(reason)
+                        return reason
+                lookup = {
+                    "dataset": column_config["dataset"],
+                    "source": column_config["source"],
+                    "source_id": column_config["source_id"],
+                    "deleted": False,
+                    "defaults": {
+                        key: column_config[key] for key in ("name", "data_type")
+                    },
+                }
+
             # Now try to get or create the column
             # This is safe because we have the dataset locked
             try:
-                column, created = Column.objects.get_or_create(**column_config)
+                column, created = Column.objects.get_or_create(**lookup)
             except Exception:
                 # Another task created it between our check and create
                 # Retry to get the existing column
@@ -1577,6 +1720,17 @@ class EvaluationRunner:
                     deleted=False,
                 )
                 created = False
+
+            # Labels and result types are mutable attributes, not identity.
+            # Reuse the score/reason column (and its cells) after a source rename.
+            if http_source:
+                changed_fields = []
+                for field in ("name", "data_type"):
+                    if getattr(column, field) != column_config[field]:
+                        setattr(column, field, column_config[field])
+                        changed_fields.append(field)
+                if changed_fields:
+                    column.save(update_fields=changed_fields)
 
             if created:
                 # FIX: Set status to RUNNING for experiment eval columns.
@@ -1690,7 +1844,6 @@ class EvaluationRunner:
             if BillingConfig is not None:
                 billing_config = BillingConfig.get()
             eval_cost = getattr(eval_instance, "cost", None) or {}
-            raw_llm_cost = eval_cost.get("total_cost")
             llm_cost = known_total_cost(
                 eval_cost,
                 model=getattr(self.user_eval_metric, "model", None),
@@ -1706,7 +1859,6 @@ class EvaluationRunner:
 
             # Also compute fallback cost for comparison logging
             _fallback_cost = 0
-            _fallback_pricing_source = ""
             try:
                 from agentic_eval.core_evals.fi_utils.token_count_helper import (
                     calculate_total_cost,
@@ -1720,13 +1872,8 @@ class EvaluationRunner:
                 )
                 _fallback = calculate_total_cost(_model, _token_usage)
                 _fallback_cost = _fallback.get("total_cost") or 0
-                _fallback_pricing_source = _fallback.get("pricing_source", "")
             except Exception:
                 pass
-
-            _pricing_source = (
-                eval_cost.get("pricing_source") or _fallback_pricing_source or ""
-            )
 
             logger.info(
                 "eval_cost_breakdown",
@@ -1817,7 +1964,7 @@ class EvaluationRunner:
                     # The amount charged is recorded either way (the per-run fee
                     # alone on an unpriced model); an unknown price is flagged.
                     event_props["raw_cost_usd"] = str(actual_cost)
-                    if raw_llm_cost is None and _pricing_source == "unknown":
+                    if cost_is_unknown(eval_cost):
                         event_props["pricing_source"] = "unknown"
                     emit(
                         UsageEvent(
@@ -1923,6 +2070,8 @@ class EvaluationRunner:
                 base_column_ids, dataset_id=row.dataset_id
             )
             api_call_log_row = self._handle_api_call(row, mappings, config)
+            if getattr(self, "_native_preview", False):
+                self._native_log = api_call_log_row
             (
                 eval_result,
                 required_field_error,
@@ -2001,7 +2150,9 @@ class EvaluationRunner:
             should_run_error_localizer = self._error_localizer_enabled(
                 selected_row=selected_row
             )
-            if should_run_error_localizer:
+            if should_run_error_localizer and getattr(self, "_native_preview", False):
+                self._preview_diagnostics(api_call_log_row, value, response, mappings)
+            elif should_run_error_localizer:
                 from model_hub.tasks.user_evaluation import (
                     trigger_error_localization_for_column,
                 )
@@ -2926,7 +3077,9 @@ class EvaluationRunner:
         """The selected-base-plus-overlay map used by every dataset consumer."""
         return self._effective_choice_config()["choice_scores"]
 
-    def format_output(self, result_data, row=None, eval_template=None):
+    def format_output(
+        self, result_data, row=None, eval_template=None, *, multi_choice=None
+    ):
         if not self.eval_template:
             self.eval_template = self._prepare_template(eval_template)
 
@@ -2934,7 +3087,18 @@ class EvaluationRunner:
         if row is None:
             from evaluations.engine.formatting import format_eval_value
 
-            return format_eval_value(result_data, self.eval_template)
+            if multi_choice is None:
+                from evaluations.engine.runner import _resolve_effective_multi_choice
+
+                multi_choice = _resolve_effective_multi_choice(
+                    getattr(self, "eval_instance", None),
+                    self.eval_template,
+                )
+            return format_eval_value(
+                result_data,
+                self.eval_template,
+                multi_choice=multi_choice,
+            )
         output_type = result_data.get("output")
         # If choice_scores exist, force choices processing
         if (
@@ -3123,6 +3287,7 @@ class EvaluationRunner:
         # Emptiness rules live in the shared validator so dataset,
         # playground, tracing, and SDK paths apply the same logic.
         from model_hub.utils.eval_input_validation import (
+            allow_empty_optional_keys,
             is_empty_value,
             validate_eval_inputs,
         )
@@ -3134,6 +3299,11 @@ class EvaluationRunner:
         # applied this row-level guard. For custom evals the shared
         # validator below still enforces the all-empty safety net.
         keys_to_check = list(set(required_keys) | set(optional_keys))
+        optional_key_set = (
+            set(optional_keys or [])
+            if effective_config and allow_empty_optional_keys(effective_config)
+            else set()
+        )
         if keys_to_check and not is_user_custom_eval:
             for key in keys_to_check:
                 mapping_config = (
@@ -3148,9 +3318,13 @@ class EvaluationRunner:
                         raise EvalConfigError(
                             f"Invalid mapping for '{key}'. Please check your input mapping."
                         )
+                    if key in optional_key_set:
+                        continue
                     raise EvalConfigError(
                         f"No input received for '{key}'. Please check your input."
                     )
+                if key in optional_key_set:
+                    continue
                 # Map back from key to row value via the ordered lists.
                 value = mapping[required_field.index(key)]
                 if is_empty_value(value):
@@ -3564,7 +3738,8 @@ class EvaluationRunner:
             }
         instance, criteria = create_eval_instance(**create_kwargs)
 
-        # Preserve side effects that dataset path reads via self
+        # Preserve side effects that dataset path and format_output read via self
+        self.eval_instance = instance
         if criteria:
             self.criteria = criteria
 
@@ -5547,15 +5722,14 @@ class CustomEvalTemplateCreateView(CreateAPIView):
     )
     def post(self, request):
         try:
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = _request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
             validated_data = request.validated_data
             if (
                 EvalTemplate.objects.filter(
                     name=validated_data.get("name"),
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
+                    organization=organization,
                     deleted=False,
                 ).exists()
                 or EvalTemplate.no_workspace_objects.filter(
@@ -5670,9 +5844,9 @@ class EvalTemplateCreateView(CreateAPIView):
     )
     def post(self, request):
         try:
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = _request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
             workspace = getattr(request, "workspace", None)
             validated_data = request.validated_data
             owner = validated_data.get("owner", OwnerChoices.USER.value)
@@ -5868,8 +6042,12 @@ class DatasetEvalStatsView(APIView):
             )
         ]
 
-    @swagger_auto_schema(
-        responses={200: DatasetEvalStatsResponseSerializer, **MODEL_HUB_ERROR_RESPONSES}
+    @validated_request(
+        query_serializer=DatasetSummaryQuerySerializer,
+        responses={
+            200: DatasetEvalStatsResponseSerializer,
+            **MODEL_HUB_ERROR_RESPONSES,
+        },
     )
     def get(self, request, dataset_id):
         try:
@@ -5879,6 +6057,10 @@ class DatasetEvalStatsView(APIView):
             dataset = _request_dataset_queryset(request).filter(id=dataset_id).first()
             if dataset is None:
                 return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
+
+            # None covers every live row; a list (possibly empty) is the
+            # union of the selected splits' live rows.
+            row_ids = resolve_summary_row_ids(dataset, request.validated_query_data)
 
             # Get all evaluation columns for this dataset
             organization_id = dataset.organization_id
@@ -5928,6 +6110,7 @@ class DatasetEvalStatsView(APIView):
                             template,
                             str(dataset.id),
                             user_eval_metric_ids,
+                            row_ids=row_ids,
                             organization_id=organization_id,
                         ),
                         templates,
@@ -5943,6 +6126,10 @@ class DatasetEvalStatsView(APIView):
 
             return self._gm.success_response(final_data)
 
+        except APIException as e:
+            # Scope refusals: an unknown split or version, or a saved version
+            # whose historical results are not kept.
+            return self._gm.custom_error_response(e.status_code, str(e.detail))
         except (ValidationError, ValueError) as e:
             return self._gm.bad_request(str(e))
         except Exception as e:

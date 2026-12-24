@@ -377,6 +377,18 @@ def _friendly_oauth_exchange_error(gw_status, body):
         else:
             message = str(err or "")
     lowered = message.lower()
+    if code == "oauth_expired_token":
+        return _pool_error(
+            status.HTTP_400_BAD_REQUEST,
+            "oauth_expired_token",
+            "This device sign-in code expired. Start sign-in again to get a new code.",
+        )
+    if code == "oauth_access_denied":
+        return _pool_error(
+            status.HTTP_400_BAD_REQUEST,
+            "oauth_access_denied",
+            "Authorization was cancelled at the provider.",
+        )
     if (
         "invalid_oauth_state" in code
         or "state" in lowered
@@ -898,7 +910,11 @@ class AccountPoolOAuthExchangeView(APIView):
             friendly = _friendly_oauth_exchange_error(gw_status, body)
             if friendly is not None:
                 return friendly
-        if 200 <= gw_status < 300 and isinstance(body, dict):
+        if (
+            200 <= gw_status < 300
+            and gw_status != status.HTTP_202_ACCEPTED
+            and isinstance(body, dict)
+        ):
             raw_acc = body.get("account")
             acc: dict[str, Any] = raw_acc if isinstance(raw_acc, dict) else body
             exchanged_creds = body.pop("credentials", None)
@@ -913,16 +929,21 @@ class AccountPoolOAuthExchangeView(APIView):
                     acc_id,
                     owner_user_id=user_id,
                     provider=acc.get("provider")
-                    or data.get("provider", "openai-codex"),
+                    or body.get("provider")
+                    or data.get("provider", ""),
                     label=acc.get("label") or data.get("label", ""),
                     auth_type="oauth",
                     scope=acc.get("scope") or data.get("scope", "personal"),
                     credentials=exchanged_creds
                     if isinstance(exchanged_creds, dict)
                     else None,
+                    base_url=acc.get("base_url") or "",
                     models_list=acc.get("models"),
                     oauth_provider=acc.get("oauth_provider")
-                    or data.get("provider", "openai-codex"),
+                    or body.get("provider")
+                    or data.get("oauth_provider")
+                    or data.get("provider", ""),
+                    oauth_scopes=acc.get("oauth_scopes"),
                 )
         return Response(body or {}, status=gw_status)
 
@@ -1119,7 +1140,7 @@ def _resolve_oauth_cookie_caller(request, state_param):
         not isinstance(expected_state, str)
         or not isinstance(org_id, str)
         or not isinstance(user_id, str)
-        or not hmac.compare_digest(expected_state, state_param)
+        or not hmac.compare_digest(expected_state.encode(), state_param.encode())
     ):
         return None
 
@@ -1209,11 +1230,13 @@ class AccountPoolsOAuthCallbackView(APIView):
                     credentials=exchanged_creds
                     if isinstance(exchanged_creds, dict)
                     else None,
+                    base_url=acc.get("base_url") or "",
                     models_list=acc.get("models"),
                     discovered_models=acc.get("discovered_models"),
                     models_verified=acc.get("models_verified"),
                     oauth_provider=acc.get("oauth_provider")
                     or body.get("provider", ""),
+                    oauth_scopes=acc.get("oauth_scopes"),
                 )
 
         samesite = _oauth_cookie_samesite()

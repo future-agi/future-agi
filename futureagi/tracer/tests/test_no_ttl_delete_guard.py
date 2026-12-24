@@ -181,11 +181,11 @@ MUTATION_ALLOWLIST = {
         "GRANDFATHERED: derived-metric compaction range cleanup",
     ),
     "futureagi/agentic_eval/core/embeddings/embedding_manager.py": (
-        {_ALTER_DELETE: 2},
-        "GRANDFATHERED: knowledge-base chunk deletes (customer data): per-file "
-        "delete_chunks, and delete_kb_chunks when a whole KB is deleted, scoped "
-        "by eval_id and organization_id (reviewed in #12384); to move to the "
-        "existing soft_delete_vectors path",
+        {_ALTER_DELETE: 1},
+        "GRANDFATHERED: knowledge-base chunk delete (customer data): "
+        "delete_kb_chunks when a whole KB is deleted, scoped by eval_id and "
+        "organization_id (reviewed in #12384); per-file removal now uses "
+        "soft_delete_file_chunks",
     ),
     "futureagi/tfc/temporal/backfill/minimal_backfill.py": (
         {_DROP_TABLE: 1},
@@ -201,6 +201,12 @@ MUTATION_ALLOWLIST = {
     "futureagi/tracer/services/instant_eval_answers.py": (
         {_DELETE_FROM: 1},
         "PostgreSQL: DELETE ... USING on the eval answer table",
+    ),
+    "scripts/omega-hub/dev-down.sh": (
+        {_DROP_TABLE: 1},
+        "PostgreSQL local dev only: drops the disposable local Hub dev "
+        "database via psycopg on localhost:${PG_PORT:-15432}; never touches "
+        "ClickHouse or production",
     ),
     "futureagi/model_hub/migrations/0144_datasets_experiments_v2_triggers.py": (
         {_DELETE_FROM: 1},

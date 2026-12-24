@@ -4,16 +4,10 @@ import { Box, Typography } from "@mui/material";
 
 const CARD_SX = { border: 1, borderColor: "divider", borderRadius: 1 };
 
-// Running text on the Auto routing page: 12 px secondary, at most about 72
-// characters a line.
+// Running text on the Auto routing page: 12 px secondary, full width.
 export function AutoNote({ children, component }) {
   return (
-    <Typography
-      component={component}
-      typography="s1"
-      color="text.secondary"
-      sx={{ maxWidth: "72ch" }}
-    >
+    <Typography component={component} typography="s1" color="text.secondary">
       {children}
     </Typography>
   );
@@ -25,7 +19,7 @@ AutoNote.propTypes = {
 };
 
 // A block of the Auto routing page. Every block has the same heading: a
-// 13 px semibold title (m3), an optional 12 px note held to reading width,
+// 13 px semibold title (m3), an optional 12 px note at full width,
 // and actions on the right that wrap under it when the row is narrow.
 // `card` draws the block as a bordered card whose children set their own
 // padding, so a card's parts can run edge to edge between dividers. Without
@@ -69,7 +63,6 @@ export function AutoSection({
             tabIndex={headingRef ? -1 : undefined}
             component="h2"
             typography="m3"
-            fontWeight="fontWeightSemiBold"
             color="text.primary"
           >
             {title}

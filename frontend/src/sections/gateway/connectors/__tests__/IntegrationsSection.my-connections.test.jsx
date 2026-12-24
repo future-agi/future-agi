@@ -234,7 +234,7 @@ describe("a member's own accounts", () => {
     mcp.enabled = false;
     api.list = listOf([connection(ISSUES)]);
     renderPage();
-    await screen.findByText("Connectors are not available in this deployment.");
+    await screen.findByText("Connectors aren't available in this deployment");
     expect(screen.queryByRole("region", { name: "Your accounts" })).toBe(null);
     expect(api.gets).not.toContain(LIST);
   });

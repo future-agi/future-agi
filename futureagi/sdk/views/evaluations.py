@@ -30,6 +30,7 @@ from evaluations.engine.refusals import (
     INPUT_TOO_LARGE_NOT_SENT,
     input_too_large_refusal,
 )
+from evaluations.ran_on import ran_on_label
 from model_hub.models.error_localizer_model import ErrorLocalizerStatus
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.models.evaluation import Evaluation
@@ -78,6 +79,7 @@ from sdk.utils.evaluations import (
     _run_protect,
     _run_standalone_eval,
     _validate_protect_standalone_template,
+    stored_ran_on_model,
 )
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
@@ -97,29 +99,35 @@ logger = structlog.get_logger(__name__)
 # (and is billed) sequentially inside the request.
 MAX_STANDALONE_EVALS_PER_REQUEST = 20
 
-# Upper bound on synchronous batch size for POST /sdk/api/v1/new-eval/.
-# Larger batches should pass is_async=true.
-MAX_SYNC_NEW_EVAL_BATCH_SIZE = 20
+# Optional upper bound on synchronous batch size for POST /sdk/api/v1/new-eval/.
+# Off by default: released SDKs send a whole batch in one synchronous request and
+# do not split it, so a default cap would refuse batches that ran before. Set
+# settings.SDK_NEW_EVAL_MAX_SYNC_BATCH_SIZE to a positive int to enable it.
+MAX_SYNC_NEW_EVAL_BATCH_SIZE: int | None = None
 
-# Default wall-clock budget (seconds) for a synchronous batched new-eval call.
-# Checked only between items: once it is spent the next item is not started
-# and the response carries the completed items. A started item always finishes,
-# so a charged result is never turned into a timeout.
-DEFAULT_SYNC_NEW_EVAL_TIMEOUT_SECONDS = 55.0
+# Optional wall-clock budget (seconds) for a synchronous batched new-eval call.
+# Off by default, for the same reason as the batch cap. When set through
+# settings.SDK_NEW_EVAL_SYNC_TIMEOUT_SECONDS, it is checked only between items:
+# once it is spent the next item is not started and the response carries the
+# completed items. A started item always finishes, so a charged result is never
+# turned into a timeout.
+DEFAULT_SYNC_NEW_EVAL_TIMEOUT_SECONDS: float | None = None
 
 # Threshold (ms) above which structured timing logs flag slow_tail=True.
 DEFAULT_SLOW_SYNC_NEW_EVAL_LOG_MS = 10_000.0
 
 
-def _sync_new_eval_max_batch_size() -> int:
+def _sync_new_eval_max_batch_size() -> int | None:
     raw = getattr(
         settings, "SDK_NEW_EVAL_MAX_SYNC_BATCH_SIZE", MAX_SYNC_NEW_EVAL_BATCH_SIZE
     )
+    if raw is None:
+        return None
     try:
         value = int(raw)
     except (TypeError, ValueError):
         return MAX_SYNC_NEW_EVAL_BATCH_SIZE
-    return value if value > 0 else MAX_SYNC_NEW_EVAL_BATCH_SIZE
+    return value if value > 0 else None
 
 
 def _sync_new_eval_timeout_seconds() -> float | None:
@@ -498,6 +506,7 @@ _POLL_RESULT_FIELDS = (
     "input_data",
     "reason",
     "runtime",
+    "model",
     "model_name",
     "output_type",
     "value",
@@ -689,6 +698,22 @@ class StandaloneEvalView_v2(APIView):
                 error_code = _failure_code(evaluation.metadata)
                 if error_code:
                     response_data["result"]["error_code"] = error_code
+
+            if getattr(settings, "EVAL_RAN_ON_LABEL_ENABLED", True) is True:
+                ran_on_model = stored_ran_on_model(evaluation.metadata)
+                chosen_model = evaluation.model_name
+                if ran_on_model is not None:
+                    # Only an agent evaluation records a ran-on model, and its
+                    # model is the one the agent evaluator was given. The sync
+                    # path never records model_name.
+                    chosen_model = chosen_model or evaluation.model
+                response_data["result"]["model"] = chosen_model
+                # The label compares with the model the agent evaluator was
+                # given: a run_config model in the request can replace the
+                # requested one, which the result still names.
+                response_data["result"]["ran_on_label"] = ran_on_label(
+                    ran_on_model, evaluation.model or chosen_model
+                )
 
             return self._gm.success_response(response_data)
 
@@ -939,7 +964,7 @@ class StandaloneEvalView_v2(APIView):
                 timing_batch_size = batch_size
                 if not is_async:
                     max_sync_batch = _sync_new_eval_max_batch_size()
-                    if batch_size > max_sync_batch:
+                    if max_sync_batch is not None and batch_size > max_sync_batch:
                         return self._gm.custom_error_response(
                             400,
                             f"Synchronous batch size {batch_size} exceeds maximum "
@@ -1118,13 +1143,15 @@ class GetEvalsView(APIView):
     )
     def get(self, request, *args, **kwargs):
         try:
-            # Filter to show only system evals and user's organization evals
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            # Show built-in system templates plus templates visible in the
+            # request's active organization and workspace scope.
+            organization = getattr(request, "organization", None)
             evals = EvalTemplate.no_workspace_objects.filter(
-                Q(organization=organization, workspace=request.workspace)
-                | Q(organization__isnull=True)
+                visible_eval_template_q(
+                    getattr(organization, "id", None),
+                    getattr(request, "workspace", None),
+                ),
+                deleted=False,
             ).values(
                 "id",
                 "name",
@@ -1217,8 +1244,9 @@ class ConfigureEvaluationsView(APIView):
 
             ExternalEvalConfig.objects.create(
                 organization=user_organization,
+                workspace=getattr(request, "workspace", None),
                 eval_template=eval_template,
-                name=custom_eval_name,
+                name=custom_eval_name or eval_template.name,
                 config=serializer.validated_data.get("config", {}),
                 mapping=serializer.validated_data.get("inputs", {}),
                 model=serializer.validated_data.get("model_name"),

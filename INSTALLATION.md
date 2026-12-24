@@ -82,7 +82,10 @@ branch other than `main`, add `--from-source`; see
 
 1. Copies `.env.example` to `.env` if missing, generates the secrets of a fresh
    install (see [Secrets](#secrets-that-must-be-changed)) and records the
-   setup. Nothing else in `.env` is required for a local install.
+   setup. Nothing else in `.env` is required for a local install. On Linux and
+   macOS, `.env` is kept private (`0600`); if `.env` is a symlink, re-running
+   the installer replaces the link itself with a private regular file
+   containing the preserved values rather than following the symlink target.
 2. Checks the host ports, the Docker VM's memory, CPUs and architecture, and
    that Docker can see the checkout.
 3. Pulls the images, or builds them with `--from-source`.
@@ -101,21 +104,30 @@ current phase, and the API answers `503` with
 with a summary of the configuration (setup, version, URLs, which integrations
 are on, telemetry) and ends with `Future AGI is ready in ...`.
 
+In Distributed, the schema migrations run in the one-shot
+`postgres-schema-bootstrap` job before the app services start. The installer
+prints a progress line at least once a minute while they run and waits up to
+`INSTALL_MIGRATION_TIMEOUT_SECONDS` (default 14400, 4 hours; 600 to 86400) set
+in `.env`; once they finish, the rest of the stack has 20 minutes to report
+healthy. If the limit passes, the installer stops waiting but the migrations
+keep running: follow them with `docker compose logs -f postgres-schema-bootstrap`
+and run the installer again once that job has exited with code 0.
+
 For production, do not rely on local-only defaults. See [Production hardening](#production-hardening).
 
 Useful flags:
 
-| Flag                   | What it does                                                                                                                                                                                                                                                                                       |
-| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--distributed`        | Install the Distributed setup (`docker-compose.distributed.yml`). Recorded in `.env`, so later runs keep it. Refused for a project that already holds a Standalone install.                                                                                                                        |
-| `--from-source`        | Build the images from this checkout instead of pulling them. See [Installing a branch from source](#installing-a-branch-from-source).                                                                                                                                                              |
-| `--force`              | Continue past a failed preflight check (Docker memory, path visibility, architecture).                                                                                                                                                                                                             |
-| `--skip-user-creation` | Skip the first-account prompt. Run the `create_user` command later.                                                                                                                                                                                                                                |
-| `--no-up`              | Write `.env` only; don't start the stack.                                                                                                                                                                                                                                                          |
-| `--wipe-volumes`       | Stop this project and delete its volumes, then install fresh. **Deletes data.** The setup stays the same unless you also pass `--distributed`.                                                                                                                                                     |
-| `--new-instance`       | Next to an existing install, start an isolated copy (`futureagi-2`, ...) instead.                                                                                                                                                                                                                  |
-| `-y`                   | Non-interactive. Reads `FAGI_ADMIN_EMAIL`, `FAGI_ADMIN_NAME` and `FAGI_ADMIN_PASSWORD` for the first account.                                                                                                                                                                                      |
-| `--auto-update MODE`   | After the stack is ready, opt in once to automatic updates: `apply`, `download` or `notify` (Standalone with published images only; refused with `--no-up`, `--from-source` and `--distributed`). Runs `./bin/update setup --mode MODE --yes`. See [Automatic updates](#automatic-updates-opt-in). |
+| Flag                   | What it does                                                                                                                                                                                                                                                                                                                                             |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--distributed`        | Install the Distributed setup (`docker-compose.distributed.yml`). Recorded in `.env`, so later runs keep it. Refused for a project that already holds a Standalone install.                                                                                                                                                                              |
+| `--from-source`        | Build the images from this checkout instead of pulling them. See [Installing a branch from source](#installing-a-branch-from-source).                                                                                                                                                                                                                    |
+| `--force`              | Continue past a failed preflight check (Docker memory, path visibility, architecture).                                                                                                                                                                                                                                                                   |
+| `--skip-user-creation` | Skip the first-account prompt. Run the `create_user` command later.                                                                                                                                                                                                                                                                                      |
+| `--no-up`              | Write `.env` only; don't start the stack.                                                                                                                                                                                                                                                                                                                |
+| `--wipe-volumes`       | Stop this project and delete its volumes, then install fresh. **Deletes data.** The setup stays the same unless you also pass `--distributed`.                                                                                                                                                                                                           |
+| `--new-instance`       | Next to an existing install, start an isolated copy (`futureagi-2`, ...) instead.                                                                                                                                                                                                                                                                        |
+| `-y`                   | Non-interactive. Reads `FAGI_ADMIN_EMAIL`, `FAGI_ADMIN_NAME` and `FAGI_ADMIN_PASSWORD` for the first account.                                                                                                                                                                                                                                            |
+| `--auto-update MODE`   | After the stack is ready, opt in once to automatic updates: `apply`, `download` or `notify` (Standalone with published images only; refused with `--no-up`, `--from-source` and `--distributed`). Runs `./bin/update setup --mode MODE --yes`. See [Automatic updates](#automatic-updates-opt-in).                                                       |
 | `--no-telemetry`       | Writes the opt-out, `FUTURE_AGI_TELEMETRY_DISABLED=true`, to `.env` before anything starts. Containers that read it send nothing; running containers keep their settings until they are recreated. The installer warns when the configuration Docker Compose will use does not turn telemetry off. See [Telemetry](#telemetry-and-outbound-connections). |
 
 On Windows, `.\bin\install.ps1` takes the same options as `-Distributed`,
@@ -233,6 +245,11 @@ Standalone's start-up summary (`docker compose logs app`) marks it UNSAFE.
 Team invites work without email too: the invite dialog returns a link for each
 invitee for you to share. To have them emailed, see [Email](#email).
 
+Public sign-up closes once the first account exists, so everyone else comes in
+by invite. `SIGNUP_MODE=open` in `.env`, followed by `docker compose up -d`, opens
+the sign-up API again to anyone who can reach it. The sign-up page still leads to
+the sign-in page, so invite people also then.
+
 ### Stop, start and remove
 
 | To...                                                                             | Run                                                                                                                                                            |
@@ -264,15 +281,15 @@ literal placeholder `CHANGEME-set-by-bin-install`).
 
 ## Prerequisites
 
-| Requirement           | Standalone                               | Distributed               | Notes                                                                                                          |
-| --------------------- | ---------------------------------------- | ------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| Docker Engine         | 24.0+                                    | 24.0+                     | Docker Desktop, Colima or OrbStack on macOS and Windows, or Docker Engine on Linux                             |
-| Docker Compose        | v2.24+ (except v2.24.1)                  | v2.24+ (except v2.24.1)   | `docker compose version` should print v2.x or later. v2.24.1 rejects the production overlay, and `./bin/update` does not run on v2.25.0 |
-| CPU                   | 2 vCPU                                   | 4+ vCPU                   |                                                                                                                |
-| Docker memory         | 4 GB (3 GB minimum); idles at about 1 GB | 12–16 GB (6 GB minimum)   | The Docker VM's memory, not the host's. `bin/install` measures it                                              |
-| Disk                  | 10 GB free                               | 20 GB free                | Images plus data; data grows from there                                                                        |
-| Container privileges  | not privileged (`NET_ADMIN` init + userns) | same (`code-executor`) | `code-executor` runs non-privileged (`privileged: false`) using an unprivileged user namespace, init-only `CAP_NET_ADMIN`, and seccomp/AppArmor confinement. Platforms that disallow `NET_ADMIN` or user namespaces (Fargate, Cloud Run) cannot run it |
-| Architecture          | `linux/amd64` or `linux/arm64`           | same                      | See the Apple Silicon note below                                                                               |
+| Requirement          | Standalone                                 | Distributed             | Notes                                                                                                                                                                                                                                                  |
+| -------------------- | ------------------------------------------ | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Docker Engine        | 24.0+                                      | 24.0+                   | Docker Desktop, Colima or OrbStack on macOS and Windows, or Docker Engine on Linux                                                                                                                                                                     |
+| Docker Compose       | v2.24+ (except v2.24.1)                    | v2.24+ (except v2.24.1) | `docker compose version` should print v2.x or later. v2.24.1 rejects the production overlay, and `./bin/update` does not run on v2.25.0                                                                                                                |
+| CPU                  | 2 vCPU                                     | 4+ vCPU                 |                                                                                                                                                                                                                                                        |
+| Docker memory        | 4 GB (3 GB minimum); idles at about 1 GB   | 12–16 GB (6 GB minimum) | The Docker VM's memory, not the host's. `bin/install` measures it                                                                                                                                                                                      |
+| Disk                 | 10 GB free                                 | 20 GB free              | Images plus data; data grows from there                                                                                                                                                                                                                |
+| Container privileges | not privileged (`NET_ADMIN` init + userns) | same (`code-executor`)  | `code-executor` runs non-privileged (`privileged: false`) using an unprivileged user namespace, init-only `CAP_NET_ADMIN`, and seccomp/AppArmor confinement. Platforms that disallow `NET_ADMIN` or user namespaces (Fargate, Cloud Run) cannot run it |
+| Architecture         | `linux/amd64` or `linux/arm64`             | same                    | See the Apple Silicon note below                                                                                                                                                                                                                       |
 
 The optional `ml` profile (model serving) adds a large image and a few GB of
 memory once its models load. **Helm** needs Kubernetes 1.27+ and Helm 3.10+
@@ -309,11 +326,11 @@ builds native images.
 What a fresh install downloads, compressed. Per-image sizes, their budgets and
 how to check a release are in [Container images](https://docs.futureagi.com/docs/self-hosting/images#images-at-a-glance).
 
-|                 | Standalone                                                                                                                             | Distributed                                                                                                                                                                                          |
-| --------------- | -------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Containers      | 4 (+1 with the optional `ml` profile)                                                                                                  | 31: 22 long-running services and 9 one-shot setup jobs (`COMPOSE_PROFILES=all` adds 10)                                                                                                              |
+|                 | Standalone                                                                                                                               | Distributed                                                                                                                                                                                          |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Containers      | 4 (+1 with the optional `ml` profile)                                                                                                    | 31: 22 long-running services and 9 one-shot setup jobs (`COMPOSE_PROFILES=all` adds 10)                                                                                                              |
 | First download  | about 1 GB: `futureagi/standalone` + `futureagi/code-executor` + `postgres:16` + `clickhouse-server:25.3-alpine`. `ml` adds about 450 MB | the Future AGI images, with the [default backend variant](https://docs.futureagi.com/docs/self-hosting/images#backend-variants), plus Postgres, ClickHouse, Redis, MinIO, Temporal, Kafka and PeerDB |
-| Disk for images | about 2.5–3 GB unpacked                                                                                                                | several GB more; keep 20 GB free                                                                                                                                                                     |
+| Disk for images | about 2.5–3 GB unpacked                                                                                                                  | several GB more; keep 20 GB free                                                                                                                                                                     |
 
 Standalone's `futureagi/standalone` is built on the slim backend image
 (`futureagi/future-agi:<version>-slim`), while Distributed and Helm run the
@@ -758,7 +775,8 @@ Standalone's `app` image is built on the **slim** backend: heavy ML, audio
 and voice dependencies and several SDKs are not installed, which keeps that
 backend around 340 MB to download. Distributed and Helm run the default
 backend, which also has the `sandbox`, `billing`, `ops`, `gcp`, `langchain`,
-`rabbitmq`, `localizer` and `pii` extras, `uv`, git and Debian's ffmpeg
+`rabbitmq`, `localizer` and `pii` extras, `uv`, git and the minimal LGPL
+`ffmpeg`/`ffprobe` build
 ([Backend variants](https://docs.futureagi.com/docs/self-hosting/images#backend-variants)). Neither has `audio`,
 `ml`, `voice`, `prompt-opt` or `vectordb`. Most features work out of
 the box. The ones below need an optional dependency group ("extra") baked into
@@ -831,13 +849,13 @@ that if you need everything.
 value you pass wins. Every image's build arguments are in
 [Build arguments](https://docs.futureagi.com/docs/self-hosting/images#build-arguments).
 
-| Build argument       | Default: standard / slim | What it changes                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| -------------------- | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `FFMPEG_FLAVOR`      | `debian` / `minimal`     | `debian`: Debian's ffmpeg (about 145 MB more than `minimal`). `minimal`: a small LGPL `ffmpeg`/`ffprobe` build with the formats the app handles (WAV, MP3, Ogg/Opus, FLAC, AAC/M4A, AMR, WMA, WebM, MP4, H.264/HEVC/VP8/VP9, and more); an upload in an exotic codec (AV1, WavPack, ProRes) fails with "Decoder not found". `none`: no ffmpeg, so audio upload and conversion, video thumbnails and Deepgram speech-to-text fail |
-| `WITH_GIT`           | `true` / `false`         | git (about 29 MB). Hosted agent runs from a GitHub source need it and otherwise answer `501 git_unavailable`                                                                                                                                                                                                                                                                                                                     |
-| `SLIM_SITE_PACKAGES` | `0` / `1`                | `1` drops package test suites, type stubs, debug symbols and the Google API discovery documents the app does not call (about 63 MB); keep `0` for code that calls other Google APIs through `googleapiclient`                                                                                                                                                                                                                    |
-| `NLTK_DATA_PROFILE`  | `full` / `minimal`       | `minimal`: the English NLTK data the app loads. `full`: every language and the legacy packages (about 100 MB more)                                                                                                                                                                                                                                                                                                               |
-| `WITH_UV`            | `true` / `false`         | `uv` and `uvx` in the image, for images built on top of this one that install more packages                                                                                                                                                                                                                                                                                                                                      |
+| Build argument       | Default: standard / slim | What it changes                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| -------------------- | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `FFMPEG_FLAVOR`      | `minimal` / `minimal`    | `minimal`: a small LGPL `ffmpeg`/`ffprobe` build with the formats the app handles (WAV, MP3, Ogg/Opus, FLAC, AAC/M4A, AMR, WMA, WebM, MP4, H.264/HEVC/VP8/VP9, AV1, WavPack, ProRes, and more); an upload in another codec fails with "Decoder not found". `debian`: Debian's ffmpeg package (about 145 MB and some 190 packages more than `minimal`). `none`: no ffmpeg, so audio upload and conversion, video thumbnails and Deepgram speech-to-text fail |
+| `WITH_GIT`           | `true` / `false`         | git (about 29 MB). Hosted agent runs from a GitHub source need it and otherwise answer `501 git_unavailable`                                                                                                                                                                                                                                                                                                                                                |
+| `SLIM_SITE_PACKAGES` | `0` / `1`                | `1` drops package test suites, type stubs, debug symbols and the Google API discovery documents the app does not call (about 63 MB); keep `0` for code that calls other Google APIs through `googleapiclient`                                                                                                                                                                                                                                               |
+| `NLTK_DATA_PROFILE`  | `full` / `minimal`       | `minimal`: the English NLTK data the app loads. `full`: every language and the legacy packages (about 100 MB more)                                                                                                                                                                                                                                                                                                                                          |
+| `WITH_UV`            | `true` / `false`         | `uv` and `uvx` in the image, for images built on top of this one that install more packages                                                                                                                                                                                                                                                                                                                                                                 |
 
 The model-serving image (`futureagi/model_serving/Dockerfile.oss`) takes
 `TORCH_BACKEND`: `cpu` by default, `cu126` for the CUDA build that releases
@@ -856,6 +874,85 @@ is published by Omega EE's `publish-ee-registry` workflow to
 `us-central1-docker.pkg.dev/futureagiprimary/omega-ee/omega-console-static:<version>`
 and pinned by `@sha256:...` digest, and the check that `/omega/console/?embed=1`
 answers 200).
+
+#### Let the Console use the models of Future AGI
+
+A Console chat can answer with a model from Future AGI's model list. Omega EE
+signs each of these calls with a private key of its own, and Future AGI accepts
+them only after you registered the public half. Until then such a chat answers
+`host_model_unavailable`.
+
+1. On the Omega EE machine, make the key pair. The private key stays there, as
+   a `0600` file in a `0700` folder, owned by the user Omega EE runs as:
+
+   ```bash
+   install -d -m 700 ~/omega-run-key
+   (umask 077 && openssl genpkey -algorithm ed25519 -out ~/omega-run-key/key.pem)
+   openssl pkey -in ~/omega-run-key/key.pem -pubout -out ~/omega-run-key/key.pub.pem
+   ```
+
+   (macOS ships LibreSSL, which may not know `ed25519`: use OpenSSL 1.1.1 or newer.)
+
+2. Copy `key.pub.pem` (never `key.pem`) to the Future AGI machine and register
+   it there, in the checkout. Choose a deployment id and a key id, each up to 64
+   letters, digits, `.`, `_` or `-`. The service in this command is `app` on
+   Standalone and `backend` on Distributed:
+
+   ```bash
+   docker compose exec -T -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator \
+     -e NO_STARTUP_DB_MUTATIONS=false app python manage.py agentcc_console_run_signer_keys \
+     --add --deployment selfhost-1 --kid run-key-1 --operator you@example.com \
+     --public-key="$(cat key.pub.pem)"
+   ```
+
+   Keep one deployment id. When keys of two deployments are active, Future AGI
+   does not know which Omega EE it works with, and these chats stop for everyone.
+
+3. List the keys. This changes nothing and needs no extra settings:
+
+   ```bash
+   docker compose exec -T app python manage.py agentcc_console_run_signer_keys
+   ```
+
+4. Set all five settings on Omega EE and restart it. When the key path or the key
+   id is set and another one is missing, it does not start and names the missing
+   ones:
+
+   | Setting on Omega EE | Set it to |
+   | --- | --- |
+   | `OMEGA_CONSOLE_RUN_SIGNER_KEY_PATH` | the path of `key.pem` as Omega EE sees it |
+   | `OMEGA_CONSOLE_RUN_SIGNER_KID` | the key id, `run-key-1` above |
+   | `OMEGA_EE_DEPLOYMENT_ID` | the deployment id, `selfhost-1` above |
+   | `OMEGA_FA_API_ORIGIN` | the address of the Future AGI API, without a path |
+   | `OMEGA_FA_GATEWAY_ORIGIN` | the address that leads to the LLM gateway's run route (below), without a path |
+
+   Omega EE accepts `https://` addresses, and `http://` only for its own
+   machine (`localhost`). So the API (port 8000) and the gateway's run route
+   each need a name with [HTTPS](deploy/README.md#reverse-proxy--tls), as in the
+   split-domain layout there. An API under `/api` of another address does not fit.
+
+   The published port of the LLM gateway does not serve the run route,
+   `/-/delegated/v1/chat/completions`. It is on the gateway's internal listener,
+   which an HTTPS proxy reaches when it runs on the Compose network:
+
+   - Distributed: `agentcc-gateway:8081`.
+   - Standalone: `app:8081`, after you set `AGENTCC_ADMIN_LISTEN_ADDR=:8081` in
+     `.env` and ran `docker compose up -d`.
+
+   Pass on this one path and nothing else, and do not publish port 8081: the
+   gateway's admin routes are there too.
+
+Such a model answers as a Quick answer, without the agent's tools.
+
+To change a key, register the new one first, under the same deployment id (two may
+be active for a deployment) and a new key id, switch Omega EE over, then revoke
+the old one. The id of a revoked key cannot be used again:
+
+```bash
+docker compose exec -T -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator \
+  -e NO_STARTUP_DB_MUTATIONS=false app python manage.py agentcc_console_run_signer_keys \
+  --revoke --kid run-key-1 --operator you@example.com
+```
 
 ### Hosted agent runs on boxd
 
@@ -926,7 +1023,7 @@ set, by situation:
 | Send invites and password resets by email            | `MAILGUN_API_KEY`, `MAILGUN_SENDER_DOMAIN`, `DEFAULT_FROM_EMAIL`, optionally `DEFAULT_REPLY_TO_EMAIL` ([Email](#email))    |
 | Stop sending deployment telemetry                    | `FUTURE_AGI_TELEMETRY_DISABLED=true`, or `./bin/install --no-telemetry` ([Telemetry](#telemetry-and-outbound-connections)) |
 | Go to production                                     | The [production checklist](https://docs.futureagi.com/docs/self-hosting/production/checklist)                              |
-| Use your own AG Grid Enterprise licence (optional)   | `VITE_AG_GRID_LICENSE_KEY`. Unset, the tables run on AG Grid Community: no trial watermark, no licence console messages   |
+| Use your own AG Grid Enterprise licence (optional)   | `VITE_AG_GRID_LICENSE_KEY`. Unset, the tables run on AG Grid Community: no trial watermark, no licence console messages    |
 
 Docker Compose reads `.env` from the directory where you run it. Two lines
 choose what runs: `COMPOSE_FILE` (unset: Standalone;
@@ -1153,11 +1250,11 @@ not affected: they keep the refresh token in the JSON body.
 
 These variables on the backend change the cookie:
 
-| Variable | Default | When to set it |
-| --- | --- | --- |
-| `FI_REFRESH_COOKIE_SAMESITE` | `Lax` | `None` when the UI and the API are on different sites (`app.example.com` and `api.example.net`). `None` makes the cookie Secure, so the API needs HTTPS. |
-| `FI_REFRESH_COOKIE_DOMAIN` | the API host only | A parent domain, to share the cookie between API hosts. |
-| `FI_REFRESH_COOKIE_PATH` | `/accounts/` as the browser requested it | A proxy in front of the API adds or removes a path prefix, such as `/api/accounts/`. |
+| Variable                     | Default                                  | When to set it                                                                                                                                           |
+| ---------------------------- | ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `FI_REFRESH_COOKIE_SAMESITE` | `Lax`                                    | `None` when the UI and the API are on different sites (`app.example.com` and `api.example.net`). `None` makes the cookie Secure, so the API needs HTTPS. |
+| `FI_REFRESH_COOKIE_DOMAIN`   | the API host only                        | A parent domain, to share the cookie between API hosts.                                                                                                  |
+| `FI_REFRESH_COOKIE_PATH`     | `/accounts/` as the browser requested it | A proxy in front of the API adds or removes a path prefix, such as `/api/accounts/`.                                                                     |
 
 The cookie is Secure when the UI or the API is served over HTTPS. A plain-HTTP
 install gets a cookie without Secure. Serve both over HTTPS, and send
@@ -1215,13 +1312,13 @@ Image by image (ports, users, health checks, sizes): [Container images](https://
 
 ### Standalone
 
-| Service         | Purpose                                                                                                                                                                                                                                                                                                                              |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Service         | Purpose                                                                                                                                                                                                                                                                                                                             |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `app`           | Everything except code execution and the databases, under one process supervisor: the Django API with its Temporal worker, the Temporal dev server (SQLite in the `app-data` volume), Redis (in memory), object storage (in `app-data`), the fi-collector trace collector, the agentcc-gateway LLM proxy, and nginx serving the UI. |
-| `code-executor` | Non-privileged nsjail sandbox for Python and JavaScript code evals (`privileged: false`, `NET_ADMIN` init, seccomp + AppArmor confinement, isolated on the `executor` network).                                                                                                                                              |
-| `postgres`      | Primary transactional store (users, traces, datasets, evals, prompts, annotations).                                                                                                                                                                                                                                                  |
-| `clickhouse`    | Analytics store for traces, spans, dashboards and evaluation queries. Fed from Postgres by an in-process outbox.                                                                                                                                                                                                                     |
-| `serving`       | `ml` profile only. Embeddings and small-model inference.                                                                                                                                                                                                                                                                             |
+| `code-executor` | Non-privileged nsjail sandbox for Python and JavaScript code evals (`privileged: false`, `NET_ADMIN` init, seccomp + AppArmor confinement, isolated on the `executor` network).                                                                                                                                                     |
+| `postgres`      | Primary transactional store (users, traces, datasets, evals, prompts, annotations).                                                                                                                                                                                                                                                 |
+| `clickhouse`    | Analytics store for traces, spans, dashboards and evaluation queries. Fed from Postgres by an in-process outbox.                                                                                                                                                                                                                    |
+| `serving`       | `ml` profile only. Embeddings and small-model inference.                                                                                                                                                                                                                                                                            |
 
 ### Distributed
 
@@ -1233,12 +1330,12 @@ Image by image (ports, users, health checks, sizes): [Container images](https://
 | `worker-exact-aggregation`                               | Single-slot worker for exact analytics, the admission boundary for expensive queries.                                                                                                                                                                                                                                                                                                      |
 | `agentcc-gateway`                                        | Go LLM proxy. Routes calls to OpenAI, Anthropic, Gemini, Bedrock, Vertex and others; retries, rate limits, logging.                                                                                                                                                                                                                                                                        |
 | `serving`                                                | Embeddings and small-model inference.                                                                                                                                                                                                                                                                                                                                                      |
-| `code-executor`                                          | Non-privileged nsjail sandbox for Python and JavaScript code evals (seccomp + AppArmor + `NET_ADMIN` init).                                                                                                                                                                                                                                                                                                                            |
+| `code-executor`                                          | Non-privileged nsjail sandbox for Python and JavaScript code evals (seccomp + AppArmor + `NET_ADMIN` init).                                                                                                                                                                                                                                                                                |
 | `fi-collector`                                           | OTLP receiver: writes spans to ClickHouse.                                                                                                                                                                                                                                                                                                                                                 |
 | `property-catalog-kafka`, `fi-property-catalog-consumer` | The observed-attribute catalog: the collector publishes span attributes to Kafka, the consumer indexes them for filter suggestions.                                                                                                                                                                                                                                                        |
 | `postgres`                                               | Primary transactional store.                                                                                                                                                                                                                                                                                                                                                               |
 | `clickhouse`                                             | Analytics store for traces, spans, dashboards and evaluation queries.                                                                                                                                                                                                                                                                                                                      |
-| `redis`                                                  | Cache, rate limits, locks and live updates (the channel layer). Also the invalidation bus between the backend and fi-collector: the backend (`REDIS_URL`) and fi-collector (`FI_AUTH_REDIS_ADDR`) must point at the **same** Redis. A mismatch is a silent failure: key revocation and project-delete cache invalidation stop working, and the collector's auth cache only expires by TTL. |
+| `redis`                                                  | Cache, rate limits, locks and live updates (the channel layer). Also the invalidation bus between the backend and fi-collector: the backend (`REDIS_URL`) and fi-collector (`FI_AUTH_REDIS_ADDR`) must point at the **same** Redis. A mismatch is a silent failure: key revocation and project-delete cache invalidation stop working, and the collector's auth cache only expires by TTL. **Required for gateway budgets and admission caps:** without Redis (or while Redis is unreachable), gateway blocking budgets and run budgets fail closed with HTTP `503` (`budget_state_unavailable`), daily admission cap activation is refused with HTTP `409` (`admission_cap_ledger_unavailable`, reporting `admission_cap_ledger: "absent"` or `"unavailable"` on `/readyz`), and starting the gateway with `redis.require_durable: true` / `--require-durable-state-store` refuses boot if Redis is missing or lacks `maxmemory-policy noeviction` and AOF persistence. |
 | `minio`                                                  | S3-compatible object storage (uploaded files, eval artifacts). The backend reaches it at `S3_ENDPOINT_URL` (a Docker host name); links returned to the browser use `MINIO_URL` (default `http://localhost:9005`). See [Opening the UI from another machine](#opening-the-ui-from-another-machine).                                                                                         |
 | `temporal`                                               | Durable workflow server. Shares the main Postgres.                                                                                                                                                                                                                                                                                                                                         |
 | `peerdb-*` (7 containers)                                | Postgres → ClickHouse change data capture.                                                                                                                                                                                                                                                                                                                                                 |
@@ -1269,11 +1366,8 @@ reaches through the Omega gateway
 ([services/omega-gateway/README.md](services/omega-gateway/README.md)). To
 start the `omega-gateway` sidecar with Compose (`--profile omega`, built from
 `services/omega-gateway` with health checks when `OMEGA_GATEWAY_IMAGE` is unset)
-— or run the full local Omega stack (`--profile omega --profile omega-console-bundle --profile omega-ee`,
-which `./bin/install --with-omega` enables automatically, using `OMEGA_EE_IMAGE`
-defaulting to `futureagi/omega-ee:local` and writing `OMEGA_REMOTE_BASE_URL=http://omega-ee:8787`
-in `.env` when unset while keeping overlay defaults untouched when `--profile omega-ee`
-is not active) —
+— or add the gateway, the Console and an Omega EE server of this install's own
+in one step ([Add Omega with the installer](deploy/README.md#add-omega-with-the-installer)) —
 and toggle `VITE_OMEGA_CONSOLE` at runtime in `.env` (`/config.js`) without
 rebuilding the frontend image, see
 [deploy/README.md](deploy/README.md#omega-gateway---profile-omega-optional). An
@@ -1310,13 +1404,15 @@ organization can create a sandbox only when both of these are on:
 2. **Omega EE has its sandbox runtime on.** Admitting `sandboxes` in Future AGI
    does not turn it on. EE decides by its own rule, and until it is on EE
    refuses every sandbox call with `sandboxes_unavailable`:
-   - **Single node:** enable the opt-in Compose `--profile omega-ee` service
-     (included by `./bin/install --with-omega`, using `OMEGA_EE_IMAGE` defaulting
-     to `futureagi/omega-ee:local`), or run Omega EE directly with the `selfhost`
-     profile (`OMEGA_RELEASE_PROFILE=selfhost`) and local container sandbox env
-     (`OMEGA_WORKSPACE_SANDBOXES=1`, `OMEGA_CONTAINER_SANDBOX=1`,
-     `OMEGA_WORKSPACE_SANDBOX_ALLOW_LOCAL=1`). No
-     `OMEGA_RELEASED_PARTS=hosted_sandboxes` declaration is needed on a single node.
+   - **One machine for Omega EE:** run Omega EE on a machine of its own, with
+     the `selfhost` profile (`OMEGA_RELEASE_PROFILE=selfhost`) and local container
+     sandbox env (`OMEGA_WORKSPACE_SANDBOXES=1`, `OMEGA_CONTAINER_SANDBOX=1`,
+     `OMEGA_WORKSPACE_SANDBOX_ALLOW_LOCAL=1`), and
+     [connect it to Future AGI](deploy/CONNECT-OMEGA.md). No
+     `OMEGA_RELEASED_PARTS=hosted_sandboxes` declaration is needed there. The
+     Compose `--profile omega-ee` service next to Future AGI serves the Console
+     and leaves these three settings at `0`: sandboxes need a Docker engine, and
+     whoever controls that engine controls the machine it runs on.
    - **Two machines (a dedicated sandbox host):** declare
      `OMEGA_RELEASED_PARTS=hosted_sandboxes` on **both** the Console daemon and
      the sandbox-host daemon (the sandbox host runs under EE's hosted profile),
@@ -1329,10 +1425,10 @@ organization can create a sandbox only when both of these are on:
 
 For the **Future AGI Django API** (`futureagi/.env`, Compose `backend` service, or Helm `omega.gateway.ee.url` + `omega.internalToken.existingSecret`), set these variables (not in the gateway's env file):
 
-| Variable                  | Set it to                                                                                                                                                                                                    |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Variable                  | Set it to                                                                                                                                                                                                           |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `OMEGA_EE_INTERNAL_URL`   | Omega EE base URL reachable from the Django API so `POST /tracer/omega/deployments/<id>/observe/` verifies deployment existence and workspace ownership (Helm sets this automatically from `omega.gateway.ee.url`). |
-| `OMEGA_EE_INTERNAL_TOKEN` | Shared internal service token configured on both the Django API and Omega EE so EE's observe-link ensure (`X-Omega-Service-Token` + `X-FI-Expected-Organization-Id`) authenticates cleanly.                  |
+| `OMEGA_EE_INTERNAL_TOKEN` | Shared internal service token configured on both the Django API and Omega EE so EE's observe-link ensure (`X-Omega-Service-Token` + `X-FI-Expected-Organization-Id`) authenticates cleanly.                         |
 
 ---
 
@@ -1381,12 +1477,11 @@ organization's own cache opt-in.
    ```yaml
    cache:
      enabled: true
-     backend: memory        # memory (default), disk, redis, s3, azure-blob, gcs
+     backend: memory # memory (default), disk, redis, s3, azure-blob, gcs
      default_ttl: 5m
      max_entries: 10000
-     # semantic:            # optional similarity cache, off by default
-     #   enabled: true
-     #   threshold: 0.95
+     # semantic:            # optional, off by default: also match the same words
+     #   enabled: true      # with other letter case, spaces or end punctuation
    ```
    The [gateway README](agentcc-gateway/README.md) describes every cache key and
    the per-request cache headers.
@@ -1578,6 +1673,14 @@ git pull
 ./bin/install            # add --from-source if you run a branch from source
 ```
 
+If you are upgrading a **Standalone** install from an earlier release that
+bundled MinIO (up to v1.68), `./bin/install` (and `.\bin\install.ps1`) checks
+the `app-data` volume before restarting anything, stops while the previous
+release keeps serving your files, and prints the exact
+`deploy/standalone/migrate-object-store --to-image ...` command to run before
+re-running the installer. See
+[Standalone: moving uploads to the new object store](#upgrading) below.
+
 Re-running the installer keeps your `.env` secrets, adds new keys from
 `.env.example`, stays on the setup `.env` records, pulls the images `.env`
 selects and waits for the stack to be ready. Migrations run automatically on
@@ -1592,12 +1695,55 @@ When you upgrade from an earlier release, note these changes:
 
 - **UI and LLM gateway default to `127.0.0.1`.** Standalone, Distributed and
   `docker-compose.frontend.yml` now default `FI_UI_BIND` and `FI_GATEWAY_BIND`
-  to `127.0.0.1` instead of `0.0.0.0`. Existing remote installs reached from
-  another host directly on `:3000` or `:8090` will get connection refused after
-  upgrading (`./bin/update` or `git pull && ./bin/install`) unless `.env` sets
-  `FI_UI_BIND=0.0.0.0` (and `FI_GATEWAY_BIND=0.0.0.0` if remote callers use
-  the gateway on `:8090`) followed by `docker compose up -d`, or a reverse
-  proxy on the host forwards to `127.0.0.1`.
+  to `127.0.0.1`; releases up to v1.68.0 listened on every interface. An
+  upgraded install keeps what it had: when the UI or gateway container
+  publishes its port on every interface and `.env` (or
+  `deploy/.env.production`) does not set the variable, a manual
+  `./bin/update apply` and `./bin/install` write `FI_UI_BIND=` and/or
+  `FI_GATEWAY_BIND=` and say so. The empty value means every IPv4 and IPv6
+  interface; only an unset variable means `127.0.0.1`. They write `0.0.0.0` or
+  `::` instead when the port was published on IPv4 only or IPv6 only. Set both
+  to `127.0.0.1` afterwards to keep the UI and gateway to the host. Fresh
+  installs, and upgrades that run without those tools (a plain
+  `git pull && docker compose up -d`, an automatic update, or after
+  `docker compose down` removed the containers), get `127.0.0.1`: remote
+  browsers and clients on `:3000` or `:8090` then get connection refused until
+  `.env` sets `FI_UI_BIND=0.0.0.0` (and `FI_GATEWAY_BIND=0.0.0.0` if remote
+  callers use the gateway on `:8090`) followed by `docker compose up -d`, or a
+  reverse proxy on the host forwards to `127.0.0.1`.
+  - **Production Compose (`deploy/.env.production`).** `./bin/update
+--production apply --stage` keeps the old binds, but `deploy/setup.sh` and
+    the manual upgrade in
+    [`deploy/README.md`](deploy/README.md#upgrading-a-production-install)
+    publish both ports on `127.0.0.1` only. On an existing file
+    `deploy/setup.sh` prints a notice naming each variable the file leaves
+    unset and writes neither; a new file it writes sets both to `127.0.0.1`.
+    The manual upgrade says nothing. Affected: a TLS proxy or
+    load balancer on another machine, a proxy container that reaches the host
+    port through the Docker bridge, and remote SDK or gateway callers on
+    `:8090`. A proxy on the host that forwards to `localhost:3000` keeps
+    working. To keep the old behaviour, add `FI_UI_BIND=0.0.0.0` (and
+    `FI_GATEWAY_BIND=0.0.0.0` for remote gateway callers) to
+    `deploy/.env.production` before the `up`.
+  - **Security.** `0.0.0.0` and an empty value publish plain HTTP on every
+    interface, and Docker's published ports bypass host firewalls such as
+    `ufw`. Restrict the ports to your proxy (cloud firewall, security group or
+    the `DOCKER-USER` chain) and keep them off the internet, or leave the
+    variables unset and put the proxy on the host.
+- **Service provider error rate alerts measure providers with errors.** The
+  metric is now the share of providers that had at least one error, as the
+  alert pages describe it; v1.68 and earlier measured the share that had none.
+  Static alerts saved before v1.68 are converted and fire as before. Alerts
+  created on a v1.68 release keep their numbers and are now judged on the
+  share with errors, so one tuned to the values that release charted can fire
+  all the time or never: review their thresholds after the upgrade. The
+  migration prints how many there are, deleted ones included, on a line that
+  ends `already current, now read on the share with errors: <count>`, and no
+  such line when there are none.
+- **Hugging Face dataset imports use each organization's own key.**
+  `HUGGINGFACE_API_TOKEN` no longer has any effect. If `.env` sets it, save a
+  Hugging Face key under **Settings › AI Providers** in every organization
+  that imports gated or private datasets, before you upgrade.
 - An install with telemetry turned off sends nothing, no registration
   included. Earlier releases still sent one registration, without email
   addresses.
@@ -1623,9 +1769,12 @@ When you upgrade from an earlier release, note these changes:
   `fa-code-executor` AppArmor profile. `./bin/install` loads it automatically,
   but existing Standalone installs that update via `./bin/update` do not run
   the installer's profile step, so Docker cannot start `code-executor` until
-  the profile is loaded on the host. Run `sudo bash bin/lib/sandbox-profile.sh`
-  to load it, or set `CODE_EXECUTOR_APPARMOR_PROFILE=fa-code-executor-relaxed`
-  (or `unconfined`) in `.env`; see
+  the profile is loaded on the host. `./bin/update check` and `apply` refuse
+  the update while the host has not loaded it, so the running release keeps
+  serving code evals. Run `sudo bash bin/lib/sandbox-profile.sh --no-recreate`
+  to load it (`--no-recreate` leaves the running code-executor to the update),
+  or set `CODE_EXECUTOR_APPARMOR_PROFILE=fa-code-executor-relaxed`
+  (or `unconfined`) in `.env`, then check again; see
   [Code evals and the sandbox](#code-evals-and-the-sandbox).
 
 On Helm: `helm upgrade futureagi oci://ghcr.io/future-agi/charts/futureagi --version X.Y.Z --namespace futureagi -f my-values.yaml --timeout 20m`,
@@ -1673,15 +1822,20 @@ S3 storage (`STORAGE_BACKEND=s3` or `gcs`) need nothing.
 Until it runs, object storage stays off and the rest of the app keeps running:
 uploads fail, and the app container's health check, which also probes object
 storage on `:9005`, fails, so Docker reports the container unhealthy once the
-check's start period ends. `./bin/update` never runs the migration. A manual
-`./bin/update apply` does not react to that health state: it leaves the
-release running with object storage off, and you run the script yourself, as
-below. An automatic update (enrolled with `./bin/update setup --mode apply`)
-waits for every container to report healthy, which the app container does not
-while object storage is off, so the update fails its readiness check and the
-updater restores the backup it took and starts the release you came from
-again ([When the new version fails: automatic
-restore](deploy/update/README.md#when-the-new-version-fails-automatic-restore)).
+check's start period ends. Neither `./bin/update` nor `./bin/install` (or
+`.\bin\install.ps1`) runs the migration automatically, and both check for it
+before restarting anything: while the `app-data` volume still holds MinIO's
+files (or a migration that stopped part way), they stop, keep the release you
+came from running with your files (`./bin/update apply` also puts the version
+keys in `.env` back), and print the exact command below. Run the script, then
+re-run `./bin/update apply` or `./bin/install` (`.\bin\install.ps1`). Only a
+plain `docker compose up -d` does not check: it starts this release with object
+storage off until you run the script. An automatic update (enrolled with
+`./bin/update setup --mode apply`) waits for every container to report
+healthy, which the app container does not while object storage is off, so
+the update fails its readiness check and the updater restores the backup it
+took and starts the release you came from again ([When the new version
+fails: automatic restore](deploy/update/README.md#when-the-new-version-fails-automatic-restore)).
 With automatic updates on, run the script for this release and then
 `./bin/update apply` by hand. The container's log shows
 
@@ -1766,17 +1920,25 @@ futureagi/standalone:vX.Y.Z`.
 If you upgraded first and see the message above, run the script now (it stops
 the app), then start the stack again with `docker compose up -d`.
 
-It refuses, after it stops the app but before it writes anything, a bucket
-with versioning (add `--latest-only` to copy the current version of each
-object), encrypted objects, and object names a directory tree cannot hold,
-such as `a` and `a/b` in one bucket; it lists them by bucket. Releases that
-create the Omega Hub bucket (`omega-hub`) create it with versioning, so on
-those installs run it with `--latest-only`: older versions of Hub bundles are
-not copied, and stay in `/data/objects.minio-legacy` until `--remove-legacy`. A bucket's access policy is copied when
-the new store accepts it. One it refuses is left out, and the bucket has no
-policy until the app's next upload to it: on the bundled store the app then
-writes the bucket's whole policy, as it does for any bucket there that has
-none. Unfinished multipart uploads are not copied.
+Before stopping the app container, the script checks the running store for
+buckets with versioning, encrypted objects, and object names a directory tree
+cannot hold (such as `a` and `a/b` in one bucket). Releases that create the
+Omega Hub bucket (`omega-hub`) create it with versioning enabled: when a
+versioned bucket holds no older object versions or delete markers, the
+migration proceeds without `--latest-only`. When older versions or delete
+markers exist, the script refuses before stopping the app, prints what
+`--latest-only` would drop, and prints the exact `--latest-only` command to
+run (older versions stay in `/data/objects.minio-legacy` until
+`--remove-legacy`). If the migration stops or fails before the swap after
+stopping a running app container, it restarts the app container automatically
+so the previous release stays running with `/data/objects` unchanged. A
+bucket's access policy is copied when the new store accepts it; when VersityGW
+refuses an older MinIO bucket policy (such as one carrying
+`aws:principaltype`), the migration verifies the old policy's public scope,
+writes the application's equivalent VersityGW policy without widening access,
+and checks that a sample public object is readable while a sample private
+object stays denied (refusing if the old policy cannot be expressed safely).
+Unfinished multipart uploads are not copied.
 
 To go back to the release you came from, put MinIO's files back first, then
 roll back as usual (`./bin/update rollback --yes`, or set the version in `.env`
@@ -1845,13 +2007,19 @@ asks. Unless you want that (see [Reset a password](#reset-a-password)), delete
 the line from your `.env` and run `docker compose up -d`. `./bin/install`
 warns while the line is there.
 
-**Simulation environment versioning.** `HARNESS_VERSIONING_ENABLED` is off
-by default. Before you turn it on, give the environments you already have
-their first versions (in Standalone, use `app` in place of `backend`):
+**Simulation environment versioning.** When `HARNESS_VERSIONING_ENABLED=true`,
+`bin/install`, `bin/install.ps1`, manual `bin/update apply`, and Helm
+install/upgrade automatically run `harness_versions_backfill --auto` after
+readiness/bootstrap so existing environments receive their versions without a
+manual pre-upgrade step (scheduled automatic apply does not invoke it). When
+`HARNESS_VERSIONING_ENABLED` is off, `--auto` reports `off` and makes no
+writes. A failed backfill warns and can be retried; if progress still shows
+`not_started` or a previous attempt needs retrying, run the operator command
+below (in Standalone, use `app` in place of `backend`):
 
 ```bash
 docker compose exec backend python manage.py harness_versions_backfill --check
-docker compose exec -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false backend python manage.py harness_versions_backfill
+docker compose exec -T -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false backend python manage.py harness_versions_backfill --auto
 ```
 
 `--check` changes nothing and lists what the backfill would do; fix every
@@ -1859,12 +2027,10 @@ error it reports first. The backfill writes to the database, so it runs as a
 one-off operator process: the three variables apply to that process only, and
 the running services keep `NO_STARTUP_DB_MUTATIONS=true`.
 
-On Helm: `kubectl -n futureagi exec deploy/futureagi-backend -c backend -- python manage.py harness_versions_backfill --check`, then `kubectl -n futureagi exec deploy/futureagi-backend -c backend -- env SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator NO_STARTUP_DB_MUTATIONS=false python manage.py harness_versions_backfill`.
+On Helm: `kubectl -n futureagi exec deploy/futureagi-backend -c backend -- python manage.py harness_versions_backfill --check`, then `kubectl -n futureagi exec deploy/futureagi-backend -c backend -- env SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator NO_STARTUP_DB_MUTATIONS=false python manage.py harness_versions_backfill --auto`.
 
-Then set `HARNESS_VERSIONING_ENABLED=true` in `.env` and run
-`docker compose up -d` (on Helm, set it in `config.extraEnv` and run
-`helm upgrade`). The backfill is safe to run again later, for
-example for environments that were busy the first time. See the
+The backfill is safe to run again later, for example for environments that were
+busy the first time, and respects an explicit versioning-off setting. See the
 [configuration reference](https://docs.futureagi.com/docs/self-hosting/configuration/reference)
 for the two flags that follow it.
 
@@ -1886,13 +2052,21 @@ value cannot be read back.
 **Pinning versions.** In Standalone, `FUTURE_AGI_VERSION` tags the app image.
 In Distributed each image is versioned on its own: `FUTURE_AGI_VERSION` for
 the backend and workers, `FRONTEND_VERSION`, `AGENTCC_GATEWAY_VERSION`,
-`FI_COLLECTOR_VERSION`, `SERVING_VERSION`, `CODE_EXECUTOR_VERSION`. Bump the
-variable(s) in `.env`, then:
+`FI_COLLECTOR_VERSION`, `SERVING_VERSION`, `CODE_EXECUTOR_VERSION`. For a
+release that does not change the Compose layout, bump the variable(s) in `.env`,
+then:
 
 ```bash
 docker compose pull
 docker compose up -d
 ```
+
+Changing only the image version is **not** a supported upgrade to a release
+that adds a new default service (such as `code-executor` in Standalone): an
+older `docker-compose.yml` will not start the new service and its feature will
+be unavailable. Update the checkout's compose files (`git pull` /
+`git checkout vX.Y.Z`) and run `./bin/install` (or `./bin/update` after
+checking out the release) instead.
 
 Downtime is about the time the app (or backend) takes to restart. In
 Standalone, the LLM gateway (port 8090) does not wait for the app's
@@ -1910,6 +2084,36 @@ never `FUTURE_AGI_VERSION`; see [Verifying an image](https://docs.futureagi.com/
 
 ### Upgrading to this release
 
+- **Self-hosted billing and Stripe startup guard.** Self-hosted deployments
+  bill through enterprise license keys and contracts managed in Django admin,
+  not Stripe. Starting a self-hosted deployment (without `CLOUD_DEPLOYMENT`)
+  with `STRIPE_SECRET_KEY`, `WEBHOOK_SECRET_LIVE`, `WEBHOOK_SECRET_TEST`, or
+  `STRIPE_API_BASE` set fails closed at startup with `ImproperlyConfigured`
+  naming the variable(s) to unset. Remove any unused Stripe variables from
+  self-hosted `.env` files before upgrading.
+- **Redis requirement for gateway enforcement.** Redis is required for shared
+  gateway budgets, per-run budgets, daily admission caps, and auth/revocation
+  invalidation. Without Redis, blocking budgets and run budgets return HTTP
+  `503` (`budget_state_unavailable`) unless an organization explicitly sets
+  `budgets.fail_mode: open`, and enabling daily admission caps returns HTTP
+  `409` (`admission_cap_ledger_unavailable`). In multi-replica deployments,
+  configure durable Redis (`maxmemory-policy noeviction` + AOF) and pass
+  `--require-durable-state-store` (or `redis.require_durable: true`).
+- **Managed models opt-in (`AGENTCC_MANAGED_MODELS_ON_FOR_NEW_ORGS`).**
+  Unset/off by default on every shipped config. When explicitly enabled on a
+  deployment whose gateway serves a `managed: true` provider (routed via Vercel
+  AI Gateway at 0% default markup), newly created organizations start with
+  managed models enabled while existing organizations keep their current
+  setting.
+
+Changing only the image version (keeping an earlier `docker-compose.yml` and
+bumping `FUTURE_AGI_VERSION` alone, or using a retained-layout automatic update)
+is **not** a supported upgrade to this release: Standalone now runs
+`code-executor` as a default service, and an older compose file leaves it
+absent so Python code evaluations fail. Check out this release's compose files
+and update manually (`git pull && ./bin/install`, or `git checkout vX.Y.Z`
+before `./bin/update`).
+
 This release adds the trajectory item store to the ClickHouse schema and keeps
 it off. If you change no setting, the upgrade does the following:
 
@@ -1924,8 +2128,13 @@ it off. If you change no setting, the upgrade does the following:
   The production Compose overlay only inspects: its
   `clickhouse-native-bootstrap` job reports `native:040_trajectory_store` as
   pending and boot waits until you apply it once by hand with
-  `--phase native --apply`. See "Upgrading an existing install: the trajectory
-  store columns" in
+  `--phase native --apply`. Its `clickhouse-cdc-bootstrap` job also only
+  inspects, and this release adds two CDC upgrades (new `model_hub_dataset`
+  and `model_hub_score` columns, `cdc_006` and `cdc_007`), so after the native
+  apply also run `clickhouse-cdc-bootstrap --phase cdc --apply
+--wait-for-mirrors --timeout 900` once; until then that job reports
+  `"derived_upgrade_required": true` and boot waits. See "Upgrading an
+  existing install: the trajectory store columns" in
   [`deploy/README.md`](deploy/README.md#upgrading-an-existing-install-the-trajectory-store-columns).
 - **Your own ClickHouse.** With an external ClickHouse, the bootstrap
   connects as the application's ClickHouse user (`CH_USERNAME`). That user
@@ -1968,6 +2177,7 @@ it off. If you change no setting, the upgrade does the following:
   Keeping the same user and password through the upgrade avoids this. When
   the native schema step cannot read or change what it needs, the bootstrap
   stops with an error and the new release does not start.
+
 - **Nothing uses the store.** Readers stay off while
   `FI_TRAJECTORY_STORE_READ_ENABLED` is unset; leave it unset (on Helm, leave
   `backend.trajectoryStore.readMode` empty, its default; remove a
@@ -2156,7 +2366,7 @@ When the trajectory item store is in use (ClickHouse schema `040` applied and
 the collector's `FI_TRAJECTORY_DEDUP_MODE` not `off`), a span may hold
 pointers into the `trajectory_items` table instead of its full input and
 output. The two tables must be backed up and restored together, and the
-collectors' Redis "seen" sets must be cleared after a restore.
+seen store's Redis "seen" sets must be cleared after a restore.
 
 Back up and restore:
 
@@ -2170,9 +2380,21 @@ Back up and restore:
    `docker compose exec -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false backend python manage.py trajectory_seen_reset`
    (on Helm: `kubectl -n futureagi exec deploy/futureagi-backend -c backend -- env SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator NO_STARTUP_DB_MUTATIONS=false python manage.py trajectory_seen_reset`).
    It sets a new `traj:epoch` and removes every `traj:seen:*` key, so no
-   collector reuses an item the restore removed. It prints counts only. Seen
-   sets are a cache: the reset removes no stored item, and collectors write
-   each active item once more.
+   collector reuses an item the restore removed. It acts on the seen store's
+   own Redis when `FI_TRAJECTORY_SEEN_REDIS_URL` names one, else on the
+   collectors' Redis, and prints that Redis (host, port and database, never a
+   password), whether it was verified as the collectors' seen store, and how
+   many seen-set keys it removed. With the collectors stopped it compares
+   with the last store they named. It changes nothing, exits non-zero and
+   says what to check when `FI_TRAJECTORY_SEEN_REDIS_URL` is not a usable
+   URL, or when the check answers no: a Redis cannot be read, a running
+   collector could not read its own store id, running collectors name
+   different stores, the Redis holds no store id although a collector has
+   named one, the collectors named another Redis, or a separate store
+   (`FI_TRAJECTORY_SEEN_REDIS_URL` set) was never named by any collector. The
+   [CH25 migration guide](futureagi/docs/CH25_MIGRATION.md) lists these with
+   their codes. Seen sets are a cache: the reset removes no stored item, and
+   collectors write each active item once more.
 5. Start the collectors.
 6. Run `python manage.py trajectory_audit --since <backup time>` and expect
    `"violations": 0`.
@@ -2668,7 +2890,7 @@ Start it with `docker compose up -d code-executor` and check
 - `CODE_EXECUTOR_API_TOKEN is not set on the code executor`: `code-executor`
   has no token, so it runs nothing.
 - `CODE_EXECUTOR_API_TOKEN is missing here or differs from the code
-  executor's`: the backend or the worker sent none, or another value.
+executor's`: the backend or the worker sent none, or another value.
 
 Give all of them the same value and recreate them. With Docker Compose, run
 `./bin/install` again (it writes one to `.env` when it is empty), or add

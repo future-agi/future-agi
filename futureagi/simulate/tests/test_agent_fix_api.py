@@ -675,6 +675,47 @@ class TestEngineCalls:
         fix_run.refresh_from_db()
         assert fix_run.stage == "Diagnose"
 
+    def test_engine_report_persists_top_level_and_candidate_pr_title(
+        self, api_client, request
+    ):
+        fix_run = _armed(_fix_run(request.getfixturevalue("source_run")))
+        candidate = _candidate(fix_run)
+
+        response = _engine(
+            api_client,
+            "post",
+            fix_run,
+            "report/",
+            data={
+                "stage": "Done",
+                "ending": "ready",
+                "summary": "Fixed refund guard.",
+                "pr_title": "fix refund eligibility guard",
+                "winner_candidate_id": str(candidate.id),
+                "candidates": [
+                    {
+                        "candidate_id": str(candidate.id),
+                        "outcome": "winner",
+                        "pr_title": "fix refund guard for zero-amount orders",
+                        "verdict": {
+                            "accepted": True,
+                            "reason": "Passed target and protected checks.",
+                            "must_pass_regressions": [],
+                        },
+                    }
+                ],
+            },
+            format="json",
+        )
+
+        assert response.status_code == 200, response.content
+        fix_run.refresh_from_db()
+        candidate.refresh_from_db()
+        assert fix_run.report["pr_title"] == "fix refund eligibility guard"
+        assert (
+            candidate.verdict["pr_title"] == "fix refund guard for zero-amount orders"
+        )
+
     def test_a_progress_report_s_step_plan_diagnosis_and_tiers_reach_the_read(
         self, api_client, browser_client, source_run
     ):

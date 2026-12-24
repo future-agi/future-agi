@@ -867,3 +867,104 @@ def test_traceback_keeps_innermost_locations(
     assert [f["function"] for f in frames] == ["caller", "failing_site"]
     assert all(f["filename"] and f["lineno"] > 0 and "vars" not in f for f in frames)
     assert all(marker.encode() not in e.serialize() for e in client.transport.envelopes)
+
+
+def test_init_sentry_debug_requires_explicit_env_even_in_staging(monkeypatch):
+    captured: list[dict] = []
+
+    def fake_init(**options):
+        captured.append(options)
+
+    monkeypatch.setattr(sentry_sdk, "init", fake_init)
+    monkeypatch.setattr(sentry_sdk, "set_tags", lambda _tags: None)
+    monkeypatch.setattr(sentry_sdk, "set_tag", lambda _k, _v: None)
+    monkeypatch.setattr(sentry, "SENTRY_ENABLED", True)
+    monkeypatch.setattr(sentry, "SENTRY_DSN", "https://public@example.invalid/1")
+    monkeypatch.setattr(sentry, "IS_STAGING", True)
+
+    monkeypatch.delenv("SENTRY_DEBUG", raising=False)
+    monkeypatch.setattr(sentry, "_initialized_components", set())
+    assert sentry.init_sentry(component="temporal") is True
+    assert captured[-1]["debug"] is False
+
+    monkeypatch.setenv("SENTRY_DEBUG", "false")
+    monkeypatch.setattr(sentry, "_initialized_components", set())
+    assert sentry.init_sentry(component="temporal") is True
+    assert captured[-1]["debug"] is False
+
+    monkeypatch.setenv("SENTRY_DEBUG", "true")
+    monkeypatch.setattr(sentry, "_initialized_components", set())
+    assert sentry.init_sentry(component="temporal") is True
+    assert captured[-1]["debug"] is True
+
+
+def test_staging_default_sample_rates_avoid_full_sampling(monkeypatch):
+    monkeypatch.delenv("SENTRY_TRACES_SAMPLE_RATE", raising=False)
+    monkeypatch.delenv("SENTRY_PROFILES_SAMPLE_RATE", raising=False)
+
+    assert (
+        sentry._default_sample_rate(
+            "SENTRY_TRACES_SAMPLE_RATE",
+            is_production=False,
+            is_staging=True,
+            prod_default="0.1",
+            staging_default="0.1",
+        )
+        == 0.1
+    )
+    assert (
+        sentry._default_sample_rate(
+            "SENTRY_PROFILES_SAMPLE_RATE",
+            is_production=False,
+            is_staging=True,
+            prod_default="0.1",
+            staging_default="0.05",
+        )
+        == 0.05
+    )
+    assert (
+        sentry._default_sample_rate(
+            "SENTRY_TRACES_SAMPLE_RATE",
+            is_production=True,
+            is_staging=False,
+            prod_default="0.1",
+            staging_default="0.1",
+        )
+        == 0.1
+    )
+    assert (
+        sentry._default_sample_rate(
+            "SENTRY_PROFILES_SAMPLE_RATE",
+            is_production=False,
+            is_staging=False,
+            prod_default="0.1",
+            staging_default="0.05",
+        )
+        == 1.0
+    )
+
+
+def test_sample_rate_env_override_takes_precedence(monkeypatch):
+    monkeypatch.setenv("SENTRY_TRACES_SAMPLE_RATE", "0.25")
+    monkeypatch.setenv("SENTRY_PROFILES_SAMPLE_RATE", "0.0")
+
+    assert (
+        sentry._default_sample_rate(
+            "SENTRY_TRACES_SAMPLE_RATE",
+            is_production=False,
+            is_staging=True,
+            prod_default="0.1",
+            staging_default="0.1",
+        )
+        == 0.25
+    )
+    assert (
+        sentry._default_sample_rate(
+            "SENTRY_PROFILES_SAMPLE_RATE",
+            is_production=True,
+            is_staging=False,
+            prod_default="0.1",
+            staging_default="0.05",
+        )
+        == 0.0
+    )

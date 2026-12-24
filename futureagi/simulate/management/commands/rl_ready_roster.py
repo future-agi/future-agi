@@ -9,6 +9,7 @@ from django.core.management.base import BaseCommand, CommandError
 
 from simulate.models import HarnessSuiteRelease
 from simulate.services.ready_environments import PINNED
+from simulate.services.rl_corpora import CORPUS_SOURCE, is_corpus_suite
 from simulate.services.rl_sessions import release_roster
 
 
@@ -40,6 +41,11 @@ class Command(BaseCommand):
         )
         if entry is None:
             raise CommandError(f"world {world!r} not found in {pinned_path}")
+        if entry.get("source") == CORPUS_SOURCE:
+            raise CommandError(
+                f"world {world!r} is a corpus release; corpus rosters are not enumerable "
+                "— use /task_groups and /task instead"
+            )
 
         env_digest = entry.get("environment")
         suite_digest = entry.get("suite")
@@ -63,5 +69,10 @@ class Command(BaseCommand):
                 f"no ready release found for world {world!r} matching pinned digests "
                 f"({env_digest}, {suite_digest}); "
                 "re-run seed_ready_environments or pass --pinned matching the registered release"
+            )
+        if is_corpus_suite(suite):
+            raise CommandError(
+                f"world {world!r} is a corpus release; corpus rosters are not enumerable "
+                "— use /task_groups and /task instead"
             )
         self.stdout.write(json.dumps(release_roster(suite), indent=2, sort_keys=True))

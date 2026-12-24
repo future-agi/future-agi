@@ -27,7 +27,8 @@ export class HubApiError extends Error {
 export function toHubError(raw) {
   if (raw instanceof HubApiError) return raw;
   const status = raw?.statusCode ?? raw?.response?.status ?? null;
-  const envelope = raw?.error && typeof raw.error === "object" ? raw.error : null;
+  const envelope =
+    raw?.error && typeof raw.error === "object" ? raw.error : null;
   const body = raw && typeof raw === "object" ? { ...raw } : null;
   if (body) delete body.statusCode;
   return new HubApiError({
@@ -62,11 +63,39 @@ const cleanParams = (params = {}) =>
 export const hubGet = (url, params) =>
   run(() => axios.get(url, { params: cleanParams(params) }));
 
+// A failed answer carries the server's reason as JSON, whatever type was asked
+// for; without this it would be lost with the file it stands for.
+function reasonOf(text) {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+}
+
 export const hubGetText = (url) =>
   run(() =>
     axios.get(url, {
       responseType: "text",
-      transformResponse: [(data) => data],
+      transformResponse: [
+        (data, _headers, status) => (status >= 400 ? reasonOf(data) : data),
+      ],
+    }),
+  );
+
+// A file's own bytes with their type (a Blob), for a picture that needs the
+// signed-in session to load. Asked for as bytes, because a Blob cannot be read
+// in time for a failed answer.
+export const hubGetBlob = (url) =>
+  run(() =>
+    axios.get(url, {
+      responseType: "arraybuffer",
+      transformResponse: [
+        (data, headers, status) =>
+          status >= 400
+            ? reasonOf(new TextDecoder().decode(data))
+            : new Blob([data], { type: headers["content-type"] || "" }),
+      ],
     }),
   );
 

@@ -1,0 +1,573 @@
+{
+  "live": {
+    "schemaVersion": "omega-workspace-deployments/v1",
+    "id": "dep-0000000000000001",
+    "name": "order-helper",
+    "revision": 1,
+    "status": "live",
+    "url": "http://127.0.0.1:55408",
+    "studioUrl": null,
+    "message": "Revision 1 is live.",
+    "urlReach": "deployment-host",
+    "urlNote": "Reachable from the deployment host only: set a public domain to give deployments public URLs.",
+    "kind": "project",
+    "latestOutcome": "live",
+    "type": "prod",
+    "tags": {},
+    "metadataVersion": 0,
+    "displayName": null,
+    "description": null,
+    "liveRevision": 1,
+    "revisionCount": 1,
+    "createdAt": "2026-12-23T13:07:53.483Z",
+    "updatedAt": "2026-12-23T13:08:58.041Z",
+    "observe": {
+      "projectName": "deploy/order-helper",
+      "enabled": true,
+      "captureContent": true,
+      "appliesFromRevision": null,
+      "relay": "on",
+      "projectId": null,
+      "link": "off",
+      "linkError": null,
+      "alertsDeferred": null
+    },
+    "deletion": null,
+    "operation": {
+      "seq": 1,
+      "action": "deploy",
+      "revision": 1,
+      "by": "acc_1",
+      "startedAt": "2026-12-23T13:07:53.488Z",
+      "status": "live",
+      "message": "Revision 1 is live.",
+      "endedAt": "2026-12-23T13:08:58.041Z"
+    },
+    "internalHost": "order-helper.internal",
+    "revisions": [
+      {
+        "revision": 1,
+        "status": "live",
+        "message": null,
+        "changeMessage": null,
+        "createdAt": "2026-12-23T13:07:53.488Z",
+        "builtAt": "2026-12-23T13:07:57.835Z",
+        "liveAt": "2026-12-23T13:08:58.041Z",
+        "bundle": {
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "contentSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1089,
+          "files": 3
+        },
+        "entries": [
+          {
+            "name": "order",
+            "kind": "workflow",
+            "a2aPath": "/a2a/order"
+          },
+          {
+            "name": "batch",
+            "kind": "workflow",
+            "a2aPath": "/a2a/batch"
+          }
+        ],
+        "env": {
+          "STORE_REGION": "[redacted]"
+        },
+        "secretRefs": [],
+        "studio": false,
+        "image": "deploy-dep-0000000000000001:r1",
+        "runs": {
+          "count": 0,
+          "unknownRevision": false
+        }
+      }
+    ],
+    "history": [
+      {
+        "seq": 1,
+        "at": "2026-12-23T13:08:58.041Z",
+        "action": "deploy",
+        "revision": 1,
+        "previousRevision": null,
+        "outcome": "live",
+        "by": "acc_1"
+      }
+    ],
+    "health": {
+      "status": "ok",
+      "httpStatus": 200,
+      "revision": 1,
+      "checkedAt": "2026-12-23T13:08:59.234Z"
+    },
+    "scale": {
+      "min": 1,
+      "max": 1,
+      "generation": 1
+    },
+    "replicas": [
+      {
+        "index": 0,
+        "state": "serving",
+        "revision": 1,
+        "since": "2026-12-23T13:08:58.041Z"
+      }
+    ],
+    "rollbackContinuity": "brief_interruption",
+    "keepTrafficOffer": true,
+    "region": "local"
+  },
+  "updateFailed": {
+    "schemaVersion": "omega-workspace-deployments/v1",
+    "id": "dep-0000000000000002",
+    "name": "price-helper",
+    "revision": 2,
+    "status": "failed",
+    "url": "http://127.0.0.1:55408",
+    "studioUrl": null,
+    "message": "It did not start for its checks: 2 of 2 entries failed to load: Look up an order (order): Entry \"order\" needs the package \"@omega/core-missing\", which is not installed in this project (imported from ./entries/order.ts). [missing_dependency] Install it (for example `pnpm add @omega/core-missing` or `npm install @omega/core-missing`), then restart omega dev.; Re-check all orders (slow) (batch): Entry \"batch\" needs the package \"@omega/core-missing\", which is not installed in this project (imported from ./entries/order.ts). [missing_dependency] Install it (for example `pnpm add @omega/core-missing` or `npm install @omega/core-missing`), then restart omega dev. Revision 1 is still live.",
+    "urlReach": "deployment-host",
+    "urlNote": "Reachable from the deployment host only: set a public domain to give deployments public URLs.",
+    "kind": "project",
+    "latestOutcome": "failed",
+    "type": "prod",
+    "tags": {},
+    "metadataVersion": 0,
+    "displayName": null,
+    "description": null,
+    "liveRevision": 1,
+    "revisionCount": 2,
+    "createdAt": "2026-12-23T13:07:54.684Z",
+    "updatedAt": "2026-12-23T13:09:45.620Z",
+    "observe": {
+      "projectName": "deploy/price-helper",
+      "enabled": true,
+      "captureContent": true,
+      "appliesFromRevision": null,
+      "relay": "on",
+      "projectId": null,
+      "link": "off",
+      "linkError": null,
+      "alertsDeferred": null
+    },
+    "deletion": null,
+    "operation": {
+      "seq": 2,
+      "action": "deploy",
+      "revision": 2,
+      "by": "acc_1",
+      "startedAt": "2026-12-23T13:09:11.402Z",
+      "status": "failed",
+      "message": "It did not start for its checks: 2 of 2 entries failed to load: Look up an order (order): Entry \"order\" needs the package \"@omega/core-missing\", which is not installed in this project (imported from ./entries/order.ts). [missing_dependency] Install it (for example `pnpm add @omega/core-missing` or `npm install @omega/core-missing`), then restart omega dev.; Re-check all orders (slow) (batch): Entry \"batch\" needs the package \"@omega/core-missing\", which is not installed in this project (imported from ./entries/order.ts). [missing_dependency] Install it (for example `pnpm add @omega/core-missing` or `npm install @omega/core-missing`), then restart omega dev. Revision 1 is still live.",
+      "endedAt": "2026-12-23T13:09:45.620Z"
+    },
+    "internalHost": "price-helper.internal",
+    "revisions": [
+      {
+        "revision": 2,
+        "status": "failed",
+        "message": "It did not start for its checks: 2 of 2 entries failed to load: Look up an order (order): Entry \"order\" needs the package \"@omega/core-missing\", which is not installed in this project (imported from ./entries/order.ts). [missing_dependency] Install it (for example `pnpm add @omega/core-missing` or `npm install @omega/core-missing`), then restart omega dev.; Re-check all orders (slow) (batch): Entry \"batch\" needs the package \"@omega/core-missing\", which is not installed in this project (imported from ./entries/order.ts). [missing_dependency] Install it (for example `pnpm add @omega/core-missing` or `npm install @omega/core-missing`), then restart omega dev. Revision 1 is still live.",
+        "changeMessage": null,
+        "createdAt": "2026-12-23T13:09:11.402Z",
+        "builtAt": "2026-12-23T13:09:15.421Z",
+        "failedAt": "2026-12-23T13:09:45.620Z",
+        "bundle": {
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "contentSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1094,
+          "files": 3
+        },
+        "entries": [
+          {
+            "name": "order",
+            "kind": "workflow",
+            "a2aPath": "/a2a/order"
+          },
+          {
+            "name": "batch",
+            "kind": "workflow",
+            "a2aPath": "/a2a/batch"
+          }
+        ],
+        "env": {
+          "STORE_REGION": "[redacted]"
+        },
+        "secretRefs": [],
+        "studio": false,
+        "image": null,
+        "runs": {
+          "count": 0,
+          "unknownRevision": false
+        }
+      },
+      {
+        "revision": 1,
+        "status": "live",
+        "message": null,
+        "changeMessage": null,
+        "createdAt": "2026-12-23T13:07:54.687Z",
+        "builtAt": "2026-12-23T13:08:10.345Z",
+        "liveAt": "2026-12-23T13:09:07.701Z",
+        "bundle": {
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "contentSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1089,
+          "files": 3
+        },
+        "entries": [
+          {
+            "name": "order",
+            "kind": "workflow",
+            "a2aPath": "/a2a/order"
+          },
+          {
+            "name": "batch",
+            "kind": "workflow",
+            "a2aPath": "/a2a/batch"
+          }
+        ],
+        "env": {
+          "STORE_REGION": "[redacted]"
+        },
+        "secretRefs": [],
+        "studio": false,
+        "image": "deploy-dep-0000000000000002:r1",
+        "runs": {
+          "count": 0,
+          "unknownRevision": false
+        }
+      }
+    ],
+    "history": [
+      {
+        "seq": 1,
+        "at": "2026-12-23T13:09:07.701Z",
+        "action": "deploy",
+        "revision": 1,
+        "previousRevision": null,
+        "outcome": "live",
+        "by": "acc_1"
+      },
+      {
+        "seq": 2,
+        "at": "2026-12-23T13:09:45.620Z",
+        "action": "deploy",
+        "revision": 2,
+        "previousRevision": 1,
+        "outcome": "failed",
+        "by": "acc_1",
+        "message": "It did not start for its checks: 2 of 2 entries failed to load: Look up an order (order): Entry \"order\" needs the package \"@omega/core-missing\", which is not installed in this project (imported from ./entries/order.ts). [missing_dependency] Install it (for example `pnpm add @omega/core-missing` or `npm install @omega/core-missing`), then restart omega dev.; Re-check all orders (slow) (batch): Entry \"batch\" needs the package \"@omega/core-missing\", which is not installed in this project (imported from ./entries/order.ts). [missing_dependency] Install it (for example `pnpm add @omega/core-missing` or `npm install @omega/core-missing`), then restart omega dev. Revision 1 is still live."
+      }
+    ],
+    "health": {
+      "status": "ok",
+      "httpStatus": 200,
+      "revision": 1,
+      "checkedAt": "2026-12-23T13:09:48.712Z"
+    },
+    "scale": {
+      "min": 1,
+      "max": 1,
+      "generation": 2
+    },
+    "replicas": [
+      {
+        "index": 0,
+        "state": "serving",
+        "revision": 1,
+        "since": "2026-12-23T13:09:45.620Z"
+      }
+    ],
+    "rollbackContinuity": "brief_interruption",
+    "keepTrafficOffer": true,
+    "region": "local"
+  },
+  "firstDeployFailed": {
+    "schemaVersion": "omega-workspace-deployments/v1",
+    "id": "dep-0000000000000003",
+    "name": "stock-helper",
+    "revision": 1,
+    "status": "failed",
+    "url": null,
+    "studioUrl": null,
+    "message": "It did not start for its checks: 2 of 2 entries failed to load: Look up an order (order): Entry \"order\" needs the package \"@omega/core-missing\", which is not installed in this project (imported from ./entries/order.ts). [missing_dependency] Install it (for example `pnpm add @omega/core-missing` or `npm install @omega/core-missing`), then restart omega dev.; Re-check all orders (slow) (batch): Entry \"batch\" needs the package \"@omega/core-missing\", which is not installed in this project (imported from ./entries/order.ts). [missing_dependency] Install it (for example `pnpm add @omega/core-missing` or `npm install @omega/core-missing`), then restart omega dev. Nothing is serving.",
+    "urlReach": null,
+    "urlNote": null,
+    "kind": "project",
+    "latestOutcome": "failed",
+    "type": "prod",
+    "tags": {},
+    "metadataVersion": 0,
+    "displayName": null,
+    "description": null,
+    "liveRevision": null,
+    "revisionCount": 1,
+    "createdAt": "2026-12-23T13:07:55.056Z",
+    "updatedAt": "2026-12-23T13:08:51.669Z",
+    "observe": {
+      "projectName": "deploy/stock-helper",
+      "enabled": true,
+      "captureContent": true,
+      "appliesFromRevision": null,
+      "relay": "on",
+      "projectId": null,
+      "link": "off",
+      "linkError": null,
+      "alertsDeferred": null
+    },
+    "deletion": null,
+    "operation": {
+      "seq": 1,
+      "action": "deploy",
+      "revision": 1,
+      "by": "acc_1",
+      "startedAt": "2026-12-23T13:07:55.062Z",
+      "status": "failed",
+      "message": "It did not start for its checks: 2 of 2 entries failed to load: Look up an order (order): Entry \"order\" needs the package \"@omega/core-missing\", which is not installed in this project (imported from ./entries/order.ts). [missing_dependency] Install it (for example `pnpm add @omega/core-missing` or `npm install @omega/core-missing`), then restart omega dev.; Re-check all orders (slow) (batch): Entry \"batch\" needs the package \"@omega/core-missing\", which is not installed in this project (imported from ./entries/order.ts). [missing_dependency] Install it (for example `pnpm add @omega/core-missing` or `npm install @omega/core-missing`), then restart omega dev. Nothing is serving.",
+      "endedAt": "2026-12-23T13:08:51.669Z"
+    },
+    "internalHost": null,
+    "revisions": [
+      {
+        "revision": 1,
+        "status": "failed",
+        "message": "It did not start for its checks: 2 of 2 entries failed to load: Look up an order (order): Entry \"order\" needs the package \"@omega/core-missing\", which is not installed in this project (imported from ./entries/order.ts). [missing_dependency] Install it (for example `pnpm add @omega/core-missing` or `npm install @omega/core-missing`), then restart omega dev.; Re-check all orders (slow) (batch): Entry \"batch\" needs the package \"@omega/core-missing\", which is not installed in this project (imported from ./entries/order.ts). [missing_dependency] Install it (for example `pnpm add @omega/core-missing` or `npm install @omega/core-missing`), then restart omega dev. Nothing is serving.",
+        "changeMessage": null,
+        "createdAt": "2026-12-23T13:07:55.062Z",
+        "builtAt": "2026-12-23T13:08:19.898Z",
+        "failedAt": "2026-12-23T13:08:51.669Z",
+        "bundle": {
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "contentSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1094,
+          "files": 3
+        },
+        "entries": [
+          {
+            "name": "order",
+            "kind": "workflow",
+            "a2aPath": "/a2a/order"
+          },
+          {
+            "name": "batch",
+            "kind": "workflow",
+            "a2aPath": "/a2a/batch"
+          }
+        ],
+        "env": {
+          "STORE_REGION": "[redacted]"
+        },
+        "secretRefs": [],
+        "studio": false,
+        "image": null,
+        "runs": {
+          "count": 0,
+          "unknownRevision": false
+        }
+      }
+    ],
+    "history": [
+      {
+        "seq": 1,
+        "at": "2026-12-23T13:08:51.669Z",
+        "action": "deploy",
+        "revision": 1,
+        "previousRevision": null,
+        "outcome": "failed",
+        "by": "acc_1",
+        "message": "It did not start for its checks: 2 of 2 entries failed to load: Look up an order (order): Entry \"order\" needs the package \"@omega/core-missing\", which is not installed in this project (imported from ./entries/order.ts). [missing_dependency] Install it (for example `pnpm add @omega/core-missing` or `npm install @omega/core-missing`), then restart omega dev.; Re-check all orders (slow) (batch): Entry \"batch\" needs the package \"@omega/core-missing\", which is not installed in this project (imported from ./entries/order.ts). [missing_dependency] Install it (for example `pnpm add @omega/core-missing` or `npm install @omega/core-missing`), then restart omega dev. Nothing is serving."
+      }
+    ],
+    "scale": {
+      "min": 1,
+      "max": 1,
+      "generation": 1
+    },
+    "replicas": [
+      {
+        "index": 0,
+        "state": "failed",
+        "revision": null,
+        "since": "2026-12-23T13:08:51.669Z"
+      }
+    ],
+    "rollbackContinuity": "brief_interruption",
+    "keepTrafficOffer": true,
+    "region": "local"
+  },
+  "asleep": {
+    "schemaVersion": "omega-workspace-deployments/v1",
+    "id": "dep-0000000000000004",
+    "name": "summary-helper",
+    "revision": 1,
+    "status": "live",
+    "url": "https://summary-helper--0000000000000004.agents.example.test",
+    "studioUrl": null,
+    "message": "Revision 1 is live.",
+    "urlReach": "network",
+    "urlNote": null,
+    "kind": "project",
+    "latestOutcome": "live",
+    "type": "prod",
+    "tags": {},
+    "metadataVersion": 0,
+    "displayName": null,
+    "description": null,
+    "liveRevision": 1,
+    "revisionCount": 1,
+    "createdAt": "2026-12-23T13:27:04.381Z",
+    "updatedAt": "2026-12-23T13:33:59.219Z",
+    "observe": {
+      "projectName": "deploy/summary-helper",
+      "enabled": false,
+      "captureContent": false,
+      "appliesFromRevision": 1,
+      "relay": "on",
+      "projectId": null,
+      "link": "off",
+      "linkError": null,
+      "alertsDeferred": null
+    },
+    "deletion": null,
+    "operation": {
+      "seq": 1,
+      "action": "deploy",
+      "revision": 1,
+      "by": "acc_1",
+      "startedAt": "2026-12-23T13:27:04.385Z",
+      "status": "live",
+      "message": "Revision 1 is live.",
+      "endedAt": "2026-12-23T13:28:50.308Z"
+    },
+    "internalHost": "summary-helper.internal",
+    "revisions": [
+      {
+        "revision": 1,
+        "status": "live",
+        "message": null,
+        "changeMessage": null,
+        "createdAt": "2026-12-23T13:27:04.385Z",
+        "builtAt": "2026-12-23T13:27:22.152Z",
+        "liveAt": "2026-12-23T13:28:50.305Z",
+        "bundle": {
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "contentSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1089,
+          "files": 3
+        },
+        "entries": [
+          {
+            "name": "order",
+            "kind": "workflow",
+            "a2aPath": "/a2a/order"
+          },
+          {
+            "name": "batch",
+            "kind": "workflow",
+            "a2aPath": "/a2a/batch"
+          }
+        ],
+        "env": {
+          "STORE_REGION": "[redacted]"
+        },
+        "secretRefs": [],
+        "studio": false,
+        "image": "deploy-dep-0000000000000004:r1",
+        "runs": {
+          "count": 0,
+          "unknownRevision": false
+        }
+      }
+    ],
+    "history": [
+      {
+        "seq": 1,
+        "at": "2026-12-23T13:28:50.308Z",
+        "action": "deploy",
+        "revision": 1,
+        "previousRevision": null,
+        "outcome": "live",
+        "by": "acc_1"
+      }
+    ],
+    "health": {
+      "status": "unreachable",
+      "httpStatus": null,
+      "revision": null,
+      "checkedAt": "2026-12-23T13:33:59.934Z"
+    },
+    "scale": {
+      "min": 0,
+      "max": 2,
+      "generation": 1
+    },
+    "replicas": [
+      {
+        "index": 0,
+        "state": "stopped",
+        "revision": 1,
+        "since": "2026-12-23T13:33:59.219Z"
+      }
+    ],
+    "rollbackContinuity": "brief_interruption",
+    "keepTrafficOffer": true,
+    "region": "local"
+  },
+  "asleepHealth": {
+    "schemaVersion": "omega-workspace-deployments/v1",
+    "health": {
+      "status": "unreachable",
+      "httpStatus": null,
+      "revision": null,
+      "checkedAt": "2026-12-23T13:34:00.901Z"
+    },
+    "liveRevision": 1
+  },
+  "health": {
+    "schemaVersion": "omega-workspace-deployments/v1",
+    "health": {
+      "status": "ok",
+      "httpStatus": 200,
+      "revision": 1,
+      "checkedAt": "2026-12-23T13:09:51.186Z"
+    },
+    "liveRevision": 1
+  },
+  "metrics": {
+    "deploymentId": "dep-0000000000000005",
+    "step": 30,
+    "sampleIntervalSeconds": 30,
+    "start": "2026-12-23T12:17:36.471Z",
+    "end": "2026-12-23T13:17:36.471Z",
+    "requests": {
+      "startMs": 1798028256471,
+      "endMs": 1798031856471,
+      "calls": 31,
+      "ok2xx": 20,
+      "client4xx": 11,
+      "server5xx": 0,
+      "cut": 0,
+      "errorRate": 0.3548387096774194,
+      "p50Ms": 312.5,
+      "p95Ms": 612.4999999999998,
+      "p99Ms": 922.5000000000003
+    },
+    "series": [],
+    "deploymentStatus": "live",
+    "liveRevision": 1
+  },
+  "metricsNotCounted": {
+    "deploymentId": "dep-0000000000000001",
+    "step": 30,
+    "sampleIntervalSeconds": 30,
+    "start": "2026-12-23T12:09:50.977Z",
+    "end": "2026-12-23T13:09:50.977Z",
+    "requests": {
+      "available": false,
+      "reason": "public_endpoint_off"
+    },
+    "series": [],
+    "deploymentStatus": "live",
+    "liveRevision": 1
+  }
+}

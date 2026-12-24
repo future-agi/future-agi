@@ -86,7 +86,7 @@ export function shownMCPTabs({
           ...MCP_OFF_TABS,
           {
             slug: "clients",
-            label: "Manage MCP clients",
+            label: "MCP clients",
             Content: MCPClientsTab,
           },
         ]

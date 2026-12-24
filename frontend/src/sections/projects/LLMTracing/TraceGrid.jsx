@@ -61,6 +61,8 @@ import {
   shareInFlightListPage,
 } from "./listCursorPagination";
 import ListCursorContinuationNotice from "./ListCursorContinuationNotice";
+import { createFirstPageTelemetryReporter } from "./firstPageTelemetry";
+import { trackEvent } from "src/utils/Mixpanel";
 import { getListReadMessage, getListTotalState } from "./listTotalMetadata";
 import { getTraceAttributeRequestKey } from "./traceAttributeRequest";
 import {
@@ -105,6 +107,14 @@ import useObserveListScope from "./useObserveListScope";
 import SkillFilterPausedState from "./SkillFilterPausedState";
 import { TraceTemplateCell } from "./TraceCustomDisplaySection";
 import { SKILLS_COLUMN_ID, SKILL_AGENT_COLUMN_ID } from "./defaultColumns";
+import {
+  setTopicFilterMeta,
+  topicParamOf,
+} from "src/sections/topics/explore/topicFilterStore";
+import {
+  loadPageTopics,
+  topicColumnDef,
+} from "src/sections/topics/explore/observe/topicColumnDef";
 import {
   skillsColumnDef,
   SkillAgentCell,
@@ -397,9 +407,13 @@ const loadTraceObservePage = (params, signal) =>
   readQuery(endpoints.project.getTracesForObserveProject(), {
     params,
     signal,
-  }).then((response) =>
-    parseAxiosResult(response, parseTraceObserveListResponse),
-  );
+  }).then((response) => {
+    // A list narrowed to a topic: the server names the topic back beside
+    // the typed page, for the bar above the list.
+    if (params.topic)
+      setTopicFilterMeta("traces", response?.data?.result?.metadata);
+    return parseAxiosResult(response, parseTraceObserveListResponse);
+  });
 
 const TraceGrid = React.forwardRef(
   (
@@ -436,10 +450,48 @@ const TraceGrid = React.forwardRef(
       // (SKILL-TRACES §7.1: the Skills column is shown by default only when
       // the project has loads in the window).
       onSkillLinksExist,
+      // useObserveTopicColumn's answer: whether and how to show the Topic
+      // column (Insights › Topics).
+      topicColumn = null,
     },
     gridRef,
   ) => {
     const theme = useTheme();
+    // The Topic column, after the server's columns where Topics is live; a
+    // page's rows are looked up together, through a ref so the datasource
+    // is not rebuilt when it turns on.
+    const topicColumnRef = useRef(null);
+    useEffect(() => {
+      topicColumnRef.current = projectId ? topicColumn : null;
+    }, [topicColumn, projectId]);
+    const {
+      enabled: topicEnabled,
+      visible: topicVisible,
+      unit: topicUnit,
+      lenses: topicLenses,
+      filterLens: topicFilterLens,
+    } = topicColumn || {};
+    const topicDef = useMemo(
+      () =>
+        topicColumnDef(
+          {
+            enabled: topicEnabled,
+            visible: topicVisible,
+            unit: topicUnit,
+            lenses: topicLenses,
+            filterLens: topicFilterLens,
+          },
+          { projectId, list: "traces" },
+        ),
+      [
+        topicEnabled,
+        topicVisible,
+        topicUnit,
+        topicLenses,
+        topicFilterLens,
+        projectId,
+      ],
+    );
     const isPhone = useMediaQuery(theme.breakpoints.down("sm"));
     const [phoneCardsEnabled, setPhoneCardsEnabled] = useState(true);
     const [loadedRowCount, setLoadedRowCount] = useState(0);
@@ -580,6 +632,11 @@ const TraceGrid = React.forwardRef(
     const [continuationNotice, setContinuationNotice] = useState(null);
     const [gridLoading, setGridLoading] = useState(enabled);
     const firstPageRequestRef = useRef(0);
+    const datasourceBuildCountRef = useRef(0);
+    const firstPageTelemetryRef = useRef(null);
+    if (!firstPageTelemetryRef.current) {
+      firstPageTelemetryRef.current = createFirstPageTelemetryReporter(trackEvent);
+    }
     const loadingRequestRef = useRef(0);
     const preserveRowsDuringNextRefreshRef = useRef(false);
     const gridElementRef = useRef(null);
@@ -651,6 +708,15 @@ const TraceGrid = React.forwardRef(
         setContinuationNotice(null);
       }
     }, [continuationNotice, gridRef]);
+    // A list opened from a topic (`topic=<lens>:<id>`): the server narrows
+    // the rows to the topic's traces and names it back. Read from the
+    // address on each render (the grid re-renders through its URL state).
+    const topicParam = projectId
+      ? topicParamOf(globalThis.location?.search)
+      : null;
+    useEffect(() => {
+      setTopicFilterMeta("traces", null);
+    }, [topicParam]);
     const selectionQueryKey = useMemo(
       () =>
         JSON.stringify({
@@ -665,6 +731,7 @@ const TraceGrid = React.forwardRef(
           bookmarkedOnly,
           compareType,
           listSortKey,
+          topic: topicParam,
         }),
       [
         filters,
@@ -678,6 +745,7 @@ const TraceGrid = React.forwardRef(
         bookmarkedOnly,
         compareType,
         listSortKey,
+        topicParam,
       ],
     );
     const filterRequestKey = useMemo(
@@ -876,6 +944,10 @@ const TraceGrid = React.forwardRef(
     const liveDataSourceRef = useRef(null);
     const dataSource = useMemo(
       () => {
+        const datasourceRestarts = Math.max(
+          0,
+          datasourceBuildCountRef.current++,
+        );
         inFlightPageLoads.current.clear();
         cursorPagination.current.reset();
         // Reads held for the previous datasource are stale: drop them.
@@ -931,6 +1003,9 @@ const TraceGrid = React.forwardRef(
             let pageLoadSucceeded = false;
             let pageLoadRowCount = 0;
             let requestGeneration = null;
+            let requestPageSize = pageSize;
+            let firstPageStartedAt = null;
+            let waitedForProjectDetail = false;
             let continuationPending = false;
             try {
               if (!isGridApiLive(params.api)) return;
@@ -939,10 +1014,11 @@ const TraceGrid = React.forwardRef(
               const { request } = params;
               requestGeneration = cursorPagination.current.generation();
 
-              const requestPageSize = request.endRow - request.startRow;
+              requestPageSize = request.endRow - request.startRow;
               pageNumber = Math.floor(request.startRow / requestPageSize);
               pageLoadRequestId = beginPageLoad(pageNumber);
               if (pageNumber === 0) {
+                firstPageStartedAt = Date.now();
                 handoffToFirstPageRequest(filterRequestKey);
                 firstPageRequestId = ++firstPageRequestRef.current;
                 const preserveExistingRows =
@@ -974,6 +1050,7 @@ const TraceGrid = React.forwardRef(
                   // traces turned off since this datasource was built.
                   ...listScope.requestParams(Boolean(projectId)),
                   ...(dateInterval && { interval: dateInterval }),
+                  ...(topicParam && { topic: topicParam }),
                 });
 
               const exactPage = await shareInFlightListPage({
@@ -993,14 +1070,18 @@ const TraceGrid = React.forwardRef(
                     rowIdentity: traceRowIdentity,
                     isCurrent: () =>
                       cursorPagination.current.isCurrent(requestGeneration),
-                    nextResponse: (_cursor, signal) =>
-                      loadTraceObservePage(buildParams(pageNumber), signal),
+                    nextResponse: (_cursor, signal) => {
+                      const nextParams = buildParams(pageNumber);
+                      delete nextParams.include_skill_links;
+                      return loadTraceObservePage(nextParams, signal);
+                    },
                   }),
               });
               // A read started from a remembered source changes nothing
               // (rows, columns, stores, Skills offer) until project detail
               // confirms that source. A released hold drops the response.
               const sourceHold = waitForSourceConfirmation();
+              waitedForProjectDetail = Boolean(sourceHold);
               if (sourceHold && !(await sourceHold)) return;
               if (!isGridApiLive(params.api)) return;
               if (!cursorPagination.current.isCurrent(requestGeneration)) {
@@ -1113,6 +1194,12 @@ const TraceGrid = React.forwardRef(
                 rowData: rows,
                 rowCount: discoveredRowCount,
               });
+              // The page's rows' topics, in one lookup.
+              loadPageTopics(
+                topicColumnRef.current,
+                { projectId, list: "traces" },
+                rows,
+              );
               if (pageNumber === 0 && metadata) {
                 // Older servers omit the project/window probe.
                 const probe =
@@ -1124,6 +1211,20 @@ const TraceGrid = React.forwardRef(
               }
               pageLoadSucceeded = true;
               pageLoadRowCount = rows.length;
+              if (pageNumber === 0 && firstPageStartedAt !== null) {
+                const elapsedMs = Date.now() - firstPageStartedAt;
+                firstPageTelemetryRef.current(requestGeneration, {
+                  elapsedMs,
+                  firstRowsMs: rows.length > 0 ? elapsedMs : null,
+                  transportCalls: exactPage.transportCalls ?? 1,
+                  datasourceRestarts,
+                  waitedForProjectDetail,
+                  outcome: rows.length > 0 ? "rows" : "empty",
+                  rowCount: rows.length,
+                  pageSize: requestPageSize,
+                  grid: "trace",
+                });
+              }
               setLoadedRowCount(rows.length);
               setContinuationNotice(null);
 
@@ -1160,6 +1261,19 @@ const TraceGrid = React.forwardRef(
                 // Keep the signed checkpoint and any existing rows. This is a
                 // bounded exact read awaiting an explicit retry, not an empty
                 // result or a user-visible query failure.
+                if (pageNumber === 0 && firstPageStartedAt !== null) {
+                  firstPageTelemetryRef.current(requestGeneration, {
+                    elapsedMs: Date.now() - firstPageStartedAt,
+                    firstRowsMs: null,
+                    transportCalls: error?.transportCalls ?? 1,
+                    datasourceRestarts,
+                    waitedForProjectDetail: Boolean(sourceHold),
+                    outcome: "continuation_limit",
+                    rowCount: 0,
+                    pageSize: requestPageSize,
+                    grid: "trace",
+                  });
+                }
                 setContinuationNotice(true);
                 finishRequest();
                 return;
@@ -1175,6 +1289,19 @@ const TraceGrid = React.forwardRef(
                 finishRequest();
                 params.api?.refreshServerSide?.({ purge: true });
                 return;
+              }
+              if (pageNumber === 0 && firstPageStartedAt !== null) {
+                firstPageTelemetryRef.current(requestGeneration, {
+                  elapsedMs: Date.now() - firstPageStartedAt,
+                  firstRowsMs: null,
+                  transportCalls: error?.transportCalls ?? 1,
+                  datasourceRestarts,
+                  waitedForProjectDetail: Boolean(sourceHold),
+                  outcome: "error",
+                  rowCount: 0,
+                  pageSize: requestPageSize,
+                  grid: "trace",
+                });
               }
               readMessageRef.current = QUERY_FAILED_RETRY_MESSAGE;
               setReadMessage(QUERY_FAILED_RETRY_MESSAGE);
@@ -1353,6 +1480,7 @@ const TraceGrid = React.forwardRef(
           }
         }
       }
+      if (topicDef) columnDefsResult.push(topicDef);
       return {
         columnDefs: withLeadingColumns(displayColumns(columnDefsResult)),
         bottomRow: [
@@ -1369,6 +1497,7 @@ const TraceGrid = React.forwardRef(
       skillLinksExist,
       isPhone,
       displayTemplate,
+      topicDef,
     ]);
 
     useEffect(() => {
@@ -1484,6 +1613,8 @@ const TraceGrid = React.forwardRef(
         if (RENDERER_CONFIG.tagColumns.includes(event?.column?.getColId()))
           return;
         if (event?.event?.target?.closest?.("[data-skill-agent]")) return;
+        // A topic chip opens its topic, not the trace.
+        if (event?.event?.target?.closest?.("[data-topic-chip]")) return;
         // A Skills chip adds a filter or opens its menu. AG Grid's native
         // click listener runs before React's, so the chip's own
         // stopPropagation cannot keep the trace drawer from opening.
@@ -1915,6 +2046,7 @@ TraceGrid.propTypes = {
   enabled: PropTypes.bool,
   sourceConfirmed: PropTypes.bool,
   showErrors: PropTypes.bool,
+  topicColumn: PropTypes.object,
   bookmarkedOnly: PropTypes.bool,
 };
 

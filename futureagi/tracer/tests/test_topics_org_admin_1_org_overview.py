@@ -332,7 +332,7 @@ def test_the_last_seven_days_are_zero_filled(auth_client, observe_project, fake)
     live(observe_project)
     _fact(observe_project, "today-1", END - timedelta(hours=1))
     _fact(observe_project, "today-2", END - timedelta(hours=2))
-    _fact(observe_project, "three-days", END - timedelta(days=3))
+    _fact(observe_project, "three-days", END - timedelta(days=3, hours=1))
     _fact(observe_project, "before", END - timedelta(days=9))
 
     [row] = _result(auth_client.get(URL, query()))["projects"]
@@ -341,6 +341,46 @@ def test_the_last_seven_days_are_zero_filled(auth_client, observe_project, fake)
     assert row["previous_sessions"] == 1
     assert row["measure"]["id"] == "resolution_rate"
     assert row["measure"]["value"] == pytest.approx(1.0)
+
+
+def test_the_daily_bars_cover_the_counted_week(auth_client, observe_project, fake):
+    """A window ending just after midnight: the bars are the seven 24-hour
+    spans ending at its end, so they add up to the week's count and the last
+    bar is a whole day, not the hour of today."""
+    live(observe_project)
+    end = datetime(2026, 12, 9, 1, 0, tzinfo=UTC)
+    _fact(observe_project, "just-now", end - timedelta(minutes=30))
+    _fact(observe_project, "last-night", end - timedelta(hours=2))
+    _fact(observe_project, "first-hour", end - timedelta(days=6, hours=23))
+    _fact(observe_project, "too-old", end - timedelta(days=7, hours=1))
+
+    window = {"start": iso(end - timedelta(days=7)), "end": iso(end)}
+    [row] = _result(auth_client.get(URL, query(**window)))["projects"]
+
+    assert row["sessions"] == 3
+    assert row["daily"] == [1, 0, 0, 0, 0, 0, 2]
+    assert sum(row["daily"]) == row["sessions"]
+
+
+def test_a_project_week_tests_a_one_point_move(
+    auth_client, observe_project, fake, monkeypatch
+):
+    """A project's whole week is big enough that a few points' move can be
+    real: the change is tested from a one-point floor, not five."""
+    live(observe_project)
+    _fact(observe_project, "now", END - timedelta(hours=1))
+    _fact(observe_project, "before", END - timedelta(days=9))
+    asked = []
+
+    def significant(k1, n1, k0, n0, **kwargs):
+        asked.append(kwargs)
+        return True
+
+    monkeypatch.setattr(fake, "significant_rate_change", significant)
+    [row] = _result(auth_client.get(URL, query()))["projects"]
+
+    assert row["measure"]["significant"] is True
+    assert asked == [{"min_points": 0.01}]
 
 
 def test_new_topics_and_suggestions_are_counted(auth_client, observe_project, fake):
@@ -404,6 +444,86 @@ def test_shared_topics_match_names_across_projects_only(
     assert group["per_project"][0]["resolved_rate"] == pytest.approx(0.5)
 
 
+def test_shared_topics_leave_out_other_and_never_mix_lenses(
+    auth_client, organization, workspace, observe_project, fake
+):
+    second = _project(organization, workspace, "Voice line")
+    live(observe_project)
+    live(second)
+    first_id, second_id = str(observe_project.id), str(second.id)
+    others = [topic(project, "Other") for project in (observe_project, second)]
+    loops = [
+        topic(observe_project, "Going in circles"),
+        topic(second, "going in circles", lens="short"),
+    ]
+    fake.rows[(first_id, "want")] = [
+        _row(others[0].id, "Other", 600),
+        _row(loops[0].id, "Going in circles", 90),
+    ]
+    fake.rows[(second_id, "want")] = [_row(others[1].id, "Other", 200)]
+    fake.rows[(second_id, "short")] = [
+        _row(loops[1].id, "going in circles", 70, lens="short")
+    ]
+
+    shared = _result(auth_client.get(URL, query()))["shared_topics"]
+
+    assert shared == []
+
+
+def test_shared_topics_group_one_need_named_differently_by_its_centroids(
+    auth_client, organization, workspace, observe_project, fake
+):
+    """Each project names the same need its own way ("Talk to a human",
+    "Speak to a nurse"): their centroids, built with one embedding model,
+    put them in one group, named by its largest part; a need that only
+    sounds alike, or one built with another model, stays out."""
+    from tracer.models.topics import TopicCentroid
+
+    second = _project(organization, workspace, "Voice line")
+    live(observe_project)
+    live(second)
+    first_id, second_id = str(observe_project.id), str(second.id)
+    human = topic(observe_project, "Talk to a human")
+    nurse = topic(second, "Speak to a nurse")
+    bills = topic(observe_project, "Update payment method")
+    copay = topic(second, "Co-pay question")
+    elsewhere_model = topic(second, "Ask for a person")
+
+    def centre(item, vector, version=1, model="text-embed-1"):
+        TopicCentroid.objects.create(
+            project=item.project,
+            lens="want",
+            taxonomy_version=version,
+            topic=item,
+            vector=vector,
+            embed_model=model,
+        )
+
+    centre(human, [1.0, 0.1, 0.0])
+    # An older version points elsewhere; the newest is read.
+    centre(nurse, [0.0, 0.0, 1.0], version=1)
+    centre(nurse, [0.9, 0.2, 0.05], version=2)
+    centre(bills, [0.0, 1.0, 0.0])
+    centre(copay, [0.6, 0.0, 0.8])
+    centre(elsewhere_model, [1.0, 0.1, 0.0], model="other-embed")
+    fake.rows[(first_id, "want")] = [
+        _row(human.id, "Talk to a human", 300),
+        _row(bills.id, "Update payment method", 200),
+    ]
+    fake.rows[(second_id, "want")] = [
+        _row(nurse.id, "Speak to a nurse", 120),
+        _row(copay.id, "Co-pay question", 90),
+        _row(elsewhere_model.id, "Ask for a person", 80),
+    ]
+
+    shared = _result(auth_client.get(URL, query()))["shared_topics"]
+
+    [group] = shared
+    assert group["name"] == "Talk to a human"
+    named = [(part["project_id"], part["name"]) for part in group["per_project"]]
+    assert named == [(first_id, "Talk to a human"), (second_id, "Speak to a nurse")]
+
+
 def test_at_most_six_shared_groups(
     auth_client, organization, workspace, observe_project, fake
 ):
@@ -426,13 +546,15 @@ def test_at_most_six_shared_groups(
     assert shared[0]["name"] == "Need 7"
 
 
-def test_movers_rank_significant_moves_without_hand_offs(
+def test_movers_rank_moves_of_a_point_on_300_units_without_hand_offs(
     auth_client, observe_project, fake
 ):
+    """The design's floor (a point or more, on 300 units or more), not the
+    significance test: significance only colours a change."""
     live(observe_project)
     rows = [
         _row(
-            uuid.uuid4(), f"Worse {index}", 100, value=0.9 - 0.1 * index, previous=0.95
+            uuid.uuid4(), f"Worse {index}", 400, value=0.9 - 0.1 * index, previous=0.95
         )
         for index in range(6)
     ]
@@ -440,14 +562,16 @@ def test_movers_rank_significant_moves_without_hand_offs(
         _row(
             uuid.uuid4(),
             "Talk to a human",
-            100,
+            400,
             value=0.1,
             previous=0.9,
             chips=["expected_handoff"],
         ),
-        _row(uuid.uuid4(), "Noise", 100, value=0.2, previous=0.9, significant=False),
-        _row(uuid.uuid4(), "Better", 100, value=0.6, previous=0.58),
-        _row(uuid.uuid4(), "Unknown before", 100, value=0.6, previous=None),
+        _row(uuid.uuid4(), "Noise", 400, value=0.905, previous=0.9),
+        _row(uuid.uuid4(), "Thin", 299, value=0.2, previous=0.9),
+        _row(uuid.uuid4(), "Other", 400, value=0.1, previous=0.9),
+        _row(uuid.uuid4(), "Better", 400, value=0.6, previous=0.58, significant=False),
+        _row(uuid.uuid4(), "Unknown before", 400, value=0.6, previous=None),
     ]
     fake.rows[(str(observe_project.id), "want")] = rows
 
@@ -457,6 +581,8 @@ def test_movers_rank_significant_moves_without_hand_offs(
     assert len(movers) == 5
     assert "Talk to a human" not in names
     assert "Noise" not in names
+    assert "Thin" not in names
+    assert "Other" not in names
     assert "Unknown before" not in names
     # Four largest drops, and the improvement in the last place.
     assert names[:4] == ["Worse 5", "Worse 4", "Worse 3", "Worse 2"]
@@ -480,12 +606,12 @@ def test_a_hand_off_topic_is_never_a_mover_even_without_its_chip(
         _row(
             nurse.id,
             "Ask for a nurse",
-            100,
+            400,
             value=0.1,
             previous=0.9,
             chips=["new", "got_worse"],
         ),
-        _row(uuid.uuid4(), "Refund status", 100, value=0.6, previous=0.8),
+        _row(uuid.uuid4(), "Refund status", 400, value=0.6, previous=0.8),
     ]
 
     movers = _result(auth_client.get(URL, query()))["movers"]
@@ -617,6 +743,40 @@ def test_without_the_analytics_the_counts_still_show(
     assert result["movers"] == []
 
 
+def test_each_lens_is_read_on_its_data_stamp_beside_the_topics_list(
+    auth_client, observe_project, monkeypatch
+):
+    """A project's topic rows are read with the lens's data stamp, as the
+    Topics list reads its own: the two share their grouped reads' copies."""
+    import functools
+
+    from tracer.services.topics import analytics
+
+    live(observe_project)
+    _fact(observe_project, "s-1", END - timedelta(hours=1))
+    monkeypatch.setattr(scope, "matching_unit_ids", lambda *args, **kwargs: None)
+    stamps: dict = {}
+    real = analytics.topic_rows
+
+    @functools.wraps(real)
+    def recording(project, lens, **kwargs):
+        stamps[lens] = (kwargs.get("_context") or {}).get("stamp")
+        return real(project, lens, **kwargs)
+
+    monkeypatch.setattr(analytics, "topic_rows", recording)
+
+    [row] = _result(auth_client.get(URL, query()))["projects"]
+
+    assert row["sessions"] == 1
+    assert set(stamps) == {"want", "short"}
+    for lens, stamp in stamps.items():
+        assert stamp == analytics.data_stamp(
+            analytics._latest_read(observe_project),
+            analytics._taxonomy_version(observe_project, lens),
+            analytics.topics_stamp(observe_project, lens),
+        )
+
+
 def test_another_workspace_member_project_is_hidden(
     auth_client, organization, user, fake
 ):
@@ -632,3 +792,27 @@ def test_another_workspace_member_project_is_hidden(
     live(hidden)
     result = _result(auth_client.get(URL, query()))
     assert str(hidden.id) not in _by_id(result)
+
+
+def test_each_project_names_the_rate_in_its_own_words():
+    """coding-agent's own page calls the rate "Task completed": its row and
+    its movers say so too, not "Resolution rate"."""
+    sessions = {"one": "session", "many": "sessions"}
+    assert org_overview.measure_label_for(sessions) == "Resolution rate"
+    runs = {"one": "run", "many": "runs"}
+    assert org_overview.measure_label_for(runs) == "Task completed"
+    calls = {"one": "call", "many": "calls"}
+    assert org_overview.measure_label_for(calls) == "Call resolved"
+    assert org_overview.measure_label_for(None) == "Resolution rate"
+
+
+def test_a_longer_compare_is_counted_at_the_windows_length():
+    # Previous 30 days on a week: the 30 days' count is set against a week.
+    end = datetime(2026, 12, 17, tzinfo=UTC)
+    week = (end - timedelta(days=7), end)
+    month_before = (week[0] - timedelta(days=30), week[0])
+    assert org_overview._compare_scale(week, month_before) == pytest.approx(7 / 30)
+    # As long as the window, or none: counts as they are.
+    week_before = (week[0] - timedelta(days=7), week[0])
+    assert org_overview._compare_scale(week, week_before) == 1
+    assert org_overview._compare_scale(week, None) == 1

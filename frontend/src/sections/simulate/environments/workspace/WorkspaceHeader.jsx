@@ -20,6 +20,7 @@ import {
 } from "../benchmarks/benchmarkCopy";
 import { paths } from "src/routes/paths";
 import { useDeleteEnvironment } from "src/api/simulate-environments/environments";
+import { useEnvironmentVersions } from "src/api/simulate-environments/versions";
 import { ENTRY_TAB } from "../environmentOptions";
 import {
   DELETE_DIALOG_COPY,
@@ -104,6 +105,15 @@ export default function WorkspaceHeader({
   // Delete (§2) is live today, but only a real backend-backed env has a row to
   // remove — a forked/template env has none, so it is offered only when backed.
   const canDelete = backed && !locked && !benchmarkLocked;
+  const { data: versionsData } = useEnvironmentVersions(env?.id, {
+    enabled: Boolean(canDelete && env?.versioning?.enabled && env?.id),
+  });
+  const hasActiveLock = Boolean(
+    versionsData?.lockedVersions?.some((lv) => !lv.unlockedAt),
+  );
+  const deleteDisabledReason = hasActiveLock
+    ? "Unlock all locked versions before deleting this environment."
+    : undefined;
   const onDelete = () =>
     deleteEnv.mutate(env.id, {
       onSuccess: () =>
@@ -270,6 +280,7 @@ export default function WorkspaceHeader({
         <ForkMenu
           onFork={locked ? undefined : onFork}
           onDelete={canDelete ? () => setConfirmDelete(true) : undefined}
+          deleteDisabledReason={deleteDisabledReason}
           onOpenBuildLog={backed ? onOpenBuildLog : undefined}
           buildLogMeta={buildLogMeta}
         />

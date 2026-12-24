@@ -923,11 +923,11 @@ def _is_child_env_allowed(key: str) -> bool:
     return key in _CHILD_ENV_ALLOW_EXACT or key.startswith(_CHILD_ENV_ALLOW_PREFIXES)
 
 
-# Worker env names the DID lease helper may see: interpreter and runtime
-# basics, plus the LiveKit and lease-store names it is given. No admin token or
-# provider key is on this list. The helper ($ALK_SIM_SLOT_LEASE_SCRIPT) is kept
-# outside this repository and its own environment reads are not yet read; a
-# follow-up checks them against this list. A test pins the list here.
+# Worker env names the DID lease helper may see: interpreter, TLS/proxy, and
+# runtime basics, plus the lease-store paths it reads. The helper
+# ($ALK_SIM_SLOT_LEASE_SCRIPT) does not read LiveKit, carrier, or admin
+# credentials from this environment, so none are forwarded. A test pins the
+# list here.
 _DID_LEASE_ENV_ALLOW_EXACT = frozenset(
     {
         "PATH",
@@ -953,9 +953,6 @@ _DID_LEASE_ENV_ALLOW_EXACT = frozenset(
         "https_proxy",
         "no_proxy",
         "all_proxy",
-        "LIVEKIT_URL",
-        "LIVEKIT_API_KEY",
-        "LIVEKIT_API_SECRET",
         "SIM_SLOT_LEASE_STORE",
         # Lease store of the Telnyx pool. The helper reads carrier API keys
         # from its own configuration, never from this environment.
@@ -1377,7 +1374,8 @@ async def _resolve_target_secret_env(job: dict[str, Any]) -> dict[str, str]:
     or an empty stored key fails the job instead of falling back to any value
     in the worker environment. Each row must also belong to the job's
     organization (``metadata.organization_id``); a job without one cannot be
-    checked and is refused.
+    checked and is refused. The row's agent must still have the endpoint the
+    target was built for (``spec.target.config.url``).
     """
     refs = _target_secret_refs(job)
     if not refs:
@@ -1390,6 +1388,8 @@ async def _resolve_target_secret_env(job: dict[str, Any]) -> dict[str, str]:
             type="target_credential_scope_refused",
             non_retryable=True,
         )
+    target = (job.get("spec") or {}).get("target") or {}
+    endpoint_url = str((target.get("config") or {}).get("url") or "")
 
     def _resolve() -> dict[str, str]:
         resolved: dict[str, str] = {}
@@ -1399,7 +1399,7 @@ async def _resolve_target_secret_env(job: dict[str, Any]) -> dict[str, str]:
             if not key:
                 continue
             value = _resolve_provider_credential(
-                ref, cache, organization_id=organization_id
+                ref, cache, organization_id=organization_id, endpoint_url=endpoint_url
             )
             if value:
                 resolved[str(key)] = str(value)
@@ -1554,11 +1554,13 @@ def _resolve_provider_credential(
     cache: dict[str, Any],
     *,
     organization_id: str | None = None,
+    endpoint_url: str | None = None,
 ) -> str | None:
     """Decrypt one provider_credentials ref.
 
     With ``organization_id`` set (the target path), the row must belong to
-    that organization before any secret is decrypted.
+    that organization before any secret is decrypted. With ``endpoint_url`` set
+    (the chat target's URL), the row's agent must still have that endpoint.
     """
     from simulate.models.agent_definition import ProviderCredentials
 
@@ -1582,6 +1584,8 @@ def _resolve_provider_credential(
         cache[credential_id] = credentials
     if organization_id is not None:
         _require_credential_organization(credentials, credential_id, organization_id)
+    if endpoint_url is not None:
+        _require_current_endpoint(credentials, endpoint_url)
     field = ref.get("field")
     if env_key == "VAPI_PUBLIC_API_KEY" or field == "public_api_key":
         # The public control key is saved in this customer's target config,
@@ -1662,6 +1666,33 @@ def _require_credential_organization(
             f"provider credential {credential_id} does not belong to this "
             "job's organization",
             type="target_credential_scope_refused",
+            non_retryable=True,
+        )
+
+
+def _require_current_endpoint(credentials: Any, endpoint_url: str) -> None:
+    """Refuse a chat target key whose agent no longer has the job's endpoint.
+
+    The job names the URL its target was built for. If the agent's endpoint
+    moved since (another scheme, host or port), the stored key now belongs to
+    the new endpoint and must not reach the old one. Checked before the key is
+    read; the error names neither the key nor a URL.
+    """
+    from simulate.services.agent_definition import same_endpoint
+
+    definitions: list[Any] = []
+    if credentials.agent_version is not None:
+        definitions.append(credentials.agent_version.agent_definition)
+    if credentials.agent_definition is not None:
+        definitions.append(credentials.agent_definition)
+    if not definitions or not all(
+        same_endpoint(endpoint_url, definition.websocket_url)
+        for definition in definitions
+    ):
+        raise ApplicationError(
+            "the chat target's endpoint changed after this run was built; "
+            "start the run again",
+            type="target_endpoint_changed",
             non_retryable=True,
         )
 

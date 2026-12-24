@@ -26,6 +26,9 @@ import {
   Tab,
   Tabs,
   TextField,
+  ToggleButton,
+  ToggleButtonGroup,
+  Tooltip,
   Typography,
 } from "@mui/material";
 import PropTypes from "prop-types";
@@ -62,6 +65,7 @@ import {
   TYPED_ATTRIBUTE_STRING_FILTER_MAX_UTF8_BYTES,
 } from "src/api/contracts/filter-contract";
 import {
+  getPickerOptionCount,
   getPickerOptionExactMatches,
   getPickerOptionLabel,
   getPickerOptionSearchText,
@@ -655,6 +659,7 @@ export function mergeTraceFilterProperties({
         ...(field.allowCustomValue !== undefined
           ? { allowCustomValue: field.allowCustomValue }
           : {}),
+        ...(field.operators ? { operators: field.operators } : {}),
       };
       return attachPropertyRegistryIdentity(
         property,
@@ -675,6 +680,82 @@ export function mergeTraceFilterProperties({
     ];
   }
   return [...staticProps, ...dynamicExtras, ...fieldExtras];
+}
+
+// The catalog's short names for fields a panel lists by their full name.
+const SYSTEM_NAME_TWINS = {
+  session: "sessionid",
+  user: "userid",
+  tokens: "totaltokens",
+  cost: "totalcost",
+};
+const plainName = (name) => {
+  const text = String(name ?? "").toLowerCase();
+  return text.replace(/[^a-z0-9]/g, "");
+};
+const systemNameKey = (name) =>
+  SYSTEM_NAME_TWINS[plainName(name)] ?? plainName(name);
+const isSystemField = (property) => property.category === "system";
+
+// Search text as the design's picker reads it: case aside, with _ - . as
+// spaces ("trace_id" finds Trace ID, "request model" gen_ai.request.model).
+const searchWords = (text) =>
+  String(text ?? "")
+    .toLowerCase()
+    .replace(/[\s_.-]+/g, " ")
+    .trim();
+
+/** Whether a property's name or key holds the searched words. */
+// eslint-disable-next-line react-refresh/only-export-components
+export function propertySearchMatches(property, search) {
+  const term = searchWords(search);
+  if (!term) return true;
+  return [property?.name, property?.id].some((text) =>
+    searchWords(text).includes(term),
+  );
+}
+
+/**
+ * The Insights hub's properties: each system field once, and the trace id
+ * first, named "Trace ID". The catalog names some fields the panel already
+ * has ("Trace Name" twice; "Session", "User", "Tokens" and "Cost" beside
+ * Session ID, User ID, Total Tokens and Total Cost): the full name is kept
+ * over its short twin, and the panel's own field (`catalogSearchFallback`)
+ * over the catalog's. Observe's panels list them as before.
+ */
+// eslint-disable-next-line react-refresh/only-export-components
+export function designedPickerProperties(properties) {
+  // The one property listed under each system name: the panel's own before
+  // the catalog's, then the full name before its short twin, then the first.
+  const rank = (p) =>
+    (p.catalogSearchFallback ? 0 : 2) +
+    (plainName(p.name) in SYSTEM_NAME_TWINS ? 1 : 0);
+  const best = new Map();
+  for (const property of properties) {
+    const key = isSystemField(property) && systemNameKey(property.name);
+    if (!key) continue;
+    const held = best.get(key);
+    if (!held || rank(property) < rank(held)) best.set(key, property);
+  }
+  const once = properties.filter((property) => {
+    const key = isSystemField(property) && systemNameKey(property.name);
+    return !key || best.get(key) === property;
+  });
+  // The designed order is System, Evals, Annotations, Attributes: the
+  // Skills fields (the rail's last entry) follow them, not System.
+  const kept = [
+    ...once.filter((property) => property.category !== "skills"),
+    ...once.filter((property) => property.category === "skills"),
+  ];
+  const traceId = kept.findIndex(
+    (p) => isSystemField(p) && systemNameKey(p.name) === "traceid",
+  );
+  if (traceId < 0) return kept;
+  return [
+    { ...kept[traceId], name: "Trace ID" },
+    ...kept.slice(0, traceId),
+    ...kept.slice(traceId + 1),
+  ];
 }
 
 const propertyMetricType = (property, source) => {
@@ -752,6 +833,10 @@ const CATEGORIES = [
   },
   { key: "attribute", label: "Attributes", icon: "solar:code-linear" },
 ];
+// How many catalog pages the designed All reads on its own to list the
+// evals, annotations and attributes its rail counts; later ones wait for a
+// scroll, as elsewhere.
+const ALL_FILL_MAX_PAGES = 10;
 // Added while the skillTraces flag is on (SKILL-TRACES §7.1).
 const SKILLS_CATEGORY = {
   key: "skills",
@@ -994,6 +1079,19 @@ const NUMERIC_HELPER_TEXT_PROPS = {
   },
 };
 
+// A map's error is a sentence: it wraps under the box, inside the row,
+// instead of running past the panel's edge on one line.
+const MAP_HELPER_TEXT_PROPS = {
+  sx: {
+    typography: "s1",
+    mx: 0.5,
+    mt: 0.25,
+    lineHeight: 1.2,
+    whiteSpace: "normal",
+    overflowWrap: "anywhere",
+  },
+};
+
 const NUMERIC_TEXTFIELD_SX = {
   flex: "1 1 80px",
   minWidth: 0,
@@ -1182,6 +1280,11 @@ const SINGLE_VALUE_OPS = new Set([
 
 // List ops — multi-select picker.
 const LIST_VALUE_OPS = new Set(["in", "not_in"]);
+// A list op's words with one value and with several.
+const LIST_VALUE_WORDS = {
+  in: ["is", "is one of"],
+  not_in: ["is not", "is not one of"],
+};
 
 // ---------------------------------------------------------------------------
 // Hook: fetch properties from dashboard metrics
@@ -1933,6 +2036,95 @@ export function supplementCatalogSearchCategoryCounts({
   return nextCounts;
 }
 
+// Which System definitions each AI filter request source binds, as the
+// server's property registry allows them (_SYSTEM_DEFINITION_ALLOWED_
+// TRANSPORTS); a source not listed binds its own definitions only.
+const AI_SYSTEM_SOURCES = {
+  traces: new Set(["traces", "spans", "voice_calls", "prompts"]),
+  spans: new Set(["traces", "spans", "voice_calls", "prompts"]),
+  sessions: new Set(["sessions", "users"]),
+  users: new Set(["sessions", "users"]),
+};
+
+/**
+ * Whether the AI filter request for `source` can bind a schema row: a
+ * System row whose definition belongs to another source is refused by the
+ * server, and with it the whole request; so is a Skills row (a skill-load
+ * item, which no property definition binds), which is why the coding
+ * hub's and Observe's trace panels were refused. Rows with no registry id,
+ * and every other kind, are left to the server.
+ */
+// eslint-disable-next-line react-refresh/only-export-components
+export function aiSchemaAccepts(registryId, source, category) {
+  if (category === "skills") return false;
+  const [kind, definition] = String(registryId ?? "").split(":");
+  if (kind !== "system_attribute" || !definition) return true;
+  const allowed = AI_SYSTEM_SOURCES[source] ?? new Set([source]);
+  return allowed.has(definition);
+}
+
+// A query-mode field ({value, label, type…}) for a property entry.
+const queryFieldOf = ([identity, p]) => {
+  const type =
+    p.type === "json" &&
+    normalizeFieldType(p.type, p.attributeTypes) === "string"
+      ? "string"
+      : p.type || "string";
+  return {
+    value: identity,
+    label: p.name,
+    type,
+    choices: p.choices,
+    allowCustomValue:
+      p.allowCustomValue === true ||
+      (p.category === "annotation" && p.type === "categorical"),
+    panelType: type,
+    category: p.category, // system, eval, annotation, attribute
+    rawCategory: p.rawCategory,
+    registryId: p.registryId || p.property_id,
+    apiColType: p.apiColType,
+    attributeTypes: p.attributeTypes,
+    attributeTypesExact: p.attributeTypesExact,
+    // Opt-ins (see FilterRow): one token per row group, the names a
+    // token shows for values that are ids, and a typed value that
+    // differs from an option only in case kept as typed.
+    ...(p.rowGroup ? { rowGroup: p.rowGroup } : {}),
+    ...(p.choiceLabels ? { choiceLabels: p.choiceLabels } : {}),
+    ...(p.caseSensitive ? { caseSensitive: true } : {}),
+    // A pick-several schema field: a token for it on "in" joins the
+    // list of the "in" token it already has, rather than being refused
+    // by its row group.
+    ...(p.multiValue ? { multiValue: true } : {}),
+    // Fixed values (a schema field with allowCustomValue: false; never
+    // the allowCustomValue above, false for most Tracing fields): the
+    // value is an option, never typed text, and the screen's own read
+    // of the options shows under the input.
+    ...(p.fixedValues
+      ? {
+          fixedValues: true,
+          valuesLoading: Boolean(p.valuesLoading),
+          valuesFailed: Boolean(p.valuesFailed),
+          ...(typeof p.onValuesRetry === "function"
+            ? { onValuesRetry: p.onValuesRetry }
+            : {}),
+          ...(p.noValuesText ? { noValuesText: p.noValuesText } : {}),
+        }
+      : {}),
+  };
+};
+
+/**
+ * The Query tab's field map: every property a made token may name (read
+ * without the field search), then the search's own fields. A search that
+ * narrows the suggestions never drops a made token's field, so its label
+ * and its field stay as they were.
+ */
+// eslint-disable-next-line react-refresh/only-export-components
+export function queryTokenFieldMap(knownEntries, searchedFields) {
+  const fields = [...(knownEntries ?? []).map(queryFieldOf), ...searchedFields];
+  return Object.fromEntries(fields.map((field) => [field.value, field]));
+}
+
 export function buildQueryPropertyEntries(properties) {
   return {
     entries: (properties || []).map((property) => [
@@ -2325,12 +2517,15 @@ export function mergeRetainedAttributeProperties(
   const retainedIds = new Set(
     retainedAttributes.map((property) => property.id),
   );
-  const catalogAttributeFallback = canonical
-    ? []
-    : catalog.filter(
-        (property) =>
-          property.category === "attribute" && !retainedIds.has(property.id),
-      );
+  // Canonical pages replace the catalog's attribute sample, never the
+  // caller's own attributes (`catalogSearchFallback`): Split by's keys the
+  // topics' units hold, which a voice project's span keys don't list.
+  const catalogAttributeFallback = catalog.filter(
+    (property) =>
+      property.category === "attribute" &&
+      !retainedIds.has(property.id) &&
+      (!canonical || property.catalogSearchFallback),
+  );
   return [...nonAttributes, ...retainedAttributes, ...catalogAttributeFallback];
 }
 
@@ -2485,6 +2680,20 @@ const clickOnActivationKey = (event) => {
   event.currentTarget.click();
 };
 
+// An eval row's output chip: "score", "P/F", or the output type itself; the
+// designed picker names a choice eval "CHOICE".
+const outputChipLabel = (outputType, designed = false) => {
+  if (outputType === "SCORE") return "score";
+  if (outputType === "PASS_FAIL") return "P/F";
+  if (designed && /^CHOICES?$/.test(outputType)) return "CHOICE";
+  return outputType;
+};
+
+// A row's kind chip in the designed picker: "System", "Eval", "Annotation",
+// "Attribute", as the rail and the Query tab name them.
+const kindChipLabel = (category) =>
+  `${category.charAt(0).toUpperCase()}${category.slice(1)}`;
+
 // A category sidebar entry's name: its label, then its property count once
 // the count is known ("Evals, 3 properties"), or the count's state while it
 // loads or when it is unavailable (`count` is null then).
@@ -2512,6 +2721,13 @@ export function PropertyPicker({
   isSimulator = false,
   catalogLoading = false,
   catalogError = false,
+  // The caller's sentence for a failed properties read (the server's own
+  // words), and how to read them again. Without them the generic line shows.
+  catalogErrorText = null,
+  // The caller's own properties are still being read (the first read or a
+  // Retry): the list says so rather than "No properties found".
+  catalogPending = false,
+  onCatalogRetry,
   hasNextCatalogPage = false,
   catalogContinuationKey = null,
   isFetchingNextCatalogPage = false,
@@ -2521,19 +2737,30 @@ export function PropertyPicker({
   catalogCategoryCountsExact = false,
   catalogQueryProvenance = null,
   propertyFilter,
+  splitMode = null,
   // Optional `{ label, fromSearch }`: a property the user names by typing it
   // into the search, for keys no list can hold. `fromSearch` turns the typed
   // text into a property, or null when the text names none.
   customProperty,
+  // The Insights hub's picker, as its design draws it: the rail keeps each
+  // category's total while a search narrows the list and shows no number
+  // for an empty category, a row's kind chip reads "System" or "Eval", and
+  // only an eval row carries an output chip. Off: Observe's picker.
+  designed = false,
 }) {
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("all");
+  // The row the arrow keys point at (-1: none), in the order rows show.
+  const [highlight, setHighlight] = useState(-1);
+  // Split by: whether the properties it can't use are listed, greyed.
+  const [showUnavailable, setShowUnavailable] = useState(false);
   const autoExactSearchIdentityRef = useRef(null);
   const propertyOptionsListRef = useRef(null);
   const [visiblePropertyLimit, setVisiblePropertyLimit] = useState(
     PROPERTY_PICKER_RENDER_BATCH_SIZE,
   );
   const hasCategorySidebar = categories && categories.length > 0;
+  const splitPicker = Boolean(splitMode);
   const trimmedSearch = search.trim();
   const debouncedCatalogSearch = useDebounce(
     trimmedSearch,
@@ -2646,7 +2873,7 @@ export function PropertyPicker({
         sourceScope: source,
       },
     ).filter((property) => property.category === "system");
-    return mergeCatalogSearchProperties({
+    const merged = mergeCatalogSearchProperties({
       baseProperties: properties.filter(
         (property) => property.category === "system",
       ),
@@ -2655,7 +2882,19 @@ export function PropertyPicker({
         : nativeProperties,
       search: "",
     });
-  }, [systemCatalog.metrics, isSimulator, source, properties, propertyFilter]);
+    // The designed picker, and Split by's (the same picker), count and list
+    // each system field once: the catalog names some from traces and from
+    // spans.
+    return designed || splitPicker ? designedPickerProperties(merged) : merged;
+  }, [
+    systemCatalog.metrics,
+    isSimulator,
+    source,
+    properties,
+    propertyFilter,
+    designed,
+    splitPicker,
+  ]);
   const searchedCatalogProperties = useMemo(() => {
     const catalogProperties = buildTraceFilterProperties(
       searchedCatalog.metrics || [],
@@ -2935,6 +3174,7 @@ export function PropertyPicker({
       autoExactSearchIdentityRef.current = null;
       setSearch("");
       setCategory("all");
+      setShowUnavailable(false);
     }
   }, [open]);
 
@@ -2979,28 +3219,32 @@ export function PropertyPicker({
     usesRetainedAttributePages,
   ]);
 
-  const filtered = useMemo(
-    () =>
-      filterPropertiesForPicker({
-        properties: propertiesWithExactAttribute,
-        category,
-        search,
-        hasCategorySidebar,
-        catalogSearchMatches:
-          searchedCatalogOwnsResults && trimmedSearch
-            ? searchedCatalogProperties
-            : [],
-      }),
-    [
-      propertiesWithExactAttribute,
+  const filtered = useMemo(() => {
+    const listed = filterPropertiesForPicker({
+      properties: propertiesWithExactAttribute,
       category,
       search,
       hasCategorySidebar,
-      searchedCatalogOwnsResults,
-      searchedCatalogProperties,
-      trimmedSearch,
-    ],
-  );
+      catalogSearchMatches:
+        searchedCatalogOwnsResults && trimmedSearch
+          ? searchedCatalogProperties
+          : [],
+    });
+    // A search's catalog rows can bring back a field the designed picker
+    // (and Split by's) lists once ("Session" beside "Session ID"; Model
+    // from traces and from spans): the list is read again.
+    return designed || splitPicker ? designedPickerProperties(listed) : listed;
+  }, [
+    propertiesWithExactAttribute,
+    category,
+    search,
+    hasCategorySidebar,
+    searchedCatalogOwnsResults,
+    searchedCatalogProperties,
+    trimmedSearch,
+    designed,
+    splitPicker,
+  ]);
 
   // The recovered rows belong to the search, not to the selected category.
   // Once the read has run for this settled search, keep counting its cached
@@ -3093,10 +3337,19 @@ export function PropertyPicker({
           c.annotation = null;
           c.attribute = null;
         }
+        // The Skills fields are the panel's own, listed under All too: All
+        // counts the ones the search keeps, as the list shows them.
+        const skills = filterPropertiesForPicker({
+          properties: properties.filter(
+            (property) => property.category === "skills",
+          ),
+          search,
+        }).length;
+        if (c.skills !== undefined) c.skills = skills;
         c.all = [c.system, c.eval, c.annotation, c.attribute].every(
           Number.isSafeInteger,
         )
-          ? c.system + c.eval + c.annotation + c.attribute
+          ? c.system + c.eval + c.annotation + c.attribute + skills
           : null;
       }
       return withLegacyAttributes(c);
@@ -3150,6 +3403,63 @@ export function PropertyPicker({
     propertyFilter,
     search,
   ]);
+  // The designed All lists every category at once, its System fields from
+  // their own complete read. The catalog's first pages hold mostly System
+  // fields, so the evals, annotations and attributes the rail counts would
+  // wait for a scroll that reads more pages (the coding hub's All listed
+  // 37 of 41). While the pages read hold fewer of them than the counts,
+  // the next page is read, a bounded few.
+  const allFillPages = useRef(0);
+  const catalogRowsListed = properties.filter(
+    (property) =>
+      ["eval", "annotation", "attribute"].includes(property.category) &&
+      !property.catalogSearchFallback,
+  ).length;
+  const catalogRowsCounted =
+    catalogCategoryCountsExact && catalogCategoryCounts
+      ? (catalogCategoryCounts.eval_metric || 0) +
+        (catalogCategoryCounts.annotation_metric || 0) +
+        (catalogCategoryCounts.custom_attribute || 0)
+      : 0;
+  useEffect(() => {
+    if (!open) allFillPages.current = 0;
+  }, [open]);
+  useEffect(() => {
+    if (
+      !open ||
+      !designed ||
+      !currentCatalogActive ||
+      category !== "all" ||
+      trimmedSearch ||
+      !hasNextCatalogPage ||
+      isFetchingNextCatalogPage ||
+      catalogNextPageError ||
+      typeof loadNextCatalogPage !== "function" ||
+      catalogRowsListed >= catalogRowsCounted ||
+      allFillPages.current >= ALL_FILL_MAX_PAGES
+    )
+      return;
+    allFillPages.current += 1;
+    loadNextCatalogPage();
+  }, [
+    open,
+    designed,
+    currentCatalogActive,
+    category,
+    trimmedSearch,
+    hasNextCatalogPage,
+    isFetchingNextCatalogPage,
+    catalogNextPageError,
+    loadNextCatalogPage,
+    catalogRowsListed,
+    catalogRowsCounted,
+  ]);
+  // The designed rail's totals: the counts read with no search, kept while
+  // a search narrows the list.
+  const [restingCounts, setRestingCounts] = useState(null);
+  useEffect(() => {
+    if (designed && !trimmedSearch) setRestingCounts(counts);
+  }, [designed, trimmedSearch, counts]);
   const visibleProperties = filtered.slice(0, visiblePropertyLimit);
   const hiddenCount = Math.max(filtered.length - visiblePropertyLimit, 0);
   const displayedPropertyCount =
@@ -3226,9 +3536,25 @@ export function PropertyPicker({
       exactAttributeBrowseStatus === "exhausted" ||
       exactAttributeReadState === "error" ||
       exactAttributeReadState === "degraded";
+  // Under the unified catalog the retained-key lookup stays idle, so its
+  // own end never comes: offer the manual exact-attribute fallback once
+  // the catalog's settled search (no page left, no read in flight, not
+  // deferred to the legacy read) finds no matching properties.
+  const unifiedCatalogSearchExhausted = Boolean(
+    unifiedCatalogActive &&
+      trimmedSearch &&
+      filtered.length === 0 &&
+      searchedCatalogOwnsResults &&
+      !unifiedCatalogSearchLoading &&
+      !searchedCatalog.hasNextPage &&
+      !searchedCatalog.isFetching &&
+      !searchedCatalog.isError &&
+      !legacyAttributeFallbackActive,
+  );
   const manualAttributeProperty = useMemo(
     () =>
-      debouncedSearch === search.trim() && !effectiveAttributeLoading
+      (debouncedSearch === search.trim() && !effectiveAttributeLoading) ||
+      unifiedCatalogSearchExhausted
         ? buildManualAttributeProperty({
             search,
             category,
@@ -3238,8 +3564,10 @@ export function PropertyPicker({
             // offered only after the frozen retained catalog is exhausted.
             enabled:
               enableExactAttributeLookup &&
-              exactAttributeDiscoveryTerminal &&
-              !effectiveHasNextAttributePage,
+              filtered.length === 0 &&
+              ((exactAttributeDiscoveryTerminal &&
+                !effectiveHasNextAttributePage) ||
+                unifiedCatalogSearchExhausted),
             hasCategorySidebar,
           })
         : null,
@@ -3250,9 +3578,11 @@ export function PropertyPicker({
       exactAttributeDiscoveryTerminal,
       effectiveAttributeLoading,
       effectiveHasNextAttributePage,
+      filtered.length,
       hasCategorySidebar,
       propertiesWithExactAttribute,
       search,
+      unifiedCatalogSearchExhausted,
     ],
   );
   // The caller's typed property, offered like Tracing's exact attribute: only
@@ -3364,6 +3694,179 @@ export function PropertyPicker({
     [hiddenCount, revealNextPropertyBatch],
   );
 
+  // A pick closes the picker and starts the next open on All, unsearched.
+  const finishPick = () => {
+    setSearch("");
+    setCategory("all");
+    onClose();
+  };
+  const chooseProperty = (prop) => {
+    // The Popper unmounts this row; keep focus on its trigger.
+    anchorEl?.focus?.();
+    onSelect(prop);
+    finishPick();
+  };
+  const chooseLeading = (select) => {
+    anchorEl?.focus?.();
+    select();
+    finishPick();
+  };
+  // Split by's own rows: a pinned None, then (unsearched, on All) the
+  // suggested properties, which the lists below then leave out.
+  const splitNone = Boolean(splitMode?.onNone);
+  const splitSuggestions =
+    splitMode && !trimmedSearch && category === "all"
+      ? splitMode.suggestions ?? []
+      : [];
+  const suggestedIds = new Set(splitSuggestions.map((item) => item.id));
+  const listedProperties = suggestedIds.size
+    ? visibleProperties.filter((prop) => !suggestedIds.has(prop.id))
+    : visibleProperties;
+  const groupRows = Boolean(
+    splitMode && hasCategorySidebar && category === "all",
+  );
+  const unavailableShown =
+    splitMode && showUnavailable
+      ? filterPropertiesForPicker({
+          properties: (splitMode.unavailable ?? []).map(
+            (item) => item.property,
+          ),
+          category,
+          search,
+          hasCategorySidebar,
+        })
+      : [];
+  const unavailableReason = new Map(
+    (splitMode?.unavailable ?? []).map((item) => [item.property, item.reason]),
+  );
+  // Every row the keys can reach, in the order they show.
+  const navItems = [
+    ...(splitNone
+      ? [{ key: "none", select: () => chooseLeading(splitMode.onNone) }]
+      : []),
+    ...splitSuggestions.map((item) => ({
+      key: `suggested:${item.id}`,
+      select: () => chooseLeading(item.onSelect),
+    })),
+    ...listedProperties.map((prop, idx) => ({
+      key: `property:${prop.category}:${prop.id}:${idx}`,
+      select: () => chooseProperty(prop),
+    })),
+    ...(manualAttributeProperty
+      ? [
+          {
+            key: "manual",
+            select: () => {
+              onSelect(manualAttributeProperty);
+              finishPick();
+            },
+          },
+        ]
+      : []),
+    ...(typedProperty
+      ? [{ key: "typed", select: () => chooseProperty(typedProperty) }]
+      : []),
+  ];
+  const highlighted = navItems[highlight]?.key;
+  // Typing points at the first match (after Split by's None); browsing
+  // points at nothing until an arrow key is pressed.
+  const firstMatch = splitNone ? 1 : 0;
+  useEffect(() => {
+    setHighlight(trimmedSearch ? firstMatch : -1);
+  }, [trimmedSearch, category, open, firstMatch]);
+  useEffect(() => {
+    if (highlight < 0) return;
+    propertyOptionsListRef.current
+      ?.querySelector?.('[data-highlighted="true"]')
+      ?.scrollIntoView?.({ block: "nearest" });
+  }, [highlight]);
+  const handleSearchKeyDown = (event) => {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      if (!navItems.length) return;
+      const step = event.key === "ArrowDown" ? 1 : -1;
+      setHighlight((current) =>
+        Math.min(navItems.length - 1, Math.max(0, current + step)),
+      );
+      return;
+    }
+    if (event.key === "Enter") {
+      const item = navItems[highlight];
+      if (!item) return;
+      event.preventDefault();
+      item.select();
+      return;
+    }
+    if (event.key === "Escape") {
+      // Close this picker only, not the panel it opened from.
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+    }
+  };
+  // A row's look while the keys point at it or it is the current split.
+  const rowState = (key, selected = false) => ({
+    props: {
+      "data-highlighted": highlighted === key ? "true" : undefined,
+      // Split by's rows are options of one list; the filter's are buttons.
+      "aria-selected": splitMode ? selected : undefined,
+    },
+    sx: {
+      ...(selected && { bgcolor: "action.selected" }),
+      ...(highlighted === key && !selected && { bgcolor: "action.hover" }),
+    },
+  });
+  const noneState = rowState("none", !splitMode?.selectedId);
+  const manualState = rowState("manual");
+  const typedState = rowState("typed");
+  // Split by counts only while searching; its rail shows no totals, since
+  // the catalog's totals count properties it can't use.
+  // The resting totals stand in once every one is read; a search started
+  // before then shows the search's own, never a frozen loading mark.
+  const restingRead =
+    Boolean(restingCounts) &&
+    Object.values(restingCounts).every((count) => count !== null);
+  const railCounts = splitMode
+    ? {}
+    : designed && restingRead
+      ? restingCounts
+      : counts;
+  // A rail entry's number: a count, or its loading or unavailable mark. The
+  // designed rail shows none for an empty category.
+  const railCountShown = (key) =>
+    railCounts[key] === null ||
+    (Number.isSafeInteger(railCounts[key]) &&
+      !(designed && railCounts[key] === 0));
+  // Split by's rail is a list of tabs, as the design draws it; elsewhere each
+  // category is a toggle button.
+  const railTabs = Boolean(splitMode);
+  const showResultCount =
+    Number.isSafeInteger(displayedPropertyCount) &&
+    (!splitMode || Boolean(trimmedSearch));
+  const shownName = (prop) =>
+    splitMode?.formatName ? splitMode.formatName(prop.name) : prop.name;
+  const groupLabel = (key) =>
+    categories.find((cat) => cat.key === key)?.label ?? key;
+  const groupHeader = (label, extra) => (
+    <Typography
+      component="div"
+      sx={{
+        display: "flex",
+        alignItems: "center",
+        gap: 0.5,
+        px: 1.5,
+        pt: 1,
+        pb: 0.25,
+        typography: "s3",
+        fontWeight: 500,
+        color: "text.tertiary",
+      }}
+    >
+      {label}
+      {extra}
+    </Typography>
+  );
+
   return (
     <Popper
       open={open}
@@ -3374,6 +3877,14 @@ export function PropertyPicker({
       <ClickAwayListener onClickAway={onClose}>
         <Paper
           elevation={8}
+          // Esc anywhere in the picker (on the category rail too) closes
+          // this picker only, never the panel it opened from.
+          onKeyDown={(event) => {
+            if (event.key !== "Escape" || event.defaultPrevented) return;
+            event.preventDefault();
+            event.stopPropagation();
+            onClose();
+          }}
           sx={{
             width: paperWidth,
             // A phone narrower than the picker gets it at the screen's width,
@@ -3385,12 +3896,23 @@ export function PropertyPicker({
           }}
         >
           <Box sx={{ p: 1.5 }}>
+            {/* Split by's lines on what it affects, as each toolbar menu
+                opens with one. */}
+            {(splitMode?.caption ?? []).map((line) => (
+              <Typography
+                key={line}
+                sx={{ mb: 0.75, fontSize: 11, color: "text.secondary" }}
+              >
+                {line}
+              </Typography>
+            ))}
             <TextField
               size="small"
               fullWidth
               placeholder="Search properties..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
+              onKeyDown={handleSearchKeyDown}
               autoFocus
               InputProps={{
                 startAdornment: (
@@ -3402,7 +3924,7 @@ export function PropertyPicker({
                     />
                   </InputAdornment>
                 ),
-                endAdornment: Number.isSafeInteger(displayedPropertyCount) && (
+                endAdornment: showResultCount && (
                   <InputAdornment position="end">
                     <Typography
                       variant="caption"
@@ -3463,9 +3985,25 @@ export function PropertyPicker({
                 role="status"
                 sx={{ mt: 0.75, fontSize: 11, color: "warning.main" }}
               >
-                {getQueryReadMessage("error")}
+                {(!searchedCatalogOwnsResults && catalogErrorText) ||
+                  getQueryReadMessage("error")}
               </Typography>
             )}
+            {effectiveCatalogError &&
+              !searchedCatalogOwnsResults &&
+              onCatalogRetry && (
+                <Button
+                  variant="outlined"
+                  color="inherit"
+                  size="small"
+                  data-catalog-retry
+                  onClick={() => onCatalogRetry()}
+                  startIcon={<Iconify icon="solar:refresh-linear" width={13} />}
+                  sx={{ mt: 0.75, alignSelf: "flex-start" }}
+                >
+                  Retry
+                </Button>
+              )}
             {(enableExactAttributeLookup || legacyAttributeFallbackActive) &&
               (source === "traces" || source === "spans") &&
               effectiveAttributeReadState !== "complete" &&
@@ -3485,6 +4023,9 @@ export function PropertyPicker({
           <Box sx={{ display: "flex", flex: 1, overflow: "hidden" }}>
             {hasCategorySidebar && (
               <Box
+                role={railTabs ? "tablist" : undefined}
+                aria-label={railTabs ? "Property categories" : undefined}
+                aria-orientation={railTabs ? "vertical" : undefined}
                 sx={{
                   width: 130,
                   borderRight: "1px solid",
@@ -3496,14 +4037,18 @@ export function PropertyPicker({
                 {categories.map((cat) => (
                   <Box
                     key={cat.key}
-                    // A button for the keyboard and screen readers too,
-                    // pressed while its category is the one listed.
-                    role="button"
+                    // Tab steps through the rail from the search field, and
+                    // Enter or Space picks a category: a tab of Split by's
+                    // rail, elsewhere a button pressed while its category is
+                    // the one listed. Its name carries the count the rail
+                    // shows.
+                    role={railTabs ? "tab" : "button"}
                     tabIndex={0}
-                    aria-pressed={category === cat.key}
+                    aria-selected={railTabs ? category === cat.key : undefined}
+                    aria-pressed={railTabs ? undefined : category === cat.key}
                     aria-label={categoryEntryName(
                       cat.label,
-                      counts[cat.key],
+                      railCounts[cat.key],
                       isCategoryCountLoading(cat.key),
                     )}
                     onClick={() => setCategory(cat.key)}
@@ -3552,16 +4097,15 @@ export function PropertyPicker({
                     >
                       {cat.label}
                     </Typography>
-                    {(counts[cat.key] === null ||
-                      Number.isSafeInteger(counts[cat.key])) && (
+                    {railCountShown(cat.key) && (
                       <Typography
                         aria-label={
-                          counts[cat.key] === null
+                          railCounts[cat.key] === null
                             ? `${cat.label} property count ${isCategoryCountLoading(cat.key) ? "loading" : "unavailable"}`
                             : `${cat.label} property count`
                         }
                         title={
-                          counts[cat.key] === null
+                          railCounts[cat.key] === null
                             ? isCategoryCountLoading(cat.key)
                               ? "Loading exact count"
                               : "Exact count unavailable"
@@ -3569,11 +4113,11 @@ export function PropertyPicker({
                         }
                         sx={{ fontSize: 11, color: "text.disabled" }}
                       >
-                        {counts[cat.key] === null
+                        {railCounts[cat.key] === null
                           ? isCategoryCountLoading(cat.key)
                             ? "…"
                             : "—"
-                          : counts[cat.key]}
+                          : railCounts[cat.key]}
                       </Typography>
                     )}
                   </Box>
@@ -3584,14 +4128,127 @@ export function PropertyPicker({
               ref={propertyOptionsListRef}
               data-filter-property-options-list
               onScroll={handlePropertyScroll}
+              role={splitMode ? "listbox" : undefined}
+              aria-label={splitMode ? "Split by property" : undefined}
               sx={{ flex: 1, minWidth: 0, overflow: "auto", maxHeight: 280 }}
             >
+              {splitNone && (
+                <Box
+                  role="option"
+                  data-split-option="none"
+                  onClick={() => chooseLeading(splitMode.onNone)}
+                  {...noneState.props}
+                  sx={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 1,
+                    px: 1.5,
+                    py: 0.75,
+                    cursor: "pointer",
+                    "&:hover": { bgcolor: "action.hover" },
+                    ...noneState.sx,
+                  }}
+                >
+                  <Iconify
+                    icon="solar:close-linear"
+                    width={13}
+                    sx={{ color: "text.secondary", flexShrink: 0 }}
+                  />
+                  <Typography sx={{ fontSize: 11, flex: 1 }}>None</Typography>
+                </Box>
+              )}
+              {splitSuggestions.length > 0 && (
+                <Box sx={{ borderBottom: "1px solid", borderColor: "divider" }}>
+                  {groupHeader(
+                    "Suggested",
+                    splitMode.suggestionsTip && (
+                      <Tooltip title={splitMode.suggestionsTip} arrow>
+                        <Box
+                          component="span"
+                          tabIndex={0}
+                          aria-label={splitMode.suggestionsTip}
+                          sx={{ display: "inline-flex" }}
+                        >
+                          <Iconify icon="solar:info-circle-linear" width={11} />
+                        </Box>
+                      </Tooltip>
+                    ),
+                  )}
+                  {splitSuggestions.map((item) => {
+                    const key = `suggested:${item.id}`;
+                    const state = rowState(
+                      key,
+                      splitMode.selectedId === item.id,
+                    );
+                    return (
+                      <Box
+                        key={key}
+                        role="option"
+                        data-split-option={item.id}
+                        title={item.tip}
+                        onClick={() => chooseLeading(item.onSelect)}
+                        {...state.props}
+                        sx={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 1,
+                          px: 1.5,
+                          py: 0.75,
+                          cursor: "pointer",
+                          "&:hover": { bgcolor: "action.hover" },
+                          ...state.sx,
+                        }}
+                      >
+                        <Typography noWrap sx={{ fontSize: 11, flex: 1 }}>
+                          {item.label}
+                        </Typography>
+                        {item.chip && (
+                          <Box
+                            component="span"
+                            aria-label={item.chipLabel}
+                            sx={{
+                              flexShrink: 0,
+                              px: 0.75,
+                              borderRadius: "4px",
+                              typography: "s3",
+                              fontWeight: 500,
+                              fontVariantNumeric: "tabular-nums",
+                              bgcolor: item.top
+                                ? "status.danger.bg"
+                                : "action.hover",
+                              color: item.top
+                                ? "status.danger.fg"
+                                : "text.secondary",
+                            }}
+                          >
+                            {item.chip}
+                          </Box>
+                        )}
+                      </Box>
+                    );
+                  })}
+                </Box>
+              )}
               {filtered.length === 0 &&
                 !manualAttributeProperty &&
                 !typedProperty &&
                 !canLoadNextAttributePage &&
                 !effectiveAttributeLoading &&
-                !unifiedCatalogSearchLoading && (
+                !unifiedCatalogSearchLoading &&
+                !(effectiveCatalogError && catalogErrorText) &&
+                (catalogPending ? (
+                  <Typography
+                    role="status"
+                    sx={{
+                      p: 2,
+                      textAlign: "center",
+                      fontSize: 11,
+                      color: "text.secondary",
+                    }}
+                  >
+                    Loading properties…
+                  </Typography>
+                ) : (
                   <Typography
                     sx={{
                       p: 2,
@@ -3602,7 +4259,7 @@ export function PropertyPicker({
                   >
                     No properties found
                   </Typography>
-                )}
+                ))}
               {filtered.length === 0 &&
                 !manualAttributeProperty &&
                 canLoadNextAttributePage &&
@@ -3664,75 +4321,114 @@ export function PropertyPicker({
                     </Typography>
                   </Box>
                 )}
-              {visibleProperties.map((prop, idx) => (
-                <Box
-                  key={`${prop.category}:${prop.id}:${idx}`}
-                  data-filter-property-option={prop.id}
-                  data-filter-property-category={prop.category}
-                  data-filter-property-label={prop.name}
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => {
-                    // The Popper unmounts this row; keep focus on its trigger.
-                    anchorEl?.focus?.();
-                    onSelect(prop);
-                    onClose();
-                    setSearch("");
-                    setCategory("all");
-                  }}
-                  onKeyDown={clickOnActivationKey}
-                  sx={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 1,
-                    px: 1.5,
-                    py: 0.6,
-                    cursor: "pointer",
-                    contentVisibility: "auto",
-                    containIntrinsicSize: "28px",
-                    "&:hover": { bgcolor: "action.hover" },
-                  }}
-                >
-                  <OverflowText
-                    text={prop.name}
-                    sx={{ fontSize: 11, flex: 1, maxWidth: 250 }}
-                  />
-                  {prop.outputType && (
-                    <Chip
-                      size="small"
-                      variant="outlined"
-                      label={
-                        prop.outputType === "SCORE"
-                          ? "score"
-                          : prop.outputType === "PASS_FAIL"
-                            ? "P/F"
-                            : prop.outputType
-                      }
-                      sx={{ flexShrink: 0 }}
-                    />
-                  )}
-                  {hasCategorySidebar && prop.category && (
-                    <Chip
-                      size="small"
-                      variant="outlined"
-                      label={prop.category}
+              {listedProperties.map((prop, idx) => {
+                const key = `property:${prop.category}:${prop.id}:${idx}`;
+                const state = rowState(key, splitMode?.selectedId === prop.id);
+                const name = shownName(prop);
+                // Split by groups All under one header per category, so
+                // its rows drop the category and output-type chips.
+                const firstOfGroup =
+                  idx === 0 ||
+                  listedProperties[idx - 1].category !== prop.category;
+                const header =
+                  groupRows && firstOfGroup
+                    ? groupHeader(groupLabel(prop.category))
+                    : null;
+                return (
+                  <React.Fragment key={`${prop.category}:${prop.id}:${idx}`}>
+                    {header}
+                    <Box
+                      data-filter-property-option={prop.id}
+                      data-filter-property-category={prop.category}
+                      data-filter-property-label={prop.name}
+                      role={splitMode ? "option" : "button"}
+                      tabIndex={0}
+                      title={name !== prop.name ? prop.name : undefined}
+                      onClick={() => chooseProperty(prop)}
+                      onKeyDown={clickOnActivationKey}
+                      {...state.props}
                       sx={{
-                        flexShrink: 0,
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 1,
+                        px: 1.5,
+                        py: 0.6,
+                        cursor: "pointer",
+                        contentVisibility: "auto",
+                        containIntrinsicSize: "28px",
+                        "&:hover": { bgcolor: "action.hover" },
+                        ...state.sx,
                       }}
-                    />
-                  )}
+                    >
+                      <OverflowText
+                        text={name}
+                        sx={{ fontSize: 11, flex: 1, maxWidth: 250 }}
+                      />
+                      {prop.outputType &&
+                        !groupRows &&
+                        (!designed || prop.category === "eval") && (
+                          <Chip
+                            size="small"
+                            variant="outlined"
+                            label={outputChipLabel(prop.outputType, designed)}
+                            sx={{ flexShrink: 0 }}
+                          />
+                        )}
+                      {hasCategorySidebar && prop.category && !groupRows && (
+                        <Chip
+                          size="small"
+                          variant="outlined"
+                          label={
+                            designed
+                              ? kindChipLabel(prop.category)
+                              : prop.category
+                          }
+                          sx={{
+                            flexShrink: 0,
+                          }}
+                        />
+                      )}
+                    </Box>
+                  </React.Fragment>
+                );
+              })}
+              {unavailableShown.length > 0 && (
+                <Box data-split-unavailable>
+                  {groupHeader("Can’t split")}
+                  {unavailableShown.map((prop, idx) => (
+                    <Box
+                      key={`${prop.category}:${prop.id}:${idx}`}
+                      role="option"
+                      aria-disabled="true"
+                      aria-selected={false}
+                      title={unavailableReason.get(prop) || undefined}
+                      sx={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 1,
+                        px: 1.5,
+                        py: 0.6,
+                        cursor: "default",
+                        color: "text.disabled",
+                      }}
+                    >
+                      <OverflowText
+                        text={shownName(prop)}
+                        sx={{ fontSize: 11, flex: 1, maxWidth: 250 }}
+                      />
+                    </Box>
+                  ))}
                 </Box>
-              ))}
+              )}
               {manualAttributeProperty && (
                 <Box
                   data-filter-property-option={manualAttributeProperty.id}
                   data-filter-property-manual-exact
                   onClick={() => {
                     onSelect(manualAttributeProperty);
-                    onClose();
-                    setSearch("");
-                    setCategory("all");
+                    finishPick();
                   }}
+                  {...manualState.props}
                   sx={{
                     display: "flex",
                     alignItems: "center",
@@ -3743,6 +4439,7 @@ export function PropertyPicker({
                     borderTop: filtered.length > 0 ? "1px solid" : "none",
                     borderColor: "divider",
                     "&:hover": { bgcolor: "action.hover" },
+                    ...manualState.sx,
                   }}
                 >
                   <Iconify
@@ -3768,15 +4465,9 @@ export function PropertyPicker({
                   data-filter-property-typed
                   role="button"
                   tabIndex={0}
-                  onClick={() => {
-                    // The Popper unmounts this row; keep focus on its trigger.
-                    anchorEl?.focus?.();
-                    onSelect(typedProperty);
-                    onClose();
-                    setSearch("");
-                    setCategory("all");
-                  }}
+                  onClick={() => chooseProperty(typedProperty)}
                   onKeyDown={clickOnActivationKey}
+                  {...typedState.props}
                   sx={{
                     display: "flex",
                     alignItems: "center",
@@ -3787,6 +4478,7 @@ export function PropertyPicker({
                     borderTop: filtered.length > 0 ? "1px solid" : "none",
                     borderColor: "divider",
                     "&:hover": { bgcolor: "action.hover" },
+                    ...typedState.sx,
                   }}
                 >
                   <Iconify
@@ -3849,6 +4541,35 @@ export function PropertyPicker({
                   onLoadMoreCatalog={effectiveLoadNextCatalogPage}
                 />
               )}
+              {splitMode?.unavailable?.length > 0 && (
+                <Box
+                  sx={{
+                    position: "sticky",
+                    bottom: 0,
+                    px: 1.5,
+                    py: 0.5,
+                    borderTop: "1px solid",
+                    borderColor: "divider",
+                    bgcolor: "background.paper",
+                  }}
+                >
+                  <Button
+                    size="small"
+                    aria-expanded={showUnavailable}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => setShowUnavailable((shown) => !shown)}
+                    sx={{ px: 0, minWidth: 0 }}
+                  >
+                    {/* The count once the catalog is read whole: while
+                        pages remain it would grow as they load. */}
+                    {showUnavailable
+                      ? "Show less"
+                      : hasNextCatalogPage || catalogLoading
+                        ? "Show more"
+                        : `Show ${splitMode.unavailable.length} more`}
+                  </Button>
+                </Box>
+              )}
             </Box>
           </Box>
         </Paper>
@@ -3903,6 +4624,21 @@ const boundExactValueSearchInput = (value, maxUtf8Bytes) =>
 const pickerValueKey = (value, storageType) =>
   getPickerValueIdentity(value, storageType);
 
+// The arrow keys move through a value picker's rows, from its search field
+// too; Enter or Space then picks the row in focus.
+function moveValueFocus(event) {
+  const rows = [
+    ...event.currentTarget.querySelectorAll("[data-filter-value-option]"),
+  ];
+  if (!rows.length) return;
+  event.preventDefault();
+  const at = rows.indexOf(document.activeElement);
+  const step = event.key === "ArrowDown" ? 1 : -1;
+  let next = at + step;
+  if (at < 0) next = step > 0 ? 0 : rows.length - 1;
+  rows[Math.min(rows.length - 1, Math.max(0, next))].focus();
+}
+
 // A one-line label (a field name, a value) that names itself in full on hover,
 // only when the line cuts it off (the shared OverflowTooltip measures on hover).
 // Long ids have no spaces, so the tooltip may break them anywhere.
@@ -3942,6 +4678,12 @@ function ValuePicker({
   skillValueRange,
 }) {
   const [anchorEl, setAnchorEl] = useState(null);
+  // Whether the list has been opened, so its values asked for: until then
+  // an empty list is not yet read, never "no values".
+  const [valuesAsked, setValuesAsked] = useState(false);
+  useEffect(() => {
+    if (anchorEl) setValuesAsked(true);
+  }, [anchorEl]);
   const [search, setSearch] = useState("");
   const debouncedSearch = useDebounce(search, FILTER_VALUE_SEARCH_DEBOUNCE_MS);
   const valueOptionsListRef = useRef(null);
@@ -4029,6 +4771,14 @@ function ValuePicker({
   const isIdOnlyField =
     !hasStaticChoices &&
     isNativeIdField(propertyId, property?.apiColType || propertyCategory);
+  // A field whose values are read from the server once its list opens (not
+  // an ID, which takes typed values only, nor free text).
+  const listsValuesOnOpen =
+    readsRemoteFilterValues(source) &&
+    !hasStaticChoices &&
+    !isSkillField &&
+    !isSessionFreeTextField &&
+    !isIdOnlyField;
 
   // Backend search: every non-static cursor-backed vocabulary. A real
   // annotation, annotator, or dynamic eval value outside page one cannot be
@@ -4110,13 +4860,26 @@ function ValuePicker({
   });
   // Source: static choices or the cursor-backed dashboard API. Message fields
   // intentionally publish no suggestions and accept an exact typed value.
-  const rawOptions = hasStaticChoices
-    ? property.choices || []
-    : isSkillField
-      ? skillValues?.options || []
-      : isSessionFreeTextField
-        ? []
-        : dashboardOptions;
+  const staticChoices = property?.choices;
+  const skillOptions = skillValues?.options;
+  const rawOptions = useMemo(
+    () =>
+      hasStaticChoices
+        ? staticChoices || []
+        : isSkillField
+          ? skillOptions || []
+          : isSessionFreeTextField
+            ? []
+            : dashboardOptions,
+    [
+      hasStaticChoices,
+      staticChoices,
+      isSkillField,
+      skillOptions,
+      isSessionFreeTextField,
+      dashboardOptions,
+    ],
+  );
   const isCanonicalVoiceStatus =
     propertyId === "call_status" && property?.apiColType === "SYSTEM_METRIC";
   // Keep the picker on the same canonical vocabulary as the rendered voice
@@ -4295,13 +5058,21 @@ function ValuePicker({
   // What the closed trigger says while nothing is chosen. A closed Skills
   // list has no options at rest (it reads them only while open), so it
   // never falls back to asking for an exact value. With no options, a
-  // property's own words for an empty list (`noValuesText`) come first.
+  // property's own words for an empty list (`noValuesText`) come first. A
+  // list read on open says nothing about its values until it has opened.
+  // First and Last Message never list values, yet ask for them as any other
+  // text field does ("Select values..."): only an ID asks for an exact value.
   let triggerPlaceholder;
   if (isLoading) {
     triggerPlaceholder = "Loading...";
   } else if (closedSkillList && readFailed) {
     triggerPlaceholder = SKILL_PICKER_COPY.triggerUnavailable;
-  } else if (options.length === 0 && !closedSkillList) {
+  } else if (
+    options.length === 0 &&
+    !closedSkillList &&
+    !(isSessionFreeTextField && !readFailed && !noValuesText) &&
+    (valuesAsked || !listsValuesOnOpen)
+  ) {
     triggerPlaceholder =
       noValuesText ||
       (readFailed
@@ -4334,9 +5105,9 @@ function ValuePicker({
       ? "No matching values found yet. Continue searching."
       : NO_MATCH_TEXT;
   } else {
-    emptyListText = hasMoreDashboardValues
-      ? "No values found yet. Continue searching or enter an exact value."
-      : FREE_TEXT_NO_OPTIONS_TEXT;
+    // The designed sentence, also while older values may still be read at
+    // the end of the list: nothing is retained to show yet either way.
+    emptyListText = FREE_TEXT_NO_OPTIONS_TEXT;
   }
 
   const closePicker = useCallback(
@@ -4538,6 +5309,8 @@ function ValuePicker({
                 e.stopPropagation();
                 closePicker({ restoreFocus: true });
               }
+              if (e.key === "ArrowDown" || e.key === "ArrowUp")
+                moveValueFocus(e);
             }}
             sx={{
               width: { xs: 280, sm: 320 },
@@ -4698,6 +5471,7 @@ function ValuePicker({
               showType: metricType === "custom_attribute",
             });
             const isSelected = selectedIndexFor(optionValue, optionType) >= 0;
+            const count = getPickerOptionCount(opt);
             return (
               <Box
                 key={pickerValueKey(optionValue, optionType)}
@@ -4721,6 +5495,7 @@ function ValuePicker({
                   cursor: "pointer",
                   bgcolor: isSelected ? "action.selected" : "transparent",
                   "&:hover": { bgcolor: "action.hover" },
+                  "&:focus-visible": { bgcolor: "action.hover" },
                 }}
               >
                 {singleSelect ? (
@@ -4758,6 +5533,20 @@ function ValuePicker({
                     />
                   )}
                 </Box>
+                {count != null && (
+                  <Typography
+                    variant="s1"
+                    component="span"
+                    data-filter-value-count
+                    sx={{
+                      flexShrink: 0,
+                      color: "text.tertiary",
+                      fontVariantNumeric: "tabular-nums",
+                    }}
+                  >
+                    {count.toLocaleString("en-US")}
+                  </Typography>
+                )}
               </Box>
             );
           })}
@@ -4911,6 +5700,9 @@ function FilterRow({
   isSimulator = false,
   catalogLoading = false,
   catalogError = false,
+  catalogErrorText = null,
+  catalogPending = false,
+  onCatalogRetry,
   hasNextCatalogPage = false,
   catalogContinuationKey = null,
   isFetchingNextCatalogPage = false,
@@ -4921,12 +5713,15 @@ function FilterRow({
   catalogQueryProvenance,
   attributeSource,
   propertyFilter,
+  valueListWords = false,
+  designedPicker = false,
   customProperty,
   takenRowGroups = NO_ROW_GROUPS,
   skillScopeId = null,
   skillValueRange,
 }) {
   const [pickerAnchor, setPickerAnchor] = useState(null);
+  const propertyButtonRef = useRef(null);
   const selectedProp = findTraceFilterProperty(properties, filter);
   const isSkillRow =
     (selectedProp?.apiColType ?? filter.apiColType) === SKILL_COL_TYPE;
@@ -5143,16 +5938,29 @@ function FilterRow({
     [index, filter, onChange],
   );
 
+  // With `valueListWords`, a value-list operator reads by how many values
+  // the row holds: "is" or "is one of", "is not" or "is not one of".
+  const valueCount = Array.isArray(filter.value)
+    ? filter.value.length
+    : Number(Boolean(filter.value));
+  const operatorLabel = (op) =>
+    valueListWords && LIST_VALUE_WORDS[op.value]
+      ? LIST_VALUE_WORDS[op.value][valueCount > 1 ? 1 : 0]
+      : op.label;
+
   const renderValueInput = () => {
     if (!filter.field) {
+      // A value needs a property first, so the empty value opens the
+      // row's property picker.
       return (
         <Button
           size="small"
           variant="outlined"
-          disabled
+          onClick={() => setPickerAnchor(propertyButtonRef.current)}
           sx={{
             flex: 1,
             borderColor: "divider",
+            color: "text.disabled",
           }}
         >
           Select property first
@@ -5285,6 +6093,7 @@ function FilterRow({
               }}
               sx={NUMERIC_TEXTFIELD_SX}
               inputProps={{
+                inputMode: "decimal",
                 style: { fontSize: 11, height: 12, padding: "6px 8px" },
               }}
               FormHelperTextProps={NUMERIC_HELPER_TEXT_PROPS}
@@ -5309,6 +6118,7 @@ function FilterRow({
               }}
               sx={NUMERIC_TEXTFIELD_SX}
               inputProps={{
+                inputMode: "decimal",
                 style: { fontSize: 11, height: 12, padding: "6px 8px" },
               }}
               FormHelperTextProps={NUMERIC_HELPER_TEXT_PROPS}
@@ -5334,6 +6144,7 @@ function FilterRow({
             position: "relative",
           }}
           inputProps={{
+            inputMode: "decimal",
             style: { fontSize: 11, height: 12, padding: "6px 8px" },
           }}
           FormHelperTextProps={NUMERIC_HELPER_TEXT_PROPS}
@@ -5367,7 +6178,7 @@ function FilterRow({
           inputProps={{
             style: { fontSize: 11, height: 12, padding: "6px 8px" },
           }}
-          FormHelperTextProps={NUMERIC_HELPER_TEXT_PROPS}
+          FormHelperTextProps={MAP_HELPER_TEXT_PROPS}
         />
       );
     }
@@ -5418,6 +6229,9 @@ function FilterRow({
       : {};
     return (
       <PickerComponent
+        // A new property is a new list: what the last one read (and
+        // whether it was opened) never carries over to its trigger.
+        key={`${filter.fieldCategory ?? ""}:${filter.field}`}
         {...skillPickerProps}
         propertyId={filter.field}
         propertyCategory={filter.fieldCategory}
@@ -5472,7 +6286,7 @@ function FilterRow({
       }}
     >
       <Button
-        ref={(el) => el}
+        ref={propertyButtonRef}
         size="small"
         variant="outlined"
         onClick={(e) => setPickerAnchor(e.currentTarget)}
@@ -5510,6 +6324,9 @@ function FilterRow({
         isSimulator={isSimulator}
         catalogLoading={catalogLoading}
         catalogError={catalogError}
+        catalogErrorText={catalogErrorText}
+        catalogPending={catalogPending}
+        onCatalogRetry={onCatalogRetry}
         hasNextCatalogPage={hasNextCatalogPage}
         catalogContinuationKey={catalogContinuationKey}
         isFetchingNextCatalogPage={isFetchingNextCatalogPage}
@@ -5519,6 +6336,7 @@ function FilterRow({
         catalogCategoryCountsExact={catalogCategoryCountsExact}
         catalogQueryProvenance={catalogQueryProvenance}
         propertyFilter={propertyFilter}
+        designed={designedPicker}
       />
 
       {selectedProp?.typeSelectable && (
@@ -5555,7 +6373,7 @@ function FilterRow({
       >
         {ops.map((op) => (
           <MenuItem key={op.value} value={op.value}>
-            {op.label}
+            {operatorLabel(op)}
           </MenuItem>
         ))}
       </Select>
@@ -5584,6 +6402,67 @@ const DEFAULT_ROW = {
   value: [],
   valueTypes: [],
 };
+
+// Basic or Query, as this viewer last chose it for a family of panels. Only
+// the mode is kept, never the rows; storage may be unavailable (a private
+// window), and then the panel opens on Basic.
+const MODE_MEMORY_PREFIX = "filter-panel-mode:";
+function readRememberedMode(key) {
+  if (!key) return "basic";
+  try {
+    const mode = globalThis.localStorage?.getItem(MODE_MEMORY_PREFIX + key);
+    return mode === "query" ? "query" : "basic";
+  } catch {
+    return "basic";
+  }
+}
+function rememberMode(key, mode) {
+  if (!key) return;
+  try {
+    globalThis.localStorage?.setItem(MODE_MEMORY_PREFIX + key, mode);
+  } catch {
+    // The mode is a convenience; the panel works without it.
+  }
+}
+
+// "1,204 / 184,230": what the applied filters keep, of all.
+const countFormat = new Intl.NumberFormat("en-US");
+function MatchCount({ count }) {
+  if (!count) return null;
+  if (count.pending)
+    return (
+      <Typography
+        role="status"
+        sx={{ fontSize: 11, color: "text.disabled", whiteSpace: "nowrap" }}
+      >
+        Counting…
+      </Typography>
+    );
+  const { matched, total, many = "sessions" } = count;
+  if (!Number.isFinite(matched) || !Number.isFinite(total)) return null;
+  const tip = `${countFormat.format(matched)} of ${countFormat.format(total)} ${many} match`;
+  return (
+    <Tooltip title={tip} arrow>
+      <Typography
+        role="status"
+        aria-label={tip}
+        data-filter-panel-match
+        sx={{
+          fontSize: 11,
+          color: "text.secondary",
+          whiteSpace: "nowrap",
+          fontVariantNumeric: "tabular-nums",
+        }}
+      >
+        <Box component="b" sx={{ fontWeight: 600, color: "text.primary" }}>
+          {countFormat.format(matched)}
+        </Box>
+        {` / ${countFormat.format(total)}`}
+      </Typography>
+    </Tooltip>
+  );
+}
+MatchCount.propTypes = { count: PropTypes.object };
 
 const TraceFilterPanel = ({
   anchorEl,
@@ -5632,6 +6511,11 @@ const TraceFilterPanel = ({
   isSpansView = false,
   attributeSource: attributeSourceOverride,
   catalogError: externalCatalogError = false,
+  // With `properties`: the read's failure in the server's words, and Retry;
+  // and whether the read (the first or a Retry) is still running.
+  catalogErrorText,
+  onCatalogRetry,
+  catalogLoading: externalCatalogLoading = false,
   hasNextCatalogPage: externalHasNextCatalogPage = false,
   catalogContinuationKey: externalCatalogContinuationKey = null,
   isFetchingNextCatalogPage: externalIsFetchingNextCatalogPage = false,
@@ -5639,8 +6523,28 @@ const TraceFilterPanel = ({
   loadNextCatalogPage: externalLoadNextCatalogPage,
   catalogCategoryCounts: externalCatalogCategoryCounts = null,
   catalogCategoryCountsExact: externalCatalogCategoryCountsExact = false,
+  // The host's count of what the applied filters keep, for the footer:
+  // {matched, total, many} or {pending: true} while it reads.
+  matchCount = null,
+  // Remembers Basic or Query for the panels sharing this key.
+  modeMemoryKey,
+  // Value-list operators read "is" / "is one of" by how many values.
+  valueListWords = false,
+  // The Insights hub's panel: the property picker as its design draws it
+  // (see PropertyPicker's `designed`), and each system field listed once,
+  // with Trace ID first (designedPickerProperties). Off: Observe's panel.
+  designedPicker = false,
   // Optional `{ label, fromSearch }`; see PropertyPicker. Off unless passed.
   customProperty,
+  // A heading where the panel's reach needs saying ("Filter all
+  // projects"); it also names the panel. None by default.
+  title,
+  filterCombinator = "and",
+  onFilterCombinatorChange,
+  supportsOrCombinator = false,
+  orDisabledReason = "OR matching is not supported on this list yet",
+  alwaysAndFields = [],
+  alwaysAndReason = "Some active filters always apply with AND",
 }) => {
   const { observeId: routeObserveId } = useParams();
   const skillTracesFlag = useSkillTracesEnabled();
@@ -5721,8 +6625,10 @@ const TraceFilterPanel = ({
       skillTraces,
       excludeFieldIds,
     });
-    return propertyFilter ? merged.filter(propertyFilter) : merged;
+    const listed = designedPicker ? designedPickerProperties(merged) : merged;
+    return propertyFilter ? listed.filter(propertyFilter) : listed;
   }, [
+    designedPicker,
     dynamicProperties,
     filterFields,
     propertiesOverride,
@@ -5734,7 +6640,9 @@ const TraceFilterPanel = ({
     skillTraces,
     excludeFieldIds,
   ]);
-  const propsLoading = skipDynamicProperties ? false : dynamicPropsLoading;
+  const propsLoading = skipDynamicProperties
+    ? Boolean(externalCatalogLoading)
+    : dynamicPropsLoading;
   const hasSkillProperties = useMemo(
     () => properties.some((property) => property.category === "skills"),
     [properties],
@@ -5743,7 +6651,13 @@ const TraceFilterPanel = ({
     categoriesOverride ??
     (hasSkillProperties ? [...CATEGORIES, SKILLS_CATEGORY] : CATEGORIES);
   const effectiveDefaultRow = defaultRowOverride || DEFAULT_ROW;
-  const [activeTab, setActiveTab] = useState("basic");
+  const [activeTab, setActiveTab] = useState(() =>
+    readRememberedMode(modeMemoryKey),
+  );
+  const chooseTab = (tab) => {
+    setActiveTab(tab);
+    rememberMode(modeMemoryKey, tab);
+  };
   const [aiQuery, setAiQuery] = useState("");
   // True when the last AI query returned zero filters (shows inline hint).
   const [aiEmpty, setAiEmpty] = useState(false);
@@ -5756,6 +6670,10 @@ const TraceFilterPanel = ({
     () =>
       properties
         .filter((p) => p.category !== "attribute")
+        // Only fields the request's source can bind: a sessions panel's
+        // trace-level System fields are refused, and one refused row
+        // refuses the whole request.
+        .filter((p) => aiSchemaAccepts(p.registryId, source, p.category))
         .map((p) => {
           const type = ["number", "integer", "float"].includes(p.type)
             ? "number"
@@ -5772,7 +6690,7 @@ const TraceFilterPanel = ({
               : {}),
           };
         }),
-    [properties],
+    [properties, source],
   );
   // Schema grounding: the properties Ask AI may answer with and the schema
   // built from them (buildSchemaAiFilterSchema). Null for smart grounding.
@@ -5788,6 +6706,7 @@ const TraceFilterPanel = ({
     parseQuery: aiParseQuery,
     loading: aiLoading,
     error: aiError,
+    refusal: aiRefusal,
   } = useAIFilter(schemaAi ? schemaAi.schema : aiFilterSchema);
   const [rows, setRows] = useState([{ ...DEFAULT_ROW }]);
   // The caller's typed property gets the same registry identity as a listed
@@ -6030,10 +6949,26 @@ const TraceFilterPanel = ({
     ]) {
       selectedAttributesById.set(property.id, property);
     }
-    return mergeRetainedAttributeProperties(discovered, [
+    const merged = mergeRetainedAttributeProperties(discovered, [
       ...selectedAttributesById.values(),
     ]);
+    // The hub's Query lists the properties Basic lists: a catalog search
+    // brings back "Trace Id" as Basic's "Trace ID", each System field once.
+    // While a search runs, the fields Basic already lists that the search
+    // names stay offered too ("trace" and "trace_id" find Trace ID), as a
+    // catalog page may leave them out.
+    if (!designedPicker) return merged;
+    const listed = new Set(merged.map((property) => property.id));
+    const kept = queryCatalogSearchOwnsResults
+      ? properties.filter(
+          (property) =>
+            !listed.has(property.id) &&
+            propertySearchMatches(property, trimmedQueryFieldSearch),
+        )
+      : [];
+    return designedPickerProperties([...merged, ...kept]);
   }, [
+    designedPicker,
     pinnedQueryAttributeProperties,
     properties,
     queryCatalogProperties,
@@ -6052,59 +6987,40 @@ const TraceFilterPanel = ({
 
   // QueryInput needs a unique UI identity for same-id fields. The converter
   // below maps that identity back to the raw backend id before applying.
-  const queryFilterFields = useMemo(() => {
-    return queryPropertyEntries.map(([identity, p]) => {
-      const type =
-        p.type === "json" &&
-        normalizeFieldType(p.type, p.attributeTypes) === "string"
-          ? "string"
-          : p.type || "string";
-      return {
-        value: identity,
-        label: p.name,
-        type,
-        choices: p.choices,
-        allowCustomValue:
-          p.allowCustomValue === true ||
-          (p.category === "annotation" && p.type === "categorical"),
-        panelType: type,
-        category: p.category, // system, eval, annotation, attribute
-        rawCategory: p.rawCategory,
-        registryId: p.registryId || p.property_id,
-        apiColType: p.apiColType,
-        attributeTypes: p.attributeTypes,
-        attributeTypesExact: p.attributeTypesExact,
-        // Opt-ins (see FilterRow): one token per row group, the names a
-        // token shows for values that are ids, and a typed value that
-        // differs from an option only in case kept as typed.
-        ...(p.rowGroup ? { rowGroup: p.rowGroup } : {}),
-        ...(p.choiceLabels ? { choiceLabels: p.choiceLabels } : {}),
-        ...(p.caseSensitive ? { caseSensitive: true } : {}),
-        // A pick-several schema field: a token for it on "in" joins the
-        // list of the "in" token it already has, rather than being refused
-        // by its row group.
-        ...(p.multiValue ? { multiValue: true } : {}),
-        // Fixed values (a schema field with allowCustomValue: false; never
-        // the allowCustomValue above, false for most Tracing fields): the
-        // value is an option, never typed text, and the screen's own read
-        // of the options shows under the input.
-        ...(p.fixedValues
-          ? {
-              fixedValues: true,
-              valuesLoading: Boolean(p.valuesLoading),
-              valuesFailed: Boolean(p.valuesFailed),
-              ...(typeof p.onValuesRetry === "function"
-                ? { onValuesRetry: p.onValuesRetry }
-                : {}),
-              ...(p.noValuesText ? { noValuesText: p.noValuesText } : {}),
-            }
-          : {}),
-      };
-    });
-  }, [queryPropertyEntries]);
+  const queryFilterFields = useMemo(
+    () => queryPropertyEntries.map(queryFieldOf),
+    [queryPropertyEntries],
+  );
+  // The properties a made token may name, read without the field search:
+  // typing the next field narrows only the suggestions, so it never renames,
+  // relabels or resets the tokens already made.
+  const queryTokenEntries = useMemo(() => {
+    const selectedById = new Map();
+    for (const property of [
+      ...selectedQueryAttributeProperties,
+      ...pinnedQueryAttributeProperties,
+    ]) {
+      selectedById.set(property.id, property);
+    }
+    const discovered = mergeRetainedAttributeProperties(
+      properties,
+      queryAttributeProperties,
+      { canonical: queryUsesRetainedAttributePages },
+    );
+    const known = mergeRetainedAttributeProperties(discovered, [
+      ...selectedById.values(),
+    ]);
+    return buildQueryPropertyEntries(known).entries;
+  }, [
+    pinnedQueryAttributeProperties,
+    properties,
+    queryAttributeProperties,
+    queryUsesRetainedAttributePages,
+    selectedQueryAttributeProperties,
+  ]);
   const queryFieldMap = useMemo(
-    () => Object.fromEntries(queryFilterFields.map((f) => [f.value, f])),
-    [queryFilterFields],
+    () => queryTokenFieldMap(queryTokenEntries, queryFilterFields),
+    [queryTokenEntries, queryFilterFields],
   );
   // A property whose text box is kept out of session replay (see FilterRow)
   // keeps the whole Query input out too: a token can hold that text.
@@ -6113,15 +7029,18 @@ const TraceFilterPanel = ({
     [properties],
   );
   const queryPropertyById = useMemo(
-    () => Object.fromEntries(queryPropertyEntries),
-    [queryPropertyEntries],
+    () => Object.fromEntries([...queryTokenEntries, ...queryPropertyEntries]),
+    [queryTokenEntries, queryPropertyEntries],
   );
   const queryIdentityForFilter = useCallback(
     (filter) => {
-      const property = findTraceFilterProperty(queryProperties, filter);
+      const known = queryTokenEntries.map(([, p]) => p);
+      const property =
+        findTraceFilterProperty(known, filter) ??
+        findTraceFilterProperty(queryProperties, filter);
       return property ? queryPropertyIdentity(property) : filter.field;
     },
-    [queryProperties],
+    [queryTokenEntries, queryProperties],
   );
   const queryCatalogSearchPageActive = Boolean(
     unifiedPropertyCatalogActive && queryCatalogSearchOwnsResults,
@@ -6529,11 +7448,16 @@ const TraceFilterPanel = ({
         queryPropertyById[field],
       );
       const allowed = operatorFilter ? ops.filter(operatorFilter) : ops;
-      return allowed.map((op) =>
-        NO_VALUE_OPS.has(op.value) ? { ...op, noValue: true } : op,
-      );
+      return allowed.map((op) => {
+        const named =
+          // The hub reads a value list as Basic and the chips do ("is").
+          valueListWords && LIST_VALUE_WORDS[op.value]
+            ? { ...op, label: LIST_VALUE_WORDS[op.value][0] }
+            : op;
+        return NO_VALUE_OPS.has(op.value) ? { ...named, noValue: true } : named;
+      });
     },
-    [operatorFilter, queryPropertyById],
+    [operatorFilter, queryPropertyById, valueListWords],
   );
 
   // Auto-apply: filters take effect as soon as a value is chosen (debounced),
@@ -6631,9 +7555,27 @@ const TraceFilterPanel = ({
   const handleClear = useCallback(() => {
     setRows([{ ...effectiveDefaultRow }]);
     lastAppliedRef.current = serializeFilterSet(null);
+    onFilterCombinatorChange?.("and");
     onApply(null);
     onClose();
-  }, [onApply, onClose, effectiveDefaultRow]);
+  }, [onApply, onClose, effectiveDefaultRow, onFilterCombinatorChange]);
+  // Whether any row is a whole filter (a property and, unless its operator
+  // takes none, a value that reads: never "abc" in a number box): Clear all
+  // and the match count wait for one.
+  const hasCompleteFilter = Boolean(
+    computeValidFilters(
+      rows.filter(
+        (row) => !hasIncompleteNumericRow([row]) && !hasIncompleteMapRow([row]),
+      ),
+    ),
+  );
+  // The count shows for a whole filter, and keeps showing while a row being
+  // edited holds the filters already applied (a range with one end).
+  const holdingApplied =
+    lastAppliedRef.current !== serializeFilterSet(null) &&
+    (hasIncompleteNumericRow(rows) || hasIncompleteMapRow(rows));
+  const shownMatchCount =
+    hasCompleteFilter || holdingApplied ? matchCount : null;
 
   const handleAiFilter = useCallback(async () => {
     if (!aiQuery.trim()) return;
@@ -6756,6 +7698,7 @@ const TraceFilterPanel = ({
       }}
       slotProps={{
         paper: {
+          ...(title && { role: "dialog", "aria-label": title }),
           sx: {
             width: { xs: "calc(100vw - 24px)", sm: panelWidth || 560 },
             maxWidth: "calc(100vw - 24px)",
@@ -6768,6 +7711,15 @@ const TraceFilterPanel = ({
       }}
     >
       <Stack spacing={0}>
+        {title && (
+          <Typography
+            variant="m3"
+            component="h2"
+            sx={{ px: 0.5, pt: 0.25, pb: 1, fontWeight: 500 }}
+          >
+            {title}
+          </Typography>
+        )}
         {/* AI input */}
         {showAi && (
           <>
@@ -6841,7 +7793,9 @@ const TraceFilterPanel = ({
                 variant="caption"
                 sx={{ fontSize: 11, color: "text.secondary", px: 0.5 }}
               >
-                AI unavailable, use filters below
+                {/* A request the server refused says what to change; only
+                    an outage or a timeout is "unavailable". */}
+                {aiRefusal || "AI unavailable, use filters below"}
               </Typography>
             )}
             {aiEmpty && !aiError && !aiLoading && (
@@ -6872,13 +7826,14 @@ const TraceFilterPanel = ({
           <Tabs
             value={activeTab}
             onChange={(_, v) => {
-              setActiveTab(v);
+              chooseTab(v);
               // The notices are about the last Query edit and the last Ask
               // AI answer; another tab ends them.
               setQueryNotice("");
               setAiNotice("");
             }}
-            sx={{ boxShadow: "none",
+            sx={{
+              boxShadow: "none",
               borderBottom: "1px solid",
               borderColor: "divider",
               "& .MuiTab-root": {
@@ -6894,6 +7849,76 @@ const TraceFilterPanel = ({
         {/* Basic tab */}
         {(activeTab === "basic" || !showQueryTab) && (
           <Box sx={{ px: 0.5, pt: 0.25 }}>
+            {rows.length >= 2 && (() => {
+              const alwaysAndSet = new Set(alwaysAndFields || []);
+              const hasAlwaysAndFilter =
+                alwaysAndSet.size > 0 &&
+                rows.some((r) => r.field && alwaysAndSet.has(r.field));
+              const combinatorDisabled =
+                !supportsOrCombinator || hasAlwaysAndFilter;
+              const effectiveCombinator = combinatorDisabled
+                ? "and"
+                : filterCombinator === "or"
+                  ? "or"
+                  : "and";
+              const disabledMessage = !supportsOrCombinator
+                ? orDisabledReason
+                : hasAlwaysAndFilter
+                  ? alwaysAndReason
+                  : "";
+              return (
+                <Stack
+                  direction="row"
+                  alignItems="center"
+                  spacing={1}
+                  sx={{ mb: 1.25, flexWrap: "wrap" }}
+                  data-testid="filter-combinator-bar"
+                >
+                  <Typography variant="caption" color="text.secondary">
+                    Match
+                  </Typography>
+                  <Tooltip title={disabledMessage}>
+                    <span>
+                      <ToggleButtonGroup
+                        size="small"
+                        exclusive
+                        value={effectiveCombinator}
+                        disabled={combinatorDisabled}
+                        onChange={(_, next) => {
+                          if (next && !combinatorDisabled) {
+                            onFilterCombinatorChange?.(next);
+                          }
+                        }}
+                        aria-label="Filter combinator"
+                        data-testid="filter-combinator-toggle"
+                      >
+                        <ToggleButton
+                          value="and"
+                          aria-label="Match all filters (AND)"
+                        >
+                          AND
+                        </ToggleButton>
+                        <ToggleButton
+                          value="or"
+                          aria-label="Match any filter (OR)"
+                        >
+                          OR
+                        </ToggleButton>
+                      </ToggleButtonGroup>
+                    </span>
+                  </Tooltip>
+                  {combinatorDisabled && disabledMessage && (
+                    <Typography
+                      variant="caption"
+                      color="text.secondary"
+                      data-testid="filter-combinator-reason"
+                    >
+                      {disabledMessage}
+                    </Typography>
+                  )}
+                </Stack>
+              );
+            })()}
             <Stack spacing={1}>
               {propsLoading && (
                 <Box
@@ -6916,6 +7941,8 @@ const TraceFilterPanel = ({
                   skillScopeId={fileReadSkillId}
                   skillValueRange={skillValueRange}
                   allowWorkspaceScope={allowWorkspaceScope}
+                  valueListWords={valueListWords}
+                  designedPicker={designedPicker}
                   onChange={handleChange}
                   onRemove={handleRemove}
                   source={source}
@@ -6924,9 +7951,10 @@ const TraceFilterPanel = ({
                   freeSoloValues={freeSoloValues}
                   operatorFilter={operatorFilter}
                   defaultOperatorForType={defaultOperatorForType}
+                  // Under the unified catalog the picker offers "Use exact
+                  // attribute" once the catalog search has settled empty.
                   enableExactAttributeLookup={Boolean(
-                    !unifiedPropertyCatalogActive &&
-                      observeId &&
+                    observeId &&
                       (exactAttributeSource === "traces" ||
                         exactAttributeSource === "spans"),
                   )}
@@ -6943,6 +7971,13 @@ const TraceFilterPanel = ({
                     skipDynamicProperties
                       ? externalCatalogError
                       : dynamicPropsError
+                  }
+                  catalogErrorText={
+                    skipDynamicProperties ? catalogErrorText : null
+                  }
+                  catalogPending={skipDynamicProperties && propsLoading}
+                  onCatalogRetry={
+                    skipDynamicProperties ? onCatalogRetry : undefined
                   }
                   hasNextCatalogPage={
                     skipDynamicProperties
@@ -7008,14 +8043,25 @@ const TraceFilterPanel = ({
               >
                 Add filter
               </Button>
-              <Stack direction="row" spacing={1} sx={{ ml: "auto" }}>
-                <Button
-                  size="small"
-                  data-filter-panel-action="clear"
-                  onClick={handleClear}
-                >
-                  Clear all
-                </Button>
+              <Stack
+                direction="row"
+                spacing={1}
+                alignItems="center"
+                sx={{ ml: "auto" }}
+              >
+                <MatchCount count={shownMatchCount} />
+                {/* In the Insights hub (designedPicker), Clear all waits for a
+                    complete filter; Observe/Develop/Skills keep it visible so
+                    partial property selections and panel sheets clear cleanly. */}
+                {(!designedPicker || hasCompleteFilter) && (
+                  <Button
+                    size="small"
+                    data-filter-panel-action="clear"
+                    onClick={handleClear}
+                  >
+                    Clear all
+                  </Button>
+                )}
               </Stack>
             </Stack>
           </Box>
@@ -7035,6 +8081,8 @@ const TraceFilterPanel = ({
               // the field list leaves that group out too.
               heldRowGroups={rowGroupByQueryField}
               resetKey={queryTokensReset}
+              // The hub's design shows its tokens side by side, no AND.
+              showJoiner={!valueListWords}
               onApply={handleQueryTokensChange}
               initialTokens={rows
                 .filter((r) => {
@@ -7145,16 +8193,20 @@ const TraceFilterPanel = ({
             <Stack
               direction="row"
               justifyContent="flex-end"
+              alignItems="center"
               spacing={1}
               sx={{ mt: 1 }}
             >
-              <Button
-                size="small"
-                data-filter-panel-action="clear"
-                onClick={handleClear}
-              >
-                Clear all
-              </Button>
+              <MatchCount count={shownMatchCount} />
+              {(!designedPicker || hasCompleteFilter) && (
+                <Button
+                  size="small"
+                  data-filter-panel-action="clear"
+                  onClick={handleClear}
+                >
+                  Clear all
+                </Button>
+              )}
             </Stack>
             <Typography
               sx={{ fontSize: 11, color: "text.disabled", mt: 1, px: 0.5 }}
@@ -7202,6 +8254,9 @@ TraceFilterPanel.propTypes = {
   isSpansView: PropTypes.bool,
   attributeSource: PropTypes.oneOf(["traces", "spans"]),
   catalogError: PropTypes.bool,
+  catalogErrorText: PropTypes.string,
+  onCatalogRetry: PropTypes.func,
+  catalogLoading: PropTypes.bool,
   hasNextCatalogPage: PropTypes.bool,
   catalogContinuationKey: PropTypes.oneOfType([
     PropTypes.string,
@@ -7212,10 +8267,26 @@ TraceFilterPanel.propTypes = {
   loadNextCatalogPage: PropTypes.func,
   catalogCategoryCounts: PropTypes.object,
   catalogCategoryCountsExact: PropTypes.bool,
+  matchCount: PropTypes.shape({
+    matched: PropTypes.number,
+    total: PropTypes.number,
+    many: PropTypes.string,
+    pending: PropTypes.bool,
+  }),
+  modeMemoryKey: PropTypes.string,
+  valueListWords: PropTypes.bool,
+  designedPicker: PropTypes.bool,
   customProperty: PropTypes.shape({
     label: PropTypes.string.isRequired,
     fromSearch: PropTypes.func.isRequired,
   }),
+  title: PropTypes.string,
+  filterCombinator: PropTypes.oneOf(["and", "or"]),
+  onFilterCombinatorChange: PropTypes.func,
+  supportsOrCombinator: PropTypes.bool,
+  orDisabledReason: PropTypes.string,
+  alwaysAndFields: PropTypes.arrayOf(PropTypes.string),
+  alwaysAndReason: PropTypes.string,
 };
 
 export default React.memo(TraceFilterPanel);

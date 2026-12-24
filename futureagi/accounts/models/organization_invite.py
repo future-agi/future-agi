@@ -303,6 +303,7 @@ class OrganizationInvite(BaseModel):
                     org_membership.is_active = True
                     org_membership.deleted = False
                     org_membership.deleted_at = None
+                    org_membership.removed_at = None
                     org_membership.save()
             else:
                 org_membership.level = self.level
@@ -311,6 +312,7 @@ class OrganizationInvite(BaseModel):
                 org_membership.is_active = True
                 org_membership.deleted = False
                 org_membership.deleted_at = None
+                org_membership.removed_at = None
                 org_membership.save()
 
             # 2. Create workspace memberships
