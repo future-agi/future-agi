@@ -161,7 +161,7 @@ describe("Provider status on the Providers list", () => {
     expect(row().queryByText("Healthy")).toBeNull();
     expect(row().queryByText("Unhealthy")).toBeNull();
     expect(
-      row().getByText("not pushed: unsupported credential key organization"),
+      row().getByText("unsupported credential key organization"),
     ).toBeInTheDocument();
   });
 

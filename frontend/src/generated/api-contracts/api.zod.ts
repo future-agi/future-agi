@@ -9520,6 +9520,19 @@ export const AgentccGatewaysProvidersResponse = zod.object({
           .number()
           .optional()
           .describe("How many of recent_calls failed at the provider."),
+        pushed: zod
+          .boolean()
+          .optional()
+          .describe(
+            "Whether the config sent to the gateway includes this provider. It does not confirm that the gateway has applied it.",
+          ),
+        status_reason: zod
+          .string()
+          .min(1)
+          .optional()
+          .describe(
+            "Why the provider is left out; present only when pushed is false.",
+          ),
       }),
     ),
     gateway_models: zod.array(zod.looseObject({})).optional(),

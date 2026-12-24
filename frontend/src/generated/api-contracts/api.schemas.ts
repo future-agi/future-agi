@@ -5543,6 +5543,13 @@ export interface GatewayProviderStatusApi {
   recent_calls?: number;
   /** How many of recent_calls failed at the provider. */
   recent_failures?: number;
+  /** Whether the config sent to the gateway includes this provider. It does not confirm that the gateway has applied it. */
+  pushed?: boolean;
+  /**
+   * Why the provider is left out; present only when pushed is false.
+   * @minLength 1
+   */
+  status_reason?: string;
 }
 
 export type GatewayProvidersResultApiGatewayModelsItem = {

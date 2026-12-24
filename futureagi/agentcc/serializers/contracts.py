@@ -294,6 +294,17 @@ class GatewayProviderStatusSerializer(serializers.Serializer):
     recent_failures = serializers.IntegerField(
         required=False, help_text="How many of recent_calls failed at the provider."
     )
+    pushed = serializers.BooleanField(
+        required=False,
+        help_text=(
+            "Whether the config sent to the gateway includes this provider. "
+            "It does not confirm that the gateway has applied it."
+        ),
+    )
+    status_reason = serializers.CharField(
+        required=False,
+        help_text="Why the provider is left out; present only when pushed is false.",
+    )
 
 
 class GatewayProvidersResultSerializer(serializers.Serializer):

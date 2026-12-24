@@ -190748,6 +190748,17 @@
                     "title": "Recent failures",
                     "description": "How many of recent_calls failed at the provider.",
                     "type": "integer"
+                },
+                "pushed": {
+                    "title": "Pushed",
+                    "description": "Whether the config sent to the gateway includes this provider. It does not confirm that the gateway has applied it.",
+                    "type": "boolean"
+                },
+                "status_reason": {
+                    "title": "Status reason",
+                    "description": "Why the provider is left out; present only when pushed is false.",
+                    "type": "string",
+                    "minLength": 1
                 }
             }
         },

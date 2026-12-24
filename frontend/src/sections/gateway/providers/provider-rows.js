@@ -121,7 +121,10 @@ export function buildProviderRows(config, orgConfig, providerHealth) {
       recentCalls: num(s.recent_calls),
       recentFailures: num(s.recent_failures),
       status,
-      statusReason: typeof s.status_reason === "string" ? s.status_reason : "",
+      statusReason:
+        typeof s.status_reason === "string"
+          ? s.status_reason.replace(/^not pushed:\s*/i, "")
+          : "",
       config: cfg,
     };
   });

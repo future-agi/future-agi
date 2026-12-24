@@ -54,8 +54,13 @@ import {
 import { GATEWAY_MONO } from "../utils/fonts";
 import { apiFormatLabel } from "./utils";
 
+const CENTRED_CELL = { alignContent: "center" };
+const CENTRED_COLUMNS = { cellStyle: CENTRED_CELL };
+const CELL_BORDERS = 2;
+
 // A grid cell's monospace text at the FA s2 token (cellStyle is plain CSS).
 const MONO_CELL = {
+  ...CENTRED_CELL,
   fontFamily: GATEWAY_MONO,
   fontSize: typography.s2.fontSize,
 };
@@ -158,7 +163,8 @@ function StatusCell({ data, context }) {
         flexDirection: "column",
         alignItems: "flex-start",
         justifyContent: "center",
-        height: "100%",
+        minHeight: ROW_HEIGHT.twoLine - CELL_BORDERS,
+        py: 0.75,
         gap: 0.35,
       }}
     >
@@ -180,9 +186,7 @@ function StatusCell({ data, context }) {
         <Typography
           typography="s3"
           color="text.secondary"
-          noWrap
-          title={data.statusReason}
-          sx={{ maxWidth: "100%" }}
+          sx={{ maxWidth: "100%", lineHeight: 1.3, whiteSpace: "normal" }}
         >
           {data.statusReason}
         </Typography>
@@ -404,6 +408,7 @@ export default function ProviderList({
         headerName: "Status (24 h)",
         field: "status",
         cellRenderer: StatusCell,
+        autoHeight: true,
         minWidth: 110,
         flex: 1.1,
       },
@@ -570,6 +575,7 @@ export default function ProviderList({
               rowData={shown}
               loading={loading}
               columnDefs={columnDefs}
+              defaultColDef={CENTRED_COLUMNS}
               context={gridContext}
               stateKey="gateway-providers-v2"
               getRowId={(p) => p.data.id}

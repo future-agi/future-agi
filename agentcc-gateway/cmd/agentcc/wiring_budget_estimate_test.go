@@ -256,6 +256,8 @@ func TestOrgAdmissionEstimatorUsesTheRatesOfALongPrompt(t *testing.T) {
 		want, ok := db.CalculateProviderCostAt(model, "gemini", "", tokens, 1000, modeldb.CostOptions{}, modeldb.Now())
 		if got := realEstimator(nil)(call(tokens)); !ok || math.Abs(got.USD-want) > want*0.01 {
 			t.Errorf("%d prompt tokens: estimate = %+v, want the $%.4f it is charged", tokens, got, want)
+		} else if got.LongPrompt != (tokens > 200_000) {
+			t.Errorf("%d prompt tokens: LongPrompt = %t", tokens, got.LongPrompt)
 		}
 	}
 	several := 3
@@ -474,5 +476,30 @@ func TestACallOnCreditsRecordedWithNoCostAddsNothingToTheBudget(t *testing.T) {
 	}
 	if !held {
 		t.Error("no call had an estimate; this test needs one that a budget could count")
+	}
+}
+
+// A listed price is one for a long prompt only when it goes up with the size of
+// the prompt.
+func TestLongTierIsOnlyAPriceThatRisesWithThePrompt(t *testing.T) {
+	rate := func(above int) func(in, out int) (float64, bool) {
+		return func(in, out int) (float64, bool) {
+			usd := float64(in)*2e-6 + float64(out)*1e-5
+			if in > above {
+				usd *= 2
+			}
+			return usd, true
+		}
+	}
+	const in, out = 300_000, 1000
+	for _, tc := range []struct {
+		above int
+		want  bool
+	}{{200_000, true}, {in, false}} {
+		tiered := rate(tc.above)
+		usd, _ := tiered(in, out)
+		if got := longTier(tiered, in, out, usd); got != tc.want {
+			t.Errorf("dearer above %d tokens: long = %t, want %t", tc.above, got, tc.want)
+		}
 	}
 }
