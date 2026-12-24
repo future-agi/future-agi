@@ -1,4 +1,4 @@
-import React, { useRef, useState } from "react";
+import React, { useId, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Button from "@mui/material/Button";
@@ -62,6 +62,7 @@ export default function NewTokenDialog({ deployment, onClose }) {
   const press = useRef(null);
   const sending = useRef(false);
   const minted = useRef(false);
+  const bodyId = useId();
 
   const rotate = useDeploymentMutation(
     async (api, { keep, key }) => {
@@ -144,6 +145,7 @@ export default function NewTokenDialog({ deployment, onClose }) {
       onClose={rotate.isPending ? undefined : close}
       maxWidth="xs"
       fullWidth
+      aria-describedby={result === "shown" ? undefined : bodyId}
       PaperProps={replayBlockProps()}
     >
       <DialogTitle sx={{ typography: "m1", fontWeight: 600 }}>
@@ -175,7 +177,7 @@ export default function NewTokenDialog({ deployment, onClose }) {
                 nobody can use it. Make another one.
               </Alert>
             )}
-            <Typography typography="s1" color="text.secondary">
+            <Typography id={bodyId} typography="s1" color="text.secondary">
               {consequence}
             </Typography>
             {plan.cutsOff && (

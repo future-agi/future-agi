@@ -1,4 +1,4 @@
-import React, { useRef, useState } from "react";
+import React, { useId, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Button from "@mui/material/Button";
@@ -22,6 +22,7 @@ export default function DeleteDialog({ deployment, onClose, onDeleted }) {
   const [typed, setTyped] = useState("");
   const key = useRef(null);
   const { id, name } = deployment;
+  const bodyId = useId();
   const remove = useDeploymentMutation(
     async (api) => {
       try {
@@ -59,6 +60,7 @@ export default function DeleteDialog({ deployment, onClose, onDeleted }) {
       onClose={remove.isPending ? undefined : onClose}
       maxWidth="xs"
       fullWidth
+      aria-describedby={bodyId}
       PaperProps={{ component: "form", onSubmit: submit }}
     >
       <DialogTitle sx={{ typography: "m1", fontWeight: 600 }}>
@@ -67,7 +69,7 @@ export default function DeleteDialog({ deployment, onClose, onDeleted }) {
       <DialogContent
         sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}
       >
-        <Typography typography="s1" color="text.secondary">
+        <Typography id={bodyId} typography="s1" color="text.secondary">
           {DELETE_CONSEQUENCE}
         </Typography>
         <TextField
