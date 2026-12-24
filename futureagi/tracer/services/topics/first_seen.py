@@ -72,7 +72,7 @@ class Seen:
         start, end = compared.get("start"), compared.get("end")
         if start is None or end is None or self.history is None:
             return False
-        held = end - max(start, self.history)
+        held: timedelta = end - max(start, self.history)
         days = compared.get("days_with_data")
         if days:
             return held >= max(BEFORE, WHOLE * timedelta(days=days))
