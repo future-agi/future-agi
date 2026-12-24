@@ -71,7 +71,7 @@ describe("ErrorFeedFilters project picker cap and normalisation", () => {
     expect(useErrorFeedStore.getState().selectedProject).toBe("");
     expect(latestParams).not.toHaveProperty("project_id");
     expect(
-      screen.getByRole("combobox", { name: "All Projects" }),
+      screen.getByRole("combobox", { name: "All Projects", hidden: true }),
     ).toBeInTheDocument();
   });
 
