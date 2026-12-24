@@ -209,3 +209,34 @@ func TestCallCapSetsMaxTokensWhenOmitted(t *testing.T) {
 		setMaxTokens(nil, 4096)
 	})
 }
+
+// A prompt that reaches a dearer price step is clamped by that step's rates.
+func TestCallCapClampOnAPriceStep(t *testing.T) {
+	store, _, _ := testStore(t)
+	card := cardTokens
+	step := cardTokens
+	step.Completion *= 4
+	card.Steps = &models.PriceSteps{List: []models.PriceStep{{UTCStart: 100, UTCEnd: 200, Card: step}}}
+	rc := inRun(call(t, 1000), "run-step", -1)
+	maxCost := 0.020008
+	rc.Agent.MaxCostUSD = &maxCost
+	if apiErr := admit(testPlugin(store, card, nil), rc, nil); apiErr != nil {
+		t.Fatalf("refused: %v", apiErr)
+	}
+	// 8 input tokens at $1/M leave $0.02 for output at $40/M.
+	if got := *rc.Request.MaxTokens; got != 500 {
+		t.Fatalf("clamped to %d, want 500", got)
+	}
+	// On an own key, a prompt with more bytes than the step's size, and fewer
+	// tokens, is clamped at the normal price: $0.005 at $10/M.
+	card.OwnKey = true
+	card.Steps = &models.PriceSteps{List: []models.PriceStep{{MinPromptTokens: 20, Card: step}}}
+	rc, maxCost = inRun(call(t, 1000), "run-own-key", -1), 0.005008
+	rc.Agent.MaxCostUSD = &maxCost
+	if apiErr := admit(testPlugin(store, card, nil), rc, nil); apiErr != nil {
+		t.Fatalf("refused: %v", apiErr)
+	}
+	if got := *rc.Request.MaxTokens; got != 500 {
+		t.Fatalf("own key clamped to %d, want 500", got)
+	}
+}
