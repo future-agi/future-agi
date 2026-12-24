@@ -389,8 +389,12 @@ def assign_fact(
     embeddings = fact.embeddings or {}
     for lens in lenses or []:
         lens_id = lens["id"] if isinstance(lens, dict) else str(lens)
-        if lens_id in summarise.MAP_ONLY:
-            # Read for the map alone: it never has topics.
+        if lens_id in summarise.MAP_ONLY and not _open_ids(
+            project, lens_id, frozen_centroids
+        ):
+            # Read for the map alone. It has topics where Topics was set up
+            # with the map on; elsewhere nothing will ever sort it, so there is
+            # nothing to note.
             continue
         mode = lens.get("mode") if isinstance(lens, dict) else "auto"
         reading = readings.get(lens_id) or {}
