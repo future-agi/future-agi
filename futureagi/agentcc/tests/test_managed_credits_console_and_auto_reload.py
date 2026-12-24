@@ -3,7 +3,9 @@ auto-reload arming/events/intents, idempotency, and cross-org isolation."""
 
 from __future__ import annotations
 
+import sys
 from decimal import Decimal
+from types import ModuleType, SimpleNamespace
 
 import pytest
 from django.db import IntegrityError, transaction
@@ -176,6 +178,24 @@ def test_auto_reload_intent_single_nonterminal_constraint():
     )
 
 
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [(None, False), ("", False), (" ", False), ("false", False), ("true", True)],
+)
+def test_auto_reload_is_off_until_an_operator_turns_it_on(monkeypatch, value, expected):
+    """Having the Cloud auto top-up runner installed does not start charging
+    saved cards."""
+    runner = "ee.cloud.billing.managed_auto_topup"
+    monkeypatch.setitem(sys.modules, runner, ModuleType(runner))
+    if value is None:
+        monkeypatch.delenv("BILLING_V2_AUTO_RELOAD_ENABLED", raising=False)
+    else:
+        monkeypatch.setenv("BILLING_V2_AUTO_RELOAD_ENABLED", value)
+
+    with override_settings(AUTO_RELOAD_AVAILABLE=None):
+        assert managed_credits._default_auto_reload_available() is expected
+
+
 @pytest.mark.django_db
 def test_auto_reload_availability_override_and_console_routes():
     org, ws, owner = _make_org_user("console-a", Level.OWNER)
@@ -246,3 +266,128 @@ def test_enabled_settings_save_stores_account_and_consent_receipt():
     assert receipt.amount_micros == 25_000_000
     assert receipt.payment_method_id == "pm_test_save_a"
     assert account.autoreload_enabled is True
+
+
+class _LimitTooLow(ValueError):
+    pass
+
+
+def _settings_data(enabled: bool = True, amount: str = "25.00") -> dict:
+    auto = {"enabled": enabled, "threshold_usd": None, "amount_usd": None}
+    if enabled:
+        auto = {
+            "enabled": True,
+            "threshold_usd": Decimal("10.00"),
+            "amount_usd": Decimal(amount),
+            "consent_version": AUTO_RELOAD_CONSENT_VERSION,
+        }
+    return {"low_balance_threshold_usd": None, "auto_reload": auto}
+
+
+def _save(org, actor, **changes):
+    return managed_credits.save_settings(
+        managed_credits._ledger(),
+        org,
+        _settings_data(**changes),
+        Decimal("10.00"),
+        False,
+        actor=actor,
+    )
+
+
+@pytest.fixture
+def cloud(monkeypatch, settings):
+    """Cloud billing as this service sees it: a default card, daily limits and
+    the reason a reload that is on charges nothing."""
+    settings.AUTO_RELOAD_AVAILABLE = True
+    billing = SimpleNamespace(
+        card="pm_default",
+        reason="",
+        LimitTooLow=_LimitTooLow,
+        payment_method=lambda org: billing.card,
+        daily_limits=lambda account, amount: (3, 3 * amount),
+        refusal=lambda org: billing.reason,
+    )
+    name = "ee.cloud.billing.managed_reload_settings"
+    monkeypatch.setitem(sys.modules, name, billing)
+    return billing
+
+
+@pytest.mark.django_db
+def test_an_enabled_save_takes_the_default_card_and_daily_limits(cloud):
+    org, _, owner = _make_org_user("card-a", Level.OWNER)
+
+    _save(org, owner)
+
+    stored = ManagedCreditAccount.objects.get(organization=org)
+    assert stored.autoreload_enabled is True
+    assert stored.autoreload_payment_method_id == "pm_default"
+    assert stored.autoreload_daily_count_cap == 3
+    assert stored.autoreload_daily_amount_cap_micros == 75_000_000
+    receipt = AgentccAutoReloadConsent.objects.get(organization=org)
+    assert receipt.payment_method_id == "pm_default"
+
+
+@pytest.mark.django_db
+def test_no_save_agrees_to_a_card_that_is_gone(cloud):
+    org, _, owner = _make_org_user("card-b", Level.OWNER)
+    ManagedCreditAccount.objects.create(
+        organization=org, autoreload_payment_method_id="pm_removed"
+    )
+    cloud.card = None
+
+    with pytest.raises(managed_credits.ManagedCreditsApiError) as refused:
+        _save(org, owner)
+
+    assert refused.value.code == "auto_reload_payment_method_required"
+    stored = ManagedCreditAccount.objects.get(organization=org)
+    assert stored.autoreload_enabled is False
+    assert not AgentccAutoReloadConsent.objects.filter(organization=org).exists()
+
+
+@pytest.mark.django_db
+def test_a_daily_limit_below_one_reload_is_refused_in_words(cloud):
+    org, _, owner = _make_org_user("card-c", Level.OWNER)
+
+    def too_low(account, amount):
+        raise _LimitTooLow("internal text")
+
+    cloud.daily_limits = too_low
+    with pytest.raises(managed_credits.ManagedCreditsApiError) as refused:
+        _save(org, owner)
+
+    assert refused.value.status_code == 400
+    assert refused.value.code == "daily_amount_cap_below_reload"
+    assert "internal text" not in str(refused.value.result)
+    assert not ManagedCreditAccount.objects.filter(organization=org).exists()
+
+
+@pytest.mark.django_db
+def test_turning_off_keeps_the_amounts_for_the_next_time(cloud):
+    org, _, owner = _make_org_user("card-d", Level.OWNER)
+    _save(org, owner)
+
+    _save(org, owner, enabled=False)
+
+    stored = ManagedCreditAccount.objects.get(organization=org)
+    assert stored.autoreload_enabled is False
+    assert stored.autoreload_consent_at is None
+    assert stored.autoreload_threshold_micros == 10_000_000
+    assert stored.autoreload_amount_micros == 25_000_000
+
+
+@pytest.mark.django_db
+def test_settings_say_why_a_reload_that_is_on_adds_nothing(cloud):
+    org, _, owner = _make_org_user("card-e", Level.OWNER)
+
+    def reason():
+        account = managed_credits._ledger().get_account(org)
+        settings = managed_credits._settings(account, Decimal("10.00"))
+        return settings["auto_reload"]["disabled_reason"]
+
+    _save(org, owner)
+    assert reason() == ""
+    cloud.reason = "consent_actor_not_admin"
+    assert reason() == "consent_actor_not_admin"
+    _save(org, owner, enabled=False)
+    assert reason() == ""

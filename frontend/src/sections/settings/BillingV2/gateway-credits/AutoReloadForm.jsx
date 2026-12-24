@@ -13,6 +13,7 @@ import { enqueueSnackbar } from "notistack";
 
 import Section from "src/components/section";
 
+import { reloadReasonText } from "../reloadReason";
 import { hasVisibleWallet } from "../useCentralBilling";
 import { useSaveCreditSettings } from "./api";
 import {
@@ -93,10 +94,13 @@ export default function AutoReloadForm({ summary, canBuy }) {
   const minTopup = Number(summary.min_topup_usd);
   const unavailable = autoReloadUnavailable(summary);
   const savedOn = !!summary.auto_reload?.enabled;
-  // The unavailable reason is stated in words below, never as its code.
-  const disabledReason = unavailable
+  // The unavailable reason has its own sentence below.
+  const reasonText = unavailable
     ? ""
-    : summary.auto_reload?.disabled_reason;
+    : reloadReasonText(summary.auto_reload?.disabled_reason, {
+        enabled: savedOn,
+        canTurnOn: canBuy,
+      });
   // Turning off an existing preference is independent of buying credits.
   // Keep the switch visible after an unsaved revocation, but never offer
   // re-enabling while purchases or automatic reloads are unavailable.
@@ -177,13 +181,7 @@ export default function AutoReloadForm({ summary, canBuy }) {
       <Typography id={titleId} typography="s1" fontWeight="fontWeightMedium">
         {showAutoReload ? "Low balance and auto-reload" : "Low balance alert"}
       </Typography>
-      {disabledReason && (
-        <Alert severity="info">
-          {canBuy
-            ? `Auto-reload was turned off: ${disabledReason}. Turn it on again to resume.`
-            : `Auto-reload was turned off: ${disabledReason}.`}
-        </Alert>
-      )}
+      {reasonText && <Alert severity="info">{reasonText}</Alert>}
       <Box component="form" noValidate onSubmit={submit}>
         <Stack spacing={1.5} sx={{ maxWidth: 520 }}>
           <TextField

@@ -200,3 +200,34 @@ describe("GatewayCreditsSection zero-balance banners", () => {
     expect(screen.getByRole("button", { name: /add credits/i })).toBeEnabled();
   });
 });
+
+describe("the one line about auto-reload", () => {
+  const ON = {
+    enabled: true,
+    threshold_usd: "5.00",
+    amount_usd: "30.00",
+    disabled_reason: "",
+  };
+
+  it("does not promise a reload that would add nothing", () => {
+    state.isCloud = true;
+    state.summary = {
+      ...ZERO_BALANCE_NO_MANAGED_MODELS,
+      auto_reload: { ...ON, disabled_reason: "consent_actor_not_admin" },
+    };
+    renderSection({ variant: "summary" });
+
+    expect(
+      screen.getByText(/Automatic reload is on but adds nothing/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/adds \$30/)).not.toBeInTheDocument();
+  });
+
+  it("says what a reload that works will do", () => {
+    state.isCloud = true;
+    state.summary = { ...ZERO_BALANCE_NO_MANAGED_MODELS, auto_reload: ON };
+    renderSection({ variant: "summary" });
+
+    expect(screen.getByText(/Auto-reload on · adds \$30/)).toBeInTheDocument();
+  });
+});

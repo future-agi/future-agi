@@ -13,6 +13,7 @@ import Section from "src/components/section";
 import { ClosableDialog } from "src/components/custom-dialog";
 import { useDeploymentMode } from "src/hooks/useDeploymentMode";
 
+import { reloadReasonText } from "../reloadReason";
 import { hasVisibleWallet } from "../useCentralBilling";
 import { useGatewayCreditSummary } from "./api";
 import AutoReloadForm from "./AutoReloadForm";
@@ -95,6 +96,11 @@ function autoReloadStatus(summary) {
       ? AUTO_RELOAD_NOT_RUNNING_TEXT
       : AUTO_RELOAD_UNAVAILABLE_TEXT;
   }
+  const reason = reloadReasonText(reload.disabled_reason, {
+    enabled: reload.enabled === true,
+    canTurnOn: false,
+  });
+  if (reason) return reason;
   if (reload.enabled === true) {
     const amount = reload.amount_usd;
     const threshold = reload.threshold_usd;

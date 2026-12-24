@@ -30,7 +30,7 @@ describe("AutoReloadForm heading", () => {
           ...SUMMARY,
           enabled: false,
           billing_available: false,
-          auto_reload: { enabled: false, disabled_reason: "the card failed" },
+          auto_reload: { enabled: false, disabled_reason: "card_declined" },
         }}
         canBuy={false}
       />,
@@ -81,13 +81,15 @@ describe("AutoReloadForm heading", () => {
       <AutoReloadForm
         summary={{
           ...SUMMARY,
-          auto_reload: { enabled: false, disabled_reason: "the card failed" },
+          auto_reload: { enabled: false, disabled_reason: "card_declined" },
         }}
         canBuy={false}
       />,
     );
     expect(
-      screen.getByText("Auto-reload was turned off: the card failed."),
+      screen.getByText(
+        "Automatic reload was turned off because your card was declined.",
+      ),
     ).toBeInTheDocument();
     expect(screen.queryByText(/turn it on again/i)).not.toBeInTheDocument();
   });
@@ -124,6 +126,25 @@ const ENABLED_BODY = {
 const agreement = () => screen.getByRole("checkbox", { name: AGREE });
 const saveButton = () => screen.getByRole("button", { name: "Save" });
 const autoReload = () => screen.getByRole("checkbox", { name: "Auto-reload" });
+
+it("says why a reload that is on adds nothing, and what helps", () => {
+  render(
+    <AutoReloadForm
+      summary={{
+        ...ENABLED,
+        auto_reload: {
+          ...ENABLED.auto_reload,
+          disabled_reason: "consent_actor_not_admin",
+        },
+      }}
+      canBuy
+    />,
+  );
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "Automatic reload is on but adds nothing because the person who agreed to it is no longer an owner or admin. Accept the authorization below and save.",
+  );
+  expect(screen.queryByText(/turned off/)).not.toBeInTheDocument();
+});
 
 // The server refuses every save with auto-reload on unless the person agreed
 // to the current terms for that save; turning it off needs no agreement.

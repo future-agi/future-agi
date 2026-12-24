@@ -13,7 +13,8 @@ refund require a staff user's JWT or the gateway admin token as a bearer,
 never an org API key or a session cookie.
 
 Each enterprise capability is imported at one boundary: ``_ledger`` (the
-ledger service, ``ee.usage``) and ``_checkout`` (cloud billing).
+ledger service, ``ee.usage``), ``_checkout`` (cloud billing) and
+``_cloud_reload`` (what cloud billing knows about auto-reload).
 ``CHECKOUT_MODULE`` is the one interface checkout reaches cloud billing
 through: ``create_session(org, user, amount_usd, success_url, cancel_url)``
 returns ``{"url", "session_id"}`` (``checkout_url`` is read too) for a hosted
@@ -147,36 +148,33 @@ logger = structlog.get_logger(__name__)
 LEDGER_MODULE = "ee.usage.services.managed_credits"
 BALANCE_CACHE_MODULE = "ee.usage.services.balance_cache"
 CHECKOUT_MODULE = "ee.cloud.billing.managed_credits_checkout"
+RELOAD_MODULE = "ee.cloud.billing.managed_reload_settings"
 # The usage event type of a managed call's spend (the ledger's admission check).
 MANAGED_SPEND_EVENT_TYPE = "gateway_managed_spend"
 CURRENCY = "USD"
 
 
-# Nothing in this build runs a managed-credit auto-reload: no caller starts
-# one and cloud billing has no reload adapter. So the settings save refuses
-# turning it on, before writing anything, and every summary reports it as not
-# available, instead of taking an agreement to charges that cannot happen.
-# Stored settings and consent receipts are kept exactly as they are.
+# A reload charges a saved card with nobody present, so it runs only where an
+# operator has turned it on. Everywhere else no reload runs: the settings save
+# refuses turning it on, before writing anything, and every summary reports it
+# as not available, instead of taking an agreement to charges that cannot
+# happen. Stored settings and consent receipts are kept exactly as they are.
 def _default_auto_reload_available() -> bool:
-    """Resolve whether automatic managed-credit reloads are enabled.
+    """Resolve whether automatic reloads are enabled: off unless turned on.
 
     Checks ``settings.AUTO_RELOAD_AVAILABLE`` first, then env
-    ``BILLING_V2_AUTO_RELOAD_ENABLED``, and otherwise returns True only when
-    the Cloud auto-topup runner module is installed (fail-closed otherwise).
+    ``BILLING_V2_AUTO_RELOAD_ENABLED``. Unset or blank means off, also where
+    the Cloud auto-topup runner is installed.
     """
     override = getattr(django_settings, "AUTO_RELOAD_AVAILABLE", None)
     if override is not None:
         return bool(override)
-    env_raw = os.environ.get("BILLING_V2_AUTO_RELOAD_ENABLED")
-    if env_raw is not None and env_raw.strip() != "":
-        return env_raw.strip().lower() in ("1", "true", "yes", "on")
-    try:
-        importlib.import_module("ee.cloud.billing.managed_auto_topup")
-        return True
-    except ImportError:
-        return False
+    env_raw = os.environ.get("BILLING_V2_AUTO_RELOAD_ENABLED") or ""
+    return env_raw.strip().lower() in ("1", "true", "yes", "on")
 
 
+# Read once at import by cloud billing's sweep, so a change of the environment
+# variable takes effect when the pod restarts.
 AUTO_RELOAD_AVAILABLE: bool = _default_auto_reload_available()
 AUTO_RELOAD_UNAVAILABLE = "auto_reload_unavailable"
 AUTO_RELOAD_UNAVAILABLE_MESSAGE = "Automatic reloads are not available in this release."
@@ -274,6 +272,15 @@ def _checkout() -> ModuleType:
         return importlib.import_module(CHECKOUT_MODULE)
     except ImportError:
         raise BillingUnavailable("Credit purchase") from None
+
+
+def _cloud_reload() -> ModuleType | None:
+    """Cloud billing's answers about auto-reload, or None where cloud billing is
+    missing or older than they are: RELOAD_MODULE."""
+    try:
+        return importlib.import_module(RELOAD_MODULE)
+    except ImportError:
+        return None
 
 
 def _balance_exhausted(org: Organization) -> bool:
@@ -476,6 +483,10 @@ def _settings(account: "_AccountLike | None", min_topup: Decimal) -> dict:
         # Retain the saved preference, but never imply an unbound legacy receipt
         # or changed payment method is charge-ready. GET does not mint consent.
         disabled_reason = "auto_reload_consent_required"
+    elif account and account.autoreload_enabled and not disabled_reason:
+        # On and agreed to, but cloud billing would still charge nothing.
+        reload = _cloud_reload()
+        disabled_reason = reload.refusal(account.organization) if reload else ""
     return {
         "low_balance_threshold_usd": usd(
             account.low_balance_threshold_micros if account else None
@@ -714,6 +725,20 @@ def _validate_checkout_redirect_url(raw_url: str, request, field_name: str) -> N
 # --- writes (HTTP-free) ---------------------------------------------------------------
 
 
+def _daily_limits(
+    reload: ModuleType, account: "_AccountLike", amount: int
+) -> tuple[int, int]:
+    try:
+        return reload.daily_limits(account, amount)
+    except reload.LimitTooLow:
+        raise ManagedCreditsApiError(
+            status.HTTP_400_BAD_REQUEST,
+            "daily_amount_cap_below_reload",
+            "The daily limit saved for auto-reload is lower than this reload "
+            "amount, so nothing would be added. Choose a lower amount.",
+        ) from None
+
+
 def save_settings(
     ledger: ModuleType,
     org: Organization,
@@ -730,6 +755,9 @@ def save_settings(
     retaining all historical receipts. No legacy row is presumed to have agreed.
     While this build runs no auto-reload, an enabled save is refused before any
     write: no account, setting or receipt changes.
+
+    The request names no card and no daily limits. Cloud billing gives both: the
+    customer's default card, and limits without which no reload charges.
     """
     auto = data["auto_reload"]
     if auto["enabled"] and not is_auto_reload_available():
@@ -751,10 +779,11 @@ def save_settings(
     fields = {
         "low_balance_threshold_micros": micros(data["low_balance_threshold_usd"]),
         "autoreload_enabled": auto["enabled"],
-        "autoreload_threshold_micros": micros(auto.get("threshold_usd")),
-        "autoreload_amount_micros": micros(auto.get("amount_usd")),
         "updated_at": timezone.now(),
     }
+    reload = _cloud_reload() if auto["enabled"] else None
+    # Cloud billing asks the payment provider, so before the row is locked.
+    payment_method = (reload.payment_method(org) or "") if reload else None
     accounts = ledger.ManagedCreditAccount.objects
     with transaction.atomic():
         _, created = accounts.get_or_create(organization=org)
@@ -763,9 +792,22 @@ def save_settings(
         account = accounts.select_for_update().get(organization=org)
         if auto["enabled"]:
             accepted_at = timezone.now()
+            amount = micros(auto["amount_usd"])
+            fields.update(
+                autoreload_threshold_micros=micros(auto["threshold_usd"]),
+                autoreload_amount_micros=amount,
+            )
+            if reload:
+                count, amount_cap = _daily_limits(reload, account, amount)
+                fields.update(
+                    autoreload_payment_method_id=payment_method,
+                    autoreload_daily_count_cap=count,
+                    autoreload_daily_amount_cap_micros=amount_cap,
+                )
+                account.autoreload_payment_method_id = payment_method
             account.autoreload_enabled = True
             account.autoreload_threshold_micros = fields["autoreload_threshold_micros"]
-            account.autoreload_amount_micros = fields["autoreload_amount_micros"]
+            account.autoreload_amount_micros = amount
             account.autoreload_consent_version = auto["consent_version"]
             account.autoreload_consent_at = accepted_at
             try:
@@ -785,6 +827,7 @@ def save_settings(
                 autoreload_consent_at=accepted_at,
             )
         else:
+            # The threshold and amount stay for the next time.
             fields.update(autoreload_consent_version="", autoreload_consent_at=None)
         accounts.filter(pk=account.pk).update(**fields)
     if created and opted_in:
