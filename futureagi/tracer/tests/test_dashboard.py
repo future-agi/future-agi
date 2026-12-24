@@ -13383,8 +13383,7 @@ class TestWidgetDuplicate:
         )
 
         url = (
-            f"/tracer/dashboard/{dashboard.id}/widgets/"
-            f"{dashboard_widget.id}/duplicate/"
+            f"/tracer/dashboard/{dashboard.id}/widgets/{dashboard_widget.id}/duplicate/"
         )
         response = auth_client.post(url, {}, format="json")
         assert response.status_code == 200, response.content
