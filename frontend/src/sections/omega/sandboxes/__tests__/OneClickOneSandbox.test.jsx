@@ -11,6 +11,7 @@ import { createSandboxesApi } from "../api/sandboxesApi";
 import CreateSandboxDrawer from "../create/CreateSandboxDrawer";
 import DetailActions from "../detail/DetailActions";
 import SnapshotsTab from "../detail/SnapshotsTab";
+import { PLACE_CHANGED } from "../lib/requestPlace";
 import { CAPS_V2, fakeApi, renderSandboxes, sandboxView } from "./helpers";
 
 beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }));
@@ -46,6 +47,16 @@ const refused = () =>
     code: "quota_exceeded",
     message: "This workspace is at its limit of running sandboxes.",
   });
+/** The server's own "too many", which it keeps for the key as well. */
+const tooMany = () =>
+  new OmegaError({
+    state: OMEGA_STATE.ERROR,
+    status: 429,
+    code: "rate_limited",
+    message: "Many sandboxes are being made right now. Try again shortly.",
+  });
+/** The answer began and then broke off: the client passes this on as it is. */
+const brokenOff = () => new TypeError("network error");
 /** The connection is down, so not even a sign-in key can be fetched. */
 const noSignInKey = () =>
   new OmegaError({
@@ -75,7 +86,8 @@ const stillWorking = () =>
  * happens to each send in turn. "lost" does the work and drops the reply.
  * "slow" does the work too, but the gateway stops waiting for it, and then
  * the server has forgotten the key. "full" does nothing and keeps no key.
- * "no key" and "restarts" never come as far as this server.
+ * "broken" and "too many, lost" lose the answer in other ways. "no key" and
+ * "restarts" never come as far as this server.
  */
 function server(answers, make) {
   const seen = new Map();
@@ -93,12 +105,14 @@ function server(answers, make) {
     }
     if (!seen.has(idempotencyKey)) {
       if (next === "refused") seen.set(idempotencyKey, refused());
+      else if (next === "too many, lost") seen.set(idempotencyKey, tooMany());
       else {
         made.push(idempotencyKey);
         seen.set(idempotencyKey, make(made.length));
       }
     }
-    if (next === "lost") throw lost();
+    if (next === "lost" || next === "too many, lost") throw lost();
+    if (next === "broken") throw brokenOff();
     const answer = seen.get(idempotencyKey);
     if (answer instanceof Error) throw answer;
     return answer;
@@ -426,6 +440,54 @@ describe("pressing a form's button again", () => {
     expect(made).toHaveLength(1);
   });
 
+  it("Restore opens it when the answers broke off on the way", async () => {
+    const { call, made } = server(Array(6).fill("broken"), copy);
+    await openRestore(call);
+    await pressRestore();
+    await giveUp();
+    expect(await screen.findByTestId("restore-error")).toHaveTextContent(
+      "The answer did not arrive complete. The new sandbox may have been made all the same: look in the list of sandboxes in a few minutes, before you try again.",
+    );
+    await pressRestore();
+    await waitFor(() =>
+      expect(screen.getByTestId("location")).toHaveTextContent(copy(1).id),
+    );
+    expect(made).toHaveLength(1);
+  });
+
+  it.each([
+    [16, 14],
+    [20, 14],
+    [27, 2],
+  ])(
+    "Restore pressed again after %i s, while the first one still works, is made once",
+    async (second, away) => {
+      // The gateway waits 30 s; the server forgets the key then, but works on.
+      const begun = new Map();
+      const made = [];
+      let start = null;
+      const call = vi.fn(async (...args) => {
+        const { idempotencyKey } = args[args.length - 1];
+        const at = Date.now();
+        start ??= at;
+        if (at > start && at - start < away * 1000) throw noSignInKey();
+        if (at - begun.get(idempotencyKey) < 30_000) throw stillWorking();
+        begun.set(idempotencyKey, at);
+        made.push(idempotencyKey);
+        throw lost();
+      });
+      await openRestore(call);
+      await pressRestore();
+      await act(() => vi.advanceTimersByTimeAsync(second * 1000));
+      await pressRestore();
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      expect(made).toHaveLength(1);
+      expect(screen.getByTestId("restore-error")).toHaveTextContent(
+        "taking longer than usual",
+      );
+    },
+  );
+
   it("Restore that takes long is made once, and the page points to the list", async () => {
     const { call, made } = server(["slow"], copy);
     await openRestore(call);
@@ -468,6 +530,29 @@ describe("pressing a form's button again", () => {
     expect(await screen.findByTestId("create-error")).toHaveTextContent(
       "may have been made all the same",
     );
+    fireEvent.submit(form);
+    await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1));
+    expect(made).toHaveLength(1);
+  });
+
+  it("Create asks anew after a refusal whose first answer was lost", async () => {
+    const { call, made } = server(["too many, lost"], copy);
+    const onCreated = vi.fn();
+    renderSandboxes(
+      <CreateSandboxDrawer
+        open
+        caps={CAPS_V2}
+        onClose={() => {}}
+        onCreated={onCreated}
+      />,
+      { api: fakeApi({ create: call }) },
+    );
+    const form = await screen.findByTestId("create-sandbox-drawer");
+    fireEvent.submit(form);
+    await giveUp();
+    const error = await screen.findByTestId("create-error");
+    expect(error).toHaveTextContent("Many sandboxes are being made right now.");
+    expect(error).not.toHaveTextContent("may have been made");
     fireEvent.submit(form);
     await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1));
     expect(made).toHaveLength(1);
@@ -522,6 +607,30 @@ describe("a create that was pressed in one workspace", () => {
     expect(onCreated).not.toHaveBeenCalled();
   });
 
+  it("still says that the first send may have worked", async () => {
+    const create = vi.fn(async () => {
+      if (create.mock.calls.length === 1) throw lost();
+      // Switched while a new sign-in key was fetched for the second send.
+      common["X-Workspace-Id"] = "two";
+      throw new Error(PLACE_CHANGED);
+    });
+    renderSandboxes(
+      <CreateSandboxDrawer
+        open
+        caps={CAPS_V2}
+        onClose={() => {}}
+        onCreated={() => {}}
+      />,
+      { api: fakeApi({ create }) },
+    );
+    fireEvent.submit(await screen.findByTestId("create-sandbox-drawer"));
+    await giveUp();
+    expect(create).toHaveBeenCalledTimes(2);
+    const error = await screen.findByTestId("create-error");
+    expect(error).toHaveTextContent("may have been made all the same");
+    expect(error).not.toHaveTextContent("nothing was changed");
+  });
+
   it("is not sent there with a new sign-in key either", async () => {
     const fetchImpl = vi.fn(async () => {
       common["X-Workspace-Id"] = "two";
@@ -554,6 +663,8 @@ describe("when a request may be sent again", () => {
 
   it.each([
     ["a lost connection", lost(), true, true],
+    ["an answer that broke off", brokenOff(), true, true],
+    ["a switch to another workspace", new Error(PLACE_CHANGED), false, false],
     [
       "a refused sign-in",
       failure({ state: REFUSED, status: 401 }),

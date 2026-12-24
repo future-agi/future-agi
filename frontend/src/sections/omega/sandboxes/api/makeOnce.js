@@ -30,7 +30,7 @@ const NO_ANSWER_CODES = new Set([
   "omega_gateway_failure",
 ]);
 
-const TURNED_BACK_STATUS = new Set([401, 408, 429]);
+const TURNED_BACK_STATUS = new Set([401, 408]);
 const TURNED_BACK_CODES = new Set([
   "session_exchange_unavailable",
   "session_exchange_refused",
@@ -44,12 +44,18 @@ const TURNED_BACK_CODES = new Set([
   "verification_unavailable",
 ]);
 
+const placeChanged = (error) => error?.message === PLACE_CHANGED;
+
 /**
  * Turned back on the way (no sign-in key, a gateway that restarts), before the
- * server that knows the request. It says nothing about an earlier send.
+ * server that knows the request. It says nothing about an earlier send. "Too
+ * many" can come from both: the server's own is `rate_limited`.
  */
 const turnedBack = (error) =>
-  TURNED_BACK_STATUS.has(error?.status) || TURNED_BACK_CODES.has(error?.code);
+  placeChanged(error) ||
+  TURNED_BACK_STATUS.has(error?.status) ||
+  TURNED_BACK_CODES.has(error?.code) ||
+  (error?.status === 429 && error.code !== "rate_limited");
 
 /** The server is still busy with the first send of this very request. */
 const isStillWorking = (error) => error?.code === "idempotency_conflict";
@@ -60,11 +66,19 @@ const gatewayGaveUp = (error) =>
   (error?.status === 502 && !error.code) ||
   NO_ANSWER_CODES.has(error?.code);
 
-/** The browser got nothing back at all. */
-const connectionLost = (error) =>
-  error?.state === OMEGA_STATE.UNAVAILABLE &&
+/** An answer that broke off after its first part comes as a bare error. */
+const brokeOff = (error) =>
+  Boolean(error) &&
+  error.state == null &&
   error.status == null &&
-  (error.code ?? "network_error") === "network_error";
+  !placeChanged(error);
+
+/** The browser got nothing back at all, or not all of it. */
+const connectionLost = (error) =>
+  brokeOff(error) ||
+  (error?.state === OMEGA_STATE.UNAVAILABLE &&
+    error.status == null &&
+    (error.code ?? "network_error") === "network_error");
 
 /** Nobody can say whether the work was done. A plain refusal is an answer. */
 export const isUnanswered = (error) =>
@@ -78,11 +92,12 @@ export const sendAgainDelay = (count) =>
   Math.min(400 * 2 ** Math.max(count, 0), 4000);
 
 /**
- * Whether a request may be sent again with its key. Asking again while the
- * server is still working, or when the connection is back, gives the answer
- * once it is ready. Never when the gateway gave up, the sandbox machine was
- * out or the server tried and failed: the work may have been done, and the
- * server no longer knows the key.
+ * Whether the page may send a request again by itself, `sinceSentMs` after its
+ * key was sent for the first time. Asking again while the server is still
+ * working, or when the connection is back, gives the answer once it is ready.
+ * Never when the gateway gave up, the sandbox machine was out or the server
+ * tried and failed: the work may have been done, and the server no longer
+ * knows the key.
  */
 export function maySendAgain(count, error, sinceSentMs) {
   if (sinceSentMs + sendAgainDelay(count) > SAME_REQUEST_MS) return false;
@@ -102,9 +117,12 @@ export function makeErrorText(error, { what, where }) {
     isStillWorking(error) ||
     error.status === 504 ||
     error.code === "omega_remote_timeout";
-  return slow
-    ? `${what} is taking longer than usual and may still come. Look in ${where} in a few minutes, and try again only if it is not there.`
-    : `${sandboxErrorText(error)} ${what} may have been made all the same: look in ${where} before you try again.`;
+  if (slow)
+    return `${what} is taking longer than usual and may still come. Look in ${where} in a few minutes, and try again only if it is not there.`;
+  const why = brokeOff(error)
+    ? "The answer did not arrive complete."
+    : sandboxErrorText(error);
+  return `${why} ${what} may have been made all the same: look in ${where} in a few minutes, before you try again.`;
 }
 
 /**
@@ -141,12 +159,14 @@ export function useMakeOnce(
     async (api, { input, idempotencyKey }) => {
       const request = last.current;
       request.sentAt ??= Date.now();
-      // A connection that is back, or a laptop that wakes up, only later.
-      if (request.failure && Date.now() - request.sentAt > SAME_REQUEST_MS)
+      // A connection that is back, or a laptop that wakes up, only later. The
+      // press itself is always sent.
+      if (request.sent && Date.now() - request.sentAt > SAME_REQUEST_MS)
         throw request.failure;
       // Sent again from another workspace, it would make a second one there.
       if (requestPlace() !== request.place)
         throw request.failure ?? new Error(PLACE_CHANGED);
+      request.sent = true;
       try {
         return await run(api, input, { idempotencyKey });
       } catch (error) {
@@ -191,6 +211,8 @@ export function useMakeOnce(
       place: requestPlace(),
       // Still true when this press is turned back on the way.
       failure: again ? before.failure : null,
+      // The server counts from the first send of the key.
+      sentAt: again ? before.sentAt : null,
     };
     mutation.mutate({ input, idempotencyKey });
   };
