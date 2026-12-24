@@ -144,7 +144,40 @@ describe("File viewer: a long file", () => {
     expect(screen.queryByTestId("hub-file-more-lines")).not.toBeInTheDocument();
   }, 30000);
 
-  it("draws as far as the last line with a finding", () => {
+  it("draws the lines around a finding far down, and says which are left out", () => {
+    const all = LINES_AT_ONCE * 2;
+    const marked = all - 1000;
+    show({
+      text: text(all),
+      marks: [{ line: marked, kind: "finding", rule: "eval", text: "eval()" }],
+    });
+    // Reading the pane's text once is much faster than one query per line.
+    const drawn = (...lines) => {
+      const { textContent } = screen.getByTestId("hub-file-pane");
+      return lines.map((line) => textContent.includes(`line ${line}`));
+    };
+    expect(
+      drawn(LINES_AT_ONCE, marked - 20, marked, marked + 20),
+    ).not.toContain(false);
+    expect(
+      drawn(LINES_AT_ONCE + 1, marked - 21, marked + 21, all),
+    ).not.toContain(true);
+    expect(screen.getByTestId("hub-file-left-out")).toHaveTextContent(
+      "Lines 5,001 to 8,979 are left out here.",
+    );
+    const note = screen.getByTestId("hub-file-more-lines");
+    expect(note).toHaveTextContent(
+      "Showing 5,041 of 10,000 lines: the first 5,000 and those around each mark.",
+    );
+    const more = within(note).getByRole("button");
+    expect(more).toHaveTextContent("Show 4,959 more");
+    fireEvent.click(more);
+    expect(drawn(LINES_AT_ONCE + 1, marked, all)).not.toContain(false);
+    expect(screen.queryByTestId("hub-file-left-out")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("hub-file-more-lines")).not.toBeInTheDocument();
+  }, 30000);
+
+  it("draws the end of a file that ends soon after its first part", () => {
     show({
       text: text(total),
       marks: [{ line: total, kind: "finding", rule: "eval", text: "eval()" }],

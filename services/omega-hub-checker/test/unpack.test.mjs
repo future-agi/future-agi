@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { unpack } from "../src/unpack.mjs";
+import { DEEPEST, unpack } from "../src/unpack.mjs";
 import { fixture, rawMember, upload, zip } from "./helpers.mjs";
 
 const rules = (result) => result.findings.map((item) => item.rule);
@@ -42,6 +42,21 @@ test("a source folder is for Official entries only, and limits hold", () => {
   assert.deepEqual(rules(community), ["source"]);
   const big = Buffer.alloc(2 * 1024 * 1024 + 1, 1);
   assert.deepEqual(rules(unpack(big, { tier: "community" })), ["size"]);
+});
+
+test("a manifest that nests too deeply is refused with the reason", () => {
+  const good = fixture("good");
+  const nested = (levels) => {
+    const manifest = JSON.stringify({ ...JSON.parse(good.get("omega.hub.json").toString("utf8")), more: "HERE" });
+    const files = new Map(good).set("omega.hub.json", Buffer.from(manifest.replace('"HERE"', `${'[{"in":'.repeat(levels / 2)}0${"}]".repeat(levels / 2)}`)));
+    return unpack(upload(files), { tier: "community" });
+  };
+  // The manifest itself is the first level.
+  assert.deepEqual(nested(DEEPEST - 2).findings, []);
+  for (const levels of [DEEPEST, DEEPEST * 100]) {
+    const { findings } = nested(levels);
+    assert.deepEqual(findings.map((item) => [item.severity, item.rule, item.file, item.message]), [["block", "manifest", "omega.hub.json", "This file is nested too deeply"]]);
+  }
 });
 
 test("macOS metadata is ignored, with a note", () => {
