@@ -1029,17 +1029,10 @@ func (h *Handlers) applyOrgCacheOverrides(orgCfg *tenant.OrgConfig, rc *models.R
 	}
 
 	// Semantic caching is opt-in per org: default OFF unless the org explicitly
-	// enables cache.semantic.enabled so a different prompt is never answered
-	// with another prompt's cached reply by default.
-	const (
-		minOrgSemanticThreshold = 0.50
-		maxOrgSemanticThreshold = 1.00
-	)
+	// enables cache.semantic.enabled, so by default only an identical prompt
+	// is answered from the cache.
 	if cache.Semantic != nil && cache.Semantic.Enabled {
 		rc.Metadata["org_cache_semantic_enabled"] = "true"
-		if cache.Semantic.Threshold >= minOrgSemanticThreshold && cache.Semantic.Threshold <= maxOrgSemanticThreshold {
-			rc.Metadata["org_cache_semantic_threshold"] = strconv.FormatFloat(cache.Semantic.Threshold, 'f', 4, 64)
-		}
 	} else {
 		rc.Metadata["org_cache_semantic_enabled"] = "false"
 	}
