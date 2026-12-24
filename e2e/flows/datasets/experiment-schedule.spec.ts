@@ -10,10 +10,15 @@ import django
 django.setup()
 from model_hub.models.develop_dataset import Dataset
 from model_hub.models.experiments import ExperimentsTable
+from model_hub.services.dataset_snapshot import create_dataset_snapshot
 args = json.loads(os.environ["SEED_ARGS"])
 ds = Dataset.no_workspace_objects.get(id=args["datasetId"], organization_id=args["organizationId"])
-exp = ExperimentsTable.no_workspace_objects.create(dataset=ds, user_id=args["userId"], name="e2e-sched-" + args["suffix"])
-print(json.dumps({"experimentId": str(exp.id)}))
+def seed(name):
+    return ExperimentsTable.no_workspace_objects.create(dataset=ds, user_id=args["userId"], name=name + args["suffix"])
+exp = seed("e2e-sched-")
+create_dataset_snapshot(ds, exp, native_identity=True)
+newest = seed("e2e-sched-newest-")
+print(json.dumps({"experimentId": str(exp.id), "newestOnlyId": str(newest.id)}))
 `;
 
 test('DATA-E2E-010: experiment schedule CRUD enforces RBAC and workspace tenancy', {
@@ -23,8 +28,9 @@ test('DATA-E2E-010: experiment schedule CRUD enforces RBAC and workspace tenancy
     area: 'datasets',
     userGoal: 'Manage a dataset experiment schedule in the owner workspace while enforcing admin-only writes and cross-tenant 404 isolation.',
     steps: [
-      'create a dataset in ownerA and seed an experiment row in the owner organization and workspace',
+      'create a dataset in ownerA and seed an experiment that records its runs and one that keeps only its newest results',
       'GET and PUT /model-hub/experiments/v2/<experimentId>/schedule/ as ownerA to create and verify a daily timetable',
+      'verify the experiment that keeps only its newest results is refused with the reason',
       'verify member read succeeds while member write returns 403, sibling workspace and other org return 404, and PUT frequency off deletes the schedule row',
     ],
     backendChecks: [
@@ -50,8 +56,11 @@ test('DATA-E2E-010: experiment schedule CRUD enforces RBAC and workspace tenancy
     '-c',
     `cd /app/backend && PYTHONPATH=/app/backend python -c '${SEED_SCRIPT}'`,
   ]);
-  const { experimentId } = JSON.parse(stdout.trim().split('\n').pop() ?? '') as { experimentId: string };
-  const route = `/model-hub/experiments/v2/${experimentId}/schedule/`;
+  const { experimentId, newestOnlyId } = JSON.parse(stdout.trim().split('\n').pop() ?? '') as {
+    experimentId: string; newestOnlyId: string;
+  };
+  const routeOf = (id: string) => `/model-hub/experiments/v2/${id}/schedule/`;
+  const route = routeOf(experimentId);
   const payload = {
     frequency: 'daily', time: '07:30', weekday: 0, timezone: 'UTC',
     threshold: 1, notification_emails: ['owner@example.com'], webhook_url: 'https://hooks.example.com/services/T000/B000/e2e',
@@ -70,6 +79,11 @@ test('DATA-E2E-010: experiment schedule CRUD enforces RBAC and workspace tenancy
       [experimentId],
     );
     expect(dbRows).toEqual([{ frequency: 'daily' }]);
+
+    // A run would replace the only results of an experiment that keeps no runs.
+    const refused = await scopes.send(scopes.ownerA, 'PUT', routeOf(newestOnlyId), payload);
+    expect(refused.status).toBe(400);
+    expect(JSON.stringify(refused.body)).toContain('keeps only its newest results');
 
     expect((await scopes.send(scopes.member, 'GET', route)).status).toBe(200);
     expect((await scopes.send(scopes.member, 'PUT', route, { ...payload, threshold: 2 })).status).toBe(403);
