@@ -68,7 +68,23 @@ func providerFailure(rc *models.RequestContext, err error) error {
 	if name == "" && rc != nil {
 		name = rc.Provider
 	}
-	return attributeProviderFailure(apiErr, name, credentialOwner(rc))
+	out := attributeProviderFailure(apiErr, name, credentialOwner(rc))
+	shortWaitWhenNextServed(rc, out)
+	return out
+}
+
+// shortWaitWhenNextServed sets the wait of failure, a provider's as the client
+// gets it, when it is a connected account's 429 and something else serves the
+// next call (metaAccountPoolNextServed): the provider's wait is for the
+// account, not for the caller. Call it after the outcome is recorded.
+func shortWaitWhenNextServed(rc *models.RequestContext, failure *models.APIError) {
+	meta, _ := failure.Metadata.(map[string]any)
+	if rc == nil || rc.Metadata[metaAccountPoolNextServed] != "true" || meta["provider_status"] != http.StatusTooManyRequests {
+		return
+	}
+	if own, known := accountPoolOutcomeOwner(rc, rc.Metadata["account_pool_id"]); own || !known {
+		failure.RetryAfter, failure.RetryAfterSec = "", 1
+	}
 }
 
 // Whose credential a provider call was made with, for the message of a

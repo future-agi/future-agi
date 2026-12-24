@@ -170140,7 +170140,7 @@
             },
             "put": {
                 "operationId": "usage_v2_add-addon_update",
-                "description": "Reinstate a previously-scheduled add-on cancellation.",
+                "description": "Undo a scheduled cancellation, of a plan or of an older add-on.",
                 "parameters": [
                     {
                         "name": "data",
@@ -170339,7 +170339,7 @@
             },
             "put": {
                 "operationId": "usage_v2_addon_update",
-                "description": "Reinstate a previously-scheduled add-on cancellation.",
+                "description": "Undo a scheduled cancellation, of a plan or of an older add-on.",
                 "parameters": [
                     {
                         "name": "data",
@@ -172383,7 +172383,7 @@
             },
             "put": {
                 "operationId": "usage_v2_reinstate-addon_update",
-                "description": "Reinstate a previously-scheduled add-on cancellation.",
+                "description": "Undo a scheduled cancellation, of a plan or of an older add-on.",
                 "parameters": [
                     {
                         "name": "data",
@@ -172582,7 +172582,7 @@
             },
             "put": {
                 "operationId": "usage_v2_remove-addon_update",
-                "description": "Reinstate a previously-scheduled add-on cancellation.",
+                "description": "Undo a scheduled cancellation, of a plan or of an older add-on.",
                 "parameters": [
                     {
                         "name": "data",
@@ -190091,6 +190091,16 @@
                     "title": "Completed at",
                     "type": "string",
                     "format": "date-time"
+                },
+                "expires_at": {
+                    "title": "Expires at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "error_code": {
+                    "title": "Error code",
+                    "type": "string",
+                    "minLength": 1
                 },
                 "results": {
                     "type": "array",

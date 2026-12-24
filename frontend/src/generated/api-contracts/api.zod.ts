@@ -9212,6 +9212,8 @@ export const AgentccGatewaysGetBatchResponse = zod.object({
     max_concurrency: zod.number(),
     created_at: zod.iso.datetime({ offset: true }),
     completed_at: zod.iso.datetime({ offset: true }).optional(),
+    expires_at: zod.iso.datetime({ offset: true }).optional(),
+    error_code: zod.string().min(1).optional(),
     results: zod.array(zod.looseObject({})).optional(),
     summary: zod
       .object({
@@ -215192,7 +215194,7 @@ export const UsageV2AddAddonCreateResponse = zod.object({
 });
 
 /**
- * Reinstate a previously-scheduled add-on cancellation.
+ * Undo a scheduled cancellation, of a plan or of an older add-on.
  */
 export const UsageV2AddAddonUpdateBody = zod.looseObject({});
 
@@ -215280,7 +215282,7 @@ export const UsageV2AddonCreateResponse = zod.object({
 });
 
 /**
- * Reinstate a previously-scheduled add-on cancellation.
+ * Undo a scheduled cancellation, of a plan or of an older add-on.
  */
 export const UsageV2AddonUpdateBody = zod.looseObject({});
 
@@ -216142,7 +216144,7 @@ export const UsageV2ReinstateAddonCreateResponse = zod.object({
 });
 
 /**
- * Reinstate a previously-scheduled add-on cancellation.
+ * Undo a scheduled cancellation, of a plan or of an older add-on.
  */
 export const UsageV2ReinstateAddonUpdateBody = zod.looseObject({});
 
@@ -216234,7 +216236,7 @@ export const UsageV2RemoveAddonCreateResponse = zod.object({
 });
 
 /**
- * Reinstate a previously-scheduled add-on cancellation.
+ * Undo a scheduled cancellation, of a plan or of an older add-on.
  */
 export const UsageV2RemoveAddonUpdateBody = zod.looseObject({});
 

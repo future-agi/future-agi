@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -116,9 +117,10 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 		}
 		return pipeline.ResultContinue()
 	}
-	hasLegacyFunctions := hasRawJSONField(rc.Request.Extra, "functions")
-	hasLegacyFunctionCall := hasRawJSONField(rc.Request.Extra, "function_call")
-	if len(rc.Request.Tools) == 0 && !hasLegacyFunctions && !hasLegacyFunctionCall {
+	hasToolsVariant := hasCaseInsensitiveExtraKey(rc.Request.Extra, "tools")
+	hasLegacyFunctions := hasCaseInsensitiveExtraKey(rc.Request.Extra, "functions")
+	hasLegacyFunctionCall := hasCaseInsensitiveExtraKey(rc.Request.Extra, "function_call")
+	if len(rc.Request.Tools) == 0 && !hasToolsVariant && !hasLegacyFunctions && !hasLegacyFunctionCall {
 		return pipeline.ResultContinue()
 	}
 
@@ -126,6 +128,24 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 	if !effective.enabled {
 		return pipeline.ResultContinue()
 	}
+
+	if hasToolsVariant {
+		if err := foldToolsVariantKeys(rc.Request); err != nil {
+			return pipeline.ResultError(err)
+		}
+	}
+	if hasLegacyFunctions {
+		if err := normalizeExtraCaseKey(rc.Request.Extra, "functions", "invalid_functions"); err != nil {
+			return pipeline.ResultError(err)
+		}
+	}
+	if hasLegacyFunctionCall {
+		if err := normalizeExtraCaseKey(rc.Request.Extra, "function_call", "invalid_function_call"); err != nil {
+			return pipeline.ResultError(err)
+		}
+	}
+	hasLegacyFunctions = hasRawJSONField(rc.Request.Extra, "functions")
+	hasLegacyFunctionCall = hasRawJSONField(rc.Request.Extra, "function_call")
 
 	var legacyFunctions []legacyFunctionEntry
 	if hasLegacyFunctions {
@@ -283,6 +303,75 @@ func hasRawJSONField(extra map[string]json.RawMessage, key string) bool {
 	}
 	trimmed := bytes.TrimSpace(raw)
 	return len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null"))
+}
+
+func hasCaseInsensitiveExtraKey(extra map[string]json.RawMessage, canonical string) bool {
+	for k, raw := range extra {
+		if !strings.EqualFold(k, canonical) {
+			continue
+		}
+		trimmed := bytes.TrimSpace(raw)
+		if len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
+			return true
+		}
+	}
+	return false
+}
+
+// foldToolsVariantKeys folds any non-canonical letter-case "tools" keys from
+// req.Extra (such as "Tools" or "TOOLS") into req.Tools and removes the
+// alternate keys so policy enforcement and stripping cover every spelling.
+func foldToolsVariantKeys(req *models.ChatCompletionRequest) *models.APIError {
+	var variantKeys []string
+	for k := range req.Extra {
+		if strings.EqualFold(k, "tools") {
+			variantKeys = append(variantKeys, k)
+		}
+	}
+	sort.Strings(variantKeys)
+	for _, k := range variantKeys {
+		raw := bytes.TrimSpace(req.Extra[k])
+		delete(req.Extra, k)
+		if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
+			continue
+		}
+		var parsed []models.Tool
+		if err := json.Unmarshal(raw, &parsed); err != nil {
+			return models.ErrBadRequest("invalid_tools", fmt.Sprintf("%s must be an array of tool definitions", k))
+		}
+		req.Tools = append(req.Tools, parsed...)
+	}
+	return nil
+}
+
+// normalizeExtraCaseKey folds non-canonical letter-case spellings of canonical
+// (such as "Functions" or "Function_Call") into extra[canonical] and deletes
+// the variant keys. Duplicate non-null spellings are refused as ambiguous.
+func normalizeExtraCaseKey(extra map[string]json.RawMessage, canonical, errCode string) *models.APIError {
+	var variantKeys []string
+	for k := range extra {
+		if k != canonical && strings.EqualFold(k, canonical) {
+			variantKeys = append(variantKeys, k)
+		}
+	}
+	if len(variantKeys) == 0 {
+		return nil
+	}
+	sort.Strings(variantKeys)
+	hasCanonical := hasRawJSONField(extra, canonical)
+	for _, k := range variantKeys {
+		raw := bytes.TrimSpace(extra[k])
+		delete(extra, k)
+		if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
+			continue
+		}
+		if hasCanonical {
+			return models.ErrBadRequest(errCode, fmt.Sprintf("duplicate %s field under multiple letter cases", canonical))
+		}
+		extra[canonical] = raw
+		hasCanonical = true
+	}
+	return nil
 }
 
 func parseLegacyFunctions(raw json.RawMessage) ([]legacyFunctionEntry, *models.APIError) {

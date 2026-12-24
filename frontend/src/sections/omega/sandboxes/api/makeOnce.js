@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { OMEGA_STATE } from "../../shared/omegaStates";
+import { wouldWait } from "../lib/notSent";
 import { isSandboxMachineDown, sandboxErrorText } from "../lib/offerCopy";
 import { PLACE_CHANGED, requestPlace } from "../lib/requestPlace";
 import {
@@ -188,7 +189,11 @@ export function useMakeOnce(
       }
     },
     {
+      // The first send goes out at once. One whose answer was lost waits for
+      // the connection, because only the server can say what became of it.
+      networkMode: "offlineFirst",
       retry: (count, error) =>
+        !wouldWait(error) &&
         maySendAgain(count, error, Date.now() - last.current.sentAt),
       retryDelay: sendAgainDelay,
       onSuccess: (made) =>
