@@ -1,4 +1,5 @@
-"""A yank, or its undo, at the same moment as the publisher's unlist: two real transactions."""
+"""A yank, or its undo, at the same moment as another change of the entry or its publisher: two
+real transactions."""
 
 from __future__ import annotations
 
@@ -75,3 +76,53 @@ def test_the_unlist_is_not_lost(world, action):
     assert (unlisted.status_code, acted.status_code) == (200, 200)
     assert Entry.objects.get().status == "unlisted"
     assert world.c.get(ENTRY).status_code == 410
+
+
+CAROLS = "/omega-hub/v1/review/versions/c-test/first-agent/1.0.0"
+PUBLISHER = "/omega-hub/v1/review/publishers/c-test"
+MOVE = "/omega-hub/v1/review/entries/c-test/first-agent/move"
+NOTE = {"reason": "It holds a key.", "note": "The wrong version."}
+
+
+def _carols_entry(world, action):
+    """An entry of a publisher that can be suspended, ready for the action, and two maintainers."""
+    publish(world, "first-agent", token=world.token_c, publisher="c-test")
+    one, two = session_client(world.maint_a), session_client(world.maint_b)
+    if action == "unyank":
+        assert one.post(f"{CAROLS}/yank", NOTE, format="json").status_code == 200
+    return one, two
+
+
+@pytest.mark.parametrize("action", ["yank", "unyank"])
+@pytest.mark.parametrize(
+    ("change", "data"), [("suspend", {}), ("rename", {"toHandle": "carol-labs"})]
+)
+def test_a_change_of_the_publisher_waits_for_it(world, action, change, data):
+    one, two = _carols_entry(world, action)
+    acted, changed = _overlapping(
+        lambda: one.post(f"{CAROLS}/{action}", NOTE, format="json"),
+        lambda: two.post(f"{PUBLISHER}/{change}", {**NOTE, **data}, format="json"),
+    )
+    assert (acted.status_code, changed.status_code) == (200, 200), changed.content
+    entry = Entry.objects.get()
+    if change == "suspend":
+        assert entry.status == "removed" and entry.publisher.suspended_at
+    else:
+        assert entry.ref == "carol-labs/first-agent"
+
+
+def test_an_entry_that_has_just_moved_is_refused_with_words(world):
+    one, two = _carols_entry(world, "yank")
+    owner = session_client(world.carol)
+    moved, unlisted = _overlapping(
+        lambda: one.post(MOVE, {"toPublisher": "future-agi", **NOTE}, format="json"),
+        lambda: owner.post(
+            "/omega-hub/v1/entries/c-test/first-agent/unlist", {}, format="json"
+        ),
+    )
+    assert (moved.status_code, unlisted.status_code) == (200, 409)
+    assert "has just moved" in unlisted.json()["error"]["message"]
+    entry = Entry.objects.get()
+    assert (entry.ref, entry.status) == ("future-agi/first-agent", "listed")
+    yanked = two.post(f"{CAROLS}/yank", NOTE, format="json")
+    assert yanked.status_code != 200  # the old address does not act on it either

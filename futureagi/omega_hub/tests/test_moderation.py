@@ -393,6 +393,7 @@ def test_a_maintainer_undoes_a_yank_and_the_same_version_is_latest_again(world):
     assert event.data["ref"] == "future-agi/first-agent@1.0.0"
     again = world.b.post(f"{YANK}/unyank", {"note": "Again."}, format="json")
     assert again.status_code == 409
+    assert "Somebody may have undone it" in again.json()["error"]["message"]
 
 
 def test_an_undone_yank_stays_undone_when_the_entry_is_removed_and_restored(world):
@@ -432,4 +433,5 @@ def test_a_blocked_version_stays_yanked(world):
     )
     refused = world.b.post(f"{YANK}/unyank", {"note": "Undo."}, format="json")
     assert refused.status_code == 409, refused.content
+    assert "on the blocklist" in refused.json()["error"]["message"]
     assert Entry.objects.get().latest_version is None

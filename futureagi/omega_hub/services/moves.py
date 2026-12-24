@@ -9,6 +9,7 @@ from omega_hub import reserved
 from omega_hub.errors import HubError
 from omega_hub.models import Entry, EntryRedirect, Publisher, PublisherRedirect
 from omega_hub.services import audit, cache_keys, notify
+from omega_hub.services.moderation import locked_entry, locked_publisher
 from omega_hub.services.publish import refresh_entry
 from omega_hub.services.publishers import check_handle
 from omega_hub.services.refs import reference_used
@@ -23,11 +24,7 @@ def _note(note) -> str:
 @transaction.atomic
 def move_entry(user, entry: Entry, *, to_publisher=None, to_name=None, note) -> Entry:
     note = _note(note)
-    entry = (
-        Entry.objects.select_for_update(of=("self",))
-        .select_related("publisher")
-        .get(pk=entry.pk)
-    )
+    entry = locked_entry(entry)
     target_publisher = entry.publisher
     if to_publisher not in (None, "", entry.publisher.handle):
         found_publisher = Publisher.objects.filter(handle=to_publisher).first()
@@ -79,7 +76,7 @@ def move_entry(user, entry: Entry, *, to_publisher=None, to_name=None, note) -> 
 @transaction.atomic
 def rename_publisher(user, publisher: Publisher, *, to_handle, note) -> Publisher:
     note = _note(note)
-    publisher = Publisher.objects.select_for_update().get(pk=publisher.pk)
+    publisher = locked_publisher(publisher)
     if publisher.tier == Publisher.Tier.OFFICIAL:
         raise HubError(
             "OMEGA_HUB_FORBIDDEN", 403, "the Official publisher keeps its handle"
