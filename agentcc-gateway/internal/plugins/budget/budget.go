@@ -1353,9 +1353,15 @@ func extractIdentity(rc *models.RequestContext) identity {
 		keyName:   rc.Metadata["auth_key_name"],
 		keyID:     rc.Metadata["auth_key_id"],
 		keyPrefix: rc.Metadata["auth_key_prefix"],
-		// Per-model spend is booked, and checked, under the model sent: a
+		// Per-model spend is booked, and checked, under the model sent: the
+		// fallback model when a scheduled replay already chose one, otherwise a
 		// routing override's model when it renamed the request (OME-1005).
-		model: rc.SpendModel(),
+		model: func() string {
+			if rc.FallbackModel != "" {
+				return budgetpkg.CanonicalModel(rc.FallbackModel)
+			}
+			return rc.SpendModel()
+		}(),
 		tags:  extractTags(rc),
 	}
 	if id.team == "" {
