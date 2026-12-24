@@ -262,7 +262,8 @@ func TestModelWithoutAKnownMaximumIsLoggedOnce(t *testing.T) {
 
 // A price step that the prompt can reach and the gateway's larger limit both
 // raise the hold. Neither raises the charge of a call with no answer: it is
-// what the same call costs at the base prices with the smallest limit.
+// what the same call costs at the base prices with the smallest limit. The case
+// with the caller's limit is a guard: the gateway sets no limit there.
 func TestUnansweredCallPaysNeitherForAStepNorForTheLargerLimit(t *testing.T) {
 	base := models.PriceCard{Prompt: 1e-6, Completion: 2e-6, Source: models.PriceSourceCatalog}
 	stepped := base

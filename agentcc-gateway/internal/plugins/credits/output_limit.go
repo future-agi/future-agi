@@ -28,8 +28,9 @@ const (
 	// inputMargin widens the prompt estimate where the context must fit the
 	// prompt and the limit: a provider refuses a limit that does not fit. The
 	// tokenizers of 7 open models count at most 1.06 times the estimate for
-	// prose and 1.45 times for numbers, JSON, hex and emoji; only random letters
-	// and digits go above 1.5. Claude and Gemini publish no such counts.
+	// prose and 1.45 times for numbers, JSON, hex and emoji. Random letters and
+	// digits are not covered (up to 2.57 times). Claude and Gemini publish no
+	// such counts: for them 1.5 is an assumption.
 	inputMargin = 1.5
 )
 
