@@ -20,7 +20,8 @@ the lens is tried again once its unsorted answers have grown by a quarter, or
 TRIED_FOR later.
 
 Its spend is logged, never billed: Topics bills per unit read. Without a
-model nothing grows.
+model nothing grows, and a night when either model does not answer changes
+nothing: the next one starts from the same answers.
 """
 
 from __future__ import annotations
@@ -138,10 +139,13 @@ def grow(project_id, lens_id: str, *, model_allowed: bool = True) -> int:
     question = choose.question_of(lens)
     open_topics = assign.topic_choices(project, lens_id)
     spend = Spend()
+    chosen: dict[str, str | None] = dict.fromkeys(texts.values())
     try:
-        asked = choose.Ask(question, open_topics, list(texts.values()))
-        chosen = choose.choose([asked], spend)[0]
-        left = [text for text in texts.values() if chosen.get(text) is None]
+        if open_topics:
+            chosen = choose.answers(question, open_topics, texts.values(), spend)
+        # The model said that no topic covers these. What it left out is put
+        # to it once more, with the new topics.
+        left = [text for text in texts.values() if chosen.get(text, "") is None]
         drafts = design.design(
             left[: discover.SAMPLE_SIZE],
             context=_context(project, config, lens, facts),
@@ -157,8 +161,9 @@ def grow(project_id, lens_id: str, *, model_allowed: bool = True) -> int:
                 replace(choice, key=f"{NEW}{choice.key}")
                 for choice in discover.choices_of(drafts)
             ]
-            asked = choose.Ask(question, [*open_topics, *new], left)
-            chosen.update(choose.choose([asked], spend)[0])
+            rest = [text for text in texts.values() if chosen.get(text) is None]
+            every = [*open_topics, *new]
+            chosen.update(choose.answers(question, every, rest, spend))
     except InsightModelError:
         logger.warning("topics_grow_model_unavailable", project_id=str(project.id))
         return 0

@@ -224,6 +224,35 @@ def test_a_model_that_is_down_leaves_the_lens_as_it_is(project, refunds, monkeyp
     assert set(where(project).values()) == {(None, None)}
 
 
+@pytest.mark.parametrize("silent_after_the_design", [False, True])
+def test_a_sorting_model_that_is_silent_says_nothing_of_the_topics(
+    project, refunds, monkeypatch, silent_after_the_design
+):
+    """Only the fast model is down: that no topic fits is not what it said,
+    so nothing is designed from it, stored or remembered."""
+    prompts = models(monkeypatch, {"invoice": "Invoices", "card": "Cards"}, [BILLING])
+    answering = _offered(choose.chat_json, "Invoices", "Cards")
+    down = [True]
+
+    def pick(system, prompt, **kwargs):
+        if down and silent_after_the_design == ("(part of Billing)" in prompt):
+            raise InsightModelError("Rate limited", unavailable=True)
+        return answering(system, prompt, **kwargs)
+
+    monkeypatch.setattr(choose, "chat_json", pick)
+    add(project, 30, "invoice", E2)
+    add(project, 30, "card", E3)
+
+    assert grow.grow(project.pk, "want") == 0
+
+    assert len(prompts) == silent_after_the_design
+    assert set(where(project).values()) == {(None, None)}
+    # The next night the model is back.
+    down.clear()
+    assert grow.grow(project.pk, "want") == 3
+    assert where(project)["want-card-centroid-7"] == ("Billing", "Cards")
+
+
 def test_what_no_topic_fits_is_not_asked_about_every_night(
     project, refunds, monkeypatch
 ):

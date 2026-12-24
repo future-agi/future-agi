@@ -80,10 +80,7 @@ def claims(
         yet and adds their picks to it; returns how many of the group a
         changed topic takes."""
         texts = {session.statement for session in group} - said.keys()
-        found = choose.choose([choose.Ask(question, offered, sorted(texts))], spend)[0]
-        if len(found) * 2 < len(texts):
-            raise InsightModelError("Most answers got no reply.", unavailable=True)
-        said.update(found)
+        said.update(choose.answers(question, offered, texts, spend))
         return sum(settle(session, said.get(session.statement)) for session in group)
 
     try:

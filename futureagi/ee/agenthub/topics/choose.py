@@ -189,6 +189,23 @@ def _said(answer, keys: dict[str, str]) -> tuple[bool, str | None]:
     return True, None if closest else key
 
 
+def answers(
+    question: str,
+    choices: list[Choice],
+    statements: Iterable[str],
+    spend: Spend | None = None,
+) -> dict[str, str | None]:
+    """``choose`` for one set of statements, for a caller that acts on "none".
+    InsightModelError when most of them got no answer: a model that is silent
+    has not said that no topic fits."""
+    distinct = {text for text in statements if text}
+    found: dict[str, str | None]
+    (found,) = choose([Ask(question, choices, list(distinct))], spend)
+    if len(found) * 2 < len(distinct):
+        raise InsightModelError("Most answers got no reply.", unavailable=True)
+    return found
+
+
 def choose(asks: Iterable[Ask], spend: Spend | None = None) -> list[dict]:
     """``{statement: the chosen topic's key, or None for no topic}`` for each
     ask, in order. A statement the model was not or could not be asked is not

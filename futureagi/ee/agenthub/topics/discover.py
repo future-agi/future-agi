@@ -546,11 +546,7 @@ def folded(drafts: list[design.Draft], held: dict, least: int) -> list[tuple]:
 def _chosen(drafts, texts: list[str], question: str, spend: Spend) -> dict:
     """{text: key of its topic or None}. InsightModelError when most of the
     texts got no answer."""
-    asked = choose.Ask(question, choices_of(drafts), texts)
-    (found,) = choose.choose([asked], spend)
-    if len(found) * 2 < len(set(texts)):
-        raise InsightModelError(NOTHING_READ, unavailable=True)
-    return found
+    return choose.answers(question, choices_of(drafts), texts, spend)
 
 
 def _node(draft: design.Draft, members: list[str], *, level: int):
