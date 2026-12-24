@@ -4,14 +4,14 @@ import { flowAnnotation } from "../../lib/flow-meta";
 const UI_READY = 60_000;
 
 test(
-  "GW-E2E-027: gateway overview, models catalog/detail/auto, and capabilities and runs redirects render cleanly",
+  "GW-E2E-027: gateway overview, models catalog/detail/auto, capabilities redirect, and runs pages render cleanly",
   {
     tag: ["@flow"],
     annotation: flowAnnotation({
       id: "GW-E2E-027",
       area: "gateway",
       userGoal:
-        "A user browses gateway overview, configured models, model detail and auto routing, is taken to Logs from a runs URL, and sees clean fallbacks when managed-models routes are not installed",
+        "A user browses gateway overview, configured models, model detail, auto routing, and agent runs, and sees clean fallbacks when managed-models routes are not installed",
       steps: [
         "seed a provider credential with a model for the isolated organization",
         "open /dashboard/gateway/overview and verify it redirects cleanly to /dashboard/gateway Overview",
@@ -19,12 +19,12 @@ test(
         "open /dashboard/gateway/models/catalog, /models/your, and /models/auto",
         "open /dashboard/gateway/models/:provider/:model and verify the model detail view and tabs",
         "open /dashboard/gateway/capabilities and verify redirect back to Overview when managed models are not offered",
-        "open /dashboard/gateway/runs and /dashboard/gateway/runs/:runId and verify both redirect to Logs, with no Runs link on the page",
+        "open /dashboard/gateway/runs, open a run id to /dashboard/gateway/runs/:runId, and navigate back to Runs",
       ],
       backendChecks: [
         "provider credential creation succeeds for the organization and exposes the seeded model on /agentcc/gateways/default/providers/",
         "missing /agentcc/managed-models/ route (404) does not fail the gateway Overview, Models, Model Detail, or Auto routing pages",
-        "request-logs read behind the Logs page a runs URL opens succeeds cleanly",
+        "the grouped runs read behind /dashboard/gateway/runs and the run_id read behind a run's page succeed cleanly",
       ],
     }),
   },
@@ -95,22 +95,31 @@ test(
       timeout: UI_READY,
     });
 
-    // The Runs pages are hidden (frontend shell/page-status.js): the list and
-    // any run id open Logs, and nothing links to them.
-    for (const path of [
-      "/dashboard/gateway/runs",
-      `/dashboard/gateway/runs/${runId}`,
-    ]) {
-      await page.goto(path, { waitUntil: "domcontentloaded" });
-      await expect(page).toHaveURL(/\/dashboard\/gateway\/logs\/?$/, {
-        timeout: UI_READY,
-      });
-      await expect(
-        page.getByRole("heading", { level: 1, name: "Request logs" }),
-      ).toBeVisible({ timeout: UI_READY });
-    }
+    const runsRead = page.waitForResponse((response) =>
+      response.url().includes("/agentcc/request-logs/runs/"),
+    );
+    await page.goto("/dashboard/gateway/runs", {
+      waitUntil: "domcontentloaded",
+    });
     await expect(
-      page.getByRole("link", { name: "Runs", exact: true }),
-    ).toHaveCount(0);
+      page.getByRole("heading", { level: 1, name: "Runs" }),
+    ).toBeVisible({ timeout: UI_READY });
+    expect((await runsRead).status()).toBe(200);
+    await expect(
+      page.getByText("No agent runs in the last 24 hours"),
+    ).toBeVisible({ timeout: UI_READY });
+
+    await page.getByLabel("Open a run by id").fill(runId);
+    await page.getByRole("button", { name: "Open", exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`/dashboard/gateway/runs/${runId}`));
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Run not found" }),
+    ).toBeVisible({ timeout: UI_READY });
+    // The page's back link; the gateway rail carries a Runs link of its own.
+    await page
+      .getByRole("main")
+      .getByRole("link", { name: "Runs", exact: true })
+      .click();
+    await expect(page).toHaveURL(/\/dashboard\/gateway\/runs\/?$/);
   },
 );

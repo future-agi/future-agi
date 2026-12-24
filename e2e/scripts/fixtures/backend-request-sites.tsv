@@ -67,6 +67,9 @@ flows/dashboards/trace-star-annotation-widget.spec.ts	factory ingestion=request	
 flows/dashboards/trace-text-annotation-widget.spec.ts	factory ingestion=request	1	collector
 flows/dashboards/widget-y-axis.spec.ts	factory req=request	4	collector
 flows/dashboards/widget-y-axis.spec.ts	send req.post `${cfg.collectorUrl}/v1/traces`	1	reviewed first-hop expression
+flows/datasets/dataset-public-link.spec.ts	factory signedOut=browser	1	browser; not an API context
+flows/datasets/import-from-production-traces.spec.ts	factory req=request	1	collector
+flows/datasets/list-organize-persists.spec.ts	factory otherBrowser=browser	1	browser; not an API context
 flows/datasets/pdf-document-preview.parts.ts	attached context.request	1	managed storage
 flows/error-feed/escalation-settings-scope.spec.ts	factory req=request	1	collector
 flows/error-feed/slack-alert.spec.ts	factory req=request	1	collector + Slack mock :28081
@@ -85,6 +88,7 @@ flows/evals/eval-task.spec.ts	factory req=request	1	collector
 flows/evals/link-destinations.spec.ts	factory req=request	1	link canaries :28082/:28083
 flows/evals/link-destinations.spec.ts	send req.get `${url}/requests`	2	reviewed first-hop expression
 flows/evals/recalculate-task-result.spec.ts	factory req=request	1	collector
+flows/evals/task-evaluator-version.spec.ts	factory req=request	1	collector
 flows/evals/task-filter-submit.spec.ts	factory req=request	1	collector
 flows/evals/task-usage-trace-drawer.spec.ts	factory req=request	1	collector
 flows/evals/version-test-mapping.spec.ts	factory req=request	1	collector
@@ -99,6 +103,8 @@ flows/gateway/key-guardrail-policy.spec.ts	factory gateway=request	1	gateway →
 flows/gateway/key-guardrail-policy.spec.ts	send gateway.get '/-/orgs/configs'	2	reviewed first-hop expression
 flows/gateway/key-guardrail-policy.spec.ts	send gateway.post '/v1/chat/completions'	2	reviewed first-hop expression
 flows/gateway/key-guardrail-policy.spec.ts	send gateway.post '/v1/responses'	1	reviewed first-hop expression
+flows/gateway/key-rotate-and-expiry.spec.ts	factory gateway=request	1	gateway → mock-LLM
+flows/gateway/key-rotate-and-expiry.spec.ts	send gateway.get '/v1/key'	1	reviewed first-hop expression
 flows/gateway/key-secret-rotation.spec.ts	factory gateway=request	1	gateway → mock-LLM
 flows/gateway/key-secret-rotation.spec.ts	send gateway.get '/v1/key'	1	reviewed first-hop expression
 flows/gateway/notification-channel-edit-and-test.spec.ts	factory accounts=request	1	ApiClient

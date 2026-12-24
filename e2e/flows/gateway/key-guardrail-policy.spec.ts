@@ -313,7 +313,10 @@ test('GW-E2E-007: an admin applies a guardrail policy to one gateway key, first 
       await dialog.getByRole('textbox', { name: 'Description', exact: true }).fill(keywordDescription);
       await picker.fill(keywordKey.name);
       await page.getByRole('option', { name: new RegExp(`^${keywordKey.name} \\(`) }).click({ timeout: UI_READY });
-      await dialog.getByRole('radio', { name: 'Enforce', exact: true }).check();
+      // The chosen key's chip moves the form down as it appears; a click in that
+      // moment lands beside the radio.
+      const enforce = dialog.getByRole('radio', { name: 'Enforce', exact: true });
+      await expect(async () => { await enforce.check({ timeout: 2_000 }); }).toPass({ timeout: UI_READY });
       await dialog.getByRole('checkbox', { name: 'Keyword Blocklist', exact: true }).check();
       const writes: string[] = [];
       const observeWrite = (req: import('@playwright/test').Request) => {

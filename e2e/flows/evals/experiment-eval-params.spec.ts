@@ -24,6 +24,7 @@ test('EVAL-E2E-027: experiment wizard and Manage Evals drawer preserve word_coun
       'POST /model-hub/experiments/v2/ persists UserEvalMetric.config.params as coerced integers {min_words: 1, max_words: 30}',
       'all 3 experiment rows complete with passing word_count_in_range verdicts',
       'Manage Evals drawer persists UserEvalMetric.config.params as coerced integers {min_words: 1, max_words: 25}',
+      'the scores of the evaluation added in the drawer are kept in a recorded run of the experiment',
     ],
   }),
 }, async ({ page, actor, probe, mockModel }, testInfo) => {
@@ -187,8 +188,10 @@ test('EVAL-E2E-027: experiment wizard and Manage Evals drawer preserve word_coun
   // 4. Open Experiment Detail page and add a second word_count_in_range via Manage Evals drawer
   await page.goto(`/dashboard/develop/${datasetId}?tab=experiments`, { waitUntil: 'domcontentloaded' });
   await page.getByText(expName, { exact: true }).first().click();
-  await expect(page.getByRole('button', { name: /^Add evaluations$/i }).first()).toBeVisible({ timeout: UI_READY });
-  await page.getByRole('button', { name: /^Add evaluations$/i }).first().click();
+  // The page shows the recorded run; at this window width its action bar keeps Add evaluations in More.
+  const resultsBar = page.locator('[data-action-bar="results"]');
+  await resultsBar.getByRole('button', { name: 'More actions', exact: true }).click({ timeout: UI_READY });
+  await page.getByRole('menuitem', { name: 'Add evaluations', exact: true }).click();
 
   // The drawer shows a skeleton until its list loads; the wizard's eval is in it, so Add always appears.
   const headerAdd = page.getByText(/^(?:Evals \(\d+\)|\d+ of \d+ selected)$/).locator('..')
@@ -233,4 +236,18 @@ test('EVAL-E2E-027: experiment wizard and Manage Evals drawer preserve word_coun
     );
     return metrics[0]?.config?.params ?? null;
   }, POLL.ASYNC_JOB).toEqual({ min_words: 1, max_words: 25 });
+
+  // PG Check 3: its scores are in a recorded run, which is what the page reads.
+  await expect.poll(async () => {
+    const items = await probe.pg<{ status: string }>(
+      `SELECT ref->>'status' AS status
+         FROM model_hub_experimentrun run
+         JOIN model_hub_experimentrunitem item ON item.run_id = run.id AND NOT item.deleted
+         CROSS JOIN LATERAL jsonb_array_elements(item.score_refs) ref
+         JOIN model_hub_userevalmetric metric ON metric.id::text = ref->>'metric_id'
+        WHERE run.experiment_id = $1 AND NOT run.deleted AND metric.name = $2`,
+      [experimentId, drawerEvalName],
+    );
+    return items.map((item) => item.status);
+  }, POLL.ASYNC_JOB).toEqual(['assessed', 'assessed', 'assessed']);
 });
