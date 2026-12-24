@@ -137,14 +137,14 @@ describe("the size of a running sandbox", () => {
   });
 
   /** A page whose sandbox and limits the test can change. */
-  function changing(sandbox, caps) {
+  function changing(sandbox, caps, resize = resized) {
     let set;
     const Page = () => {
       const [now, setNow] = React.useState({ sandbox, caps });
       set = (next) => act(() => setNow((before) => ({ ...before, ...next })));
       return <OverviewTab {...now} />;
     };
-    renderSandboxes(<Page />, { api: fakeApi({ resize: resized }) });
+    renderSandboxes(<Page />, { api: fakeApi({ resize }) });
     return (next) => set(next);
   }
 
@@ -194,10 +194,10 @@ describe("the size of a running sandbox", () => {
     show(SMALL, resized, {
       ...CAPS_V2,
       customLimits: false,
-      createRefusal: { field: "sizes", code: "size_unavailable" },
+      createRefusal: { field: "size", reason: "No size is offered here." },
     });
     const says = box().getByTestId("resize-fixed");
-    expect(says).toHaveTextContent("It keeps the size it was made with.");
+    expect(says).toHaveTextContent("It keeps the size it has now.");
     expect(says).not.toHaveTextContent("new sandbox");
   });
 
@@ -207,6 +207,84 @@ describe("the size of a running sandbox", () => {
     await pick(memory(), "1 GiB");
     expect(box().getByTestId("resize-less-memory")).toHaveTextContent(
       "Programs in this sandbox that use more than 1 GiB now can be ended by this.",
+    );
+  });
+
+  it("shows the size it has when it goes to sleep after a choice", async () => {
+    const set = changing(SMALL, CAPS_V2);
+    await pick(cpu(), "2 vCPU");
+    await pick(memory(), "4 GiB");
+    set({ sandbox: { ...SMALL, state: "hibernated" } });
+    expect(cpu()).toHaveTextContent("0.5 vCPU");
+    expect(memory()).toHaveTextContent("1 GiB");
+    expect(box().queryByText(/omega sandbox resize/)).toBeNull();
+    // The choice is still there when it runs again.
+    set({ sandbox: SMALL });
+    expect(cpu()).toHaveTextContent("2 vCPU");
+  });
+
+  it("forgets a choice that was put back, also when somebody else changes the size", async () => {
+    const set = changing(SMALL, CAPS_V2);
+    await pick(memory(), "2 GiB");
+    await pick(memory(), "1 GiB");
+    set({ sandbox: { ...SMALL, limits: { cpus: 0.5, memoryMb: 4096 } } });
+    expect(memory()).toHaveTextContent("4 GiB");
+    expect(button()).toBeDisabled();
+  });
+
+  it("says that it is not known when no answer came, until the new size is there", async () => {
+    const lost = Object.assign(
+      new Error("Your browser couldn't reach Omega."),
+      {
+        state: "unavailable",
+        code: "network_error",
+      },
+    );
+    const set = changing(SMALL, CAPS_V2, async () => {
+      throw lost;
+    });
+    await pick(cpu(), "2 vCPU");
+    apply();
+    expect(await screen.findByTestId("resize-error")).toHaveTextContent(
+      "It is not known whether the size was changed.",
+    );
+    expect(button()).toBeEnabled();
+    set({ sandbox: { ...SMALL, limits: { cpus: 2, memoryMb: 1024 } } });
+    expect(screen.queryByTestId("resize-error")).toBeNull();
+    expect(button()).toBeDisabled();
+  });
+
+  it("takes a refusal away once another size is picked", async () => {
+    const refused = vi.fn(async () => {
+      throw Object.assign(new Error("Too large for this workspace."), {
+        status: 422,
+        code: "quota_exceeded",
+      });
+    });
+    show(SMALL, refused);
+    await pick(cpu(), "2 vCPU");
+    apply();
+    // This server has no plans.
+    expect((await screen.findByTestId("resize-error")).textContent).toBe(
+      "Too large for this workspace.",
+    );
+    await pick(cpu(), "1 vCPU");
+    expect(screen.queryByTestId("resize-error")).toBeNull();
+  });
+
+  it("takes from the server whether the sandbox got larger or smaller", async () => {
+    // The page still thinks it has 1 GiB; somebody had given it 4.
+    show(SMALL, async (id, input) => {
+      const answer = await resized(id, input);
+      return {
+        ...answer,
+        resize: { ...answer.resize, direction: "downscale" },
+      };
+    });
+    await pick(memory(), "2 GiB");
+    apply();
+    expect(await screen.findByTestId("resize-receipt")).toHaveTextContent(
+      "Downscale applied",
     );
   });
 
