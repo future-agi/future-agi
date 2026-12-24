@@ -2008,6 +2008,28 @@ With Redis, the gateway serves the tools of MCP servers whose shared token or
 API key is kept in the credential vault. Without Redis, a removal holds on the
 gateway that got it.
 
+### MCP: tool approvals and tool call limits work on every virtual server
+
+- A virtual server that is created or changed in the console now gets an id, and
+  keeps it. `update-config` answers 400 when a request sets or changes an id.
+- For a virtual server that is stored without an id, the gateway uses its name.
+  Its tool approvals and its tool call limits then work without a new save. Each
+  virtual server has its own approvals and counters.
+- When another virtual server of the organization has that name as its id, the
+  gateway does not guess. A call that needs an approval or has a limit is refused
+  with `policy_unavailable`, and the gateway's log says which virtual server has no
+  id. To give it one, save the organization's MCP settings in the console.
+
+Proof: `TestVirtualServersWithoutAnIDKeepTheirOwnApprovals`,
+`TestVirtualServersWithoutAnIDKeepTheirOwnLimits`,
+`TestAVirtualServerWhoseNameIsAnotherOnesID`,
+`agentcc/tests/test_mcp_console_virtual_server_ids.py`.
+
+**Who notices:** organizations with approvals or tool call limits on a virtual
+server from the console. **What to do:** nothing. When a stored virtual server gets
+its id, its counters start again, and a call that waits for an approval must ask
+again, once.
+
 ### Provider type defaults before validation
 
 **PROVIDER-PRESET-ORDER-1.** A config.yaml provider's `type` now fills preset

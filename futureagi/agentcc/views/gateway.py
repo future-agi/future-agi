@@ -118,6 +118,7 @@ from agentcc.serializers.org_config import (
     futureagi_checks,
     ip_acl_error,
     mcp_server_id_error,
+    mcp_with_virtual_server_ids,
     prepare_guardrail_eval_ids,
     prepare_inline_policy_eval_ids,
     privacy_patterns_error,
@@ -1721,6 +1722,12 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                         reason = None
                     if reason:
                         raise SettingsRefused(reason)
+                    if field == "mcp":
+                        try:
+                            value = mcp_with_virtual_server_ids(value, existing)
+                        except DRFValidationError as e:
+                            # Worded from the virtual server's name and the rule.
+                            raise SettingsRefused(str(e.detail[0])) from None
                     if field == "guardrails":
                         # The key policies the request sends, checked as the
                         # key-policy API checks them. After the merged
