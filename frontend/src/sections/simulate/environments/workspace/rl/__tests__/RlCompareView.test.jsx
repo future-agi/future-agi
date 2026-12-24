@@ -112,6 +112,20 @@ describe("RlCompareView", () => {
     },
   );
 
+  it("doesn't blame size for a held-out change whose score count isn't sent", () => {
+    const { data, ...read } = comparing(4, 2);
+    const headline = {
+      ...data.headline,
+      delta: 0.04,
+      verdict: "not enough to tell",
+    };
+    reads.compare = { ...read, data: { ...data, headline } };
+    renderView();
+    expect(
+      screen.getByText("Not enough held-out scores to tell"),
+    ).toBeInTheDocument();
+  });
+
   it("colours a worse held-out change red", () => {
     // ppo-4 (75%) to run 2, its held-out 15 pts lower.
     reads.compare = comparingIn("worse", 4, 2);

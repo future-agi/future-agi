@@ -30,7 +30,7 @@ Side.propTypes = { rate: PropTypes.number };
 const NOT_ENOUGH = "not enough to tell";
 const SMALLEST_CALLED_CHANGE = 0.1;
 const FEWEST_SCORES_CALLED = 3;
-const verdictKey = ({ delta, verdict, fewestScored = FEWEST_SCORES_CALLED }) =>
+const verdictKey = ({ delta, verdict, fewestScored }) =>
   verdict === NOT_ENOUGH &&
   delta != null &&
   Math.abs(delta) < SMALLEST_CALLED_CHANGE &&

@@ -106,13 +106,13 @@ export const runDetailFromApi = (data = {}) => ({
   heldOut: (data.held_out ?? []).map(heldOutSummaryFromApi),
 });
 
-// Baseline is the first run sent, the target the last; headline and counts compare those two.
 const trainingScoredOf = (data, runRef) =>
   (data.scenarios ?? [])
     .flatMap((row) => row.by_run ?? [])
     .filter((cell) => cell.run_ref === runRef)
     .reduce((total, cell) => total + (cell.scored ?? 0), 0);
 
+// Baseline is the first run sent, the target the last; headline and counts compare those two.
 export const compareFromApi = (data = {}) => {
   const runs = (data.runs ?? []).map((run) => ({
     id: run.run_ref,

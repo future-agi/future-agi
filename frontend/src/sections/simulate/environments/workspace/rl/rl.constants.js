@@ -693,8 +693,6 @@ export const RL_COMPARE_COPY = {
       improved: "Better on held-out scenarios",
       worse: "Worse on held-out scenarios",
       "not enough to tell": "Not enough held-out scores to tell",
-      changeTooSmall:
-        "Held-out score change is under 10 points, too small to tell",
     },
     training: {
       improved: "Better on training scenarios",
