@@ -673,6 +673,12 @@ def _ensure_workflows_registered() -> None:
         from simulate.temporal.workflows.agent_version_workflow import (
             AgentVersionWorkflow,
         )
+        from simulate.temporal.workflows.certification_case_workflow import (
+            CertificationCaseWorkflow,
+        )
+        from simulate.temporal.workflows.certification_workflow import (
+            ProductionCertificationWorkflow,
+        )
         from simulate.temporal.workflows.evidence_reproduce_workflow import (
             EvidenceReproduceWorkflow,
         )
@@ -693,6 +699,8 @@ def _ensure_workflows_registered() -> None:
                 SimulationRunnerWorkflow,
                 HostedHarnessGatewayWorkflow,
                 DeferredHostedHarnessCancelWorkflow,
+                ProductionCertificationWorkflow,
+                CertificationCaseWorkflow,
                 AgentFixWorkflow,
                 AgentFixVerifyWorkflow,
                 AgentFixIssueWorkflow,
@@ -1051,6 +1059,18 @@ def _ensure_activities_registered() -> None:
             snapshot_agent_version,
             supersede_agent_versions,
         )
+        from simulate.temporal.activities.certification import (
+            certification_advance_case,
+            certification_cancel_case,
+            certification_deliver_notifications,
+            certification_finalize_campaign,
+            certification_load_cases,
+            certification_poll_case,
+            certification_reconcile_case,
+            certification_record_case_result,
+            certification_submit_case,
+            certification_submit_run,
+        )
         from simulate.temporal.activities.evidence_reproduce import (
             advance_evidence_reproduce,
         )
@@ -1112,6 +1132,16 @@ def _ensure_activities_registered() -> None:
             fail_agent_version,
             advance_evidence_reproduce,
             sweep_orphan_remote_browser_sessions,
+            certification_load_cases,
+            certification_submit_case,
+            certification_advance_case,
+            certification_submit_run,
+            certification_poll_case,
+            certification_reconcile_case,
+            certification_record_case_result,
+            certification_deliver_notifications,
+            certification_cancel_case,
+            certification_finalize_campaign,
         ]
         register_for_queues(
             queues=[QUEUE_RUNNER],
