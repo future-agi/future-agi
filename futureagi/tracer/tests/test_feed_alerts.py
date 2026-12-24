@@ -772,7 +772,7 @@ class TestAlertEventPipeline:
         )
         monkeypatch.setattr(events, "_send_delivery", lambda delivery_id: None)
 
-        events.drain_feed_alerts()
+        events.drain_feed_alerts._original_func()
 
         assert (
             ErrorFeedIssueEvent.no_workspace_objects.filter(
@@ -820,8 +820,6 @@ class TestAlertEventPipeline:
         )
         failing_id = created[10].id
         due_delivery = ErrorFeedAlertDelivery.no_workspace_objects.create(
-            organization=organization,
-            workspace=workspace,
             rule=rule,
             event=created[0],
             cluster=issue,
@@ -842,7 +840,7 @@ class TestAlertEventPipeline:
             events, "_send_delivery", lambda delivery_id: sent.append(delivery_id)
         )
 
-        events.drain_feed_alerts()
+        events.drain_feed_alerts._original_func()
 
         unprocessed = list(
             ErrorFeedIssueEvent.no_workspace_objects.filter(
