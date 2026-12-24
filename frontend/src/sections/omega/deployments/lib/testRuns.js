@@ -32,14 +32,25 @@ export const TOKEN_CODES = ["access_token_needed", "access_token_refused"];
 const OPEN_STATUSES = new Set(["running", "queued", "waiting", "paused"]);
 // The server got no word from the agent: that says nothing about the run.
 const NO_WORD = new Set(["unreachable", "timeout"]);
+// The server asks no agent that is held. It can again once the agent runs.
+const HELD_WORDS = {
+  deployment_stopped: "The agent is stopped.",
+  deployment_suspended: "The agent is paused.",
+  deployment_busy: "The agent is being changed.",
+};
 const RUN_ID = /^[A-Za-z0-9_.:-]{1,256}$/;
 
-const reasonOf = (answer) => answer?.error?.message ?? null;
-const running = (status, note = null, needsToken = false) => ({
+// The server's sentence about a run may end with "Ask again.", but the page asks
+// by itself, and a person could take it as advice to run the test again.
+const reasonOf = (answer) =>
+  answer?.error?.message?.replace(/ Ask again\.$/, "") ?? null;
+const running = (status, note = null, more = {}) => ({
   phase: TEST.RUNNING,
   ...(status ? { status } : {}),
   note,
-  needsToken,
+  needsToken: false,
+  held: false,
+  ...more,
 });
 const uncertain = (reason = null) => ({
   phase: TEST.UNCERTAIN,
@@ -58,9 +69,9 @@ export function afterStart(answer) {
       runId,
     };
   if (OPEN_STATUSES.has(status)) return uncertain(reasonOf(answer));
-  // An agent that did not wake was never asked; one that got the call and gave
-  // no answer may be working on it.
-  if (status === "timeout" && error?.code !== "agent_not_awake")
+  // An agent that did not wake was never asked. One that got the call and gave
+  // no answer, or broke off before it, may be working on it.
+  if (NO_WORD.has(status) && error?.code !== "agent_not_awake")
     return uncertain(reasonOf(answer));
   return { phase: TEST.ENDED, answer };
 }
@@ -87,6 +98,8 @@ export function afterQuestion(answer, runId) {
   if (typeof status !== "string" || NO_WORD.has(status))
     return running(status, reasonOf(answer));
   if (answer.runId !== runId) return uncertain(reasonOf(answer));
+  // The agent refused the question, which is not how the run ended.
+  if (status === "refused") return uncertain(reasonOf(answer));
   return OPEN_STATUSES.has(status)
     ? running(status)
     : { phase: TEST.ENDED, answer, followed: true };
@@ -97,8 +110,14 @@ export const RUN_NOT_KNOWN = "not-known";
 /** What a failed question says; most failures only mean: ask again later. */
 export function afterQuestionError(error, runId) {
   if (TOKEN_CODES.includes(error?.code))
-    return running(null, error.message, true);
-  if (error?.status === 404)
+    return running(null, error.message, { needsToken: true });
+  if (Object.hasOwn(HELD_WORDS, error?.code))
+    return running(
+      null,
+      `${HELD_WORDS[error.code]} This page asks for the result again once it runs.`,
+      { held: true },
+    );
+  if (error?.code === "run_not_found")
     return {
       phase: TEST.ENDED,
       followed: true,
@@ -112,8 +131,12 @@ export function afterQuestionError(error, runId) {
         },
       },
     };
-  if ([400, 401, 403].includes(error?.status)) return uncertain(error.message);
-  return running(null, "The last question got no answer. This page asks again.");
+  if ([400, 401, 403, 404].includes(error?.status))
+    return uncertain(error.message);
+  return running(
+    null,
+    "The last question got no answer. This page asks again.",
+  );
 }
 
 /** What a reload keeps. A call without an answer can no longer get one. */

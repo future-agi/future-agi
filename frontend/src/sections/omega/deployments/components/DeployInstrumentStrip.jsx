@@ -34,7 +34,10 @@ export default function DeployInstrumentStrip({
 
   const statuses = list.map((deployment) => deriveDeploymentStatus(deployment));
   const liveCount = statuses.filter((status) => status.isLive).length;
-  const buildingCount = list.filter((d) => isBusy(d.status)).length;
+  // One whose revision serves while a change runs counts as live, not twice.
+  const buildingCount = list.filter(
+    (d, i) => isBusy(d.status) && !statuses[i].isLive && !statuses[i].isStopped,
+  ).length;
   const stoppedCount = statuses.filter((status) => status.isStopped).length;
   const failedCount = list.filter(
     (d) => lastFailureOf(d)?.outcome === "failed",
@@ -64,6 +67,7 @@ export default function DeployInstrumentStrip({
       data-testid="deploy-instrument-strip"
       sx={{
         mb: 2,
+        flexShrink: 0,
         border: "1px solid",
         borderColor: "divider",
         borderRadius: 1,
