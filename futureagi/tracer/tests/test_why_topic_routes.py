@@ -369,6 +369,51 @@ def test_the_badge_leaves_out_what_an_answer_the_page_no_longer_shows_named(
     assert summary["moved"] == (2 if onset == "16" else 1)
 
 
+@pytest.mark.parametrize(
+    ("finished", "new"),
+    [
+        # Named by the time of the visit, whoever names it again since.
+        ([12], 0),
+        ([12, 40], 0),
+        # Landed before the visit, and named as the cause only after it.
+        ([40], 1),
+    ],
+)
+def test_a_change_is_new_until_a_visit_could_show_it(
+    observe_project, monkeypatch, finished, new
+):
+    """A prompt version landed at 09:00 and the page was opened at 16:00. It
+    counts once an explanation names it, so it is new when that came after."""
+    from tracer.services.why import lookup
+
+    day = datetime(2026, 12, 12, tzinfo=UTC)
+    prompt = "prompt:v24:20261212T0900"
+    landed = {"id": prompt, "kind": "prompt", "label": "v2.4"}
+    landed["at"] = day + timedelta(hours=9)
+    monkeypatch.setattr(
+        events,
+        "collect",
+        lambda *_: {"events": [landed], "sources": lanes.source_states({})},
+    )
+    for hour in finished:
+        WhyExplanation.no_workspace_objects.create(
+            project=observe_project,
+            organization_id=observe_project.organization_id,
+            workspace_id=observe_project.workspace_id,
+            status=COMPLETED,
+            snapshot_at=day + timedelta(hours=hour),
+            request={
+                "metric": {"type": "system_metric", "id": "error_rate"},
+                "window": {"start": day.isoformat(), "end": "2026-12-20T00:00:00Z"},
+            },
+            result={"family": "agent", "cause_event_id": prompt},
+        )
+    window = (day - timedelta(days=4), day + timedelta(days=10))
+    visit = day + timedelta(hours=16)
+    summary = lookup.changes_summary(observe_project, *window, seen_at=visit)
+    assert (summary["changes"], summary["new_since_last_visit"]) == (1, new)
+
+
 class Kept:
     """Stands in for the app cache: keeps each entry and how long it was
     asked to be kept."""

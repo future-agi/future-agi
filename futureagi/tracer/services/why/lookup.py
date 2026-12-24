@@ -1183,6 +1183,7 @@ def _finished_runs(project, since: datetime) -> list[dict]:
         "request__metric",
         "request__scope",
         "saved_at",
+        "snapshot_at",
     )
     return list(
         WhyExplanation.no_workspace_objects.filter(
@@ -1343,9 +1344,10 @@ def changes_summary(
     ``changes`` counts only those that moved a number: a saved explanation
     names each as the cause or a part cause (``_changes_that_moved``), and of
     several of one move only the one What changed shows (``_behind``).
-    ``new_since_last_visit`` counts, of those, the ones after ``seen_at``, and
-    all of them without it. So a badge never announces a change that moved
-    nothing. ``events`` are all the changes detected (newest first, at most
+    ``new_since_last_visit`` counts, of those, the ones a visit at ``seen_at``
+    could not show: landed since, or first named by a run that finished
+    since; all of them without it. So a badge never announces a change that
+    moved nothing. ``events`` are all the changes detected (newest first, at most
     MAX_EVENTS_LISTED), for the charts that mark a model's switch, each with
     ``moved`` and ``explanation_id`` too with ``include_events``.
     ``unchecked`` names the parts of a lane they leave out, and the tooltip
@@ -1390,13 +1392,19 @@ def changes_summary(
     # The numbers that moved in the same days.
     moved_count = _numbers_moved(runs, start)
     seen = _utc(seen_at)
-    fresh = changes
+    fresh = counted
     if seen is not None:
-        fresh = 0
-        for event in counted:
-            at = _utc(event["at"])
-            if at is not None and at > seen:
-                fresh += 1
+        # What the visit could show: the changes landed by then that a run
+        # finished by then named. A run that does not say when is one of them.
+        finished = [(_utc(row["snapshot_at"]), row) for row in runs]
+        told = [row for at, row in finished if at is None or at <= seen]
+        known = {event["id"] for event in _changes_that_moved(told, listed)}
+        landed = [(_utc(event["at"]), event) for event in counted]
+        fresh = [
+            event
+            for at, event in landed
+            if event["id"] not in known or (at is not None and at > seen)
+        ]
     text = f"{changes} change" if changes == 1 else f"{changes} changes"
     tooltip = f"{text} moved a number · {len(listed)} detected"
     if unchecked:
@@ -1404,7 +1412,7 @@ def changes_summary(
     summary: dict = {
         "changes": changes,
         "moved": moved_count,
-        "new_since_last_visit": fresh,
+        "new_since_last_visit": len(fresh),
         "text": text,
         "tooltip": tooltip,
         "unchecked": unchecked,

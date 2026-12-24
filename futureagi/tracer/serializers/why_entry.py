@@ -181,7 +181,8 @@ class WhyChangesSummarySerializer(serializers.Serializer):
     changes = serializers.IntegerField(min_value=0)
     # The numbers that moved.
     moved = serializers.IntegerField(min_value=0)
-    # Of ``changes``, the ones after ``seen_at``.
+    # Of ``changes``, the ones a visit at ``seen_at`` could not show: landed
+    # since, or first named by an explanation that finished since.
     new_since_last_visit = serializers.IntegerField(min_value=0)
     # "2 changes"
     text = serializers.CharField()
