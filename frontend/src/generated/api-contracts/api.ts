@@ -129157,6 +129157,8 @@ export const getSimulateApiHarnessJobsHealthUrl = () => {
 /**
  * ``private_github_available`` is false exactly where job creation refuses a
 private GitHub source, so the source panel can say so before a submit.
+The internal sandbox ``snapshot`` identity is included only for
+certification-allowlisted organizations.
  * @summary The provider's health, and whether a private GitHub source is offered.
  */
 export const simulateApiHarnessJobsHealth = async (
@@ -184015,7 +184017,7 @@ export const getUsageV2AddAddonUpdateUrl = () => {
 };
 
 /**
- * Reinstate a previously-scheduled add-on cancellation.
+ * Undo a scheduled cancellation, of a plan or of an older add-on.
  */
 export const usageV2AddAddonUpdate = async (
   usageEmptyRequestApi: UsageEmptyRequestApi,
@@ -184255,7 +184257,7 @@ export const getUsageV2AddonUpdateUrl = () => {
 };
 
 /**
- * Reinstate a previously-scheduled add-on cancellation.
+ * Undo a scheduled cancellation, of a plan or of an older add-on.
  */
 export const usageV2AddonUpdate = async (
   usageEmptyRequestApi: UsageEmptyRequestApi,
@@ -186788,7 +186790,7 @@ export const getUsageV2ReinstateAddonUpdateUrl = () => {
 };
 
 /**
- * Reinstate a previously-scheduled add-on cancellation.
+ * Undo a scheduled cancellation, of a plan or of an older add-on.
  */
 export const usageV2ReinstateAddonUpdate = async (
   usageEmptyRequestApi: UsageEmptyRequestApi,
@@ -187031,7 +187033,7 @@ export const getUsageV2RemoveAddonUpdateUrl = () => {
 };
 
 /**
- * Reinstate a previously-scheduled add-on cancellation.
+ * Undo a scheduled cancellation, of a plan or of an older add-on.
  */
 export const usageV2RemoveAddonUpdate = async (
   usageEmptyRequestApi: UsageEmptyRequestApi,

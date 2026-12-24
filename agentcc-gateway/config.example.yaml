@@ -763,6 +763,9 @@ routing:
 # N replicas can admit up to N times that limit. The org's per_key_tpm is a
 # separate, shared counter (see README, Governance & access control).
 # Alert windows are per replica either way; IP ACLs and tool policies keep no state.
+# So a rule for too little traffic (<, <= or ==) is checked every 10 s only without
+# redis. With redis it is checked when a request ends, like the other rules, and
+# when one begins after a pause.
 
 # The response cache boundary is the execution path, not the provider's API
 # format. It covers non-streaming requests executed through the canonical/chat

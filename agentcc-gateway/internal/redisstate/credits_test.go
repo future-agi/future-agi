@@ -244,7 +244,7 @@ func TestCreditStore_Redis_SeedBalance(t *testing.T) {
 	keyID := "key-seed-" + ts
 
 	// First seed should succeed (key doesn't exist).
-	ok := cs.SeedBalance(keyID, 10_000_000)
+	ok, _ := cs.SeedBalance(keyID, 10_000_000)
 	if !ok {
 		t.Fatal("expected first SeedBalance to succeed")
 	}
@@ -258,7 +258,7 @@ func TestCreditStore_Redis_SeedBalance(t *testing.T) {
 	}
 
 	// Second seed should be a no-op (SETNX fails, key exists).
-	ok = cs.SeedBalance(keyID, 20_000_000)
+	ok, _ = cs.SeedBalance(keyID, 20_000_000)
 	if ok {
 		t.Fatal("expected second SeedBalance to return false (key exists)")
 	}
@@ -286,7 +286,7 @@ func TestCreditStore_Redis_SeedDoesNotOverwriteTraffic(t *testing.T) {
 	cs.SetBalance(keyID, 8_000_000)
 
 	// Seed should not overwrite the traffic-set balance.
-	ok := cs.SeedBalance(keyID, 15_000_000)
+	ok, _ := cs.SeedBalance(keyID, 15_000_000)
 	if ok {
 		t.Fatal("expected SeedBalance to return false when key already exists from traffic")
 	}
@@ -302,7 +302,7 @@ func TestCreditStore_Redis_SeedDoesNotOverwriteTraffic(t *testing.T) {
 
 func TestCreditStore_NilClient_SeedBalance(t *testing.T) {
 	cs := NewCreditStore(nil, "test:credits:")
-	ok := cs.SeedBalance("key1", 100)
+	ok, _ := cs.SeedBalance("key1", 100)
 	if ok {
 		t.Fatal("SeedBalance should return false with nil client")
 	}
@@ -376,7 +376,7 @@ func TestCreditStore_Redis_HoldSentTwiceBelowZeroIsNoRefusal(t *testing.T) {
 	if bal, ok := cs.ReserveKeyHold("key1", "hold-1", 100_000, time.Minute); !ok || bal != 0 {
 		t.Errorf("ReserveKeyHold sent twice = (%d, %v), want (0, true)", bal, ok)
 	}
-	if bal, _ := cs.ReleaseKeyHold("key1", "hold-1"); bal != 95_000 {
+	if bal, _, _ := cs.ReleaseKeyHold("key1", "hold-1"); bal != 95_000 {
 		t.Errorf("balance after the release = %d, want 95000", bal)
 	}
 }
@@ -414,18 +414,21 @@ func TestCreditStore_Redis_DeadHoldComesBackOnce(t *testing.T) {
 	}
 	for _, step := range []struct {
 		name string
-		run  func() (int64, bool)
+		run  func() (bal int64, exists, ok bool)
 		want int64
 	}{
-		{"next call ends", func() (int64, bool) { return cs.ReleaseKeyHold("key1", "next") }, 1_000_000},
-		{"second read", func() (int64, bool) { return cs.GetBalance("key1") }, 1_000_000},
-		{"late release", func() (int64, bool) { return cs.ReleaseKeyHold("key1", "dead") }, 1_000_000},
-		{"late charge", func() (int64, bool) { return cs.SettleKeyHold("key1", "dead", 30_000) }, 970_000},
-		{"late charge again", func() (int64, bool) { return cs.SettleKeyHold("key1", "dead", 30_000) }, 970_000},
-		{"release after the charge", func() (int64, bool) { return cs.ReleaseKeyHold("key1", "dead") }, 970_000},
+		{"next call ends", func() (int64, bool, bool) { return cs.ReleaseKeyHold("key1", "next") }, 1_000_000},
+		{"second read", func() (int64, bool, bool) {
+			bal, exists, err := cs.LookupBalance("key1")
+			return bal, exists, err == nil
+		}, 1_000_000},
+		{"late release", func() (int64, bool, bool) { return cs.ReleaseKeyHold("key1", "dead") }, 1_000_000},
+		{"late charge", func() (int64, bool, bool) { return cs.SettleKeyHold("key1", "dead", 30_000) }, 970_000},
+		{"late charge again", func() (int64, bool, bool) { return cs.SettleKeyHold("key1", "dead", 30_000) }, 970_000},
+		{"release after the charge", func() (int64, bool, bool) { return cs.ReleaseKeyHold("key1", "dead") }, 970_000},
 	} {
-		if bal, ok := step.run(); !ok || bal != step.want {
-			t.Errorf("%s: balance (%d, %v), want (%d, true)", step.name, bal, ok, step.want)
+		if bal, exists, ok := step.run(); !ok || !exists || bal != step.want {
+			t.Errorf("%s: balance (%d, %v, %v), want (%d, true, true)", step.name, bal, exists, ok, step.want)
 		}
 	}
 	if n := listed(); n != 0 {
@@ -498,7 +501,7 @@ func TestCreditStore_Redis_DeadHoldOfALostBalance(t *testing.T) {
 						t.Errorf("LookupBalance = (%d, %v, %v), want an absent balance", bal, exists, err)
 					}
 				}
-				if !cs.SeedBalance("key1", 1_000_000) {
+				if seeded, _ := cs.SeedBalance("key1", 1_000_000); !seeded {
 					t.Error("no balance seeded")
 				}
 				pass(6 * time.Minute)
@@ -515,10 +518,10 @@ func TestCreditStore_Redis_SeedDuringACall(t *testing.T) {
 	t.Run("the balance is there", func(t *testing.T) {
 		cs, _, _ := deadHolds(t)
 		cs.ReserveKeyHold("key1", "running", 400_000, 5*time.Minute)
-		if cs.SeedBalance("key1", 5_000_000) {
+		if seeded, _ := cs.SeedBalance("key1", 5_000_000); seeded {
 			t.Error("the seed changed a balance that is there")
 		}
-		if bal, _ := cs.ReleaseKeyHold("key1", "running"); bal != 1_000_000 {
+		if bal, _, _ := cs.ReleaseKeyHold("key1", "running"); bal != 1_000_000 {
 			t.Errorf("balance after the release = %d, want 1000000", bal)
 		}
 	})
@@ -527,18 +530,18 @@ func TestCreditStore_Redis_SeedDuringACall(t *testing.T) {
 		cs, _, _ := deadHolds(t)
 		cs.ReserveKeyHold("key1", "running", 400_000, 5*time.Minute)
 		cs.client.Redis().Del(context.Background(), cs.prefix+"key1")
-		if !NewCreditStore(cs.client, cs.prefix).SeedBalance("key1", 1_000_000) {
+		if seeded, _ := NewCreditStore(cs.client, cs.prefix).SeedBalance("key1", 1_000_000); !seeded {
 			t.Fatal("no balance seeded")
 		}
-		if bal, _ := cs.ReleaseKeyHold("key1", "running"); bal != 1_000_000 {
+		if bal, _, _ := cs.ReleaseKeyHold("key1", "running"); bal != 1_000_000 {
 			t.Errorf("balance after a release = %d, want 1000000", bal)
 		}
 		for range 2 {
-			if bal, _ := cs.SettleKeyHold("key1", "running", 300_000); bal != 700_000 {
+			if bal, _, _ := cs.SettleKeyHold("key1", "running", 300_000); bal != 700_000 {
 				t.Errorf("balance after the charge = %d, want 700000", bal)
 			}
 		}
-		if bal, _ := cs.ReleaseKeyHold("key1", "running"); bal != 700_000 {
+		if bal, _, _ := cs.ReleaseKeyHold("key1", "running"); bal != 700_000 {
 			t.Errorf("balance after a late release = %d, want 700000", bal)
 		}
 	})
