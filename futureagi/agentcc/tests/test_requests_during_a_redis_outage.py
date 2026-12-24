@@ -184,7 +184,7 @@ def test_requests_are_forgotten_after_a_day(server, org, monkeypatch):
             id=uuid4(), counted_at=now - timedelta(days=1, minutes=minutes)
         )
     monkeypatch.setattr(request_metrics, "TIDY_AT_MOST", 3)
-    monkeypatch.setattr(request_metrics, "_tidied_at", float("-inf"))
+    monkeypatch.setitem(request_metrics._tidied, "at", float("-inf"))
 
     def old():
         rows = AgentccCountedRequest.objects.filter(counted_at__lt=now)
@@ -196,7 +196,7 @@ def test_requests_are_forgotten_after_a_day(server, org, monkeypatch):
     ingest_request_logs(_batch(org, 2, "next"))
     assert old() == [1441, 1442]
 
-    monkeypatch.setattr(request_metrics, "_tidied_at", float("-inf"))
+    monkeypatch.setitem(request_metrics._tidied, "at", float("-inf"))
     ingest_request_logs(_batch(org, 2, "later"))
     assert old() == []
     assert AgentccCountedRequest.objects.count() == 6

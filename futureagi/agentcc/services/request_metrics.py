@@ -31,7 +31,7 @@ logger = structlog.get_logger(__name__)
 SEEN_REQUEST_TTL = timedelta(days=1)
 TIDY_EVERY_SECONDS = 5
 TIDY_AT_MOST = 10_000
-_tidied_at = float("-inf")
+_tidied = {"at": float("-inf")}  # in this process
 
 _COUNTERS = (
     "request_count",
@@ -98,10 +98,9 @@ def _take(ids: list[uuid.UUID]) -> set[uuid.UUID]:
 def _forget_old(now) -> None:
     """Remove requests that are remembered long enough, every few seconds in each
     process, so the table stays small without a job of its own; never raises."""
-    global _tidied_at
-    if time.monotonic() - _tidied_at < TIDY_EVERY_SECONDS:
+    if time.monotonic() - _tidied["at"] < TIDY_EVERY_SECONDS:
         return
-    _tidied_at = time.monotonic()
+    _tidied["at"] = time.monotonic()
     try:
         with transaction.atomic():
             old = (
