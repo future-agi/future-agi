@@ -2541,7 +2541,7 @@ def _build_annotation_map_from_scores_pg(
             )
             entry["_sum"] += score_val
             entry["_count"] += 1
-            entry["score"] = int(entry["_sum"] / entry["_count"])
+            entry["score"] = round(entry["_sum"] / entry["_count"], 2)
             if uid:
                 anno = entry["annotators"].setdefault(
                     uid,
@@ -2555,7 +2555,7 @@ def _build_annotation_map_from_scores_pg(
                 )
                 anno["_sum"] += score_val
                 anno["_count"] += 1
-                anno["score"] = anno["_sum"] / anno["_count"]
+                anno["score"] = round(anno["_sum"] / anno["_count"], 2)
 
         elif ltype == "thumbs_up_down":
             thumb_val = val.get("value") if isinstance(val, dict) else val
