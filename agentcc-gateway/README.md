@@ -218,7 +218,7 @@ The Future AGI Helm chart (`deploy/helm/futureagi`) runs the gateway with the re
 - MCP (tools + resources + prompts)
 - A2A (agent-to-agent)
 - Batches (`/-/batches`: submitted by the Future AGI app for an organization; the admin token reads, cancels and lists them)
-- Files API (held in memory)
+- Files API ([kept over a restart](#state-without-redis) with a state folder or Redis)
 - OpenAI Responses API
 - [Video generation](#-video-generation) (off by default: 501 until configured)
 - Streaming SSE + chunk-level plugins
@@ -348,7 +348,7 @@ When shared Redis state (`redis.enabled: true`) is enabled, the budget, credit, 
 - `appendonly yes`
 - `appendfsync everysec`
 
-At startup the gateway probes Redis once via `INFO memory` and `INFO persistence` (falling back from `CONFIG GET` when managed Redis restricts `CONFIG`), logs the classification once naming each dependent store, exports the Prometheus gauge `agentcc_state_store_durable{store,reason}`, and reports the `state_store` object on `GET /readyz`. Classifications are:
+At startup the gateway probes Redis once via `INFO memory` and `INFO persistence` (falling back from `CONFIG GET` when managed Redis restricts `CONFIG`), logs the classification once naming each dependent store, exports the Prometheus gauge `agentcc_state_store_durable{store,reason}`, and reports the `state_store` object on `GET /-/health`, which needs the admin token and answers on the serving port, also when `admin.listen_addr` is set. Classifications are:
 
 - `durable`: `noeviction` and `aof_enabled=1` (`agentcc_state_store_durable = 1`).
 - `snapshot_only`: `noeviction` with RDB snapshots only and AOF off (warns; writes since the last save can be lost on crash or restart).
@@ -357,6 +357,38 @@ At startup the gateway probes Redis once via `INFO memory` and `INFO persistence
 - `unknown`: eviction policy or persistence state could not be read (warns).
 
 Startup defaults to warn-only (`redis.require_durable: false`). Set `redis.require_durable: true`, `AGENTCC_REDIS_REQUIRE_DURABLE=true`, or pass `--require-durable-state-store` to fail closed at startup whenever the state store is not classified as `durable`.
+
+### State without Redis
+
+A gateway without Redis keeps uploaded files and stored responses in a folder on disk, so that a restart, also after a crash or a kill, does not lose them:
+
+```yaml
+state_dir:
+  path: /var/lib/agentcc-gateway/state   # env: AGENTCC_STATE_DIR
+  max_mb: 4096                           # env: AGENTCC_STATE_DIR_MAX_MB (default 4096)
+```
+
+- The folder must outlive the gateway: on a container, a volume. Without the setting this state is in memory, and the gateway says so at startup. The Standalone install sets it to `/data/gateway`, on its `app-data` volume.
+- Files may take half of `max_mb`, and one organization's files a quarter, 50,000 files at most. An upload past that answers `file_storage_full` (413 for the organization, 507 for the gateway or for a full disk) until files are deleted. **Files do not expire here**, as they do in Redis.
+- Responses may take a fifth, and one organization's responses a tenth. They expire 24 hours after they were made. A response that does not fit is kept in memory only, and the log says so.
+- Every limit counts the space on the disk: a file or a response takes at least 4 KB.
+- A background response that its provider had not finished when the gateway stopped cannot be fetched afterwards. It can still be continued with `previous_response_id`.
+- One gateway uses a folder. A second one that names it waits up to 60 seconds for the first to stop, before it serves anybody, and then runs without the folder. The log says both. Several replicas need Redis.
+- With Redis the folder is not used, and nothing is copied from one to the other: after a move to Redis, the files and responses in the folder answer 404 until the gateway runs without Redis again. Download what you still need first.
+- Files and responses belong to the organization: every key of it can list, read and delete them, whatever its workspace.
+- `DELETE /-/orgs/{org_id}/stored-content` (the admin token) removes one organization's files and responses. It answers 200 with their numbers only when none is left; after another answer, call it again. For an hour the folder takes no new ones of that organization, or until `POST /-/orgs/{org_id}/stored-content/resume`. `damaged_left` counts the damaged records that do not say whose they are. With Redis it removes the files; the responses expire within 24 hours.
+- That route answers 503 when it cannot remove everything. `state_folder_not_in_use`: the gateway could not use its state folder when it started, or cannot read it. `state_folder_left_behind`: the gateway moved to Redis, and the old folder still holds records of the organization. For these two it removes nothing. `stored_content_left`: a part is removed, or nothing, and the message says why. It names a record that cannot be read, also when that may be another organization's.
+- The app's `hard_erase_organization` command calls that route last. When the gateway does not confirm, the organization stays, but the files and responses that the gateway had removed by then are gone. Run the command again to finish.
+- To remove one organization's files and responses from a folder that no gateway uses, run this in the folder (Standalone: `/data/gateway`) with the organization's id, and delete the two `unreadable` folders. When the gateway cannot use the folder at all, do this, erase with `--skip-gateway`, and restart the gateway:
+
+  ```bash
+  for f in files/*.rec files/.tmp-* responses/*.rec responses/.tmp-*; do
+    head -n 1 "$f" | grep -qF '"org_id":"ORGANIZATION_ID"' && rm "$f"
+  done
+  ```
+- A record that is damaged is never given out. The gateway moves it to `files/unreadable` or `responses/unreadable` at the next start and logs one line. Those take no part in the limits; delete them when you do not need them.
+- On Windows a state folder is not supported: the gateway says so and keeps this state in memory.
+- Only the gateway's user can read the folder. It holds uploads and answers as they are, so protect its backups.
 
 ### 🎬 Video generation
 
@@ -517,12 +549,12 @@ Migration and release commit footer: [migration notes](docs/video-generation/mig
 <tr>
 <td><b>Batches</b></td>
 <td><code>POST /-/batches</code> (Future AGI app) · <code>GET</code> · cancel · list (Future AGI app or admin token)</td>
-<td>Async chat-completion batches, each item run as the organization the Future AGI app submitted it for; held in memory, not the OpenAI Batch API</td>
+<td>Async chat-completion batches, each item run as the organization the Future AGI app submitted it for; held in memory, or in Redis when it is set; not the OpenAI Batch API. A finished batch can be read until its <code>expires_at</code>: 24 hours in Redis, 1 hour in memory, or what <code>batches.result_retention</code> says (<code>AGENTCC_BATCH_RESULT_RETENTION</code>, 1m to 720h)</td>
 </tr>
 <tr>
 <td><b>Files</b></td>
 <td><code>POST /v1/files</code> · list · get · download · delete</td>
-<td>Held in memory by the gateway that received the upload</td>
+<td>Kept in Redis, in the <a href="#state-without-redis">state folder</a>, or in the memory of the gateway that received the upload</td>
 </tr>
 <tr>
 <td><b>Responses API</b></td>
@@ -591,7 +623,7 @@ Migration and release commit footer: [migration notes](docs/video-generation/mig
 </tr>
 <tr>
 <td><b>Admin — keys, orgs, config</b></td>
-<td><code>/-/keys</code> · <code>/-/orgs/{id}/config</code> · <code>/-/orgs/{id}/alerting/channels/test</code> · <code>/-/keys/{id}/credits</code> · <code>/-/reload</code> · <code>/-/config</code></td>
+<td><code>/-/keys</code> · <code>/-/orgs/{id}/config</code> · <code>/-/orgs/{id}/alerting/channels/test</code> · <code>/-/orgs/{id}/stored-content</code> · <code>/-/orgs/{id}/stored-content/resume</code> · <code>/-/keys/{id}/credits</code> · <code>/-/reload</code> · <code>/-/config</code></td>
 <td>Virtual-key CRUD · per-org config · a test send of one org alert channel · live reload without restart · this gateway's settings (no secret) and the org config sections it enforces (<code>org_sections_enforced</code>)</td>
 </tr>
 <tr>
@@ -924,6 +956,10 @@ Why `/readyz` stays 200 while the budgets are held: the hold is not a reason to 
 
 To recover, fix the cause, then run the seed at once instead of waiting for the next retry: `curl -X POST -H "Authorization: Bearer $AGENTCC_ADMIN_TOKEN" http://<gateway>/-/admin/budgets/reseed` on each replica that reports the hold (202 `reseed_started`; 200 `not_held` when nothing is held). The hold lifts only when the summary has been read; a re-seed that fails again keeps it and logs why. The gateway reads the summary in pages (`page_size`, then `cursor` while the answer's `result.next_cursor` is not empty), so an install whose summary is over 10 MiB needs a control plane that pages it. A control plane that does not page and rejects `page_size` (400, as after a control-plane rollback) gets the unpaged request instead: the gateway logs one WARN `spend summary: control plane does not page (400 to page_size); using the unpaged summary until restart` and asks unpaged until it restarts. Any other refusal (401/403, 5xx, a timeout, a 400 to a later page) is not retried unpaged.
 
+#### Size limit of the organizations' settings
+
+One load of the organizations' settings may read `control_plane.org_sync_max_bytes` (`AGENTCC_ORG_SYNC_MAX_BYTES`; 500 MiB by default, also at 0 or less), all organizations together. Above it the gateway logs the ERROR `the org configs are too large to load` and keeps the settings it has; one that has just started answers 503 on `/readyz` with `waiting for the first org config load from the control plane`. A WARN line comes first, at 100 MiB. A load needs several times its size in memory, so raise the gateway's memory with the limit.
+
 ### 📡 Observability
 
 Prometheus scraping is self-hosted only: enable `prometheus.enabled` and send the admin token to `/-/metrics` (or the configured `prometheus.path`). The hosted gateway exposes no Prometheus scrape endpoint. Duration is measured in milliseconds, and cost counters in microdollars.
@@ -981,7 +1017,8 @@ A nonempty organization `allowed_providers` list narrows the global
 provider-lock allow list for that organization (targets must satisfy both the
 global allow list, when configured, and any nonempty organization allow list).
 Organization `allowed_providers` and `deny_providers` apply only when the
-organization's `provider_lock.enabled` is true.
+organization's `provider_lock.enabled` is true. When they, or the organization's
+data policy, refuse one provider of a model, the call goes to another that lists it and that the rules allow.
 Global and organization `deny_providers` entries and existing provider eligibility checks still apply.
 An accepted chat lock identifies its provider in `x-agentcc-provider-locked`.
 
@@ -1103,7 +1140,7 @@ Request headers the gateway reads (all routes that read them; values over their 
 | `x-agentcc-cache-ttl`, `-cache-namespace`, `-cache-force-refresh` | seconds / string / `true`          | Per-request cache controls.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `x-agentcc-provider-lock`                                         | provider id                        | Sends the request to that provider; only one the key may use. If that call fails, a model fallback chain can still serve it from another provider the key may use; where provider failover is turned on, the failover does not read the lock for keys that use the gateway's own providers.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `x-agentcc-complexity-override`                                   | tier                               | Picks the complexity tier.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| `x-agentcc-timeout` / `x-agentcc-request-timeout`                 | Go duration / ms                   | Shortens the request's timeout (never above the server's ceiling).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `x-agentcc-timeout` / `x-agentcc-request-timeout`                 | Go duration / ms                   | Sets the request's timeout, held at `server.max_request_timeout`. It bounds the whole answer, also a streamed one.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `x-agentcc-max-attempts`, `-retry-delay-ms`, `-backoff`           | see release notes N3               | Tighten the org's retries for this request.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `X-Guardrail-Policy` (alias `x-agentcc-guardrail-policy`)         | `log-only`, `disabled` or `strict` | The guardrail mode for this request's config-file rules (`guardrails.rules`, and an organization's overrides of those rules); checks defined only in an organization's config do not read it. Where such rules exist, the key must allow overrides (`allow_policy_override`), else 403; with RBAC on, the key's role needs `guardrails:override`. It takes a mode, not policy ids. `X-Guardrail-Policy` wins when both are sent.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `x-agentcc-config`                                                | JSON object, ≤ 16 KiB              | Several of the headers above in one: each key is a header name without `x-agentcc-` (`{"cache-ttl":300,"request-timeout":5000,"property-env":"prod"}`). It also takes the SDK's GatewayConfig sections (`cache`, `retry`, `fallback`, `load_balance`, `guardrails`, `routing`, `mirror`, `timeout`), each a JSON object or null: `cache.ttl`, `cache.namespace` and `cache.force_refresh` are applied as the cache headers; the other sections and cache fields are not read and are named in `x-agentcc-config-ignored`. A string `timeout` is the `x-agentcc-timeout` duration; a numeric one is named, not applied. `cache-ttl` and `cache.ttl` take whole seconds (`300`, `300.0` or `3e2`) or a duration string (`"5m"`); a fraction is refused. A header sent on its own wins. An unknown key, a wrong type, two keys that set the same header, a duplicate key, more than 32 sections and cache fields to name, or a cache field name that is not 1 to 64 letters, digits, `_`, `-` or `.` is a 400 `invalid_agentcc_config` naming it. Each value is then checked as its header is. |
@@ -1116,7 +1153,7 @@ Response headers:
 | `x-agentcc-client-request-id`                                                                         | When the request sent `x-agentcc-request-id`.                                                                                                                                                                              |
 | `x-agentcc-config-ignored`                                                                            | When `x-agentcc-config` held GatewayConfig sections or cache fields the gateway does not read: their names, sorted, comma-separated (`cache.strategy,fallback,retry`).                                                     |
 | `x-agentcc-provider`, `x-agentcc-model-used`                                                          | When a provider served the response (not on an error the gateway answers itself; `x-agentcc-model-used` is not set on embeddings).                                                                                         |
-| `x-agentcc-timeout-ms`                                                                                | When the route resolved a timeout for a provider call (not on `/v1/messages`).                                                                                                                                             |
+| `x-agentcc-timeout-ms`                                                                                | When the route resolved a timeout for a provider call (not on `/v1/messages`). On a stream it bounds the wait for the first words and each silence, or the whole answer when the caller set the time.                      |
 | `x-agentcc-cost`                                                                                      | When a provider response is priced; absent on a cache hit, which is not charged (not a header value of `0`).                                                                                                               |
 | `x-agentcc-cache`                                                                                     | Cache outcome: `skip_org_disabled` when the request's org has not turned its cache on or it has no org config, `skip` on a `/v1/messages` or `generateContent` native pass-through. Streams bypass the cache.              |
 | `x-agentcc-fallback-used`, `x-agentcc-routing-strategy`, `x-ratelimit-*-requests`                     | When they apply.                                                                                                                                                                                                           |
@@ -1125,6 +1162,8 @@ Response headers:
 Retry, failover and circuit-breaker status lists (`routing.retry.on_status_codes`, `routing.failover.on_status_codes`,
 `routing.circuit_breaker.on_status_codes`) match the status the client gets (a provider's 5xx is answered as 502) or
 the provider's own status, so `[503]` matches a provider outage and `[502]` still matches every provider 5xx.
+The failover list judges a provider's 4xx by that status alone; with no list set it is 401, 402, 403, 404, 429, 500, 502,
+503 and 504. The gateway's own 401, 402, 403 and 404, and a provider's 403 for content moderation, never fail over.
 `on_timeout` retries or fails over a provider timeout. A circuit breaker counts a provider timeout (504, or a
 provider's 408 or 504) as a failure whatever its list.
 

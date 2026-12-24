@@ -1,4 +1,7 @@
-import { getGatewayAuthenticationErrorMessage } from "src/utils/errorUtils";
+import {
+  getGatewayAuthenticationErrorMessage,
+  getUpgradeRequiredMessage,
+} from "src/utils/errorUtils";
 import {
   useInfiniteQuery,
   useQuery,
@@ -211,6 +214,10 @@ export function useOrgConfigHistory() {
   });
 }
 
+// These two saves report a missing plan or license themselves, so the shared
+// client's own toast stays off.
+const REPORTS_UPGRADE = { upgradeRefusalHandled: true };
+
 export function useCreateOrgConfig() {
   const queryClient = useQueryClient();
 
@@ -219,6 +226,7 @@ export function useCreateOrgConfig() {
       const { data } = await axios.post(
         endpoints.gateway.orgConfig.create,
         configData,
+        REPORTS_UPGRADE,
       );
       return data.result;
     },
@@ -232,6 +240,7 @@ export function useCreateOrgConfig() {
     onError: (err) => {
       enqueueSnackbar(
         getGatewayAuthenticationErrorMessage(err) ||
+          getUpgradeRequiredMessage(err) ||
           err?.message ||
           "Failed to save config",
         {
@@ -239,6 +248,7 @@ export function useCreateOrgConfig() {
         },
       );
     },
+    meta: { errorHandled: true },
   });
 }
 
@@ -249,6 +259,8 @@ export function useActivateOrgConfig() {
     mutationFn: async (cfgId) => {
       const { data } = await axios.post(
         endpoints.gateway.orgConfig.activate(cfgId),
+        undefined,
+        REPORTS_UPGRADE,
       );
       return data.result;
     },
@@ -262,6 +274,7 @@ export function useActivateOrgConfig() {
     onError: (err) => {
       enqueueSnackbar(
         getGatewayAuthenticationErrorMessage(err) ||
+          getUpgradeRequiredMessage(err) ||
           err?.message ||
           "Failed to activate config",
         {
@@ -269,5 +282,6 @@ export function useActivateOrgConfig() {
         },
       );
     },
+    meta: { errorHandled: true },
   });
 }
