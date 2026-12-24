@@ -39,12 +39,14 @@ const show = async ({
   subscriptions = async () => [
     { id: "sub-1", name: "PagerDuty", channel: "webhook" },
   ],
+  answer,
+  ready = /^notification-(nobody|kind-select)$/,
 } = {}) => {
   const api = fakeApi({
     listCronJobs: async () => [],
     listDeployHooks: async () => [],
     listRunNotices: async () => ({ notices: [], nextCursor: null }),
-    listNotifications: async () => ({ rules, targetKinds }),
+    listNotifications: answer ?? (async () => ({ rules, targetKinds })),
     listAlertNotificationTargets: subscriptions,
     createNotification: vi.fn(async () => ({ id: "notif-9" })),
   });
@@ -56,7 +58,7 @@ const show = async ({
     },
   );
   const card = within(await screen.findByTestId("settings-notifications"));
-  await card.findByTestId(/^notification-(nobody|kind-select)$/);
+  await card.findByTestId(ready);
   return { api, card };
 };
 
@@ -116,7 +118,7 @@ describe("Who is told about a deployment", () => {
     for (const kind of ["Slack channel", "Member email"])
       expect(
         screen.getByRole("option", {
-          name: `${kind} (not set up on this server)`,
+          name: `${kind} (not available)`,
         }),
       ).toHaveAttribute("aria-disabled", "true");
   });
@@ -140,7 +142,7 @@ describe("Who is told about a deployment", () => {
     const { card } = await show({ subscriptions: async () => [] });
     await choose(card, "Send to", "Webhook subscription");
     expect(card.getByTestId("notification-no-target")).toHaveTextContent(
-      "There is no webhook subscription that is active and has a signing secret.",
+      "You have no webhook subscription that is active and has a signing secret.",
     );
     expect(card.getByTestId("notification-create-btn")).toBeDisabled();
   });
@@ -151,7 +153,7 @@ describe("Who is told about a deployment", () => {
       subscriptions: async () => [],
     });
     expect(await card.findByTestId("notification-nobody")).toHaveTextContent(
-      "Nobody can be told yet. There is no webhook subscription that is active and has a signing secret. Slack lists no channel for this workspace. It has to be connected first. Email is not set up on this server.",
+      "Nobody can be told yet. You have no webhook subscription that is active and has a signing secret. Slack lists no channel: its app has to be connected, and invited to a channel. Email is not available: the server sends no mail, or knows no email address of a member. The app has no page yet to connect Slack for these messages or to add a webhook subscription.",
     );
     expect(card.queryByRole("combobox")).toBeNull();
     expect(card.queryByTestId("notification-create-btn")).toBeNull();
@@ -223,7 +225,199 @@ describe("Who is told about a deployment", () => {
       ],
     });
     expect(card.getByTestId("notification-row-notif-1")).toHaveTextContent(
-      "Webhook PagerDuty (webhook): rolled back, model spend at its limit, newer base image",
+      "Webhook PagerDuty (webhook): rolled back, model spend near or at its limit, newer base image",
     );
   });
+
+  it("finds a channel by a part of its name", async () => {
+    const { api, card } = await show();
+    await choose(card, "Send to", "Slack channel");
+    await userEvent.type(
+      card.getByRole("combobox", { name: "Slack channel" }),
+      "rel",
+    );
+    expect(
+      screen.getAllByRole("option").map((option) => option.textContent),
+    ).toEqual(["#releases"]);
+    await userEvent.keyboard("{ArrowDown}{Enter}");
+    expect(await add(card, api)).toMatchObject({ slackChannelId: "C2" });
+  });
+
+  it("tells two subscriptions of the same name apart", async () => {
+    const { card } = await show({
+      subscriptions: async () =>
+        ["sub-aaa111", "sub-bbb222"].map((id) => ({
+          id,
+          name: "PagerDuty",
+          channel: "webhook",
+        })),
+      rules: [
+        {
+          id: "notif-1",
+          events: ["failed"],
+          notificationSubscriptionId: "sub-bbb222",
+        },
+      ],
+    });
+    await userEvent.click(
+      card.getByRole("combobox", { name: "Webhook subscription" }),
+    );
+    expect(
+      screen.getAllByRole("option").map((option) => option.textContent),
+    ).toEqual(["PagerDuty (webhook) · aaa111", "PagerDuty (webhook) · bbb222"]);
+    expect(card.getByTestId("notification-row-notif-1")).toHaveTextContent(
+      "Webhook PagerDuty (webhook) · bbb222: failed",
+    );
+  });
+
+  it("says that a list may go on after the last name", async () => {
+    const channels = Array.from({ length: 200 }, (_, i) => ({
+      id: `C${i}`,
+      name: `team-${i}`,
+    }));
+    const { card } = await show({
+      targetKinds: [WEBHOOK, { ...SLACK, channels }, EMAIL],
+    });
+    await choose(card, "Send to", "Slack channel");
+    expect(
+      card.getByText("The list ends here; there may be more."),
+    ).toBeInTheDocument();
+    await choose(card, "Send to", "Member email");
+    expect(card.queryByText(/The list ends here/)).toBeNull();
+  });
+
+  it("does not say that nobody can be told while there is a rule", async () => {
+    const { card } = await show({
+      targetKinds: [WEBHOOK, off("slack"), off("email")],
+      subscriptions: async () => [],
+      rules: [
+        {
+          id: "notif-1",
+          events: ["failed"],
+          notificationSubscriptionId: "sub-of-a-colleague",
+        },
+      ],
+    });
+    const words = card.getByTestId("notification-nobody");
+    expect(words).toHaveTextContent(
+      /^There is nobody to choose for a new rule\. You have no webhook subscription that is active and has a signing secret\. Slack is not available: no Slack workspace is connected\./,
+    );
+    expect(words).not.toHaveTextContent("Nobody can be told");
+  });
+
+  it("claims nothing about Slack and email when the server did not say", async () => {
+    const failing = async () => {
+      throw Object.assign(new Error("Try again."), { status: 500 });
+    };
+    const { card } = await show({ answer: failing });
+    expect(card.queryByText("No notification rules configured.")).toBeNull();
+    await userEvent.click(card.getByRole("combobox", { name: "Send to" }));
+    for (const kind of ["Slack channel", "Member email"])
+      expect(
+        screen.getByRole("option", { name: `${kind} (not known)` }),
+      ).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("does not say that nobody can be told when the server did not say", async () => {
+    const { card } = await show({
+      targetKinds: undefined,
+      answer: async () => ({ rules: [] }),
+      subscriptions: async () => [],
+    });
+    expect(card.getByTestId("notification-nobody")).toHaveTextContent(
+      "There is nobody to choose for a new rule. You have no webhook subscription that is active and has a signing secret. The server did not say whether Slack is available. The server did not say whether email is available.",
+    );
+  });
+
+  it("shows the rules before the names of the subscriptions are there", async () => {
+    let answer;
+    const { card } = await show({
+      rules: [
+        {
+          id: "notif-1",
+          events: ["failed"],
+          notificationSubscriptionId: "sub-1",
+        },
+      ],
+      subscriptions: () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+      ready: "notification-row-notif-1",
+    });
+    const row = card.getByTestId("notification-row-notif-1");
+    expect(row).toHaveTextContent(/^Webhook: failed/);
+    expect(card.queryByTestId("notification-kind-select")).toBeNull();
+    answer([{ id: "sub-1", name: "PagerDuty", channel: "webhook" }]);
+    await waitFor(() =>
+      expect(row).toHaveTextContent("Webhook PagerDuty (webhook): failed"),
+    );
+  });
+
+  it("does not say that there are no rules while they are being read", async () => {
+    let answer;
+    const { card } = await show({
+      answer: () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+      ready: "notification-rules-loading",
+    });
+    expect(card.queryByText("No notification rules configured.")).toBeNull();
+    answer({ rules: [], targetKinds: [WEBHOOK, SLACK, EMAIL] });
+    expect(
+      await card.findByText("No notification rules configured."),
+    ).toBeInTheDocument();
+    expect(card.queryByTestId("notification-rules-loading")).toBeNull();
+  });
+
+  it.each([
+    ["one who can", EMAIL, ["acc-1"], "Email to ada@example.com: failed"],
+    [
+      "some who cannot get it",
+      EMAIL,
+      ["acc-1", "acc-8", "acc-9"],
+      "Email to ada@example.com, 2 members who cannot get email: failed",
+    ],
+    [
+      "a placeholder address",
+      {
+        ...EMAIL,
+        recipients: [{ accountId: "acc-9", email: "member-1@host.invalid" }],
+      },
+      ["acc-9"],
+      "Email to a member who cannot get email: failed",
+    ],
+    ["no list", off("email"), ["acc-1", "acc-2"], "Email to 2 members: failed"],
+    [
+      "a list that was cut off",
+      {
+        ...EMAIL,
+        recipients: Array.from({ length: 200 }, (_, i) => ({
+          accountId: `acc-${i}`,
+          email: `m${i}@example.com`,
+        })),
+      },
+      ["acc-3", "acc-777"],
+      "Email to m3@example.com, 1 more: failed",
+    ],
+  ])(
+    "names the people of an email rule, never an account ID: %s",
+    async (_, email, memberAccountIds, sentence) => {
+      const { card } = await show({
+        targetKinds: [WEBHOOK, SLACK, email],
+        rules: [
+          {
+            id: "notif-1",
+            kind: "email",
+            events: ["failed"],
+            memberAccountIds,
+          },
+        ],
+      });
+      expect(card.getByTestId("notification-row-notif-1")).toHaveTextContent(
+        sentence,
+      );
+    },
+  );
 });

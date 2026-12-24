@@ -304,7 +304,7 @@ describe("what the settings take away", () => {
     [
       "automation",
       "notification-delete-notif-4",
-      "Email to ada@example.com, acc-2: failed, rolled back.",
+      "Email to ada@example.com, a member who cannot get email: failed, rolled back.",
     ],
     ["access", "access-key-rotate-key-1", "a new secret for backend?"],
     ["automation", "deploy-hook-rotate-hook-1", "the deploy hook release?"],
