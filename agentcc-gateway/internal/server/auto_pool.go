@@ -170,7 +170,7 @@ func (h *Handlers) listedAutoCandidates(ctx context.Context, rc *models.RequestC
 func (h *Handlers) listedAutoPool(ctx context.Context, rc *models.RequestContext, orgCfg *tenant.OrgConfig, listed []string) (pool []routing.AutoCandidate, sentAs map[int]string) {
 	orgID := rc.Metadata["org_id"]
 	for _, m := range listed {
-		if p, providerID, host, _ := h.orgProviderFor(orgID, orgCfg, m, rc.Flags.AdmissionDryRun != nil); providerID != "" {
+		if p, providerID, host, _ := h.orgProviderFor(rc, orgID, orgCfg, m, rc.Flags.AdmissionDryRun != nil); providerID != "" {
 			// The org's own provider is sent the id it registered
 			// (orgModelFor), on which the candidate is described (as the org
 			// sees it: autoCandidateFor) and judged, as a provider-prefixed

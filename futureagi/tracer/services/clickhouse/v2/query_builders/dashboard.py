@@ -364,7 +364,10 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
         values. Deleted/key-removed/corrected versions must still win replay.
         """
 
-        if params is None:
+        # The replay's packed Map optimization inlines sanitized keys. Group-by
+        # keys must remain bindings even when they contain only ASCII; retain
+        # the bounded FINAL source rather than introducing a literal-key path.
+        if params is None or self.group_by:
             return None
         witnesses = []
         for index, plan in enumerate(
@@ -1030,7 +1033,8 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
             for item in scalar_filters
         )
         if (
-            metric.get("attribute_type", "number") != "number"
+            self.group_by
+            or metric.get("attribute_type", "number") != "number"
             or (self.breakdowns and breakdown_map is None)
             or not local_scalar_filters
         ):

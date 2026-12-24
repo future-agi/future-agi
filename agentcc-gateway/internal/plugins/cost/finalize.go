@@ -318,6 +318,15 @@ func attemptUsage(rc *models.RequestContext, a *models.Attempt, serving bool) *m
 	return u
 }
 
+// catalogueNames are the names the BYOK attempt a's model is looked up under,
+// for its recorded cost and for the price a budget holds it at.
+func catalogueNames(rc *models.RequestContext, a *models.Attempt) []string {
+	if movesDownModelChain(a.Kind) {
+		return []string{a.Model}
+	}
+	return modelCandidates(rc, a.Model)
+}
+
 func (p *Plugin) priceBYOKModelDBOrOrg(rc *models.RequestContext, a *models.Attempt, usage *models.Usage, card models.PriceCard, source models.CostSource) (usd float64, priced bool, handled bool) {
 	db := p.modelDB()
 	if db == nil || usage == nil {
@@ -338,13 +347,12 @@ func (p *Plugin) priceBYOKModelDBOrOrg(rc *models.RequestContext, a *models.Atte
 		}
 		if usage.CacheCreation != nil {
 			opts.HourWriteTokens = usage.CacheCreation.OneHourTokens
+		} else {
+			opts.HourWriteTokens = usage.HalfDayWriteTokens
 		}
 	}
 	table := p.priceTableName(rc, a.Provider)
-	candidates := modelCandidates(rc, a.Model)
-	if movesDownModelChain(a.Kind) {
-		candidates = []string{a.Model}
-	}
+	candidates := catalogueNames(rc, a)
 
 	if (source == models.CostSourceModelDB || source == models.CostSourceUnpriced || source == "") && (card.Source == models.PriceSourceModelDB || card.Source == "") {
 		for _, model := range candidates {
@@ -402,7 +410,10 @@ func (p *Plugin) isStatedFree(rc *models.RequestContext, a *models.Attempt, orgP
 			return false
 		}
 		if wire == "" || a.Provider == "" {
-			return db.StatedFree(alias, a.Provider, table)
+			if freeKey, ok := db.StatedFreeKey(alias, a.Provider, table); ok {
+				return orgPricing == nil || orgPricing.CustomPricing[freeKey] == nil
+			}
+			return false
 		}
 		if db.StatedNonzero(alias, a.Provider, table) {
 			return false
@@ -414,7 +425,22 @@ func (p *Plugin) isStatedFree(rc *models.RequestContext, a *models.Attempt, orgP
 				return false
 			}
 		}
-		return db.StatedFree(alias, a.Provider, table) || db.StatedFree(wire, a.Provider, wireTable)
+		if freeKey, ok := db.StatedFreeKey(alias, a.Provider, table); ok {
+			if orgPricing == nil || orgPricing.CustomPricing[freeKey] == nil {
+				return true
+			}
+		}
+		var freeKey string
+		var ok bool
+		if wireTable == "azure" || a.Provider == "azure" {
+			freeKey, ok = db.StatedFreeForProvider(wire, a.Provider, wireTable)
+		} else {
+			freeKey, ok = db.StatedFreeKey(wire, a.Provider, wireTable)
+		}
+		if !ok {
+			return false
+		}
+		return orgPricing == nil || orgPricing.CustomPricing[freeKey] == nil
 	}
 	switch rc.EndpointType {
 	case "", "chat", "responses", "messages", "completion", "completions", "anthropic_messages", "genai_generate", "genai_stream":

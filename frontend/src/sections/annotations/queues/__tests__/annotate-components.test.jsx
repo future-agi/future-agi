@@ -3032,6 +3032,7 @@ describe("DiscussionPanel", () => {
         itemId: "item-1",
         commentId: "comment-1",
         comment: "Updated comment",
+        mentionedUserIds: [],
       },
       expect.objectContaining({ onSuccess: expect.any(Function) }),
     );
@@ -3042,6 +3043,97 @@ describe("DiscussionPanel", () => {
       itemId: "item-1",
       commentId: "comment-1",
     });
+  });
+
+  it("preserves and updates @Name mentions when editing a comment", async () => {
+    const user = userEvent.setup();
+    mockUpdateDiscussionComment.mockClear();
+    mockUpdateDiscussionComment
+      .mockImplementationOnce((_, options) => {
+        options?.onSuccess?.();
+      })
+      .mockImplementationOnce((_, options) => {
+        options?.onSuccess?.();
+      });
+
+    const members = [
+      {
+        user_id: "user-2",
+        name: "Alice Annotator",
+        email: "alice@example.com",
+      },
+    ];
+
+    render(
+      <CollaborationDrawer
+        open
+        onClose={vi.fn()}
+        queueId="queue-1"
+        itemId="item-1"
+        itemLabel="trace item-1"
+        labels={[]}
+        members={members}
+        threads={[
+          {
+            id: "thread-1",
+            status: "open",
+            comments: [
+              {
+                id: "comment-1",
+                action: "comment",
+                comment: "@Alice Annotator please check",
+                reviewer_name: "Reviewer One",
+                can_edit: true,
+                can_delete: false,
+                mentioned_users: [
+                  {
+                    id: "user-2",
+                    name: "Alice Annotator",
+                    email: "alice@example.com",
+                  },
+                ],
+              },
+            ],
+          },
+        ]}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: /edit comment/i }));
+    const editField = screen.getByDisplayValue("@Alice Annotator please check");
+    await user.clear(editField);
+    await user.type(editField, "@Alice Annotator please check again");
+    await user.click(screen.getByRole("button", { name: /^save$/i }));
+
+    expect(mockUpdateDiscussionComment).toHaveBeenLastCalledWith(
+      {
+        queueId: "queue-1",
+        itemId: "item-1",
+        commentId: "comment-1",
+        comment: "@Alice Annotator please check again",
+        mentionedUserIds: ["user-2"],
+      },
+      expect.objectContaining({ onSuccess: expect.any(Function) }),
+    );
+
+    await user.click(screen.getByRole("button", { name: /edit comment/i }));
+    const secondEditField = screen.getByDisplayValue(
+      "@Alice Annotator please check",
+    );
+    await user.clear(secondEditField);
+    await user.type(secondEditField, "Checked and looks good");
+    await user.click(screen.getByRole("button", { name: /^save$/i }));
+
+    expect(mockUpdateDiscussionComment).toHaveBeenLastCalledWith(
+      {
+        queueId: "queue-1",
+        itemId: "item-1",
+        commentId: "comment-1",
+        comment: "Checked and looks good",
+        mentionedUserIds: [],
+      },
+      expect.objectContaining({ onSuccess: expect.any(Function) }),
+    );
   });
 });
 

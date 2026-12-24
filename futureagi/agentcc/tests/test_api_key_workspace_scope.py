@@ -361,8 +361,8 @@ class TestAgentccAPIKeyWorkspaceScope:
         )
         key = scoped_keys["key_a"]
         # A member changes only a key that is theirs.
-        key.user = member
-        key.save(update_fields=["user"])
+        AgentccAPIKey._base_manager.filter(pk=key.pk).update(user=member)
+        key.refresh_from_db()
         detail_url = f"{API_KEYS_URL}{key.id}/"
         mock_bridge.update_key.return_value = key
         mock_bridge.revoke_key.return_value = (key, False)
@@ -657,8 +657,8 @@ class TestAgentccAPIKeyWorkspaceScopeHTTP:
 
         own_key = scoped_keys["key_a"]
         # A member changes only a key that is theirs.
-        own_key.user = member
-        own_key.save(update_fields=["user"])
+        AgentccAPIKey._base_manager.filter(pk=own_key.pk).update(user=member)
+        own_key.refresh_from_db()
         own_url = f"{API_KEYS_URL}{own_key.id}/"
         mock_bridge.update_key.return_value = own_key
         mock_bridge.revoke_key.return_value = (own_key, False)
