@@ -706,7 +706,7 @@ def test_live_counts_invariants_across_running_and_stopped_members(
         workspace,
         key="counts-running-env",
         name="Live Voice Agent",
-        scenario_keys=("t1", "t2", "t3", "t4", "t5", "t6"),
+        scenario_keys=("t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8"),
     )
     stopped_env = _make_environment(
         organization,
@@ -803,6 +803,20 @@ def test_live_counts_invariants_across_running_and_stopped_members(
         scenario_key=running_execs[4].execution_key,
     )
     # Trial 6: no events or receipt -> queued.
+    # Trials 7 and 8: evidence lost after the call, sealed now and before ingest settled its domain -> done+not_scored.
+    for execution, domain in zip(
+        running_execs[6:], ("artifact", "simulator"), strict=True
+    ):
+        _create_receipt(
+            job=running_job,
+            attempt=running_attempt,
+            execution=execution,
+            receipt_status="errored",
+            body={
+                "call": {"duration_seconds": 15},
+                "failure": {"domain": domain, "code": "evidence_missing"},
+            },
+        )
 
     stopped_job = HostedHarnessJob.no_workspace_objects.get(
         test_execution_id=runs[1]["test_execution_id"]
@@ -865,14 +879,14 @@ def test_live_counts_invariants_across_running_and_stopped_members(
     running_member, stopped_member = detail["members"]
     assert running_member["status"] == LiveRunStatus.RUNNING
     assert running_member["counts"] == {
-        "total": 6,
+        "total": 8,
         "queued": 1,
         "running": 1,
         "grading": 1,
-        "done": 3,
+        "done": 5,
         "passed": 1,
         "failed": 1,
-        "not_scored": 1,
+        "not_scored": 3,
         "interrupted": 0,
         "not_started": 0,
     }

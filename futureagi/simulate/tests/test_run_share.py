@@ -1914,15 +1914,9 @@ def test_derive_trial_outcome_no_evals_receipt_passed_returns_passed():
     assert reason is None
 
 
-@pytest.mark.parametrize(
-    "stored_domain,state,verdict",
-    [
-        ("simulator", LiveTrialState.INTERRUPTED, None),
-        ("artifact", LiveTrialState.DONE, LiveTrialVerdict.UNMEASURED),
-    ],
-)
+@pytest.mark.parametrize("stored_domain", ["simulator", "artifact"])
 def test_missing_evidence_never_reads_as_a_simulator_error_in_the_shared_report(
-    stored_domain, state, verdict
+    stored_domain,
 ):
     from types import SimpleNamespace
 
@@ -1948,9 +1942,12 @@ def test_missing_evidence_never_reads_as_a_simulator_error_in_the_shared_report(
         eval_specs={},
     )
 
-    assert (shown_state, shown_verdict) == (state, verdict)
+    assert (shown_state, shown_verdict) == (
+        LiveTrialState.DONE,
+        LiveTrialVerdict.UNMEASURED,
+    )
     assert reason == {
         "code": "evidence_missing",
-        "domain": stored_domain,
+        "domain": "artifact",
         "text": "Trial could not be graded because required tool evidence was missing.",
     }

@@ -62,6 +62,7 @@ from django.db.models.lookups import (
 from django.db.models.sql.datastructures import BaseTable
 
 from model_hub.models.develop_dataset import Cell
+from simulate.constants.hosted_harness import FAILURE_DOMAIN_BY_CODE
 from simulate.models import (
     CallExecution,
     HarnessSuiteMember,
@@ -182,9 +183,16 @@ def _finished_call_ids_for_job(job: HostedHarnessJob) -> set[Any]:
         empty_text,
         output_field=TextField(),
     )
-    failure_domain = Coalesce(
-        Lower(Trim(KeyTextTransform("domain", KeyTransform("failure", "body")))),
-        empty_text,
+    failure_domain = Case(
+        *(
+            When(_receipt_code=code, then=Value(domain))
+            for code, domain in FAILURE_DOMAIN_BY_CODE.items()
+        ),
+        default=Coalesce(
+            Lower(Trim(KeyTextTransform("domain", KeyTransform("failure", "body")))),
+            empty_text,
+            output_field=TextField(),
+        ),
         output_field=TextField(),
     )
     call_type = Coalesce(
@@ -208,9 +216,9 @@ def _finished_call_ids_for_job(job: HostedHarnessJob) -> set[Any]:
         .annotate(
             _receipt_status=receipt_status,
             _receipt_code=failure_code,
-            _receipt_domain=failure_domain,
             _receipt_call_type=call_type,
         )
+        .annotate(_receipt_domain=failure_domain)
         .annotate(
             _is_finished=Case(
                 When(is_finished_non_error | is_finished_error, then=Value(True)),

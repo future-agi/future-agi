@@ -142,26 +142,6 @@ describe("ChatCallDrawer outcome reason", () => {
     expect(screen.queryByText(/simulator policy/i)).not.toBeInTheDocument();
   });
 
-  it("never shows simulator-policy copy for legacy simulator-domain evidence_missing", () => {
-    render(
-      <ChatCallDrawer
-        task={{
-          id: "call-evidence-legacy",
-          status: "error",
-          failureDomain: "simulator",
-          failureCode: "evidence_missing",
-          outcomeReason: "Tool capture failed",
-        }}
-        onClose={vi.fn()}
-      />,
-    );
-    expect(
-      screen.getByText("Evidence missing · not scored"),
-    ).toBeInTheDocument();
-    expect(screen.queryByText(/simulated caller/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/simulator policy/i)).not.toBeInTheDocument();
-  });
-
   it("keeps simulated caller copy for real simulator-policy failures", () => {
     render(
       <ChatCallDrawer

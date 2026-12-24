@@ -712,6 +712,74 @@ class TestInfraFailuresNotCountedAgainstAgent:
         assert snapshot["run"]["counts"]["not_scored"] == 2
         assert snapshot["run"]["counts"]["failed"] == 0
 
+    @pytest.mark.parametrize(
+        "stored_domain",
+        [FailureDomain.ARTIFACT.value, FailureDomain.SIMULATOR.value],
+        ids=["stored-now", "stored-before-ingest-settled-the-domain"],
+    )
+    def test_evidence_missing_after_a_call_is_done_and_not_scored(
+        self, organization, workspace, stored_domain
+    ):
+        script = load_script("chat_code_agent_happy")
+        run_job = _create_run_for_script(
+            organization, workspace, script, key_prefix="evidence-missing"
+        )
+        attempt = register_attempt(run_job.id, endpoint_base_url=BASE_URL).attempt
+        execution = (
+            HostedHarnessExecution.no_workspace_objects.filter(job=run_job)
+            .select_related("source_scenario", "call_execution")
+            .order_by("execution_key")
+            .first()
+        )
+        now = timezone.now()
+        body = _make_signed_receipt(
+            attempt,
+            execution,
+            receipt_status="errored",
+            call_payload={
+                "started_at": (now - timedelta(seconds=4)).isoformat(),
+                "ended_at": now.isoformat(),
+                "duration_ms": 4000,
+                "turns": 3,
+                "transcript_artifact": None,
+                "recording_artifacts": [],
+                "stop_reason": "script_completed",
+                "script_completed": True,
+            },
+            failure={
+                "domain": stored_domain,
+                "stage": "grading",
+                "code": LiveEndedReasonCode.EVIDENCE_MISSING.value,
+                "message": "tool capture failed for this scenario's call",
+            },
+        )
+        HostedHarnessReceipt.no_workspace_objects.create(
+            job=run_job,
+            attempt=attempt,
+            scenario=execution.source_scenario,
+            execution=execution,
+            attempt_number=attempt.attempt_number,
+            digest=body["digest"],
+            status=body["status"],
+            body=body,
+        )
+
+        snapshot = build_live_run_snapshot(
+            TestExecution.no_workspace_objects.get(id=run_job.test_execution_id)
+        )
+        _assert_snapshot_invariants(snapshot, job=run_job)
+
+        trial = next(
+            row
+            for row in snapshot["trials"]
+            if row["scenario_key"] == execution.execution_key
+        )
+        assert trial["state"] == LiveTrialState.DONE.value
+        assert trial["verdict"] == LiveTrialVerdict.UNMEASURED.value
+        assert trial["ended_reason"]["domain"] == FailureDomain.ARTIFACT.value
+        assert snapshot["run"]["counts"]["not_scored"] == 1
+        assert snapshot["run"]["counts"]["interrupted"] == 0
+
 
 @pytest.mark.django_db
 class TestStoppedRunHonesty:

@@ -17,6 +17,7 @@ from django.db.models import Q
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
+from simulate.constants.hosted_harness import failure_domain_of
 from simulate.constants.live_view import (
     TERMINAL_LIVE_RUN_STATUSES,
     LiveRunStatus,
@@ -663,11 +664,7 @@ def _derive_trial_outcome(
     started_in_receipt = bool(receipt_call and receipt_call.get("started_at"))
     call_started = call.started_at is not None or started_in_receipt
 
-    receipt_failure_domain = (
-        str(receipt_failure.get("domain") or "").strip().lower()
-        if receipt_failure is not None
-        else ""
-    )
+    receipt_failure_domain = failure_domain_of(receipt_failure)
     if (
         receipt_failure is not None
         and outcome == "error"
@@ -693,7 +690,7 @@ def _derive_trial_outcome(
             failed_reason = (
                 _safe_ended_reason(
                     code=str(receipt_failure.get("code") or "agent_failed"),
-                    domain=str(receipt_failure.get("domain") or "agent"),
+                    domain=receipt_failure_domain or "agent",
                 )
                 if receipt_failure is not None
                 else None
@@ -733,7 +730,7 @@ def _derive_trial_outcome(
             failed_reason = (
                 _safe_ended_reason(
                     code=str(receipt_failure.get("code") or "agent_failed"),
-                    domain=str(receipt_failure.get("domain") or "agent"),
+                    domain=receipt_failure_domain or "agent",
                 )
                 if receipt_failure is not None
                 else None
@@ -742,7 +739,7 @@ def _derive_trial_outcome(
         unmeasured_reason = (
             _safe_ended_reason(
                 code=str(receipt_failure.get("code") or outcome),
-                domain=str(receipt_failure.get("domain") or "grading"),
+                domain=receipt_failure_domain or "grading",
             )
             if receipt_failure is not None
             else None
@@ -752,7 +749,7 @@ def _derive_trial_outcome(
     if outcome == "failed":
         ended = _safe_ended_reason(
             code=str((receipt_failure or {}).get("code") or "agent_failed"),
-            domain=str((receipt_failure or {}).get("domain") or "agent"),
+            domain=receipt_failure_domain or "agent",
         )
         return LiveTrialState.DONE, LiveTrialVerdict.FAILED, ended
 
@@ -760,7 +757,7 @@ def _derive_trial_outcome(
     if receipt_failure is not None:
         ended = _safe_ended_reason(
             code=str(receipt_failure.get("code") or state.value),
-            domain=str(receipt_failure.get("domain") or "infrastructure"),
+            domain=receipt_failure_domain or "infrastructure",
             not_started=(state == LiveTrialState.NOT_STARTED),
         )
         return state, None, ended

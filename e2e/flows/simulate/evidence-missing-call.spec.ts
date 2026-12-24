@@ -13,10 +13,10 @@ import { seedUnscoredCalls } from './evidence-missing-call.seed';
 // live view, and the compare drawer (workspace/runs/compare/__tests__/CompareRowDrawer.test.jsx covers it).
 //
 // What turns each check red:
-// - check 1: hosted_harness_ingestion.py _NORMALIZED_FAILURE_DOMAINS without evidence_missing stores the fresh call's
-//   domain as simulator;
-// - check 2: run_results_v3.py _failure_fields without evidence_missing reads the stored call as simulator, and
-//   _reader_failure_reason without it reads the stored call's generic error message;
+// - check 1: constants/hosted_harness.py FAILURE_DOMAIN_BY_CODE without evidence_missing stores the fresh call's domain
+//   as simulator;
+// - check 2: run_results_v3.py _failure_fields without failure_domain_of reads the stored call as simulator, and
+//   REGISTRY_TRIAL_FAILURES without evidence_missing reads the stored call's generic error message;
 // - check 3: sideNotes.js without its artifact note shows neither the title nor the fix; evidence copy on every
 //   unscored call fails on the stalled caller's drawer.
 
