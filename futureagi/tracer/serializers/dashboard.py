@@ -5,7 +5,6 @@ from django.conf import settings
 from django.core.serializers.json import DjangoJSONEncoder
 from rest_framework import serializers
 
-from accounts.serializers.user import UserSerializer
 from tracer.constants.dashboard import (
     DASHBOARD_AGGREGATIONS,
     DASHBOARD_NUMERIC_ONLY_AGGREGATIONS,
@@ -21,6 +20,7 @@ from tracer.serializers.filters import (
     StrictInputSerializer,
     skill_filter_list_field,
 )
+from tracer.serializers.saved_view import SavedViewCreatorSerializer
 from tracer.services.clickhouse.query_builders.dataset_dashboard import (
     DATASET_BREAKDOWN_COLUMNS,
     DATASET_DIMENSION_SOURCES,
@@ -505,8 +505,8 @@ class DashboardWidgetSerializer(serializers.ModelSerializer):
 
 
 class DashboardSerializer(serializers.ModelSerializer):
-    created_by = UserSerializer(read_only=True)
-    updated_by = UserSerializer(read_only=True)
+    created_by = SavedViewCreatorSerializer(read_only=True)
+    updated_by = SavedViewCreatorSerializer(read_only=True)
     widget_count = serializers.SerializerMethodField()
 
     class Meta:
@@ -536,8 +536,8 @@ class DashboardSerializer(serializers.ModelSerializer):
 
 
 class DashboardDetailSerializer(serializers.ModelSerializer):
-    created_by = UserSerializer(read_only=True)
-    updated_by = UserSerializer(read_only=True)
+    created_by = SavedViewCreatorSerializer(read_only=True)
+    updated_by = SavedViewCreatorSerializer(read_only=True)
     widgets = serializers.SerializerMethodField()
 
     class Meta:

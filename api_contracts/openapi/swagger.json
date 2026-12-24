@@ -362523,10 +362523,10 @@
                     "readOnly": true
                 },
                 "created_by": {
-                    "$ref": "#/definitions/User"
+                    "$ref": "#/definitions/SavedViewCreator"
                 },
                 "updated_by": {
-                    "$ref": "#/definitions/User"
+                    "$ref": "#/definitions/SavedViewCreator"
                 },
                 "created_at": {
                     "title": "Created at",
@@ -362987,10 +362987,10 @@
                     "readOnly": true
                 },
                 "created_by": {
-                    "$ref": "#/definitions/User"
+                    "$ref": "#/definitions/SavedViewCreator"
                 },
                 "updated_by": {
-                    "$ref": "#/definitions/User"
+                    "$ref": "#/definitions/SavedViewCreator"
                 },
                 "created_at": {
                     "title": "Created at",
