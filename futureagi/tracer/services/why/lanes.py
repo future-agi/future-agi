@@ -157,14 +157,14 @@ def appeared(rows, key_of, start) -> list[tuple]:
     return found
 
 
-def _quiet(per_hour: dict, at, until) -> bool:
+def _quiet(per_hour: dict, at, until, weekends=False) -> bool:
     """Whether the hours after ``at`` and before ``until``, which name nothing
     of a key, are QUIET or longer. A silence that a WEEKEND can make so long
-    counts without its hours, unless the key is used at weekends too: it then
-    names something between a Saturday's noon and the Sunday's, hours that
-    are weekend in every time zone."""
+    counts without its hours (with them, for ``weekends``), unless the key is
+    used at weekends too: it then names something between a Saturday's noon
+    and the Sunday's, hours that are weekend in every time zone."""
     silence = until - at - HOUR
-    if not QUIET <= silence < QUIET + WEEKEND:
+    if weekends or not QUIET <= silence < QUIET + WEEKEND:
         return bool(silence >= QUIET)
     if any((hour + 12 * HOUR).weekday() == 6 for hour in per_hour):
         return True
@@ -172,13 +172,13 @@ def _quiet(per_hour: dict, at, until) -> bool:
     return bool(sum(hour.weekday() < 5 for hour in hours) * HOUR >= QUIET)
 
 
-def _runs(totals: dict, counts: dict) -> dict[str, list[tuple]]:
+def _runs(totals: dict, counts: dict, weekends=False) -> dict[str, list[tuple]]:
     """Each key's runs, ``[(first hour, last hour, stopped)]`` in time order.
     A run ends where the key then names nothing for QUIET or longer
-    (``_quiet``) while enough other rows went by that this is no accident
-    (``QUIET_ODDS``), at the share it held in the day before; a key under
-    MIN_SHARE of that day never stops. The last run has stopped when the
-    hours after it say so."""
+    (``_quiet``, which takes ``weekends``) while enough other rows went by
+    that this is no accident (``QUIET_ODDS``), at the share it held in the day
+    before; a key under MIN_SHARE of that day never stops. The last run has
+    stopped when the hours after it say so."""
     hours = sorted(totals)
     upto: list[int] = [0, *accumulate(totals[hour] for hour in hours)]
 
@@ -187,7 +187,7 @@ def _runs(totals: dict, counts: dict) -> dict[str, list[tuple]]:
         return upto[bisect_left(hours, until)] - upto[bisect_right(hours, after)]
 
     def stops(per_hour: dict, at, until) -> bool:
-        if not _quiet(per_hour, at, until):
+        if not _quiet(per_hour, at, until, weekends):
             return False
         since = at - QUIET
         own = sum(n for hour, n in per_hour.items() if since < hour <= at)
@@ -239,6 +239,18 @@ def switched(rows, key_of, start) -> tuple[list[tuple], list[tuple]]:
     return stopped, back
 
 
+def _over_weekend(totals: dict, counts: dict) -> list[tuple]:
+    """``(key, last hour)`` for each key whose silence since is QUIET long only
+    with the weekend's hours in it: one used on weekdays, last seen on a
+    Friday. It may be back on Monday, so it has not stopped (``switched``)."""
+    without, whole = _runs(totals, counts), _runs(totals, counts, weekends=True)
+    return [
+        (key, runs[-1][1])
+        for key, runs in sorted(without.items())
+        if len(runs) < REGULAR_RUNS and not runs[-1][2] and whole[key][-1][2]
+    ]
+
+
 def handed_over(rows, key_of, arrived, stopped) -> dict[tuple, tuple]:
     """Which key each arriving one took over from: ``{(key, first hour): (old
     key, its last hour)}`` for the ``arrived`` and ``stopped`` pairs that are
@@ -246,8 +258,12 @@ def handed_over(rows, key_of, arrived, stopped) -> dict[tuple, tuple]:
     them, and the new key holds about the share (HANDOVER_SHARE) in the day
     after the switch that the old one held in the day before it, so a small
     key that ends as a large one starts is no switch. Each key is in one pair
-    at most, the closest in time first."""
+    at most, the closest in time first.
+
+    A key that a weekend alone keeps from having stopped (``_over_weekend``)
+    did stop when another took its place as it went, on a working day."""
     totals, counts = _hourly_counts(rows, key_of)
+    waiting = _over_weekend(totals, counts)
 
     def rows_in(per_hour: dict, since, until) -> int:
         return sum(n for hour, n in per_hour.items() if since <= hour < until)
@@ -258,7 +274,7 @@ def handed_over(rows, key_of, arrived, stopped) -> dict[tuple, tuple]:
 
     near = []
     for new in arrived:
-        for old in stopped:
+        for old in [*stopped, *(waiting if new[1].weekday() < 5 else ())]:
             (key, first), (left, last) = new, old
             # The day before the switch ends where the two meet, and the day
             # after starts there: past the hours both ran in, or none did.

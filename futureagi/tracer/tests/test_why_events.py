@@ -723,6 +723,31 @@ def test_a_model_that_stops_on_a_friday_is_named_by_how_it_was_used():
     assert events_on(monday + timedelta(hours=18), *_work_days(14)) == gone
 
 
+def test_a_model_that_took_a_weekday_models_place_on_a_friday_is_a_switch():
+    """Before Monday nobody can say a model used on weekdays has stopped, but
+    one that took over from it at noon on the Friday says so. One that only
+    starts at the weekend, while it rests, does not."""
+    friday, sunday = SATURDAY + 13 * DAY, SATURDAY + 15 * DAY
+
+    def events_of(*runs):
+        first, rows = _served(16, *_work_days(13), ("work", 5, 13 * 24 + 8, *runs[0]))
+        first, more = _served(16, *runs[1:], base=0)
+        read = [row for row in [*rows, *more] if row["hour"] < sunday]
+        found = _changes(read, first + 7 * DAY, sunday.replace(tzinfo=UTC))
+        return [(label, at) for label, at, _, _ in found]
+
+    noon = friday + timedelta(hours=12)
+    took_over = ("next", 5, 13 * 24 + 12, 13 * 24 + 18)
+    assert events_of((13 * 24 + 12,), took_over) == [
+        ("work → next", noon.replace(tzinfo=UTC))
+    ]
+    saturday = friday + timedelta(days=1, hours=8)
+    weekend = ("batch", 5, 14 * 24 + 8, 14 * 24 + 18)
+    assert events_of((13 * 24 + 18,), weekend) == [
+        ("openai/batch", saturday.replace(tzinfo=UTC))
+    ]
+
+
 @pytest.mark.parametrize("calls, stopped", [(30, False), (60, True)])
 def test_a_model_has_stopped_once_its_absence_is_no_accident(calls, stopped):
     # A tenth of the calls for three days, then ``calls`` more calls a day
