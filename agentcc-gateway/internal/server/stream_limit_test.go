@@ -211,8 +211,8 @@ func TestAStreamStillEndsAtTheLimitsOnTheWholeAnswer(t *testing.T) {
 }
 
 // waitingUpstream answers a path that ends in answers with stream, and every
-// other one with nothing but keep-alives.
-func waitingUpstream(t *testing.T, answers, stream string) *httptest.Server {
+// other one with lead and then nothing but keep-alives.
+func waitingUpstream(t *testing.T, answers, stream, lead string) *httptest.Server {
 	t.Helper()
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -225,6 +225,7 @@ func waitingUpstream(t *testing.T, answers, stream string) *httptest.Server {
 			_, _ = io.WriteString(w, stream)
 			return
 		}
+		_, _ = io.WriteString(w, lead)
 		keepAlives := []string{": waiting\n\n", "data: {\"type\":\"ping\"}\n\n"}
 		if strings.HasSuffix(r.URL.Path, "/messages") {
 			keepAlives = append(keepAlives, "event: ping\ndata: {\"type\": \"ping\"}\n\n")
@@ -250,7 +251,7 @@ func TestAStreamHasTheTimeoutForItsFirstWords(t *testing.T) {
 			t.Run(name+"/"+route.name, func(t *testing.T) {
 				t.Parallel()
 				plugin := &callEndPlugin{}
-				gateway, _ := limitedGateway(t, waitingUpstream(t, "", "").URL, request, testStreamLimit, 10*testStreamLimit, plugin)
+				gateway, _ := limitedGateway(t, waitingUpstream(t, "", "", "").URL, request, testStreamLimit, 10*testStreamLimit, plugin)
 				began := time.Now()
 				_, body := postStream(t, gateway, route, nil)
 				if took := time.Since(began); took > 5*testStreamLimit || plugin.status.Load() != http.StatusGatewayTimeout {
@@ -264,7 +265,7 @@ func TestAStreamHasTheTimeoutForItsFirstWords(t *testing.T) {
 // Nothing has been sent to the caller then, so the next model can answer.
 func TestAFallbackAnswersForAProviderThatOnlyKeepsAlive(t *testing.T) {
 	stream := streamEndUpstreams["/messages"]
-	gateway, _ := limitedGateway(t, waitingUpstream(t, "/messages", stream.head+stream.tail).URL, 8*testStreamLimit, testStreamLimit, 10*testStreamLimit, &callEndPlugin{}, func(cfg *config.Config) {
+	gateway, _ := limitedGateway(t, waitingUpstream(t, "/messages", stream.head+stream.tail, "").URL, 8*testStreamLimit, testStreamLimit, 10*testStreamLimit, &callEndPlugin{}, func(cfg *config.Config) {
 		cfg.Routing.Failover = config.FailoverConfig{Enabled: true, MaxAttempts: 3, OnTimeout: true}
 		cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{"gpt-4o": {{Provider: "openai"}}}
 		cfg.Routing.ModelFallbacks = map[string][]string{"gpt-4o": {"claude-sonnet-5-5"}}
@@ -361,21 +362,29 @@ func TestAModelMayThinkLongerThanTheTimeout(t *testing.T) {
 	}
 }
 
-// The first model's thoughts say nothing of the second one, which has its
-// provider's timeout for its own first words.
-func TestAFallbackThatOnlyKeepsAliveEndsAtItsOwnTimeout(t *testing.T) {
+// The first model's thoughts say nothing of the second one, which has the
+// timeouts for its own first words: the provider's when it sends nothing but
+// keep-alives, and the request's when it accepts the call and goes on like that.
+func TestAFallbackHasTheTimeoutsForItsOwnFirstWords(t *testing.T) {
 	events := strings.SplitAfter(streamEndUpstreams["/messages"].head, "\n\n")
 	thinks := events[0] + strings.Replace(events[1], `"content_block":{"type":"text","text":""}`, `"content_block":{"type":"thinking","thinking":""}`, 1)
-	plugin := &callEndPlugin{}
-	gateway, _ := limitedGateway(t, waitingUpstream(t, "/messages", thinks).URL, 8*testStreamLimit, testStreamLimit, 20*testStreamLimit, plugin, func(cfg *config.Config) {
-		cfg.Routing.Failover = config.FailoverConfig{Enabled: true, MaxAttempts: 3, OnTimeout: true, OnStatusCodes: []int{502}}
-		cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{"claude-sonnet-5-5": {{Provider: "anthropic"}}}
-		cfg.Routing.ModelFallbacks = map[string][]string{"claude-sonnet-5-5": {"gpt-4o"}}
-	})
-	began := time.Now()
-	resp, body := postStream(t, gateway, claudeChatRoute, nil)
-	if took := time.Since(began); took < testStreamLimit || took > 5*testStreamLimit || resp.StatusCode < 500 {
-		t.Errorf("%d after %s, want an error of the second provider after about %s: %s", resp.StatusCode, took, testStreamLimit, body)
+	for name, lead := range map[string]string{
+		"keep-alives":              "",
+		"a role, then keep-alives": "data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4o\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\"}}]}\n\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			gateway, _ := limitedGateway(t, waitingUpstream(t, "/messages", thinks, lead).URL, 2*testStreamLimit, testStreamLimit, 20*testStreamLimit, &callEndPlugin{}, func(cfg *config.Config) {
+				cfg.Routing.Failover = config.FailoverConfig{Enabled: true, MaxAttempts: 3, OnTimeout: true, OnStatusCodes: []int{502}}
+				cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{"claude-sonnet-5-5": {{Provider: "anthropic"}}}
+				cfg.Routing.ModelFallbacks = map[string][]string{"claude-sonnet-5-5": {"gpt-4o"}}
+			})
+			began := time.Now()
+			resp, body := postStream(t, gateway, claudeChatRoute, nil)
+			if took := time.Since(began); took < testStreamLimit || took > 10*testStreamLimit || resp.StatusCode < 500 {
+				t.Errorf("%d after %s, want an error after at most about %s: %s", resp.StatusCode, took, 2*testStreamLimit, body)
+			}
+		})
 	}
 }
 

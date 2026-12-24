@@ -1659,7 +1659,7 @@ Proof: `TestAStreamThatStillArrivesOutlivesTheTimeout`,
 `TestAStreamStillEndsAtTheLimitsOnTheWholeAnswer`,
 `TestAStreamHasTheTimeoutForItsFirstWords`,
 `TestAFallbackAnswersForAProviderThatOnlyKeepsAlive`,
-`TestAFallbackThatOnlyKeepsAliveEndsAtItsOwnTimeout`,
+`TestAFallbackHasTheTimeoutsForItsOwnFirstWords`,
 `TestAModelMayThinkLongerThanTheTimeout`, `TestStreamLimit`,
 `TestDoStreamWaitsForTheFirstEvent`,
 `TestDoStreamKeepsAnAnswerThatStillArrives`.
