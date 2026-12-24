@@ -961,6 +961,23 @@ agent evaluator and Falcon chat, follow the new price. An organization that uses
 `mistral/mistral-large-latest` in the platform pays its new price too.
 **What to do:** check the limit of a budget that covers these models.
 
+### Two price refreshes at the same time end with the newest prices
+
+The gateway reads the managed providers' prices again when it starts, on each
+`managed.catalog_refresh`, and on `POST /-/catalog/refresh`. When two refreshes
+ran at the same time, the slower one could put the older prices back. They
+stayed until a later refresh found a change. Refreshes now run one after the
+other, so the model list read last is the one in use. Requests do not wait for
+a refresh.
+
+**Who notices:** installs with managed providers, when prices stayed old after a
+refresh. `POST /-/catalog/refresh` still answers at once, but its prices can
+arrive later when another refresh is running: up to a minute later for each
+provider that does not answer. **What to do:** nothing.
+
+Proof: `TestTheListFetchedLastIsKept`, `TestTheNewestPricesArePublishedLast`,
+`TestCatalogRefreshRateLimited`.
+
 ### Alerts are sent in the background
 
 - A request no longer waits for the alert channels of the rules it fires. A
@@ -1063,6 +1080,49 @@ Proof: `TestLegacyFunctionCallReachesTheCaller`,
 `TestRequestCheck_LegacyFunctionsAreHeldToTheToolRules`,
 `TestLogMasksTheLegacyFunctionCall`, `TestSpanMasksTheLegacyFunctionCall`,
 `TestEstimateCountsLegacyFunctions`.
+
+### Chat streams: the config file's rules check the whole answer
+
+With `guardrails.streaming` on in stop mode, the rules in the gateway's config
+file check the whole answer of a chat stream, as they do with it off: text, tool
+calls, refusals, audio transcripts, and each choice on its own.
+
+- The stream is held in this mode already, so a blocked answer does not go out.
+  A rule that blocks refuses an answer that the checks cannot read whole, such as
+  a tool call that is cut off, with `answer_unavailable`.
+- In disclaimer mode the answer goes out as it comes. This mode does not hold
+  tool calls back.
+- The log entry of a stream that the checker stops names the rule in
+  `guardrail_results` and `guardrail_name` again. Since 12 December they were
+  empty when the log keeps no bodies.
+- Tool Permissions checks the names of tool calls more strictly, in streams and
+  in plain answers. Tool Permissions and MCP security check the tools of a
+  request more strictly.
+- A finished tool call in a held stream is checked by its name and arguments. It
+  no longer needs an id or a type. A rule that blocks refuses an answer with a
+  call of another type than `function`, or with a call whose name cannot be read
+  for certain.
+
+**Who notices:** installs with `guardrails.streaming` on in stop mode, and every
+install with a Tool Permissions rule or an MCP security rule: such a rule can now
+refuse more answers and requests. Guardrail counts by rule include the streams
+that the checker stops. The `guardrail.triggered` webhook and alert do not
+change: they counted such a stream already. **What to do:** nothing, or check
+which tools your rules forbid.
+
+Proof: `TestStreamCheckerStop_AForbiddenCallIsWithheld`,
+`TestStreamCheckerStop_ALogRuleRecordsTheCall`,
+`TestStreamCheckerStop_ACutOffCallIsRefused`,
+`TestStreamCheckerStop_ARefusalAndATranscriptAreRead`,
+`TestStreamCheckerStop_ABlockIsLoggedOnce`,
+`TestStreamCheckerStop_ABlockIsLoggedOnceBesideAnOrgCheck`,
+`TestStreamCheckerStop_ABlockedStreamIsChargedAsServed`,
+`TestStreamCheckerDisclaimer_ACallIsNotHeld`,
+`TestStreamChecker_ReadsEachChoiceOnItsOwn`,
+`TestAnswerCheck_ACallWithoutAnIDOrATypeIsReadByItsName`,
+`TestAnswerCheck_ACallThatCannotBeReadIsRefused`,
+`TestAnswerCheck_ANameRepeatedInEachChunkIsRead`,
+`TestAnswerCheck_ACallWithoutANameIsWithheld`.
 
 ### MCP analytics: a good tool call is not shown as "Blocked"
 
@@ -3602,9 +3662,10 @@ a success; the request log's `response_body`, when the log keeps bodies, now
 holds every choice of such an answer, where it held the first. A stream with
 two choices or candidates used to be read as one string with their text
 interleaved, so a statement split by the other choice's text was never read
-whole, even with bodies kept. With the streaming checker on, a chat stream
-is assembled for an organization's checks only. The checker already reads
-the stream for the config file's rules as it goes. Where a check reads the
+whole, even with bodies kept. With the streaming checker on, the checker reads
+a chat stream's text for the config file's rules as it goes. The stream is then
+assembled for an organization's checks and, in stop mode, for the rules when it
+holds more than text. Where a check reads the
 answer of a request passed through to the provider's own API, the request
 log's `response_body`, when the log keeps bodies, now holds that answer as a
 chat answer, where it held only the usage.
@@ -6320,9 +6381,9 @@ neither served nor named is dropped, as before.
   (C25): the client gets the response's headers at once and the answer only
   once it is complete and has passed, and a stream over 10 MiB is refused.
   A check that does not block holds nothing and reads the answer's first
-  2 MiB. Tool calls in a stream are not assembled. The streaming checker,
-  which reads a chat stream as it goes, runs only the rules in the gateway's
-  config file; in stop mode it holds the stream too, and stops the
+  2 MiB. The streaming checker,
+  which reads a chat stream's text as it goes, runs only the rules in the
+  gateway's config file; in stop mode it holds the stream too, and stops the
   provider's stream as soon as a rule blocks. A rule that rewrites the
   answer (PII masking at the post stage) cannot rewrite an answer passed
   through to the provider's own API, which the client gets as the provider
