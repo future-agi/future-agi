@@ -182,6 +182,44 @@ class ResolveDatasetIdTests(unittest.TestCase):
             self.assertEqual(ai_filter._resolve_dataset_id(mock.Mock(), "ds-1"), "ds-1")
 
 
+class AuthorizeDatasetSchemaTests(unittest.TestCase):
+    """Dataset column rows bind by registry kind, not the display category."""
+
+    def _row(self, category, field=COLUMN_ID):
+        return {
+            "field": field,
+            "property_id": f"dataset_column:{COLUMN_ID}",
+            "label": "country",
+            "category": category,
+            "type": "string",
+        }
+
+    def _authorize(self, row, source="dataset"):
+        from model_hub.views import ai_filter
+
+        return ai_filter._authorize_smart_property_schema(
+            [row], source=source, workspace=SimpleNamespace(), dataset_id=DATASET_ID
+        )
+
+    def test_dataset_and_evaluation_categories_are_accepted(self):
+        for category in ("dataset", "evaluation", "dataset_column"):
+            with self.subTest(category=category):
+                row = self._row(category)
+                self.assertEqual(self._authorize(row), [row])
+
+    def test_field_not_matching_property_id_is_refused(self):
+        from model_hub.views import ai_filter
+
+        with self.assertRaises(ai_filter.SmartFilterGroundingError):
+            self._authorize(self._row("dataset", field="other-column"))
+
+    def test_dataset_column_row_outside_dataset_source_is_refused(self):
+        from model_hub.views import ai_filter
+
+        with self.assertRaises(ai_filter.SmartFilterGroundingError):
+            self._authorize(self._row("dataset"), source="traces")
+
+
 class RunSmartAgentFetchValuesTests(unittest.TestCase):
     """The agent only performs query-scoped value reads requested by a tool."""
 

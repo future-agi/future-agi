@@ -1824,13 +1824,6 @@ def _authorize_smart_property_schema(
         "eval_config",
         "annotation",
     }
-    filter_column_type_by_category = {
-        "system": "SYSTEM_METRIC",
-        "attribute": "SPAN_ATTRIBUTE",
-        "eval": "EVAL_METRIC",
-        "annotation": "ANNOTATION",
-        "dataset_column": "CUSTOM_COLUMN",
-    }
     normalized = []
     for raw in schema:
         field_schema = dict(raw)
@@ -1854,10 +1847,10 @@ def _authorize_smart_property_schema(
             validate_property_filter_binding(
                 property_id,
                 column_id=native_field,
-                column_type=filter_column_type_by_category[declared_category],
+                column_type=decoded["filter_column_type"],
                 source=property_row_binding_source(decoded, source),
             )
-        except (KeyError, ValueError) as exc:
+        except ValueError as exc:
             raise _grounding_too_broad() from exc
 
         if source == "dataset":
