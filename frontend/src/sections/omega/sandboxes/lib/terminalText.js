@@ -123,7 +123,7 @@ export function addOutput(blocks, kind, raw) {
 
 /** A whole text as it stands in a terminal when all of it has been written. */
 export function asWritten(raw) {
-  if (!/[\r\u001b]/.test(raw)) return raw;
+  if (!raw.includes("\r") && !raw.includes("\u001b")) return raw;
   const start = UNFINISHED.exec(raw)?.[0] ?? "";
   return write("", 0, cleaned(raw.slice(0, raw.length - start.length))).text;
 }
