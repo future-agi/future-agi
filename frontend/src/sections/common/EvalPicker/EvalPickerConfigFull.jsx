@@ -364,12 +364,9 @@ const EvalPickerConfigFull = ({
     onClose,
     requireInputs,
     defaultContextOptions,
+    hasEarlierResults,
   } = useEvalPickerContext();
   const bindingEdit = isEditMode && CREATE_VERSION_EDIT_HOSTS.has(source);
-  // "pick", "default only" or none (versionPickHosts.js).
-  const versionChoice = versionChoiceFor(source, {
-    editingBinding: bindingEdit,
-  });
   const normalizedEvalData = useMemo(
     () => normalizeEvalPickerEval(evalData),
     [evalData],
@@ -389,6 +386,14 @@ const EvalPickerConfigFull = ({
     () => normalizeEvalPickerEval(fullEval),
     [fullEval],
   );
+  const isComposite =
+    (normalizedFullEval?.templateType || normalizedEvalData?.templateType) ===
+    "composite";
+  // "pick", "default only" or none (versionPickHosts.js).
+  const versionChoice = versionChoiceFor(source, {
+    editingBinding: bindingEdit,
+    isComposite,
+  });
   const {
     data: versionsData,
     isLoading: versionsLoading,
@@ -647,9 +652,6 @@ const EvalPickerConfigFull = ({
     }
     return storedFunctionParamsSchema;
   }, [evalType, isSystemEval, code, codeLanguage, storedFunctionParamsSchema]);
-  const isComposite =
-    (normalizedFullEval?.templateType || normalizedEvalData?.templateType) ===
-    "composite";
   // What gets saved: a host default never reaches an eval that cannot read it.
   const sentContextOptions = useMemo(
     () =>
@@ -1241,7 +1243,15 @@ const EvalPickerConfigFull = ({
         : Object.keys(config.tools || {}).filter((key) => config.tools[key]),
     );
     setKnowledgeBaseIds(config.knowledge_bases || []);
-    setContextOptions(bindingContextOptions(config.data_injection));
+    // A version saved without a context choice reads the task's own row, as the
+    // evaluator does on a task before a version is chosen.
+    const taskContext =
+      source === "task" && config.data_injection == null
+        ? contextOptionsForRowType(sourceRowType)
+        : null;
+    setContextOptions(
+      taskContext || bindingContextOptions(config.data_injection),
+    );
     setErrorLocalizerEnabled(
       isEditMode
         ? bindingErrorLocalizerOf(evalData, config.error_localizer_enabled)
@@ -1290,6 +1300,8 @@ const EvalPickerConfigFull = ({
     defaultVersion,
     runsDefaultVersion,
     hydrateCompositeWeights,
+    source,
+    sourceRowType,
   ]);
 
   // ── Populate from eval detail (same logic as EvalDetailPage) ──
@@ -2746,6 +2758,24 @@ const EvalPickerConfigFull = ({
                     data-testid="eval-picker-pin-status"
                   />
                 </CustomTooltip>
+                {/* Results carry the choice they were made with, so another
+                    choice replaces them, even one that names the version that
+                    already runs. */}
+                {hasEarlierResults &&
+                  isEditMode &&
+                  versionSelectionChanged &&
+                  (selectedVersionId || null) !==
+                    (storedPinReference || null) && (
+                    <Typography
+                      role="status"
+                      variant="caption"
+                      color="text.secondary"
+                      sx={{ maxWidth: 280 }}
+                    >
+                      Results this evaluation already has are evaluated again
+                      with this choice, and billed again.
+                    </Typography>
+                  )}
               </Box>
             );
           })()}
@@ -3496,6 +3526,7 @@ const EvalPickerConfigFull = ({
                     decisionTest={decisionTest}
                     templateId={templateId}
                     evalType={evalType}
+                    isSystemEval={isSystemEval}
                     // shared-edit(F68): include structured jury inputs in dataset mappings.
                     variables={datasetModeVariables}
                     model={evalType === "code" ? "" : model}
@@ -3608,6 +3639,7 @@ const EvalPickerConfigFull = ({
                     decisionTest={decisionTest}
                     templateId={templateId}
                     evalType={evalType}
+                    isSystemEval={isSystemEval}
                     variables={variables}
                     model={evalType === "code" ? "" : model}
                     codeParams={sendableCodeParams}

@@ -13,10 +13,12 @@ import TagChip from "src/components/traceDetail/TagChip";
 import TagInput from "src/components/traceDetail/TagInput";
 import { normalizeTags } from "src/components/traceDetail/tagUtils";
 import { useGetTraceDetail } from "src/api/project/trace-detail";
-import { isSurfaceShown } from "src/launch/launchSwitch";
+import { useSafeAuthContext } from "src/auth/hooks/use-auth-context";
+import { READ_ONLY_ROLES } from "src/utils/rolePermissionMapping";
 import VoiceActionsDropdown, {
   VOICE_ACTIONS,
 } from "src/components/VoiceDetailDrawerV2/VoiceActionsDropdown";
+import { chatValues } from "./chatRow";
 import { DRAWER_MODULE, TAG_INVALIDATION_QUERY_KEYS } from "./constants";
 
 // Chat top bar — chip strip + actions dropdown + inline tags row.
@@ -25,7 +27,7 @@ import { DRAWER_MODULE, TAG_INVALIDATION_QUERY_KEYS } from "./constants";
 // Action ids that operate on the trace record (and therefore require
 // `data.trace_id` to be a real tracer trace — CallExecution ids would
 // 404). Mirrors the gating in `VoiceDetailDrawerV2/CallDetailsBar.jsx`.
-const TRACE_GATED_ACTION_IDS = new Set(["tags", "dataset"]);
+const TRACE_GATED_ACTION_IDS = new Set(["tags"]);
 
 /**
  * Responsive metric chip. The value cell gets a `min-width: 0` + ellipsis
@@ -199,6 +201,7 @@ InlineTagsRow.propTypes = {
 };
 
 const ChatDetailsBar = ({ data, onAction }) => {
+  const { role } = useSafeAuthContext();
   const chips = useMemo(() => {
     const out = [];
 
@@ -275,15 +278,18 @@ const ChatDetailsBar = ({ data, onAction }) => {
         <Stack direction="row" justifyContent="flex-end" sx={{ mb: 0.75 }}>
           <VoiceActionsDropdown
             onAction={onAction}
-            // Trace-gated actions (tags, dataset) are hidden when there's
-            // no real trace_id so the menu doesn't render dead clicks. A chat
-            // moves to a dataset through the Add-data sheet, so it follows it.
-            actions={VOICE_ACTIONS.filter(
-              (a) =>
-                (data?.trace_id || !TRACE_GATED_ACTION_IDS.has(a.id)) &&
-                (a.id !== "dataset" ||
-                  isSurfaceShown("dataset.fromProduction")),
-            )}
+            // Tags are hidden when there's no real trace_id so the menu
+            // doesn't render dead clicks. A dataset row comes from the trace
+            // or from the chat's own messages; a viewer or operator can't add
+            // one, since the server refuses the write.
+            actions={VOICE_ACTIONS.filter((a) => {
+              if (a.id === "dataset")
+                return (
+                  !READ_ONLY_ROLES.includes(role) &&
+                  Boolean(data?.trace_id || chatValues(data?.transcript))
+                );
+              return data?.trace_id || !TRACE_GATED_ACTION_IDS.has(a.id);
+            })}
           />
         </Stack>
       )}

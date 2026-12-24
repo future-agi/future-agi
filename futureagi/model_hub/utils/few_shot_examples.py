@@ -5,6 +5,7 @@ from collections.abc import Iterable
 from django.db.models import Case, IntegerField, Q, Value, When
 
 from agentic_eval.core.utils.functions import is_uuid
+from agentic_eval.core.utils.judged_examples import is_literal_example
 
 STATIC_FEW_SHOT_EXAMPLE_LIMIT = 20
 STATIC_FEW_SHOT_COLUMNS = ("input", "output", "score")
@@ -30,7 +31,7 @@ def expand_static_few_shot_examples(
         if not isinstance(example, dict):
             continue
 
-        if "input" in example or "output" in example:
+        if is_literal_example(example):
             if len(literal_examples) >= max_examples:
                 continue
             literal_examples.append(example)

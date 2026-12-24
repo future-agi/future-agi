@@ -31,6 +31,7 @@ from model_hub.models.choices import (
     AnnotationExportJobStatus,
     AnnotationQueueStatusChoices,
     AnnotatorRole,
+    CellStatus,
     DatasetSourceChoices,
     DataTypeChoices,
     QueueItemSourceType,
@@ -325,6 +326,57 @@ def test_resolve_source_content_uses_cell_cache_then_falls_back(
             "col_2": "r0c2",
         }
     )
+
+
+@pytest.mark.django_db
+def test_a_failed_cell_is_no_data_in_an_exported_dataset(
+    auth_client, organization, workspace, user
+):
+    """The file shows the error as the grid does; a dataset would hold it as data."""
+    seed = _build_dataset_queue(
+        organization=organization, workspace=workspace, user=user, n_rows=2
+    )
+    for column, name in zip(seed["columns"], ("input", "output", "note"), strict=True):
+        Column.objects.filter(pk=column.pk).update(name=name)
+    # Of the first row, one cell failed; of the second, all.
+    first, second = seed["rows"]
+    failed = Cell.objects.filter(row=second) | Cell.objects.filter(
+        row=first, column=seed["columns"][1]
+    )
+    failed.update(value="RateLimitError", status=CellStatus.ERROR.value)
+
+    url = EXPORT_URL.format(queue_id=seed["queue"].id)
+    exported = auth_client.get(f"{url}?export_format=json")
+    assert exported.status_code == status.HTTP_200_OK, exported.data
+    by_order = {row["order"]: row for row in _unwrap(exported.data)}
+    assert by_order[0]["source"]["fields"]["output"] == "RateLimitError"
+
+    resp = auth_client.post(
+        url.replace("/export/", "/export-to-dataset/"),
+        {
+            "dataset_name": "Exported rows",
+            "status_filter": QueueItemStatus.PENDING.value,
+            "column_mapping": [
+                {"field": field, "column": column, "enabled": True}
+                for field, column in (
+                    ("input", "question"),
+                    ("output", "answer"),
+                    ("attr:dataset_row:fields.note", "note"),
+                )
+            ],
+        },
+        format="json",
+    )
+    assert resp.status_code == status.HTTP_200_OK, resp.data
+    copied: dict[int, dict[str, str]] = {}
+    for cell in Cell.objects.filter(
+        dataset_id=_unwrap(resp.data)["dataset_id"]
+    ).select_related("row", "column"):
+        copied.setdefault(cell.row.order, {})[cell.column.name] = cell.value
+    assert copied == {
+        1: {"question": "r0c0", "answer": "", "note": "r0c2"},
+        2: {"question": "", "answer": "", "note": ""},
+    }
 
 
 def _make_root_chspan(*, project_id, trace_id):

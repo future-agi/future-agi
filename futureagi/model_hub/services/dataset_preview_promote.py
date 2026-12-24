@@ -1,48 +1,71 @@
-"""Promote a dataset preview evaluation into a persisted, leaderboard-ranked ExperimentRun."""
+"""Promote a dataset preview evaluation into a persisted, leaderboard-ranked ExperimentRun.
+
+The request only creates the run and its dataset version; the rows are scored by
+the job in ``dataset_preview_promote_job``.
+"""
 
 from __future__ import annotations
 
+import json
 import math
 import re
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from copy import deepcopy
+from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any, cast
 from uuid import UUID
 
 from django.db import transaction
+from django.db.models import Count, Max, Q
+from django.utils import timezone
 
 from evaluations.constants import FUTUREAGI_EVAL_TYPES
 from evaluations.run_settings import run_settings
-from model_hub.models.choices import CellStatus, ModelChoices
+from model_hub.models.choices import CellStatus, ModelChoices, OwnerChoices
 from model_hub.models.dataset_versions import DatasetVersion, DatasetVersionItem
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.models.evals_metric import (
+    CompositeEvalChild,
     EvalTemplate,
     EvalTemplateVersion,
     UserEvalMetric,
 )
-from model_hub.models.experiments import ExperimentRun
+from model_hub.models.experiments import ExperimentRun, ExperimentRunItem
+from model_hub.services.composite_versions import composite_version_snapshot
+from model_hub.services.dataset_row_state import shown_rows
 from model_hub.services.dataset_runs import run_label
 from model_hub.services.dataset_version_service import (
     DatasetVersionItemInput,
     create_dataset_version,
 )
+from model_hub.services.eval_agreement import judge_model_of
+from model_hub.services.eval_run_admission import run_refusal
 from model_hub.services.evaluator_comparison_identity import comparison_keys
 from model_hub.services.experiment_run_creation import create_experiment_run
 from model_hub.services.experiment_run_writes import (
+    _RUN_KEY,
     RunWriteError,
-    claim_run_item,
-    finalize_run,
-    record_run_item_result,
+    _envelope,
     transition_run,
 )
 from model_hub.utils.json_path_resolver import resolve_json_path
+from model_hub.utils.workspace_scope import workspace_filter
 from model_hub.views.eval_runner import EvaluationRunner
 
-MAX_PROMOTE_ROWS = 500
-_MAX_ERROR_CHARS = 500
+# What one ExperimentRun holds (create_experiment_run). A larger dataset is
+# refused with its size, never cut.
+MAX_PROMOTE_ROWS = 10_000
+_QUERY_ROWS = 1000
+RUN_SOURCE = "dataset_preview_promotion"
+# In a version item's metadata: the columns of the row whose cell failed.
+FAILED_COLUMNS = "failed_columns"
+# The same for its evaluation and reason columns: results, not inputs, unless mapped.
+FAILED_RESULTS = "failed_results"
+# No row finished for this long: the job is gone, and a new request resumes it.
+STALLED_AFTER = timedelta(hours=3)
+SINGLE_TYPES = {"llm", "code", "agent"}
 _TEMPLATE_FIELDS = (
     "name",
     "owner",
@@ -57,13 +80,24 @@ _TEMPLATE_FIELDS = (
     "choices",
     "multi_choice",
 )
+# A version of these holds all they judge by. Others, as code, take arguments that
+# only the dataset evaluation has.
+_DEFINED_BY_VERSION = {
+    "AgentEvaluator",
+    "CustomPromptEvaluator",
+    "DeterministicEvaluator",
+}
 
 
 class DatasetPreviewPromoteError(ValueError):
     """Typed failure during preview-to-ranked-run promotion."""
 
-    def __init__(self, message: str, *, status_code: int = 400) -> None:
+    def __init__(
+        self, message: str, *, status_code: int = 400, response: Any = None
+    ) -> None:
         self.status_code = status_code
+        # A plan or credit refusal keeps its own answer, with what to upgrade.
+        self.response = response
         super().__init__(message)
 
 
@@ -102,6 +136,28 @@ def _resolve_mapped_value(row_input: Any, column_ref: str) -> Any:
     return None
 
 
+def storable_text(text: str) -> str:
+    """Text the run receipt accepts: a paid score is not lost for its wording."""
+    return text.replace("\x00", "").encode("utf-8", "replace").decode("utf-8")
+
+
+def _row_context(item: DatasetVersionItem) -> Any:
+    """The whole row as a dataset run gives it: column names to parsed values."""
+    if not isinstance(item.input, Mapping):
+        return deepcopy(item.input)
+    row: dict[str, Any] = {}
+    for name, value in item.input.items():
+        if isinstance(value, str):
+            try:
+                value = json.loads(value)
+            except ValueError:
+                pass
+        row[str(name)] = deepcopy(value)
+    if item.expected is not None:
+        row.setdefault("expected", deepcopy(item.expected))
+    return row
+
+
 def _normalize_score_ref(
     pair: dict[str, str],
     response: Mapping[str, Any],
@@ -112,7 +168,7 @@ def _normalize_score_ref(
     ref: dict[str, Any] = dict(pair)
     explanation = response.get("reason", response.get("explanation"))
     if isinstance(explanation, str) and explanation:
-        ref["explanation"] = explanation[:16384]
+        ref["explanation"] = storable_text(explanation)[:16384]
     if status == CellStatus.ERROR.value:
         return {**ref, "status": "error"}
     numeric = value.get("score") if isinstance(value, dict) else value
@@ -219,6 +275,9 @@ class PreviewPromoteEvaluationRunner(EvaluationRunner):
             kb_id=metric.kb_id,
             error_localizer=False,
         )
+        user_metric.model = (
+            judge_model_of(user_metric, eval_template) or user_metric.model
+        )
         self._promote_metric: UserEvalMetric = user_metric
         self.user_eval_metric = user_metric
         self.futureagi_eval = (self.eval_template.config or {}).get(
@@ -287,7 +346,8 @@ class PreviewPromoteEvaluationRunner(EvaluationRunner):
 
         _, values = self._prepare_mapping_data(row, mappings)
         text = " ".join(_canonical(value) for value in values)
-        text += " " + str((config or {}).get("rule_prompt", ""))
+        pinned = self._promote_template.config or {}
+        text += " " + str(pinned.get("rule_prompt") or "")
         return int(count_tiktoken_tokens(text, []))
 
     def _create_reason_column(self, *args: Any, **kwargs: Any) -> None:
@@ -312,11 +372,7 @@ class PreviewPromoteEvaluationRunner(EvaluationRunner):
         self, item: DatasetVersionItem
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         self._item = item
-        self._native_row_context = {
-            "input": deepcopy(item.input),
-            "expected": deepcopy(item.expected),
-            "output": None,
-        }
+        self._native_row_context = _row_context(item)
         row = SimpleNamespace(
             id=item.id,
             pk=item.id,
@@ -375,12 +431,7 @@ class PreviewPromoteEvaluationRunner(EvaluationRunner):
         )
         if self._promote_template.eval_type == "code":
             mapped = preprocess_inputs(self._promote_template.name, mapped)
-        binding = self._promote_metric.config or {}
-        injection = (binding.get("run_config") or {}).get("data_injection")
-        injection = injection or binding.get("data_injection")
-        injection = injection or (self._promote_template.config or {}).get(
-            "data_injection", {}
-        )
+        injection = (self._promote_template.config or {}).get("data_injection", {})
         if normalize(injection)["full_row"]:
             mapped.setdefault("row_context", deepcopy(self._native_row_context))
         return instance.run(**mapped), fields, values, error_config, instance, warning
@@ -457,11 +508,14 @@ def _resolve_template_and_pin(
             project__organization_id=dataset.organization_id,
             project__deleted=False,
         )
-        if dataset.workspace_id is not None:
-            cfg_qs = cfg_qs.filter(
-                project__workspace_id__in=[dataset.workspace_id, None]
-            )
-        cfg = cfg_qs.first()
+        # A project, or a dataset, without a workspace belongs to the default one.
+        in_workspace = (
+            workspace_filter(dataset.workspace, "project__workspace")
+            if dataset.workspace_id is not None
+            else Q(project__workspace__isnull=True)
+            | Q(project__workspace__is_default=True)
+        )
+        cfg = cfg_qs.filter(in_workspace).first()
         if (
             cfg is None
             or cfg.eval_template is None
@@ -489,9 +543,26 @@ def _resolve_template_and_pin(
             "Either eval_template_id or custom_eval_config_id is required.",
             status_code=400,
         )
-    if template.template_type != "single" or template.eval_type not in {"llm", "code"}:
+    is_composite = template.template_type == "composite"
+    if not is_composite and (
+        template.template_type != "single" or template.eval_type not in SINGLE_TYPES
+    ):
         raise DatasetPreviewPromoteError(
-            "Preview promotion supports single LLM and code evaluators.",
+            "A ranked run needs an LLM, code, agent or composite evaluator.",
+            status_code=400,
+        )
+    # A ranked run pins a saved version. Every organization shares a built-in
+    # evaluator, so a version saved here would change it for all of them.
+    if template.owner == OwnerChoices.SYSTEM.value:
+        raise DatasetPreviewPromoteError(
+            "Built-in evaluators cannot be promoted to a ranked run. "
+            "Use an evaluator you created.",
+            status_code=400,
+        )
+    if is_composite and not template.aggregation_enabled:
+        raise DatasetPreviewPromoteError(
+            "This composite does not combine its evaluators into one score, so its "
+            "run could not be ranked. Turn on aggregation first.",
             status_code=400,
         )
     return template, pinned_version, config_mapping
@@ -512,10 +583,21 @@ def _ensure_eval_version(
     default_version = EvalTemplateVersion.objects.get_default(template)
     if default_version is not None:
         return cast(EvalTemplateVersion, default_version)
+    if template.template_type == "composite":
+        links = list(
+            CompositeEvalChild.objects.filter(parent=template, deleted=False)
+            .select_related("child")
+            .order_by("order")
+        )
+        if not links:
+            raise DatasetPreviewPromoteError("This composite has no evaluators.")
+        snapshot = composite_version_snapshot(template, links)
+    else:
+        snapshot = deepcopy(template.config or {})
     created_version = EvalTemplateVersion.objects.create_version(
         eval_template=template,
         prompt_messages=[],
-        config_snapshot=deepcopy(template.config or {}),
+        config_snapshot=snapshot,
         criteria=template.criteria or "",
         model=template.model or "",
         user=user,
@@ -524,6 +606,37 @@ def _ensure_eval_version(
         make_default=True,
     )
     return cast(EvalTemplateVersion, created_version)
+
+
+def _require_run_size(count: int) -> None:
+    if count > MAX_PROMOTE_ROWS:
+        raise DatasetPreviewPromoteError(
+            f"This dataset has {count:,} rows. A ranked run holds at most "
+            f"{MAX_PROMOTE_ROWS:,}, and scoring only some of them would rank it on "
+            "a part. Promote a smaller dataset.",
+            status_code=400,
+        )
+
+
+def _selected_items(
+    version: DatasetVersion, allowed_row_ids: Sequence[str] | None
+) -> list[DatasetVersionItem]:
+    items_qs = DatasetVersionItem.no_workspace_objects.filter(
+        dataset_version=version, deleted=False
+    ).order_by("created_at", "id")
+    if allowed_row_ids is None:
+        _require_run_size(items_qs.count())
+        return list(items_qs)
+    allowed = set(allowed_row_ids)
+    chosen = [
+        pk
+        for pk, example_id, row_id in items_qs.values_list(
+            "pk", "example_id", "legacy_row_id"
+        )
+        if str(example_id) in allowed or (row_id and str(row_id) in allowed)
+    ]
+    _require_run_size(len(chosen))
+    return list(items_qs.filter(pk__in=chosen))
 
 
 def _resolve_or_snapshot_dataset_version(
@@ -547,56 +660,64 @@ def _resolve_or_snapshot_dataset_version(
             raise DatasetPreviewPromoteError(
                 "Dataset version not found", status_code=404
             )
-        items_qs = DatasetVersionItem.no_workspace_objects.filter(
-            dataset_version=version, deleted=False
-        ).order_by("created_at", "id")
-        items = list(items_qs[: MAX_PROMOTE_ROWS + 1])
-        if allowed_row_ids is not None:
-            allowed_set = set(allowed_row_ids)
-            items = [
-                item
-                for item in items
-                if str(item.example_id) in allowed_set
-                or (item.legacy_row_id and str(item.legacy_row_id) in allowed_set)
-            ]
-        items = items[:MAX_PROMOTE_ROWS]
+        items = _selected_items(version, allowed_row_ids)
         if not items:
             raise DatasetPreviewPromoteError(
                 "Dataset version has no rows to evaluate.", status_code=400
             )
         return version, items
 
-    rows_qs = Row.no_workspace_objects.filter(dataset=dataset, deleted=False).order_by(
-        "order", "created_at", "id"
-    )
+    rows_qs = Row.no_workspace_objects.filter(dataset=dataset, deleted=False)
     if allowed_row_ids is not None:
         rows_qs = rows_qs.filter(id__in=allowed_row_ids)
-    rows = list(rows_qs[:MAX_PROMOTE_ROWS])
+    else:
+        # As every run on all rows: the confirmed count leaves archived rows out.
+        rows_qs = shown_rows(rows_qs)
+    rows_qs = rows_qs.order_by("order", "created_at", "id")
+    _require_run_size(rows_qs.count())
+    rows = list(rows_qs)
 
     if rows:
         columns = list(
             Column.no_workspace_objects.filter(dataset=dataset, deleted=False).only(
-                "id", "name"
+                "id", "name", "source"
             )
         )
         col_name_by_id = {col.id: col.name for col in columns}
-        cells = Cell.no_workspace_objects.filter(
-            row_id__in=[r.id for r in rows],
-            column_id__in=list(col_name_by_id.keys()),
-            deleted=False,
-        ).only("row_id", "column_id", "value")
+        # "evaluation", "evaluation_reason", "experiment_evaluation" and so on.
+        result_ids = {col.id for col in columns if "evaluation" in col.source}
         values_by_row: dict[UUID, dict[str, Any]] = {r.id: {} for r in rows}
-        for cell in cells:
-            col_name = col_name_by_id.get(cell.column_id)
-            if col_name:
-                values_by_row[cell.row_id][col_name] = cell.value
+        failed_by_row: dict[UUID, dict[str, set[str]]] = {}
+        for start in range(0, len(rows), _QUERY_ROWS):
+            for row_id, column_id, value, status in Cell.no_workspace_objects.filter(
+                row_id__in=[r.id for r in rows[start : start + _QUERY_ROWS]],
+                column_id__in=list(col_name_by_id.keys()),
+                deleted=False,
+            ).values_list("row_id", "column_id", "value", "status"):
+                col_name = col_name_by_id.get(column_id)
+                if not col_name:
+                    continue
+                if status == CellStatus.ERROR.value:
+                    # A failed cell holds an error, not data.
+                    key = FAILED_RESULTS if column_id in result_ids else FAILED_COLUMNS
+                    failed = failed_by_row.setdefault(row_id, {})
+                    failed.setdefault(key, set()).add(col_name)
+                else:
+                    values_by_row[row_id][col_name] = value
 
         item_inputs = [
             DatasetVersionItemInput(
                 example_id=DatasetVersionItem.example_id_for_legacy_row(row.id),
                 legacy_row_id=row.id,
                 input=values_by_row.get(row.id, {}),
-                metadata={"row_id": str(row.id), "order": row.order},
+                metadata={
+                    "row_id": str(row.id),
+                    "order": row.order,
+                    **{
+                        key: sorted(names)
+                        for key, names in failed_by_row.get(row.id, {}).items()
+                    },
+                },
             )
             for row in rows
         ]
@@ -614,6 +735,15 @@ def _resolve_or_snapshot_dataset_version(
         )
         return version, items
 
+    gone = Row.all_objects.filter(dataset=dataset)
+    if allowed_row_ids is not None:
+        gone = gone.filter(id__in=allowed_row_ids)
+    if gone.exists():
+        # They are archived or deleted: an older version would bring them back.
+        raise DatasetPreviewPromoteError(
+            "Dataset has no rows to evaluate.", status_code=400
+        )
+
     # Fall back to the latest non-deleted immutable version if dataset uses version items directly.
     latest_version = (
         DatasetVersion.no_workspace_objects.filter(
@@ -626,25 +756,23 @@ def _resolve_or_snapshot_dataset_version(
         .first()
     )
     if latest_version is not None:
-        items = list(
-            DatasetVersionItem.no_workspace_objects.filter(
-                dataset_version=latest_version, deleted=False
-            ).order_by("created_at", "id")[:MAX_PROMOTE_ROWS]
-        )
-        if allowed_row_ids is not None:
-            allowed_set = set(allowed_row_ids)
-            items = [
-                item
-                for item in items
-                if str(item.example_id) in allowed_set
-                or (item.legacy_row_id and str(item.legacy_row_id) in allowed_set)
-            ]
+        items = _selected_items(latest_version, allowed_row_ids)
         if items:
             return latest_version, items
 
     raise DatasetPreviewPromoteError(
         "Dataset has no rows to evaluate.", status_code=400
     )
+
+
+def _settings_of(metric: UserEvalMetric) -> dict[str, Any]:
+    """What a dataset evaluation adds to its evaluator, besides the inputs."""
+    config = metric.config if isinstance(metric.config, dict) else {}
+    return {
+        name: deepcopy(value)
+        for name, value in config.items()
+        if value not in (None, "", [], {}) and name not in ("mapping", "reason_column")
+    }
 
 
 def _resolve_or_create_metric(
@@ -655,31 +783,78 @@ def _resolve_or_create_metric(
     mapping: Mapping[str, str],
     user: Any,
 ) -> UserEvalMetric:
-    existing = (
-        UserEvalMetric.no_workspace_objects.filter(
+    model = (
+        eval_version.model
+        or template.model
+        or (template.config or {}).get("model")
+        or ModelChoices.TURING_LARGE.value
+    )
+    # The evaluations that judge with this evaluator's own model: others may score
+    # the same rows with another judge, to compare the two.
+    candidates = [
+        existing
+        for existing in UserEvalMetric.no_workspace_objects.filter(
             dataset=dataset,
             template=template,
             deleted=False,
             organization=dataset.organization,
             workspace=dataset.workspace,
-        )
-        .order_by("-created_at", "-id")
-        .first()
-    )
-    if existing is not None:
-        return existing
+        ).order_by("created_at", "id")
+        if judge_model_of(existing, template) in (None, model)
+    ]
+    eval_type_id = (eval_version.config_snapshot or {}).get("eval_type_id") or (
+        template.config or {}
+    ).get("eval_type_id")
+    # What no version holds: arguments, and a declared direction of the score.
+    names = {"higher_is_better"}
+    if (
+        template.template_type != "composite"
+        and eval_type_id not in _DEFINED_BY_VERSION
+    ):
+        names |= {"config", "params"}
+    # Read from the newest evaluation the dataset shows: a hidden one was removed, or
+    # only keeps what an earlier promoted run used.
+    shown = [existing for existing in candidates if existing.show_in_sidebar]
+    held = _settings_of(shown[-1]) if shown else {}
+    arguments = {name: held[name] for name in names & held.keys()}
+    for existing in candidates:
+        # An evaluation the app added holds a copy of the prompt, settings and
+        # weights of that day, and a run reads those first. This run judges by the
+        # version it names, so it is not a result of that evaluation.
+        if _settings_of(existing) == arguments and not (
+            existing.composite_weight_overrides
+        ):
+            return cast(UserEvalMetric, existing)
     return UserEvalMetric.objects.create(
         name=template.name[:255],
         organization=dataset.organization,
         workspace=dataset.workspace,
         template=template,
         dataset=dataset,
-        config={"mapping": dict(mapping)},
+        config={**arguments, "mapping": dict(mapping)},
         show_in_sidebar=False,
         user=user,
-        model=template.model or ModelChoices.TURING_LARGE.value,
+        model=model,
         pinned_version=eval_version,
     )
+
+
+def _require_plan_and_credits(template: EvalTemplate, metric: UserEvalMetric) -> None:
+    """Refuse a run no row of which could be scored, before it is created."""
+    refusal = run_refusal(
+        metric.organization_id,
+        judge_model_of(metric, template)
+        or metric.model
+        or ModelChoices.TURING_LARGE.value,
+        template,
+        metric.config,
+    )
+    if refusal is not None:
+        raise DatasetPreviewPromoteError(
+            "This evaluator cannot run now.",
+            status_code=refusal.status_code,
+            response=refusal,
+        )
 
 
 def _promote_app_url(dataset_id: UUID, run_id: UUID) -> str:
@@ -697,13 +872,32 @@ def promote_dataset_preview_to_experiment_run(
     column_mapping: Mapping[str, str] | None = None,
     row_ids: Sequence[UUID] | None = None,
     run_id: UUID | None = None,
-    row_evaluator: Callable[
-        [DatasetVersionItem, Mapping[str, str], dict[str, str]],
-        tuple[dict[str, Any], dict[str, Any]],
-    ]
-    | None = None,
 ) -> dict[str, Any]:
-    """Create, execute, and finalize a real ExperimentRun rankable on leaderboards."""
+    """Create a real ExperimentRun and queue the job that scores its rows.
+
+    A ``run_id`` that names a promoted run of this dataset returns that run, and
+    queues its job again when it stopped before the last row.
+    """
+    from model_hub.services.dataset_preview_promote_job import dispatch
+
+    if run_id is not None:
+        existing = promoted_run(dataset, run_id)
+        if existing is not None:
+            result = promotion_result(existing)
+            if result["progress"]["stalled"]:
+                try:
+                    dispatch(existing.id, own_id=True)
+                except Exception as exc:
+                    raise DatasetPreviewPromoteError(
+                        "The ranked run could not be resumed. Try again.",
+                        status_code=503,
+                    ) from exc
+                # Queued again: no longer stopped, and not queued twice.
+                ExperimentRun.no_workspace_objects.filter(pk=existing.pk).update(
+                    updated_at=timezone.now()
+                )
+                result["progress"]["stalled"] = False
+            return result
     template, pinned_from_cfg, cfg_mapping = _resolve_template_and_pin(
         dataset,
         eval_template_id=eval_template_id,
@@ -737,6 +931,7 @@ def promote_dataset_preview_to_experiment_run(
             mapping=effective_mapping,
             user=user,
         )
+        _require_plan_and_credits(template, metric)
         resolved_run_id = run_id or uuid.uuid4()
         try:
             run = create_experiment_run(
@@ -749,154 +944,105 @@ def promote_dataset_preview_to_experiment_run(
                 evaluator_version_ids={str(metric.id): str(eval_version.id)},
                 metadata={
                     "name": run_name,
-                    "source": "dataset_preview_promotion",
+                    "source": RUN_SOURCE,
                     "column_mapping": dict(effective_mapping),
                 },
+            )
+            run = transition_run(
+                run_id=run.id,
+                status="queued",
+                organization_id=dataset.organization_id,
+                workspace_id=dataset.workspace_id,
             )
         except RunWriteError as exc:
             raise DatasetPreviewPromoteError(str(exc), status_code=409) from exc
 
     try:
-        run = transition_run(
+        dispatch(run.id)
+    except Exception as exc:
+        # Nothing was scored or charged; a queued run without a job would wait
+        # forever.
+        transition_run(
             run_id=run.id,
-            status="queued",
+            status="cancelled",
             organization_id=dataset.organization_id,
             workspace_id=dataset.workspace_id,
         )
-        run = transition_run(
-            run_id=run.id,
-            status="running",
-            organization_id=dataset.organization_id,
-            workspace_id=dataset.workspace_id,
-        )
-    except RunWriteError as exc:
-        raise DatasetPreviewPromoteError(str(exc), status_code=409) from exc
+        raise DatasetPreviewPromoteError(
+            "The ranked run could not be started. Nothing was charged. Try again.",
+            status_code=503,
+        ) from exc
+    return promotion_result(promoted_run(dataset, run.id) or run)
 
+
+def promoted_run(dataset: Dataset, run_id: UUID) -> ExperimentRun | None:
+    """A run this dataset's preview was promoted to."""
+    run = (
+        ExperimentRun.no_workspace_objects.filter(
+            pk=run_id,
+            dataset_version__dataset=dataset,
+            dataset_version__deleted=False,
+            deleted=False,
+        )
+        .select_related("dataset_version")
+        .first()
+    )
+    if run is None or _envelope(run.metadata).get("source") != RUN_SOURCE:
+        return None
+    return run
+
+
+def _mean_score(run: ExperimentRun) -> float | None:
+    values = [
+        float(ref["value"])
+        for refs in ExperimentRunItem.no_workspace_objects.filter(
+            run=run, deleted=False, status="completed"
+        ).values_list("score_refs", flat=True)
+        for ref in refs or []
+        if ref.get("status") == "assessed"
+        and isinstance(ref.get("value"), (int, float))
+        and not isinstance(ref["value"], bool)
+        and math.isfinite(ref["value"])
+    ]
+    return round(sum(values) / len(values), 6) if values else None
+
+
+def promotion_result(run: ExperimentRun) -> dict[str, Any]:
+    """The run and its progress, read from the stored items."""
+    metadata = _envelope(run.metadata)
     (pin,) = run.evaluator_versions
-    pair = {
-        "metric_id": str(pin["metric_id"]),
-        "evaluator_version_id": str(pin["evaluator_version_id"]),
-    }
-
-    runner: PreviewPromoteEvaluationRunner | None = None
-    if row_evaluator is None:
-        runner = PreviewPromoteEvaluationRunner(
-            run=run,
-            dataset=dataset,
-            template=template,
-            eval_version=eval_version,
-            metric=metric,
-            mapping=effective_mapping,
-            actor_user_id=str(getattr(user, "id", "")) or None,
-        )
-
-    scored_rows = 0
-    failed_rows = 0
-    assessed_values: list[float] = []
-
-    for item in version_items:
-        receipt_key = f"preview-promote:{run.id}:{item.example_id}:1"
-        claimed = claim_run_item(
-            run_id=run.id,
-            example_id=item.example_id,
-            trial_number=1,
-            receipt_key=receipt_key,
-            organization_id=dataset.organization_id,
-            workspace_id=dataset.workspace_id,
-        )
-        try:
-            if row_evaluator is not None:
-                score_ref, output_payload = row_evaluator(item, effective_mapping, pair)
-            else:
-                assert runner is not None
-                score_ref, output_payload = runner.evaluate_item(item)
-            item_status = (
-                "failed" if score_ref.get("status") == "error" else "completed"
-            )
-            if item_status == "completed":
-                scored_rows += 1
-                val = score_ref.get("value")
-                if (
-                    score_ref.get("status") == "assessed"
-                    and isinstance(val, (int, float))
-                    and not isinstance(val, bool)
-                    and math.isfinite(val)
-                ):
-                    assessed_values.append(float(val))
-                record_run_item_result(
-                    item_id=claimed.id,
-                    status="completed",
-                    receipt_key=receipt_key,
-                    organization_id=dataset.organization_id,
-                    output=output_payload,
-                    score_refs=[score_ref],
-                )
-            else:
-                failed_rows += 1
-                record_run_item_result(
-                    item_id=claimed.id,
-                    status="failed",
-                    receipt_key=receipt_key,
-                    organization_id=dataset.organization_id,
-                    error={
-                        "message": str(
-                            score_ref.get("explanation")
-                            or "Evaluator returned an error."
-                        )[:_MAX_ERROR_CHARS]
-                    },
-                    score_refs=[score_ref],
-                )
-        except Exception as exc:  # noqa: BLE001 - isolate per-row failures so run finalizes cleanly
-            failed_rows += 1
-            record_run_item_result(
-                item_id=claimed.id,
-                status="failed",
-                receipt_key=receipt_key,
-                organization_id=dataset.organization_id,
-                error={"message": str(exc)[:_MAX_ERROR_CHARS]},
-                score_refs=[{**pair, "status": "error"}],
-            )
-
-    run = finalize_run(
-        run_id=run.id,
-        organization_id=dataset.organization_id,
-        workspace_id=dataset.workspace_id,
-    )
-    total_rows = len(version_items)
-    pending_rows = max(0, total_rows - scored_rows - failed_rows)
-    percent_complete = (
-        round(((scored_rows + failed_rows) / total_rows) * 100.0, 2)
-        if total_rows > 0
-        else 100.0
-    )
-    persisted_score = (
-        round(sum(assessed_values) / len(assessed_values), 6)
-        if assessed_values
-        else None
-    )
-    metric_keys = comparison_keys(run)
-    metric_key = metric_keys.get(str(metric.id), "")
-
+    items = ExperimentRunItem.no_workspace_objects.filter(run=run, deleted=False)
+    counts = dict(items.values_list("status").annotate(n=Count("id")))
+    total = len((metadata[_RUN_KEY].get("plan") or {}).get("identities") or [])
+    scored = counts.get("completed", 0)
+    failed = counts.get("failed", 0)
+    done = scored + failed + counts.get("skipped", 0)
+    ended = run.completed_at is not None
+    last = items.aggregate(last=Max("updated_at"))["last"]
+    last = max(last, run.updated_at) if last else run.updated_at
+    metric_id = str(pin["metric_id"])
     return {
         "id": str(run.id),
         "run_id": str(run.id),
         "ordinal": run.ordinal,
         "label": run_label(run.ordinal),
-        "name": run_name,
+        "name": metadata.get("name") or "",
         "status": run.status,
-        "dataset_id": str(dataset.id),
-        "dataset_version_id": str(version.id),
-        "evaluator_metric_id": str(metric.id),
-        "evaluator_version_id": str(eval_version.id),
-        "metric_key": metric_key,
-        "app_url": _promote_app_url(dataset.id, run.id),
-        "persisted_score": persisted_score,
+        "dataset_id": str(run.dataset_version.dataset_id),
+        "dataset_version_id": str(run.dataset_version_id),
+        "evaluator_metric_id": metric_id,
+        "evaluator_version_id": str(pin["evaluator_version_id"]),
+        "metric_key": comparison_keys(run).get(metric_id, ""),
+        "app_url": _promote_app_url(run.dataset_version.dataset_id, run.id),
+        # A mean of the rows scored so far is not the run's score.
+        "persisted_score": _mean_score(run) if ended else None,
         "progress": {
             "status": run.status,
-            "total_rows": total_rows,
-            "scored_rows": scored_rows,
-            "failed_rows": failed_rows,
-            "pending_rows": pending_rows,
-            "percent_complete": percent_complete,
+            "total_rows": total,
+            "scored_rows": scored,
+            "failed_rows": failed,
+            "pending_rows": max(0, total - done),
+            "percent_complete": round(done / total * 100.0, 2) if total else 100.0,
+            "stalled": not ended and last < timezone.now() - STALLED_AFTER,
         },
     }

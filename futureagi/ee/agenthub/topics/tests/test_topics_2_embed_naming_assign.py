@@ -376,6 +376,19 @@ class TestAssignFact:
             assign.assign_fact(project, fact, summarise.resolve_lenses(["short"])) == {}
         )
 
+    @pytest.mark.parametrize("answer", ["", "Quoted the wrong policy"])
+    def test_a_reading_with_no_answer_is_in_no_topic_before_the_first(
+        self, project, answer
+    ):
+        """An answer waits for a topic to be compared with; none has nothing
+        to wait for, and is counted as a session without a problem."""
+        readings = {"short": {"answer": answer, "label": ""}}
+        fact = _fact(project, "s1", readings=readings, model="")
+        placed = assign.assign_fact(project, fact, summarise.resolve_lenses(["short"]))
+        assert placed == ({} if answer else {"short": None})
+        rows = TopicAssignment.objects.filter(fact=fact, lens="short")
+        assert rows.count() == (0 if answer else 1)
+
     def test_a_hidden_topic_takes_nothing(self, project, topics):
         refund, _ = topics
         Topic.objects.filter(pk=refund.pk).update(status=TopicStatus.HIDDEN)

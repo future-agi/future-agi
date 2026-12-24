@@ -13,7 +13,11 @@ from model_hub.models.ai_model import AIModel
 from model_hub.models.choices import StatusType
 from simulate.models import AgentDefinition, CallExecution, RunTest, Scenarios
 from simulate.models.test_execution import TestExecution as SimulationTestExecution
-from tfc.utils.storage import _organization_of_call, own_storage_key_of_other_org
+from tfc.utils.storage import (
+    _organization_of_call,
+    own_storage_key_of_other_org,
+    own_storage_key_organization,
+)
 from tracer.models.project import Project
 
 DIGEST = "0f" * 32
@@ -131,6 +135,22 @@ class TestOrganizationOfCall:
         assert _organization_of_call(str(call.id)) == str(organization.id)
         assert own_storage_key_of_other_org(_recording(call.id), other.id)
         assert not own_storage_key_of_other_org(_recording(call.id), organization.id)
+
+    def test_a_voice_calls_recording_belongs_to_the_calls_organization(
+        self, organization, workspace
+    ):
+        call: CallExecution = _call(organization, workspace)
+
+        for key in (
+            # LiveKit; Vapi, Retell and Bland for an agent with no project; a
+            # writer that knew no organization.
+            f"call-recordings/{organization.id}/{call.id}/1_recording.mp3",
+            f"call-recordings/unknown-project/vapi/{call.id}/v1-recording.wav",
+            f"call-recordings/{call.id}/1_recording.mp3",
+        ):
+            assert own_storage_key_organization(key) == str(organization.id), key
+        no_call: str = f"call-recordings/unknown-project/vapi/{UNKNOWN}/v1.wav"
+        assert own_storage_key_organization(no_call) is None
 
     def test_an_id_no_call_has_names_none(self, organization):
         assert _organization_of_call(UNKNOWN) is None

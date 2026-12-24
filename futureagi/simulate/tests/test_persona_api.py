@@ -1,7 +1,7 @@
 import pytest
-from accounts.models import Workspace
 from rest_framework import status
 
+from accounts.models import Workspace
 from simulate.models import Persona
 
 
@@ -388,6 +388,38 @@ class TestPersonaCRUD:
         assert response.json()["result"]["description"] == "Patched description"
         source_persona.refresh_from_db()
         assert source_persona.description == "Patched description"
+
+    def test_custom_properties_keep_their_types_through_create_list_and_edit(
+        self, auth_client
+    ):
+        properties = {
+            "age": 42,
+            "vip": False,
+            "address": {"city": "Pune"},
+            "contacts": [{"name": "Asha"}, "none", 7],
+        }
+        created = auth_client.post(
+            "/simulate/api/personas/",
+            self._create_payload(custom_properties=properties),
+            format="json",
+        )
+        assert created.status_code == status.HTTP_201_CREATED, created.content
+        persona_id = created.json()["result"]["id"]
+
+        # The form opens the listed persona and sends its properties back.
+        listed = auth_client.get("/simulate/api/personas/").json()
+        [row] = [r for r in _extract_list_items(listed) if r["id"] == persona_id]
+        assert row["metadata"] == properties
+        edited = auth_client.patch(
+            f"/simulate/api/personas/{persona_id}/",
+            {"description": "Edited", "custom_properties": row["metadata"]},
+            format="json",
+        )
+
+        assert edited.status_code == status.HTTP_200_OK, edited.content
+        persona = Persona.no_workspace_objects.get(id=persona_id)
+        assert persona.description == "Edited"
+        assert persona.metadata == properties
 
     def test_partial_update_other_workspace_returns_404(
         self, auth_client, other_workspace_persona

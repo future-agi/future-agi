@@ -1,6 +1,7 @@
 import math
 import uuid
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, TypedDict
 
 import structlog
@@ -2017,7 +2018,7 @@ class CollectorSourceCache:
 
         ``raise_on_error`` re-raises a CH error from any of these reads (a write
         path); by default the failed kind resolves empty (FAIL OPEN)."""
-        item_list = list(items or [])
+        item_list = single_source_items(items)
         if not item_list:
             return cls()
 
@@ -2208,7 +2209,8 @@ def render_source_cache(items):
         pass
     spans, sessions, trace_roots = {}, {}, {}
     unreadable = {}
-    for item in items or []:
+    # The two sides of a pair are read apart: one of them may still be shown.
+    for item in single_source_items(items):
         try:
             cache = CollectorSourceCache.for_items([item])
         except _TRAJECTORY_READ_ERRORS as exc:
@@ -2307,7 +2309,7 @@ def dataset_cells_by_row(items):
     the UUID-vs-str lookup mismatch)."""
     row_ids = [
         str(item.dataset_row_id)
-        for item in items or []
+        for item in single_source_items(items)
         if getattr(item, "source_type", None) == QueueItemSourceType.DATASET_ROW.value
         and getattr(item, "dataset_row_id", None)
     ]
@@ -2864,18 +2866,59 @@ def preview_payload_for_source(source_type, source_obj):
     return None
 
 
-def _resolve_pairwise_sources(item, resolver):
+PAIRWISE_MODE = "pairwise"
+PAIRWISE_SOURCE_TYPE = "pairwise"
+PAIRWISE_SIDES = ("source_a", "source_b")
+# The vote on a pair, where a label is expected (agreement, export). No stored
+# label has this id; it is a UUID because label ids are UUIDs in the contract.
+PAIRWISE_CHOICE_LABEL = SimpleNamespace(
+    id=str(uuid.uuid5(uuid.NAMESPACE_URL, "annotation-queue/pairwise-choice")),
+    name="Preferred side",
+    type=PAIRWISE_MODE,
+)
+PAIRWISE_SINGLE_ITEM_ERROR = (
+    "This is a pairwise queue. Add two sources as a pair, not single items."
+)
+PAIRWISE_NO_LABELS_ERROR = "A pairwise queue takes votes on pairs and has no labels."
+PAIRWISE_VOTE_ONLY_ERROR = "This item is a pair. Vote A, B or tie on it."
+
+# What each Postgres source of a pair is loaded with, as the item list and the
+# export load the source of a single item.
+_PAIRWISE_PG_SELECT_RELATED: dict[str, tuple[str, ...]] = {
+    QueueItemSourceType.DATASET_ROW.value: ("dataset",),
+    QueueItemSourceType.PROTOTYPE_RUN.value: (),
+    QueueItemSourceType.CALL_EXECUTION.value: (
+        "test_execution__run_test__organization",
+    ),
+}
+
+
+def is_pairwise_queue(queue) -> bool:
+    return getattr(queue, "mode", None) == PAIRWISE_MODE
+
+
+def pairwise_side_items(item):
+    """The two sources of a pair as unsaved queue items, ``{side: item}``.
+
+    Kept on *item*, so what a page read or decided for a side (its source, its
+    recordings) is found again when that side is shown. ``None`` for a side
+    whose stored reference names no source.
+    """
     from model_hub.models.annotation_queues import QueueItem
 
-    content: dict[str, Any] = {"type": "pairwise"}
-    for side in ("source_a", "source_b"):
+    sides = getattr(item, "_pairwise_side_items", None)
+    if sides is not None:
+        return sides
+    loaded = getattr(getattr(item, "_state", None), "fields_cache", None) or {}
+    sides = {}
+    for side in PAIRWISE_SIDES:
         reference = getattr(item, side) or {}
         source_type = reference.get("source_type")
-        fk = get_fk_field_name(source_type)
-        if not fk or not isinstance(source_type, str) or not reference.get("source_id"):
-            content[side] = {"type": source_type, "deleted": True}
+        fk = get_fk_field_name(source_type) if isinstance(source_type, str) else None
+        if not fk or not reference.get("source_id"):
+            sides[side] = None
             continue
-        source_item = QueueItem(
+        side_item = QueueItem(
             queue_id=item.queue_id,
             organization_id=item.organization_id,
             workspace_id=item.workspace_id,
@@ -2883,8 +2926,118 @@ def _resolve_pairwise_sources(item, resolver):
             project_id=reference.get("project_id"),
             **{f"{fk}_id": reference["source_id"]},
         )
-        content[side] = resolver(source_item)
+        for relation in ("queue", "organization", "workspace"):
+            if relation in loaded:
+                side_item._state.fields_cache[relation] = loaded[relation]
+        sides[side] = side_item
+    item._pairwise_side_items = sides
+    return sides
+
+
+def single_source_items(items):
+    """*items* with every pair replaced by the items of its two sides, so a
+    page reads the sources of a pair together with all others."""
+    expanded, sides = [], []
+    for item in items or ():
+        if getattr(item, "source_type", None) != PAIRWISE_SOURCE_TYPE:
+            expanded.append(item)
+            continue
+        pair = [side for side in pairwise_side_items(item).values() if side is not None]
+        expanded.extend(pair)
+        sides.extend(pair)
+    _load_pairwise_pg_sources(sides)
+    return expanded
+
+
+def _load_pairwise_pg_sources(sides):
+    """Load the Postgres sources of pair sides, one query for each kind. A
+    source that is gone reads as ``None``, as an emptied reference does."""
+    wanted: dict[str, list[Any]] = {}
+    for side in sides:
+        if (
+            side.source_type in _PAIRWISE_PG_SELECT_RELATED
+            and get_fk_field_name(side.source_type) not in side._state.fields_cache
+        ):
+            wanted.setdefault(side.source_type, []).append(side)
+    for source_type, group in wanted.items():
+        fk = get_fk_field_name(source_type)
+        model = get_source_model(source_type)
+        rows = model._base_manager.filter(
+            pk__in={getattr(side, f"{fk}_id") for side in group}
+        ).select_related(*_PAIRWISE_PG_SELECT_RELATED[source_type])
+        found = {str(row.pk): row for row in rows}
+        for side in group:
+            side._state.fields_cache[fk] = found.get(str(getattr(side, f"{fk}_id")))
+
+
+def _side_source_cache(side, ch_cache):
+    """The page cache *side* reads from, or ``None`` (a read of its own) where
+    the page holds a copy of its id from another project: a trace or span id is
+    unique in its project only."""
+    if ch_cache is None or not side.project_id:
+        return ch_cache
+    source = ch_cache.trace_root(side.trace_id) or ch_cache.span(
+        side.observation_span_id
+    )
+    if source is not None and str(source.project_id) != str(side.project_id):
+        return None
+    return ch_cache
+
+
+def _resolve_pairwise_sources(item, resolver):
+    """``resolver`` applied to both sides of a pair, each with its reference."""
+    single_source_items([item])
+    content: dict[str, Any] = {"type": PAIRWISE_SOURCE_TYPE}
+    for side, side_item in pairwise_side_items(item).items():
+        reference = getattr(item, side) or {}
+        source_type = reference.get("source_type")
+        resolved = (
+            resolver(side_item)
+            if side_item is not None
+            else {"type": source_type, "deleted": True}
+        )
+        content[side] = {
+            **resolved,
+            "source_type": source_type,
+            "source_id": reference.get("source_id"),
+        }
     return content
+
+
+def listed_pairwise_preview(item, gate, *, ch_cache, unreadable):
+    """The grid payload of a pair: each side as a list shows a single item of
+    that source, read from the page's cache and served by the page's *gate*."""
+
+    def side_preview(side):
+        error = unreadable.get(str(side.pk))
+        if error is not None:
+            return source_preview_unavailable(side, error)
+        cache = _side_source_cache(side, ch_cache)
+        preview = resolve_source_preview(side, ch_cache=cache)
+        if side.source_type not in _RECORDING_GATED_TYPES:
+            return preview
+        return gate.listed_preview(side, preview, ch_cache=cache)
+
+    return _resolve_pairwise_sources(item, side_preview)
+
+
+class PairwiseVoteScore:
+    """A vote on a pair with the fields an export reads from a score."""
+
+    label_id = PAIRWISE_CHOICE_LABEL.id
+    label = PAIRWISE_CHOICE_LABEL
+    score_source = "human"
+    value_history = None
+
+    def __init__(self, vote):
+        self.id = vote.pk
+        self.queue_item_id = vote.queue_item_id
+        self.value = vote.choice
+        self.notes = vote.comment
+        self.annotator_id = vote.annotator_id
+        self.annotator = vote.annotator
+        self.created_at = vote.created_at
+        self.updated_at = vote.updated_at
 
 
 def resolve_source_preview(item, *, ch_cache=None):
@@ -2894,8 +3047,13 @@ def resolve_source_preview(item, *, ch_cache=None):
     ``ch_cache`` (opt-in :class:`CollectorSourceCache`): when supplied, they read
     from the page-batched map instead of a per-item CH point-read. Single-item
     callers pass ``None`` and keep the per-item read."""
-    if item.source_type == "pairwise":
-        return _resolve_pairwise_sources(item, resolve_source_preview)
+    if item.source_type == PAIRWISE_SOURCE_TYPE:
+        return _resolve_pairwise_sources(
+            item,
+            lambda side: resolve_source_preview(
+                side, ch_cache=_side_source_cache(side, ch_cache)
+            ),
+        )
     try:
         if item.source_type == QueueItemSourceType.DATASET_ROW.value:
             row = item.dataset_row
@@ -3091,6 +3249,12 @@ class SourceRecordingGate:
         preview through. Any other source type is served as it is."""
         from simulate.utils.recording_visibility import without_urls
 
+        if item.source_type == PAIRWISE_SOURCE_TYPE:
+            served = dict(preview)
+            for side, side_item in self._sides(item):
+                if side in served:
+                    served[side] = self.preview(side_item, served[side])
+            return served
         if item.source_type in _RECORDING_GATED_TYPES:
             # Kept only where no serve of it withheld it.
             if item.id in self._kept_items and item.id not in self._withheld_items:
@@ -3100,12 +3264,24 @@ class SourceRecordingGate:
         served = without_urls(preview)
         return served if isinstance(served, dict) else {}
 
+    @staticmethod
+    def _sides(item):
+        """``(side, its item)`` for the sides of a pair that name a source."""
+        return [
+            (side, side_item)
+            for side, side_item in pairwise_side_items(item).items()
+            if side_item is not None
+        ]
+
     def _served_as_it_is(self, item):
         """Whether the text an export serves beside ``item``'s content is
         served as it is: for any source type but a span, a trace or a call,
         and for those only where :meth:`serve` (or :meth:`serve_call`)
         decided to serve its content as it is. An item that was also served
-        withheld is not kept."""
+        withheld is not kept. The text beside a pair quotes both its sides, so
+        it is served as it is only where both of them are."""
+        if item.source_type == PAIRWISE_SOURCE_TYPE:
+            return all(self._served_as_it_is(side) for _, side in self._sides(item))
         if item.source_type not in _RECORDING_GATED_TYPES:
             return True
         return item.id in self._kept_items and item.id not in self._withheld_items
@@ -3126,7 +3302,12 @@ class SourceRecordingGate:
 
         if self._served_as_it_is(item):
             return values
-        urls = self._content_urls.get(item.id, frozenset()) | recording_urls_in(values)
+        read = [item]
+        if item.source_type == PAIRWISE_SOURCE_TYPE:
+            read = [side for _, side in self._sides(item)]
+        urls = recording_urls_in(values).union(
+            *(self._content_urls.get(source.id, ()) for source in read)
+        )
         return _without_quoted_recordings(without_urls(values), frozenset(urls))
 
     def evals(self, item, values):
@@ -3277,7 +3458,7 @@ class SourceRecordingGate:
             trace_evidence_key,
         )
 
-        items = list(items or ())
+        items = single_source_items(items)
         self._prime_calls(items)
         wanted: dict = {}
         row_keys: set = set()
@@ -3737,8 +3918,19 @@ def resolve_source_content(
     shared by its items; without one the item gets a gate of its own. Raises
     :class:`SourceRecordingsUnavailable` where the gate reaches no verdict and
     was not built to withhold."""
-    if item.source_type == "pairwise":
-        return _resolve_pairwise_sources(item, resolve_source_content)
+    if item.source_type == PAIRWISE_SOURCE_TYPE:
+        # One gate for both sides, so the pair's own text (comments, review
+        # notes) is served as its sides are.
+        gate = recording_gate or SourceRecordingGate()
+        return _resolve_pairwise_sources(
+            item,
+            lambda side: resolve_source_content(
+                side,
+                ch_cache=_side_source_cache(side, ch_cache),
+                cell_cache=cell_cache,
+                recording_gate=gate,
+            ),
+        )
     try:
         if item.source_type == QueueItemSourceType.DATASET_ROW.value:
             row = item.dataset_row
@@ -4101,27 +4293,48 @@ def auto_assign_items(queue, items, *, deadline_check=None):
     _assignment_deadline_checkpoint(deadline_check)
 
 
+def _pairwise_agreement_rows(queue):
+    """The votes of a pairwise queue as the answers to one label: A, B or tie."""
+    from model_hub.models.annotation_queues import PairwiseAnnotation
+
+    votes = (
+        PairwiseAnnotation.objects.filter(
+            queue_item__queue=queue, queue_item__deleted=False, deleted=False
+        )
+        .order_by("queue_item_id", "annotator_id", "id")
+        .values_list("queue_item_id", "annotator_id", "choice")
+    )
+    label = PAIRWISE_CHOICE_LABEL
+    return [
+        (item_id, label.id, label.name, label.type, annotator_id, choice)
+        for item_id, annotator_id, choice in votes
+    ]
+
+
 def calculate_agreement(queue):
     """Calculate inter-annotator agreement metrics for a queue."""
     from collections import defaultdict
 
     from model_hub.models.score import Score
 
-    annotations = (
-        Score.objects.filter(queue_item__queue=queue, deleted=False)
-        .select_related("label")
-        # A stable row order keeps disagreement_items (and its first-20 cut)
-        # the same between reads; without it Postgres may reorder the rows.
-        .order_by("queue_item_id", "label_id", "annotator_id", "id")
-        .values_list(
-            "queue_item_id",
-            "label_id",
-            "label__name",
-            "label__type",
-            "annotator_id",
-            "value",
+    if is_pairwise_queue(queue):
+        annotations = _pairwise_agreement_rows(queue)
+    else:
+        annotations = (
+            Score.objects.filter(queue_item__queue=queue, deleted=False)
+            .select_related("label")
+            # A stable row order keeps disagreement_items (and its first-20 cut)
+            # the same between reads; without it Postgres may reorder the rows.
+            .order_by("queue_item_id", "label_id", "annotator_id", "id")
+            .values_list(
+                "queue_item_id",
+                "label_id",
+                "label__name",
+                "label__type",
+                "annotator_id",
+                "value",
+            )
         )
-    )
 
     # Group by (item, label) → list of (annotator, value)
     item_label_map = defaultdict(list)
@@ -4154,6 +4367,7 @@ def calculate_agreement(queue):
             "numeric",
             "star",
             "thumbs_up_down",
+            PAIRWISE_CHOICE_LABEL.type,
         }
         kappa = (
             _cohens_kappa(item_label_map, label_id)
@@ -5026,7 +5240,9 @@ def _finalize_automation_items(rule, created_items):
         auto_assign_items(queue, created_items)
         # Persist the assigned_to ids the helper just stamped on the
         # in-memory objects.
-        QueueItem.objects.bulk_update(created_items, ["assigned_to"])
+        QueueItem.objects.bulk_update(
+            created_items, ["assigned_to"], batch_size=_DEADLINE_BULK_BATCH_SIZE
+        )
     elif queue.auto_assign:
         member_ids = list(
             active_queue_annotators(queue)
@@ -5279,6 +5495,7 @@ def _filter_dataset_cells(cells, filter_type, filter_op, filter_value, column_ty
 
 def _resolve_dataset_rule_ids(rule, filters, dataset_id, cap):
     from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+    from model_hub.services.dataset_row_state import shown_rows
 
     queue = getattr(rule, "queue", None)
     workspace_id = getattr(queue, "workspace_id", None)
@@ -5298,7 +5515,7 @@ def _resolve_dataset_rule_ids(rule, filters, dataset_id, cap):
             organization=rule.organization,
             deleted=False,
         )
-    rows = Row.objects.filter(dataset=dataset, deleted=False)
+    rows = shown_rows(Row.objects.filter(dataset=dataset, deleted=False))
     columns = {
         str(col.id): col
         for col in Column.objects.filter(dataset=dataset, deleted=False)
@@ -5906,6 +6123,15 @@ def _evaluate_rule_inner(rule, dry_run, user, cap, *, entitlement_cache=None):
         if actor is None:
             return _automation_actor_refusal(rule)
         return evaluate_action_rule(rule, actor, dry_run=dry_run, cap=cap)
+
+    # Only a rule that fills its queue gets here, and it adds single items.
+    if is_pairwise_queue(rule.queue):
+        return {
+            "matched": 0,
+            "added": 0,
+            "duplicates": 0,
+            "error": PAIRWISE_SINGLE_ITEM_ERROR,
+        }
 
     model = get_source_model(rule.source_type)
     if not model:

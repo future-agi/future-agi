@@ -64,6 +64,8 @@ class AuditAction:
     WAITLIST_REJECTED = "waitlist.rejected"
     DATASET_ACCESS_CHANGED = "dataset.access_changed"
     DATASET_ACCESS_REQUESTED = "dataset.access_requested"
+    DATASET_PUBLIC_LINK_CREATED = "dataset.public_link_created"
+    DATASET_PUBLIC_LINK_REVOKED = "dataset.public_link_revoked"
     WORKSPACE_SHARING_POLICY_CHANGED = "workspace.sharing_policy_changed"
 
     # User eval template changes (model_hub/services/eval_template_audit.py).

@@ -135,32 +135,63 @@ afterEach(() => {
 });
 
 describe("Metadata as shipped", () => {
-  // The features map of CapabilitiesView (tfc/capabilities/views.py) has no
-  // dataset_metadata entry, so the door could never act.
-  it("offers no metadata door in the menu or the palette", async () => {
-    setLaunchOverrideForTest({ launch: true });
-    setCollabOfferForTest(null);
-    await setCapability({
-      features: {
-        huggingface_import: {
-          kind: "service",
-          display_name: "Hugging Face import",
-          allowed: true,
-          reason_code: null,
-          requires_network: true,
-          oss_baseline: true,
-        },
+  // The entry CapabilitiesView (tfc/capabilities/views.py) reports.
+  const reported = {
+    features: {
+      dataset_metadata: {
+        kind: "service",
+        display_name: "Dataset metadata",
+        allowed: true,
+        reason_code: null,
+        requires_network: false,
+        oss_baseline: true,
       },
-    });
+    },
+  };
+  beforeEach(() => {
+    setLaunchOverrideForTest({ launch: true });
+    setCollabOfferForTest({ all: false });
+  });
+
+  it("offers every door, in the menu and the palette, and saves", async () => {
+    await setCapability(reported);
     mount();
     openMenu();
-    expect(
-      screen.getAllByRole("menuitem").map((item) => item.textContent),
-    ).toEqual(["Move to folder…"]);
-    expect(screen.getByRole("menuitem")).not.toHaveAttribute("aria-disabled");
-    expect(command("metadata")).toBeUndefined();
-    expect(command("folder")).toBeDefined();
-    expect(put).not.toHaveBeenCalled();
+    const items = screen.getAllByRole("menuitem");
+    expect(items.map((item) => item.textContent)).toEqual([
+      "Metadata…",
+      "Move to folder…",
+      "Agents…",
+    ]);
+    items.forEach((item) =>
+      expect(item).not.toHaveAttribute("aria-disabled"),
+    );
+    for (const kind of ["metadata", "folder", "agents"])
+      expect(command(kind).hint).toBeUndefined();
+    await openMetadata();
+    change("Value 1", "changed");
+    await save();
+    expect(put).toHaveBeenCalledWith("/edit/d1/", {
+      metadata: { keep: "changed" },
+    });
+  });
+
+  it("never shows or sends what the server keeps to itself", async () => {
+    await setCapability(reported);
+    const suite = {
+      ...DS,
+      metadata: { kind: "task_suite", nested: { a: 1 }, keep: "original" },
+    };
+    mount(<Host selected={[suite]} />);
+    await openMetadata();
+    expect(screen.getByLabelText("Key 1")).toHaveValue("keep");
+    expect(screen.queryByDisplayValue("kind")).toBeNull();
+    expect(screen.queryByDisplayValue("nested")).toBeNull();
+    change("Value 1", "changed");
+    await save();
+    expect(put).toHaveBeenCalledWith("/edit/d1/", {
+      metadata: { keep: "changed" },
+    });
   });
 });
 
@@ -286,7 +317,7 @@ describe("real metadata writes and refetched values", () => {
   it("sends typed values and null deletion, then reads the list and reopens saved values", async () => {
     const stored = { ...DS.metadata };
     get.mockImplementation(async (url) =>
-      url === "/datasets/"
+      url === "/model-hub/datasets/query/"
         ? {
             data: {
               result: {
@@ -335,7 +366,7 @@ describe("real metadata writes and refetched values", () => {
   it("sends only edited rows when another editor changes or deletes unedited keys", async () => {
     let stored = { owner: "old", retired: "old", score: 1 };
     get.mockImplementation(async (url) =>
-      url === "/datasets/"
+      url === "/model-hub/datasets/query/"
         ? {
             data: {
               result: {
@@ -390,7 +421,7 @@ describe("real metadata writes and refetched values", () => {
       const note = `first${separator}"quoted"\\path${separator}last`;
       const stored = { note };
       get.mockImplementation(async (url) =>
-        url === "/datasets/"
+        url === "/model-hub/datasets/query/"
           ? {
               data: {
                 result: {

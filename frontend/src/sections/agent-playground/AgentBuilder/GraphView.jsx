@@ -12,7 +12,13 @@ import {
   useReactFlow,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { PromptNode, AgentNode, EvalNode, HttpRequestNode } from "./nodes";
+import {
+  PromptNode,
+  AgentNode,
+  EvalNode,
+  HttpRequestNode,
+  ApiStepNode,
+} from "./nodes";
 import { AnimatedEdge } from "./edges";
 import { enqueueSnackbar } from "notistack";
 import {
@@ -39,6 +45,7 @@ const nodeTypes = {
   agent: AgentNode,
   eval: EvalNode,
   [NODE_TYPES.HTTP_REQUEST]: HttpRequestNode,
+  [NODE_TYPES.API_STEP]: ApiStepNode,
 };
 
 const edgeTypes = {

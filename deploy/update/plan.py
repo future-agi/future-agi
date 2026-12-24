@@ -31,6 +31,7 @@ from typing import (
 
 from .envfile import _VALUE_RE as TAG_VALUE_RE
 from .envfile import example_keys
+from .frontend_listener import frontend_listener_problems
 from .gateway_order import check_gateway_version_order
 from .install import (
     COMPONENT_VARIABLES,
@@ -1923,6 +1924,19 @@ def build_plan(
             "loaded, so Docker would not start it after the restart and code evals would stop working. "
             f"{remedy} (INSTALLATION.md › Code evals and the sandbox), then check again"
         )
+    if something_to_do:
+        # An override written for the UI image that ran as root would leave the dashboard down after the restart.
+        reasons.extend(
+            f"{problem}, then check again"
+            for problem in frontend_listener_problems(active_services)
+        )
+        fallback = (installation.env.get("CODE_EXECUTOR_LOCAL_FALLBACK") or "").lower()
+        if installation.mode != "standalone" and fallback in ("true", "1", "yes"):
+            notes.append(
+                f"{env_name} turns on CODE_EXECUTOR_LOCAL_FALLBACK, which no longer has any effect: code evals, "
+                f"built-in ones such as Is JSON included, run only in {EXECUTOR_SERVICE} and fail while it is not "
+                "running (INSTALLATION.md › Code evals and the sandbox)"
+            )
 
     next_command: Optional[str] = None
     before_next_command: Optional[str] = None

@@ -61,7 +61,7 @@ const VoiceRightPanel = ({
   showFixWithFalcon = true,
   initialEvalFocus = false,
 }) => {
-  const [currentTab, setCurrentTab] = useState(TABS.ANALYTICS);
+  const [chosenTab, setCurrentTab] = useState(TABS.ANALYTICS);
   const evalFocusSeededRef = useRef(false);
   useEffect(() => {
     if (!initialEvalFocus) {
@@ -194,6 +194,11 @@ const VoiceRightPanel = ({
     }
     return t;
   }, [hasLogs, hasScenarioData, hideAnnotationTab]);
+  // The choice is kept while stepping between calls; a call without that tab
+  // (no scenario, no logs) shows its analytics instead of an empty panel.
+  const currentTab = tabs.some((tab) => tab.value === chosenTab)
+    ? chosenTab
+    : TABS.ANALYTICS;
 
   const analyticsProps = useMemo(() => {
     if (isSimulate) return simulateAnalyticsProps(data);

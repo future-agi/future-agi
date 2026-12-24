@@ -398,7 +398,8 @@ def function(name, args, budget):
         for start in range(0, len(value), 4096):
             part = value[start : start + 4096]
             budget.spend(len(part))
-            length += sum(ord(char) > 0xFFFF for char in part)
+            if not part.isascii():
+                length += sum(ord(char) > 0xFFFF for char in part)
         return length
     if name in ("lower", "upper"):
         return budget.case(text(value, budget), upper=name == "upper")

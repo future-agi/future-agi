@@ -1,16 +1,16 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "src/utils/test-utils";
+import { fireEvent, render, screen, waitFor } from "src/utils/test-utils";
 import ExperimentRunTracesPanel from "../ExperimentRunTracesPanel";
 
 vi.mock("src/generated/api-contracts/api", () => ({
   experimentRunRead: vi.fn(),
   experimentRunTracesList: vi.fn(),
+  experimentRunItemsList: vi.fn(),
 }));
 
-const { experimentRunRead, experimentRunTracesList } = await import(
-  "src/generated/api-contracts/api"
-);
+const { experimentRunRead, experimentRunTracesList, experimentRunItemsList } =
+  await import("src/generated/api-contracts/api");
 
 const RUN = "11111111-1111-4111-8111-111111111111";
 const ok = (result) => ({ data: { status: true, result }, status: 200 });
@@ -138,5 +138,201 @@ describe("the Your code run panel", () => {
     expect(score).toHaveTextContent("Pass rate 83.3% (25/30)");
     expect(score).toHaveTextContent("Completed 100.0% (30/30)");
     expect(score).toHaveTextContent("Median time 1.5 s");
+  });
+});
+
+describe("a run whose results name no trace", () => {
+  const METRIC = "55555555-5555-4555-8555-555555555555";
+  const NO_TRACE = "No trace of this run is in the trace store yet.";
+  const noTraces = {
+    run_id: RUN,
+    traces: [],
+    not_joined: [],
+    items_with_trace: 0,
+    limit: 50,
+    offset: 0,
+    has_more: false,
+  };
+  // An evaluation of traces that already existed, as experiment_run_read answers.
+  const scoringRun = (changes = {}) =>
+    ok({
+      id: RUN,
+      status: "completed",
+      metadata: {},
+      label: "#8",
+      model_config: { source: "traces" },
+      evaluator_bindings: [
+        { metric_id: METRIC, output_type_normalized: "percentage" },
+      ],
+      summary: {
+        passed: 2,
+        total: 2,
+        pass_rate: 1,
+        scored: false,
+        median_latency_ms: null,
+      },
+      ...changes,
+    });
+  const item = (n, changes = {}) => ({
+    id: `item-${n}`,
+    example_id: `4444444${n}-4444-4444-8444-444444444444`,
+    trial_number: 1,
+    status: "completed",
+    output: `answer ${n}`,
+    output_truncated: false,
+    error: null,
+    error_truncated: false,
+    score_refs: [{ metric_id: METRIC, status: "assessed", value: 0.75 }],
+    ...changes,
+  });
+  const itemsPage = (items, changes = {}) =>
+    ok({ run_id: RUN, items, offset: 0, has_more: false, ...changes });
+  const rows = async () =>
+    (await screen.findAllByTestId("experiment-run-item-row")).map((row) =>
+      [...row.querySelectorAll("td")].map((cell) => cell.textContent),
+    );
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    experimentRunTracesList.mockResolvedValue(ok(noTraces));
+  });
+
+  it("shows the answer and the score of each row, and no pass rate without a verdict", async () => {
+    experimentRunRead.mockResolvedValue(scoringRun());
+    experimentRunItemsList.mockResolvedValue(
+      itemsPage([
+        item(1, {
+          score_refs: [
+            {
+              metric_id: METRIC,
+              status: "assessed",
+              value: 0.75,
+              explanation: "Close",
+            },
+          ],
+        }),
+        item(2, {
+          output: '{"reply": "a long',
+          output_truncated: true,
+          score_refs: [{ metric_id: METRIC, status: "error", value: null }],
+        }),
+      ]),
+    );
+    renderPanel();
+    expect(await rows()).toEqual([
+      ["44444441", "1", "answer 1", "0.75 · Close"],
+      ["44444442", "1", '{"reply": "a long…', "Could not be scored"],
+    ]);
+    expect(experimentRunItemsList).toHaveBeenCalledWith(
+      RUN,
+      { limit: 50, offset: 0, max_value_bytes: 4096 },
+      expect.anything(),
+    );
+    expect(screen.queryByText(NO_TRACE)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Pass rate/)).not.toBeInTheDocument();
+    expect(screen.getByTestId("experiment-run-traces-count")).toHaveTextContent(
+      /^2 results$/,
+    );
+  });
+
+  it("names a pass or a fail, and keeps the pass rate that counts them", async () => {
+    experimentRunRead.mockResolvedValue(
+      scoringRun({
+        evaluator_bindings: [
+          { metric_id: METRIC, output_type_normalized: "pass_fail" },
+        ],
+        summary: {
+          passed: 1,
+          total: 2,
+          pass_rate: 0.5,
+          scored: true,
+          median_latency_ms: null,
+        },
+      }),
+    );
+    const scored = (value) => ({
+      score_refs: [{ metric_id: METRIC, status: "assessed", value }],
+    });
+    experimentRunItemsList.mockResolvedValue(
+      itemsPage([item(1, scored(1)), item(2, scored(0))]),
+    );
+    renderPanel();
+    expect((await rows()).map((row) => row[3])).toEqual(["Passed", "Failed"]);
+    expect(screen.getByTestId("experiment-run-traces-score")).toHaveTextContent(
+      "Pass rate 50.0% (1/2)",
+    );
+  });
+
+  it("pages through uploaded results, an error in place of an answer", async () => {
+    experimentRunRead.mockResolvedValue(
+      scoringRun({
+        model_config: { source: "upload" },
+        evaluator_bindings: [],
+      }),
+    );
+    experimentRunItemsList.mockImplementation(async (id, { offset }) =>
+      offset === 0
+        ? itemsPage([item(1, { score_refs: [] })], { has_more: true })
+        : itemsPage(
+            [
+              item(2, {
+                output: null,
+                error: { message: "timed out" },
+                score_refs: [],
+              }),
+            ],
+            { offset },
+          ),
+    );
+    renderPanel();
+    expect(await rows()).toEqual([["44444441", "1", "answer 1", "-"]]);
+    // Nothing scores this run: its results are its pass rate, as before.
+    expect(screen.getByTestId("experiment-run-traces-score")).toHaveTextContent(
+      "Pass rate 100.0% (2/2)",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    await waitFor(async () =>
+      expect(await rows()).toEqual([["44444442", "1", "timed out", "-"]]),
+    );
+    expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
+  });
+
+  it("says that nothing is scored yet while the evaluation waits", async () => {
+    const summary = {
+      passed: 0,
+      total: 0,
+      pass_rate: null,
+      scored: false,
+      median_latency_ms: null,
+    };
+    experimentRunRead.mockResolvedValue(
+      scoringRun({ status: "queued", summary }),
+    );
+    renderPanel();
+    expect(
+      await screen.findByText(/No trace is scored yet/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(NO_TRACE)).not.toBeInTheDocument();
+    expect(experimentRunItemsList).not.toHaveBeenCalled();
+  });
+
+  it("does not say that no trace is stored above the traces it does not list", async () => {
+    experimentRunRead.mockResolvedValue(
+      scoringRun({ metadata: { trace_source: { project_id: "p1" } } }),
+    );
+    experimentRunTracesList.mockResolvedValue(
+      ok({
+        ...noTraces,
+        items_with_trace: 1,
+        not_joined: [{ ...trace, reason: "not_found" }],
+      }),
+    );
+    renderPanel();
+    expect(
+      await screen.findByText("1 recorded trace is not listed:"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(NO_TRACE)).not.toBeInTheDocument();
+    // The run holds answers that its evaluations score in runs of their own.
+    expect(screen.queryByText(/Pass rate/)).not.toBeInTheDocument();
   });
 });

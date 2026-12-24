@@ -3,6 +3,7 @@ import math
 import traceback
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta
+from decimal import ROUND_HALF_UP, Decimal
 
 import numpy as np
 import structlog
@@ -860,6 +861,15 @@ def _selects_no_rows(row_ids):
     return row_ids is not None and len(row_ids) == 0
 
 
+def _scored_share(count, scored):
+    """``count`` as a percentage of the scored cells, or None when none is scored."""
+    if not scored:
+        return None
+    return (Decimal(count) * 100 / Decimal(scored)).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP
+    )
+
+
 def get_pass_fail_stats(
     eval_template,
     dataset_id,
@@ -867,6 +877,12 @@ def get_pass_fail_stats(
     row_ids=None,
     organization_id=None,
 ):
+    """Pass/fail figures per metric and for the template.
+
+    The pass and fail rates are shares of the scored cells, so an errored or
+    waiting cell does not move them. The error and unknown rates are shares of
+    all cells.
+    """
     scoped_metric_ids = _scoped_metric_ids_for_org(
         dataset_id, eval_template.id, user_eval_metric_ids, organization_id
     )
@@ -911,8 +927,8 @@ def get_pass_fail_stats(
             failed_count,
             error_count,
             unknown_count,
-            pass_rate,
-            fail_rate,
+            _pass_share_of_all_cells,
+            _fail_share_of_all_cells,
             error_rate,
             unknown_rate,
             overall_total_cells,
@@ -920,14 +936,16 @@ def get_pass_fail_stats(
             total_failed_overall,
             overall_error_count,
             overall_unknown_count,
-            overall_pass_rate,
-            overall_fail_rate,
+            _overall_pass_share_of_all_cells,
+            _overall_fail_share_of_all_cells,
             overall_error_rate,
             overall_unknown_rate,
         ) = row
 
-        total_pass_avg = overall_pass_rate
-        total_fail_avg = overall_fail_rate
+        scored = passed_count + failed_count
+        total_scored = total_passed_overall + total_failed_overall
+        total_pass_avg = _scored_share(total_passed_overall, total_scored)
+        total_fail_avg = _scored_share(total_failed_overall, total_scored)
         total_error_avg = overall_error_rate
         total_unknown_avg = overall_unknown_rate
         total_cells_overall = int(overall_total_cells or 0)
@@ -947,8 +965,8 @@ def get_pass_fail_stats(
             "id": user_eval_metric_id,
             "total_cells": total_cells,
             "output": {
-                "pass": pass_rate,
-                "fail": fail_rate,
+                "pass": _scored_share(passed_count, scored),
+                "fail": _scored_share(failed_count, scored),
                 "error": error_rate,
                 "unknown": unknown_rate,
                 "pass_count": passed_count,

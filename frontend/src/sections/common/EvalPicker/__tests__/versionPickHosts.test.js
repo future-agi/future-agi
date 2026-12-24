@@ -1,8 +1,8 @@
 // What the picker's version choice does on each host: the dataset,
-// experiment, optimization and simulation hosts save a pick and run it; the
-// task and workbench hosts run the evaluation's current settings, so there no
-// version can be chosen. An experiment's new binding offers no choice while
-// the new experiment pages are off.
+// experiment, optimization, simulation and task hosts save a pick and run it;
+// the workbench runs the evaluation's current settings, so there no version
+// can be chosen. An experiment's new binding offers no choice while the new
+// experiment pages are off.
 import { afterEach, describe, expect, it } from "vitest";
 import { setLaunchOverrideForTest } from "src/launch/launchSwitch";
 import {
@@ -19,7 +19,7 @@ describe("what the version choice does on each picker host", () => {
       dataset: "pick",
       experiment: "pick",
       "run-optimization": "pick",
-      task: "default only",
+      task: "pick",
       simulation: "pick",
       "create-simulate": "pick",
       workbench: "default only",
@@ -29,7 +29,7 @@ describe("what the version choice does on each picker host", () => {
   it.each([
     ["dataset", "pick"],
     ["experiment", "pick"],
-    ["task", "default only"],
+    ["task", "pick"],
     ["simulation", "pick"],
     ["create-simulate", "pick"],
     ["run-optimization", "pick"],
@@ -40,6 +40,13 @@ describe("what the version choice does on each picker host", () => {
   ])("%s: %s", (source, choice) => {
     expect(versionChoiceFor(source)).toBe(choice);
     expect(versionChoiceFor(source, { editingBinding: true })).toBe(choice);
+  });
+
+  it("offers no version of a composite evaluation on a task, which runs its children's versions", () => {
+    expect(versionChoiceFor("task", { isComposite: true })).toBe(
+      "default only",
+    );
+    expect(versionChoiceFor("dataset", { isComposite: true })).toBe("pick");
   });
 
   it("says why a version cannot be changed", () => {
@@ -61,7 +68,7 @@ describe("what the version choice does on each picker host", () => {
     );
     expect(versionChoiceFor("dataset")).toBe("pick");
     expect(versionChoiceFor("run-optimization")).toBe("pick");
-    expect(versionChoiceFor("task")).toBe("default only");
+    expect(versionChoiceFor("task")).toBe("pick");
     expect(versionChoiceFor("simulation")).toBe("pick");
     expect(versionChoiceFor("create-simulate")).toBe("pick");
     expect(versionChoiceFor("workbench")).toBe("default only");

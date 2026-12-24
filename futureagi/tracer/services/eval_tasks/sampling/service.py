@@ -708,6 +708,7 @@ def reconcile_policy(
         _requeue_and_drop,
         _stamp_reclassified_revision,
         log_continuous_pass,
+        requeue_sampled_unevaluated,
     )
     from tracer.services.eval_tasks.sampling.pending import revalidate_pending
 
@@ -801,6 +802,9 @@ def reconcile_policy(
             result.dropped += dropped
             result.skipped += tally.skipped
             result.created += tally.sampled_created
+        with fence.write() as locked:
+            # Before the checks below, which drop a row now out of scope.
+            result.requeued += requeue_sampled_unevaluated(locked)
         result.dropped += _retire_pending_pages(
             EvalLogger.objects.filter(
                 eval_task_id=str(task.id), status=EvalEntryStatus.PENDING

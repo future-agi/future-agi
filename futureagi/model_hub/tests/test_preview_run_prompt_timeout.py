@@ -81,11 +81,58 @@ def test_preview_passes_bounded_timeout_to_litellm_completion(
 
     assert response.status_code == 200, response.json()
     assert mock_completion.call_count == 2
+    first, last = mock_completion.call_args_list
+    total = run_prompt_views.PREVIEW_RUN_PROMPT_TOTAL_TIMEOUT_SECONDS
+    assert (
+        0
+        < first.kwargs["timeout"]
+        <= run_prompt_views.PREVIEW_RUN_PROMPT_ROW_TIMEOUT_SECONDS
+    )
+    # The last row may use what the first one left.
+    assert first.kwargs["timeout"] < last.kwargs["timeout"] <= total
     for call in mock_completion.call_args_list:
-        timeout = call.kwargs.get("timeout")
-        assert timeout is not None
-        assert 0 < timeout <= run_prompt_views.PREVIEW_RUN_PROMPT_ROW_TIMEOUT_SECONDS
         assert call.kwargs.get("num_retries") == 0
+
+
+def test_preview_of_one_row_may_use_the_whole_time(
+    auth_client, organization, workspace, monkeypatch
+):
+    dataset = _seed_dataset_and_key(organization, workspace, row_count=1)
+    # Deadline = 100 + 50 = 150; the row starts at once.
+    clock_values = iter([100.0, 100.0])
+    monkeypatch.setattr(
+        run_prompt_views, "_preview_monotonic", lambda: next(clock_values)
+    )
+    mock_completion = MagicMock(return_value=_completion("slow answer"))
+    monkeypatch.setattr(litellm, "completion", mock_completion)
+
+    response = auth_client.post(URL, _payload(dataset, rows=1), format="json")
+
+    assert response.status_code == 200, response.json()
+    assert response.json()["result"]["responses"] == ["slow answer"]
+    assert mock_completion.call_args.kwargs["timeout"] == 50.0
+
+
+@pytest.mark.parametrize("failed_at, timed_out", [(150.0, True), (103.0, False)])
+def test_preview_names_a_timeout_and_keeps_other_errors(
+    auth_client, organization, workspace, monkeypatch, failed_at, timed_out
+):
+    dataset = _seed_dataset_and_key(organization, workspace, row_count=1)
+    clock_values = iter([100.0, 100.0, failed_at])
+    monkeypatch.setattr(
+        run_prompt_views, "_preview_monotonic", lambda: next(clock_values)
+    )
+    monkeypatch.setattr(
+        litellm, "completion", MagicMock(side_effect=RuntimeError("provider failed"))
+    )
+
+    response = auth_client.post(URL, _payload(dataset, rows=1), format="json")
+
+    assert response.status_code == 200, response.json()
+    [answer] = response.json()["result"]["responses"]
+    assert (
+        answer == run_prompt_views.PREVIEW_RUN_PROMPT_TIMEOUT_MESSAGE
+    ) is timed_out
 
 
 def test_preview_stops_early_when_total_timeout_budget_exhausted(

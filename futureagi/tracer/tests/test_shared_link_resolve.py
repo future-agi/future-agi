@@ -557,7 +557,7 @@ def test_shared_link_create_rejects_unsupported_and_cross_workspace_resources(
     unsupported = auth_client.post(
         "/tracer/shared-links/",
         data={
-            "resource_type": "dataset",
+            "resource_type": "eval_run",
             "resource_id": unsupported_id,
             "access_type": "public",
         },
@@ -565,7 +565,7 @@ def test_shared_link_create_rejects_unsupported_and_cross_workspace_resources(
     )
     assert unsupported.status_code == status.HTTP_400_BAD_REQUEST
     assert not SharedLink.no_workspace_objects.filter(
-        resource_type="dataset",
+        resource_type="eval_run",
         resource_id=unsupported_id,
     ).exists()
 
@@ -1321,12 +1321,13 @@ def test_shared_collector_trace_is_gone_not_broken_while_clickhouse_is_down(
 
 
 @pytest.mark.django_db
-def test_shared_trace_read_is_bounded_and_says_why_it_is_refused(
+def test_shared_trace_read_is_bounded_and_says_what_it_leaves_out(
     api_client, auth_client, project, monkeypatch
 ):
     """An anonymous open is one statement with a server time limit and a row
-    limit. A trace past either is refused with its own status, never as a
-    trace that no longer exists."""
+    limit. A trace past the row limit opens with its first spans and says so;
+    one past the time limit is refused with its own status, never as a trace
+    that no longer exists."""
     from clickhouse_driver.errors import ErrorCodes, ServerException
 
     from tracer.services.clickhouse import application_read_policy
@@ -1353,16 +1354,24 @@ def test_shared_trace_read_is_bounded_and_says_why_it_is_refused(
     monkeypatch.setattr(shared_link, "SHARED_TRACE_MAX_SPANS", 3)
     resolved = api_client.get(path)
     assert resolved.status_code == status.HTTP_200_OK, resolved.content
-    assert resolved.json()["data"]["summary"]["total_spans"] == 3
+    whole = resolved.json()["data"]
+    assert whole["summary"]["total_spans"] == 3
+    assert "spans_truncated" not in whole
     ((limit, max_execution_time),) = sent
     assert limit == 4
     assert 0 < max_execution_time <= TRACE_DETAIL_DEADLINE_MS / 1000
 
     monkeypatch.setattr(shared_link, "SHARED_TRACE_MAX_SPANS", 2)
     resolved = api_client.get(path)
-    assert resolved.status_code == status.HTTP_413_REQUEST_ENTITY_TOO_LARGE
-    assert resolved.json()["code"] == "trace_too_large"
-    assert "observation_spans" not in resolved.content.decode()
+    assert resolved.status_code == status.HTTP_200_OK, resolved.content
+    first = resolved.json()["data"]
+    assert first["spans_truncated"] is True
+    assert first["summary"]["total_spans"] == 2
+
+    def ids(data):
+        return [entry["observation_span"]["id"] for entry in data["observation_spans"]]
+
+    assert ids(first) == ids(whole)[:2]
 
     def stopped(self, *args, **kwargs):
         raise ServerException("too slow", ErrorCodes.TIMEOUT_EXCEEDED)
@@ -1393,11 +1402,13 @@ def test_shared_trace_bound_counts_spans_and_not_their_stored_copies(
     resolved = api_client.get(path)
     assert resolved.status_code == status.HTTP_200_OK, resolved.content
     assert resolved.json()["data"]["summary"]["total_spans"] == 3
+    assert "spans_truncated" not in resolved.json()["data"]
 
     monkeypatch.setattr(shared_link, "SHARED_TRACE_MAX_SPANS", 2)
     resolved = api_client.get(path)
-    assert resolved.status_code == status.HTTP_413_REQUEST_ENTITY_TOO_LARGE
-    assert resolved.json()["code"] == "trace_too_large"
+    assert resolved.status_code == status.HTTP_200_OK, resolved.content
+    assert resolved.json()["data"]["summary"]["total_spans"] == 2
+    assert resolved.json()["data"]["spans_truncated"] is True
 
 
 @pytest.mark.django_db

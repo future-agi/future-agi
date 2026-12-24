@@ -89,7 +89,12 @@ const CollabFooterLinks = ({ datasetId, gridView, selection }) => {
     }
     try {
       const ids = await read();
-      gridView.setRowIds(ids ?? [], label);
+      if (!ids?.length) {
+        // Naming no row is no filter: the grid would show every row.
+        notify(`No rows to show: ${label}.`, { variant: "info" });
+        return;
+      }
+      gridView.setRowIds(ids, label);
     } catch (e) {
       notify(collabError(e, "Couldn't read those rows."), { variant: "error" });
     }

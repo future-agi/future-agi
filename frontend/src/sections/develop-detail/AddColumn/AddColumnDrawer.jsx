@@ -33,7 +33,6 @@ import {
   ROLE_LABEL,
   USER_ROLES,
 } from "../DataTab/DataGrid/dataGridView";
-import { COLUMN_ROLES_SAVED } from "../DataTab/DataGrid/columnRole";
 import {
   useConditionalNodeStoreShallow,
   useRetrievalStoreShallow,
@@ -491,27 +490,25 @@ const AddColumnDrawer = ({ hideScenarioFeatures = false }) => {
                 required
                 onChange={(e) => setColumnName(e.target.value)}
               />
-              {COLUMN_ROLES_SAVED && (
-                <TextField
-                  select
-                  size="small"
-                  label="Role"
-                  value={effectiveRole}
-                  disabled={isLoading}
-                  onChange={(e) => setColumnRole(e.target.value)}
-                  sx={{
-                    width: { xs: "100%", sm: 200 },
-                    flexShrink: 0,
-                  }}
-                  helperText={columnRole ? " " : "From the column name"}
-                >
-                  {[...USER_ROLES, "none"].map((role) => (
-                    <MenuItem key={role} value={role}>
-                      {role === "none" ? "No role" : ROLE_LABEL[role]}
-                    </MenuItem>
-                  ))}
-                </TextField>
-              )}
+              <TextField
+                select
+                size="small"
+                label="Role"
+                value={effectiveRole}
+                disabled={isLoading}
+                onChange={(e) => setColumnRole(e.target.value)}
+                sx={{
+                  width: { xs: "100%", sm: 200 },
+                  flexShrink: 0,
+                }}
+                helperText={columnRole ? " " : "From the column name"}
+              >
+                {[...USER_ROLES, "none"].map((role) => (
+                  <MenuItem key={role} value={role}>
+                    {role === "none" ? "No role" : ROLE_LABEL[role]}
+                  </MenuItem>
+                ))}
+              </TextField>
             </Box>
             <Box
               sx={{
@@ -542,7 +539,7 @@ const AddColumnDrawer = ({ hideScenarioFeatures = false }) => {
                     column_type: staticColumnType
                       .toLowerCase()
                       .replace(/\s+/g, ""),
-                    ...(COLUMN_ROLES_SAVED ? { role: effectiveRole } : {}),
+                    role: effectiveRole,
                   });
                 }}
                 disabled={!columnName}

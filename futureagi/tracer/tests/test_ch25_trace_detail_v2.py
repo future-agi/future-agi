@@ -507,13 +507,20 @@ class _FakeAnalytics:
 
 
 class _SequenceAnalytics:
-    """Return explicit per-query rows so the span-anchor phases stay visible."""
+    """Return explicit per-query rows so the span-anchor phases stay visible.
+
+    The header's read of the tags on the trace's own row is no such phase: it
+    is counted apart and finds no row, as for a trace nobody tagged."""
 
     def __init__(self, responses):
         self.responses = list(responses)
         self.query_calls = []
+        self.tag_reads = []
 
     def execute_ch_query(self, query, params=None, timeout_ms=None, **kwargs):
+        if "tag_trace_id" in (params or {}):
+            self.tag_reads.append(params)
+            return _FakeResult([])
         self.query_calls.append((query, params or {}, timeout_ms, kwargs))
         if not self.responses:
             raise AssertionError("unexpected ClickHouse query")

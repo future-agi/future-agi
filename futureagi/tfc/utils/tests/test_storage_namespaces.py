@@ -171,6 +171,35 @@ def test_a_media_key_of_another_organization_is_refused_before_any_read(storage,
     _assert_nothing_read(storage)
 
 
+# A simulated call's recording in each form its writers give it, with ORG's id
+# and OTHER_ORG's id for the segment that names the owner.
+@pytest.mark.parametrize(
+    ("form", "own", "other"),
+    [
+        # LiveKit and Vapi: under the organization, whatever call follows.
+        (f"call-recordings/{{}}/{CALL}/1700000000_recording.mp3", ORG, OTHER_ORG),
+        # Vapi, Retell and Bland, for an agent with no project.
+        ("call-recordings/unknown-project/vapi/{}/v1-recording.wav", CALL, OTHER_CALL),
+        # Under the call, when the writer knew no organization.
+        ("call-recordings/{}/1700000000_recording.mp3", CALL, OTHER_CALL),
+    ],
+)
+def test_a_call_recording_is_read_only_for_the_calls_organization(
+    storage, form, own, other
+):
+    for key, reader in (
+        (form.format(own), OTHER_ORG),
+        (form.format(other), ORG),
+        (form.format(UNKNOWN), ORG),
+    ):
+        with pytest.raises(OwnStorageAudioRefused):
+            _read(key, reader)
+    _assert_nothing_read(storage)
+
+    assert _read(form.format(own), ORG) == AUDIO
+    storage.client.get_object.assert_called_once_with(BUCKET, form.format(own))
+
+
 @pytest.mark.parametrize("key", [*OWN_ORG_MEDIA.values(), *UNOWNED, *OTHER_ORG_MEDIA])
 def test_a_media_key_is_read_as_before_when_no_organization_is_known(storage, key):
     assert _read(key, None) == AUDIO

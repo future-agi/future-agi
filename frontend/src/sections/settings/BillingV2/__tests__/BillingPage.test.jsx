@@ -1,5 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { fireEvent, render, screen, waitFor } from "src/utils/test-utils";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "src/utils/test-utils";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 const mockGet = vi.fn();
@@ -31,6 +37,14 @@ vi.mock("src/utils/axios", () => ({
       },
     },
   },
+}));
+
+// Without a level the budget controls are read-only, as before an organization
+// has loaded.
+const mockMember = vi.hoisted(() => ({ orgLevel: null }));
+vi.mock("src/contexts/OrganizationContext", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useOrganization: () => mockMember,
 }));
 
 vi.mock("src/utils/format-number", () => ({
@@ -131,6 +145,7 @@ function renderWithQuery(ui) {
 describe("BillingPageV2", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockMember.orgLevel = null;
     mockGet.mockImplementation((url) => {
       if (url.includes("billing-overview"))
         return Promise.resolve(MOCK_BILLING);
@@ -367,6 +382,50 @@ describe("BillingPageV2", () => {
       expect(
         screen.queryAllByText(/no longer tracks usage on your plan/),
       ).toHaveLength(retired ? 1 : 0);
+    },
+  );
+
+  it.each([
+    ["a new free organization", false, { plan: "free" }],
+    [
+      "the free plan from before",
+      true,
+      { plan: "free", keeps_old_free_plan: true },
+    ],
+    ["the Startup Plan", true, { plan: "startup", is_custom_contract: true }],
+  ])(
+    "offers budgets on the older meters where they count: %s",
+    async (_label, offered, fields) => {
+      mockMember.orgLevel = 15;
+      mockGet.mockImplementation((url) => {
+        if (url.includes("billing-overview"))
+          return Promise.resolve({
+            data: {
+              result: {
+                ...MOCK_BILLING.data.result,
+                is_pricing_v2: true,
+                is_v2_subscription: false,
+                ...fields,
+              },
+            },
+          });
+        if (url.includes("invoices")) return Promise.resolve(MOCK_INVOICES);
+        if (url.includes("notifications"))
+          return Promise.resolve({ data: { result: { banners: [] } } });
+        if (url.includes("budgets")) return Promise.resolve(MOCK_BUDGETS);
+        if (url.includes("payment-methods"))
+          return Promise.resolve(MOCK_PAYMENT_METHODS);
+        return Promise.reject({ response: { status: 404 } });
+      });
+
+      const { default: BillingPageV2 } = await import("../BillingPage");
+      renderWithQuery(<BillingPageV2 />);
+
+      fireEvent.click(await screen.findByRole("button", { name: "Add Budget" }));
+      const dialog = within(await screen.findByRole("dialog"));
+      expect(dialog.getAllByRole("combobox")[0].textContent).toBe(
+        offered ? "AI Credits" : "Gateway Requests",
+      );
     },
   );
 

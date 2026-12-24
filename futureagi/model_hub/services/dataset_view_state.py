@@ -3,6 +3,12 @@
 from rest_framework.exceptions import ValidationError
 
 from model_hub.models.develop_dataset import Column
+from model_hub.services.dataset_failed_filters import COLLAB_FILTERS
+from model_hub.services.dataset_row_state import (
+    MAX_ROW_TAGS,
+    MAX_TAG_LENGTH,
+    ROW_STATUSES,
+)
 from tracer.utils.filter_operators import filter_op_is_allowed
 
 DENSITIES = ("compact", "comfortable", "tall", "full")
@@ -19,7 +25,17 @@ STATE_KEYS = {
     "statuses",
     "tags",
 }
-SYSTEM_COLUMNS = {"system:order", "system:source", "system:updated"}
+SYSTEM_COLUMNS = {
+    "system:order",
+    "system:splits",
+    "system:source",
+    "system:updated",
+    "system:comments",
+    "system:assigned",
+    "system:tags",
+}
+# The filter panel's own fields that are not columns of the dataset.
+PANEL_ROW_FILTERS = COLLAB_FILTERS | {"system:language"}
 
 
 def _require(condition, message):
@@ -71,10 +87,21 @@ def validate_grid_state(state, dataset):
             )
         except ExpressionError as error:
             raise ValidationError({"state": str(error)}) from error
-    for key, empty in (("statuses", []), ("tags", [])):  # type: ignore[var-annotated]
-        _require(
-            state.get(key, empty) == empty, f"{key} is not supported in saved views."
-        )
+    statuses, tags = state.get("statuses", []), state.get("tags", [])
+    _require(
+        isinstance(statuses, list)
+        and all(isinstance(value, str) and value in ROW_STATUSES for value in statuses),
+        "Unknown row status.",
+    )
+    _require(
+        isinstance(tags, list)
+        and len(tags) <= MAX_ROW_TAGS
+        and all(
+            isinstance(value, str) and 0 < len(value) <= MAX_TAG_LENGTH
+            for value in tags
+        ),
+        "Invalid row tags.",
+    )
     columns = {
         str(pk)
         for pk in Column.no_workspace_objects.filter(
@@ -95,7 +122,7 @@ def validate_grid_state(state, dataset):
         _require(isinstance(item, dict), "Invalid filter.")
         _require(
             isinstance(item.get("columnId"), str)
-            and item["columnId"].split("::", 1)[0] in columns,
+            and item["columnId"].split("::", 1)[0] in columns | PANEL_ROW_FILTERS,
             "Filter column is not accessible.",
         )
         config = item.get("filterConfig")

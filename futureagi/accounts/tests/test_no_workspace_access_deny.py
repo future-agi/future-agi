@@ -770,6 +770,8 @@ CAPABILITY_FLAG_KEYS = {
     "run_limits",
     "metrics_enabled",
     "coding_agent_attempts_enabled",
+    # The kinds of "already running" sources this server can run.
+    "experiment_run_sources",
     "voice_provider_import_enabled",
 }
 CAPABILITY_FEATURE_KEYS = {

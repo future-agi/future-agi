@@ -8,8 +8,11 @@ ClickHouse replica the app reads (see deploy/README.md, "Saved tags").
 Off:
   * no reader queries or joins ``saved_tags``; every span and trace shows the
     tags it was ingested with, as before 041;
-  * both tag endpoints run the Postgres-only edit, with the request checks
-    they had before 041.
+  * both tag endpoints run the Postgres edit, with the request checks they had
+    before 041. A trace that exists only in ClickHouse is tagged in its own
+    ``traces`` row, which the trace list and the drawer read; a span that
+    exists only there can't be tagged (writing its ``spans`` row again would
+    count it twice in the rollups fed by that table).
 
 On:
   * point reads (span reader, span detail, trace detail, shared links) read

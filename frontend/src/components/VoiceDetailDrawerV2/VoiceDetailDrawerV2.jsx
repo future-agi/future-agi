@@ -313,6 +313,13 @@ const VoiceDetailDrawerV2 = ({
     activeDrawerTab !== "__new_imagine__" &&
     drawerTabs.find((t) => t.id === activeDrawerTab)?.tabType === "imagine";
 
+  // An unsaved view's charts and chat live in its mounted tab: it stays while a
+  // call loads, and behind the error when one fails. A saved view waits, since
+  // its analysis needs the whole call.
+  const keepsImagineTab = activeDrawerTab === "__new_imagine__";
+  const isCallLoading = isLoading || isFetching === "initial";
+  const showsLoadError = loadError && !isCallLoading;
+
   return (
     <Box
       sx={{
@@ -427,9 +434,7 @@ const VoiceDetailDrawerV2 = ({
           minHeight: 0,
         }}
       >
-        {isLoading || isFetching === "initial" ? (
-          <VoiceDrawerSkeleton leftWidth={leftPanelWidth} />
-        ) : loadError ? (
+        {showsLoadError && (
           <ErrorState
             data-testid="voice-detail-load-error"
             role="alert"
@@ -437,47 +442,52 @@ const VoiceDetailDrawerV2 = ({
             detail="Something went wrong while loading this call. Please try again."
             onRetry={onRetry}
           />
-        ) : isImagineActive ? (
-          <ImagineTab
-            traceId={data?.trace_id || data?.id}
-            projectId={projectId}
-            entityType="voice"
-            suggestedPrompts={VOICE_IMAGINE_PROMPTS}
-            traceData={{
-              spans: data?.observation_span || data?.observation_spans || [],
-              summary: data?.summary || {},
-              transcript: data?.transcript || [],
-              trace: {
-                id: data?.trace_id || data?.id,
-                transcript: data?.transcript,
-                recordings: data?.recordings,
-                call_summary: data?.call_summary,
-                provider: data?.provider,
-                status: data?.status,
-                module: data?.module,
-                customerLatencyMetrics: data?.customer_latency_metrics,
-                customerCostBreakdown: data?.customer_cost_breakdown,
-                evalOutputs: data?.eval_metrics,
-                endedReason: data?.ended_reason,
-                callType: data?.call_type,
-                phoneNumber: data?.phone_number,
-              },
-            }}
-            readOnly={imagineReadOnly}
-            savedViewId={imagineReadOnly ? activeDrawerTab : null}
-            savedWidgets={activeTabConfig?.widgets}
-            savedConversationId={
-              activeTabConfig?.conversation_id ||
-              activeTabConfig?.conversationId
-            }
-            onSaved={(viewId) => {
-              queryClient.invalidateQueries({
-                queryKey: ["saved-views", projectId],
-              });
-              // Open the view just saved, so its analysis can run
-              if (viewId) setActiveDrawerTab(viewId);
-            }}
-          />
+        )}
+        {isCallLoading && !keepsImagineTab ? (
+          <VoiceDrawerSkeleton leftWidth={leftPanelWidth} />
+        ) : showsLoadError && !keepsImagineTab ? null : isImagineActive ? (
+          <Box sx={{ display: showsLoadError ? "none" : "contents" }}>
+            <ImagineTab
+              traceId={data?.trace_id || data?.id}
+              projectId={projectId}
+              entityType="voice"
+              suggestedPrompts={VOICE_IMAGINE_PROMPTS}
+              traceData={{
+                spans: data?.observation_span || data?.observation_spans || [],
+                summary: data?.summary || {},
+                transcript: data?.transcript || [],
+                trace: {
+                  id: data?.trace_id || data?.id,
+                  transcript: data?.transcript,
+                  recordings: data?.recordings,
+                  call_summary: data?.call_summary,
+                  provider: data?.provider,
+                  status: data?.status,
+                  module: data?.module,
+                  customerLatencyMetrics: data?.customer_latency_metrics,
+                  customerCostBreakdown: data?.customer_cost_breakdown,
+                  evalOutputs: data?.eval_metrics,
+                  endedReason: data?.ended_reason,
+                  callType: data?.call_type,
+                  phoneNumber: data?.phone_number,
+                },
+              }}
+              readOnly={imagineReadOnly}
+              savedViewId={imagineReadOnly ? activeDrawerTab : null}
+              savedWidgets={activeTabConfig?.widgets}
+              savedConversationId={
+                activeTabConfig?.conversation_id ||
+                activeTabConfig?.conversationId
+              }
+              onSaved={(viewId) => {
+                queryClient.invalidateQueries({
+                  queryKey: ["saved-views", projectId],
+                });
+                // Open the view just saved, so its analysis can run
+                if (viewId) setActiveDrawerTab(viewId);
+              }}
+            />
+          </Box>
         ) : (
           <>
             {/* Left Panel — no padding or border; VoiceLeftPanel manages

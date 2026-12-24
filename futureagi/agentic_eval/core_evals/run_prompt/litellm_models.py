@@ -305,6 +305,19 @@ class LiteLLMModelManager:
         existing_by_name = {
             m.get("model_name"): m for m in self.models if isinstance(m, dict)
         }
+        # A provider lists "tts-1" where the bundled row is "openai/tts-1". That
+        # is one model: it keeps the bundled name and row, which has the voices,
+        # and a saved reference to the bare id still resolves.
+        listed: list[Any] = []
+        for entry in discovered:
+            name = entry.get("model_name")
+            bundled = existing_by_name.get(f"{entry.get('providers')}/{name}")
+            if bundled is not None and name not in existing_by_name:
+                self._hidden_models.append({**bundled, "model_name": name})
+                entry = {**entry, "model_name": bundled["model_name"]}
+            listed.append(entry)
+        discovered = listed
+
         merged: list[Any] = []
         seen: set[str] = set()
 

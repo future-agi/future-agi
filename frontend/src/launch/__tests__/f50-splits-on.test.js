@@ -12,9 +12,9 @@ import { MADE_REAL, madeRealSurfaceIds } from "../madeReal";
 import { sanitizeLaunchSearch } from "../launchSearch";
 
 // The dataset grid's splits and system filters, and the experiments that run
-// on a split. The latest table read (get-dataset-table) ignores every
-// `system:*` filter and returns no row_meta, so each of these needs its claim
-// in a launch build, and the release makes none of them.
+// on a split. The latest table read (get-dataset-table) applies every
+// `system:*` filter the grid sends and returns each row's row_meta, so all of
+// them show in every launch build, hosted and self-hosted.
 
 const LANE = {
   "dataset.splits": "GRID",
@@ -50,12 +50,12 @@ afterEach(() => {
 });
 const switchOff = () => setLaunchOverrideForTest({ showUnreleased: false });
 
-describe("splits and system filters: hidden until the table read serves them", () => {
+describe("splits and system filters show in the release", () => {
   // The registry and gate have no hosted/self-host dimension: both deployment
   // venues use launchState()/surfaceShownIn(). Exercise their captured build
   // env, not a hand-written launch override or a ships literal assertion.
   it.each(IDS)(
-    "hides %s through the live gate with no optional build env or test override",
+    "shows %s through the live gate with no optional build env or test override",
     async (id) => {
       vi.stubEnv("MODE", "production");
       for (const key of [
@@ -70,52 +70,48 @@ describe("splits and system filters: hidden until the table read serves them", (
       expect(launch.launchBuildFromEnv({})).toBe(true);
       expect(launch.launchState().launch).toBe(true);
       expect(launch.censusBTestOptIn()).toBe(false);
-      expect(launch.launchState().madeReal.has(id)).toBe(false);
-      expect(launch.isSurfaceShown(id)).toBe(false);
+      expect(launch.launchState().madeReal.has(id)).toBe(true);
+      expect(launch.isSurfaceShown(id)).toBe(true);
     },
   );
 
-  it.each(IDS)("keeps %s registered for its lane's claim", (id) => {
-    expect(MADE_REAL[LANE[id]]).not.toContain(id);
+  it.each(IDS)("claims %s in its lane, bound to nothing else", (id) => {
+    expect(MADE_REAL[LANE[id]]).toContain(id);
     expect(SURFACE_BY_ID[id].madeRealBy).toBe(LANE[id]);
-    expect(SURFACE_BY_ID[id].requiresClaim).toBe(true);
     // Independent of the experimentsBasic family: no parent, no flag.
     expect(SURFACE_BY_ID[id].parent).toBeUndefined();
     expect(SURFACE_BY_ID[id].experiments).toBeUndefined();
   });
 
-  it.each(IDS)("shows %s again with its claim alone", (id) => {
-    for (const basic of [false, true]) {
-      expect(surfaceShownIn(id, at(basic)), `basic=${basic}`).toBe(false);
-      expect(surfaceShownIn(id, at(basic, [id])), `basic=${basic}`).toBe(true);
-    }
+  it.each(IDS)("shows %s whatever the experiments flag says", (id) => {
+    switchOff();
+    for (const basic of [false, true])
+      for (const claims of [madeRealSurfaceIds(), []])
+        expect(surfaceShownIn(id, at(basic, claims)), `basic=${basic}`).toBe(
+          true,
+        );
   });
 
-  it("stays hidden when unreleased parts are shown, and shows in the prototype", () => {
-    for (const basic of [false, true]) {
-      setLaunchOverrideForTest({ ...at(basic), showUnreleased: true });
-      for (const id of IDS)
-        expect(isSurfaceShown(id), `${id} basic=${basic}`).toBe(false);
-    }
-    setLaunchOverrideForTest({ launch: false });
-    for (const id of IDS) expect(isSurfaceShown(id), id).toBe(true);
-  });
-
-  it("closes the entry paths: verb, Row view key and deep links", () => {
+  it("opens the entry paths: verb, Row view key and deep links", () => {
     for (const basic of [false, true]) {
       const state = at(basic);
-      expect(verbShownIn("row.splits", state)).toBe(false);
-      expect(shortcutShownIn("row", "splits", state)).toBe(false);
+      expect(verbShownIn("row.splits", state)).toBe(true);
+      expect(shortcutShownIn("row", "splits", state)).toBe(true);
       const search = sanitizeLaunchSearch(
         "?tab=data&splits=hard&split=test&failed=1&fevals=quality&expr=x&q=refund",
         DATASET_PAGE,
         state,
       );
       const kept = new URLSearchParams(search.search);
-      for (const key of ["splits", "split", "failed", "fevals", "expr"])
-        expect(kept.has(key), `${key} basic=${basic}`).toBe(false);
-      expect(kept.get("tab")).toBe("data");
-      expect(kept.get("q")).toBe("refund");
+      expect(Object.fromEntries(kept), `basic=${basic}`).toEqual({
+        tab: "data",
+        splits: "hard",
+        split: "test",
+        failed: "1",
+        fevals: "quality",
+        expr: "x",
+        q: "refund",
+      });
     }
   });
 });
@@ -145,7 +141,13 @@ describe("only these surfaces' switch lines move", () => {
   it("shows the experiments surfaces with showUnreleased on, flag OFF and ON", () => {
     setLaunchOverrideForTest({ showUnreleased: true });
     for (const basic of [false, true])
-      for (const id of ["dataset.tab.experiments", "dataset.experimentDefaults"])
+      for (const id of [
+        ...IDS,
+        "dataset.tab.experiments",
+        "dataset.experimentDefaults",
+      ]) {
         expect(surfaceShownIn(id, at(basic, [])), `${id} ${basic}`).toBe(true);
+        expect(isSurfaceShown(id), `${id} ${basic}`).toBe(true);
+      }
   });
 });

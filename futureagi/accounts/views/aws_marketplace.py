@@ -318,7 +318,7 @@ def aws_marketplace_signup(request):
                         email,
                         full_name,
                     )
-                except ValueError as exc:
+                except Exception as exc:
                     if str(exc) not in SIGNUP_TERMINAL_REASONS:
                         restore(capability, KIND_AWS_ONBOARDING, payload, expires_at)
                     raise

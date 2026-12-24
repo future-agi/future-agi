@@ -26,6 +26,7 @@ import { ORGANIZE_ITEMS, organizeItemOff } from "./organizeItems";
 import {
   bulkCopy,
   bulkPatch,
+  editableMetadata,
   fromYaml,
   fullPatch,
   keysAcross,
@@ -103,7 +104,7 @@ MetadataRows.propTypes = {
  */
 export default function MetadataDialog({ open, datasets, onClose, onDone }) {
   const single = datasets?.length === 1;
-  const before = single ? datasets[0].metadata ?? {} : null;
+  const before = single ? editableMetadata(datasets[0].metadata) : null;
   const [rows, setRows] = useState([]);
   const [yaml, setYaml] = useState(null); // text while editing as YAML
   const [removeKeys, setRemoveKeys] = useState([]);

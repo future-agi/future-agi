@@ -31,8 +31,10 @@ from rest_framework.views import APIView
 
 from model_hub.models.api_key import SecretModel
 from model_hub.services.http_experiment_source import (
+    MCP_CALLS_ARE_REAL,
     _parse_mcp_response,
     build_mcp_tool_request,
+    mcp_exchange,
     mcp_tool_reply_text,
     redact_secrets,
 )
@@ -46,6 +48,7 @@ from model_hub.views.http_endpoint_test import (
 from tfc.utils import outbound_destination
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
+from tfc.utils.serializer_fields import JsonValueField
 from tfc.utils.tenant_scope import scope_to_caller
 
 _MCP_ACCEPT_HEADER = "application/json, text/event-stream"
@@ -156,14 +159,24 @@ class McpToolListResponseSerializer(serializers.Serializer):
 class McpToolCallRequestSerializer(serializers.Serializer):
     server = McpServerSpecSerializer()
     tool = serializers.CharField(max_length=256)
-    arguments = serializers.DictField(required=False, default=dict)
-    side_effects = serializers.CharField(
-        required=False, allow_blank=True, default="stubs", max_length=32
+    arguments = serializers.DictField(
+        child=JsonValueField(), required=False, default=dict
+    )
+    side_effects = serializers.ChoiceField(
+        choices=["real", "stubs", "dry_run"],
+        required=False,
+        default="real",
+        help_text="Only real is accepted: the tool is called on your server.",
     )
     dataset_id = serializers.UUIDField(required=False, allow_null=True)
     row_id = serializers.CharField(
         required=False, allow_blank=True, allow_null=True, max_length=128
     )
+
+    def validate_side_effects(self, value: str) -> str:
+        if value != "real":
+            raise serializers.ValidationError(MCP_CALLS_ARE_REAL)
+        return value
 
     def validate_tool(self, value: str) -> str:
         cleaned = value.strip()
@@ -289,10 +302,32 @@ def _resolve_sample_row_values(
                 values[col_id_str] = cell.value
                 if col_id_str not in seen_cols:
                     seen_cols.add(col_id_str)
-                    columns.append({"id": col_id_str, "name": col_name})
+                    columns.append(
+                        {
+                            "id": col_id_str,
+                            "name": col_name,
+                            "data_type": getattr(col, "data_type", None),
+                        }
+                    )
         return values, tuple(columns)
     except (DatabaseError, ValidationError, ValueError, TypeError):
         return {}, ()
+
+
+def _mcp_sender(url: str, started: float):
+    """One bounded POST to the server; the time limit covers a session too."""
+
+    def send(*, headers, body):
+        return outbound_destination.request(
+            method="POST",
+            url=url,
+            headers=headers,
+            data=body,
+            timeout=max(1, TIMEOUT_SECONDS - (perf_counter() - started)),
+            max_bytes=MAX_RESPONSE_BYTES,
+        )
+
+    return send
 
 
 def execute_mcp_list_tools(server_spec: dict, *, resolve_secret) -> dict:
@@ -312,14 +347,7 @@ def execute_mcp_list_tools(server_spec: dict, *, resolve_secret) -> dict:
     )
     started = perf_counter()
     try:
-        response = outbound_destination.request(
-            method="POST",
-            url=url,
-            headers=headers,
-            data=body,
-            timeout=TIMEOUT_SECONDS,
-            max_bytes=MAX_RESPONSE_BYTES,
-        )
+        response = mcp_exchange(_mcp_sender(url, started), headers=headers, body=body)
     except outbound_destination.DestinationError as exc:
         raise EndpointConfigurationError(_destination_error_message(exc)) from exc
     latency_ms = max(0.0, (perf_counter() - started) * 1000)
@@ -406,17 +434,27 @@ def execute_mcp_tool_call(
     resolve_secret,
 ) -> dict:
     """Send one bounded, SSRF-checked JSON-RPC ``tools/call`` request."""
+    specs = _normalize_mcp_arg_specs(arguments)
+    # A run maps columns by id; a test may also name one by its name.
+    ids = {column["name"]: column["id"] for column in columns}
+    ids.update((column["id"], column["id"]) for column in columns)
     source = {
         "http": {
             "protocol": "mcp_tool",
             "url": server_spec["url"],
             "headers": server_spec.get("headers") or [],
-            "mcp_tool": {
-                "tool": tool,
-                "arguments": _normalize_mcp_arg_specs(arguments),
-            },
+            "mcp_tool": {"tool": tool, "arguments": specs},
         },
-        "variable_mapping": {},
+        # As a run stores it (serializers/experiments.py, _normalize_mcp_arguments).
+        "variable_mapping": {
+            name: "::".join(
+                filter(
+                    None, (ids.get(spec["column"], spec["column"]), spec.get("path"))
+                )
+            )
+            for name, spec in specs.items()
+            if spec["kind"] == "column" and spec.get("column")
+        },
     }
     prepared = build_mcp_tool_request(
         source,
@@ -439,13 +477,10 @@ def execute_mcp_tool_call(
     }
     started = perf_counter()
     try:
-        response = outbound_destination.request(
-            method="POST",
-            url=prepared["url"],
+        response = mcp_exchange(
+            _mcp_sender(prepared["url"], started),
             headers=headers,
-            data=prepared["body"],
-            timeout=TIMEOUT_SECONDS,
-            max_bytes=MAX_RESPONSE_BYTES,
+            body=prepared["body"],
         )
         result["status"] = response.status_code
         if not 200 <= response.status_code < 300:

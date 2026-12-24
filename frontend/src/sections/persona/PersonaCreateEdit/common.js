@@ -277,6 +277,20 @@ export const chatOptionSettings = [
   },
 ];
 
+// The API also stores numbers, yes/no values and objects as a property's value;
+// the form edits text. One that says nothing is an empty field.
+const propertyText = (value) => {
+  if (value === null || typeof value !== "object") return String(value ?? "");
+  return Object.keys(value).length ? JSON.stringify(value) : "";
+};
+
+// The stored value a field still shows, so that saving a persona does not turn
+// a number or an object nobody touched into text.
+const propertyValue = (text, stored = []) =>
+  stored.find(
+    (value) => typeof value !== "string" && propertyText(value) === text,
+  ) ?? text;
+
 export const getPersonaDefaultValues = (editPersona) => {
   logger.debug("editPersona", editPersona);
   if (editPersona) {
@@ -312,14 +326,15 @@ export const getPersonaDefaultValues = (editPersona) => {
       interruptSensitivity: Number.isNaN(intr) ? 1 : intr,
       customProperties: Object.entries(
         editPersona?.customProperties ?? editPersona?.metadata ?? {},
-      ).map(([key, value]) => ({
-        key,
-        values:
-          Array.isArray(value) && value.length > 0
-            ? value.map((item) => String(item))
-            : [value != null ? String(value) : ""],
-        id: getRandomId(),
-      })),
+      ).map(([key, value]) => {
+        const stored = Array.isArray(value) && value.length ? value : [value];
+        return {
+          key,
+          values: stored.map(propertyText),
+          stored,
+          id: getRandomId(),
+        };
+      }),
       additionalInstruction: editPersona?.additionalInstruction || null,
       multilingual: editPersona?.multilingual || false,
       simulationType: editPersona?.simulationType,
@@ -410,6 +425,7 @@ const PersonCreateBaseValidationSchema = z.object({
         values: z
           .array(z.string().trim().min(1, "Value is required"))
           .min(1, "Value is required"),
+        stored: z.array(z.any()).optional(),
       }),
       z.object({
         key: z.string().trim().min(1, "Key is required"),
@@ -461,7 +477,7 @@ export const PersonCreateValidationSchema = z
       const existing = grouped.get(key) || [];
       for (const item of incoming) {
         const trimmed = item.trim();
-        if (trimmed) existing.push(trimmed);
+        if (trimmed) existing.push(propertyValue(trimmed, curr.stored));
       }
       grouped.set(key, existing);
     }

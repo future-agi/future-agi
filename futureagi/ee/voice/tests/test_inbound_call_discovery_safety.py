@@ -346,17 +346,53 @@ def make_call_execution(db, organization, workspace, user):
     return _create, _create_async
 
 
+def _find_match(ours: FAGICallData, candidates: list[dict[str, Any]]) -> str | None:
+    with (
+        patch.dict(os.environ, VAPI_TEST_ENV),
+        patch.object(VapiService, "list_calls", return_value=candidates),
+    ):
+        return _make_vapi_service()._find_customer_vapi_call_id(
+            "customer-key", "customer-assistant", ours
+        )
+
+
+# Calls that carry one matching number and no number of another caller.
+ONE_NUMBER_CALLS = [
+    pytest.param(
+        _make_candidate("cust-leg-1", phone_number="+15558888888"),
+        id="agent-number-forwarded",
+    ),
+    pytest.param(
+        _make_candidate("cust-leg-1", phone_number=None), id="agent-number-missing"
+    ),
+    pytest.param(
+        _make_candidate("cust-leg-1", include_artifact=False), id="no-artifact"
+    ),
+    pytest.param(
+        _make_candidate("cust-leg-1", phone_number="---"), id="agent-number-no-digits"
+    ),
+    pytest.param(
+        _make_candidate("cust-leg-1", customer_number=None), id="caller-withheld"
+    ),
+    pytest.param(
+        _make_candidate("cust-leg-1", raw_customer=SYSTEM_NUMBER),
+        id="caller-not-an-object",
+    ),
+]
+
+UNRELATED_MESSAGES = [
+    {"role": "bot", "message": "Unrelated automated message."},
+    {"role": "user", "message": "Completely different topic."},
+]
+
+
 @pytest.mark.unit
 @pytest.mark.parametrize(
     "candidate",
     [
         pytest.param(
             _make_candidate("wrong-caller", customer_number="+15559999999"),
-            id="mismatched-system-caller-id",
-        ),
-        pytest.param(
-            _make_candidate("wrong-receiver", phone_number="+15558888888"),
-            id="mismatched-customer-receiver",
+            id="another-caller",
         ),
         pytest.param(
             _make_candidate(
@@ -367,40 +403,33 @@ def make_call_execution(db, organization, workspace, user):
             id="reversed-number-pair",
         ),
         pytest.param(
-            _make_candidate("missing-receiver", phone_number=None),
-            id="incomplete-missing-candidate-receiver",
+            _make_candidate("no-numbers", phone_number=None, customer_number=None),
+            id="no-numbers",
         ),
         pytest.param(
-            _make_candidate("missing-caller", customer_number=None),
-            id="incomplete-missing-candidate-caller",
-        ),
-        pytest.param(
-            _make_candidate("no-artifact", include_artifact=False),
-            id="incomplete-no-artifact",
-        ),
-        pytest.param(
-            _make_candidate("non-object-customer", raw_customer=SYSTEM_NUMBER),
-            id="incomplete-non-object-customer",
-        ),
-        pytest.param(
-            _make_candidate("punctuation-only", phone_number="---"),
-            id="incomplete-non-digit-number",
+            _make_candidate(
+                "wrong-receiver", phone_number="+15558888888", customer_number=None
+            ),
+            id="another-agent-number-and-no-caller",
         ),
     ],
 )
-def test_single_candidate_with_mismatched_or_incomplete_pair_is_refused(candidate):
-    service = _make_vapi_service()
-    ours = _make_our_call()
+def test_lone_call_that_cannot_be_ours_is_refused(candidate):
+    assert _find_match(_make_our_call(), [candidate]) is None
 
-    with (
-        patch.dict(os.environ, VAPI_TEST_ENV),
-        patch.object(VapiService, "list_calls", return_value=[candidate]),
-    ):
-        matched = service._find_customer_vapi_call_id(
-            "customer-key", "customer-assistant", ours
-        )
 
-    assert matched is None
+@pytest.mark.unit
+@pytest.mark.parametrize("candidate", ONE_NUMBER_CALLS)
+def test_lone_call_attaches_with_one_matching_number(candidate):
+    assert _find_match(_make_our_call(), [candidate]) == "cust-leg-1"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("candidate", ONE_NUMBER_CALLS)
+def test_one_of_several_calls_needs_both_numbers(candidate):
+    stranger = _make_candidate("stranger", customer_number="+15559999999")
+
+    assert _find_match(_make_our_call(), [candidate, stranger]) is None
 
 
 @pytest.mark.unit
@@ -413,74 +442,91 @@ def test_single_candidate_with_mismatched_or_incomplete_pair_is_refused(candidat
     ],
     ids=["missing-our-system", "missing-our-customer", "punctuation-our-system"],
 )
-def test_incomplete_our_number_pair_refuses_even_valid_candidate(
+def test_one_known_number_on_our_side_attaches_only_a_lone_call(
     system_phone, customer_phone, raw_phone
 ):
-    service = _make_vapi_service()
     ours = _make_our_call(
         system_phone=system_phone,
         customer_phone=customer_phone,
         raw_phone=raw_phone,
     )
     candidate = _make_candidate("cust-leg-1")
+    stranger = _make_candidate("stranger", customer_number="+15559999999")
 
-    with (
-        patch.dict(os.environ, VAPI_TEST_ENV),
-        patch.object(VapiService, "list_calls", return_value=[candidate]),
-    ):
-        matched = service._find_customer_vapi_call_id(
-            "customer-key", "customer-assistant", ours
-        )
-
-    assert matched is None
+    assert _find_match(ours, [candidate]) == "cust-leg-1"
+    assert _find_match(ours, [candidate, stranger]) is None
 
 
 @pytest.mark.unit
 def test_inbound_primary_phone_id_alone_does_not_supply_a_number():
-    service = _make_vapi_service()
     ours = _make_our_call(system_phone="", raw_phone=None)
     primary = _primary_vapi_payload("primary-id-only")
     del primary["artifact"]["variableValues"]
     primary["phoneNumberId"] = "phone-id-1"
     ours.raw_log[ProviderChoices.VAPI.value] = primary
+    # Only the caller's number would match, and that number is not known.
+    candidate = _make_candidate("cust-leg-1", phone_number="+15558888888")
 
-    with (
-        patch.dict(os.environ, VAPI_TEST_ENV),
-        patch.object(VapiService, "list_calls", return_value=[]) as list_calls,
-    ):
-        matched = service._find_customer_vapi_call_id(
-            "customer-key", "customer-assistant", ours
-        )
+    assert _find_match(ours, [candidate]) is None
 
-    assert matched is None
-    list_calls.assert_not_called()
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "candidate",
+    [
+        pytest.param(
+            _make_candidate(
+                "cust-leg-1",
+                started_at="2026-01-01T00:00:08Z",
+                ended_at="2026-01-01T00:04:00Z",
+                messages=UNRELATED_MESSAGES,
+            ),
+            id="low-score",
+        ),
+        pytest.param(_make_candidate("cust-leg-1", messages=[]), id="no-transcript"),
+        pytest.param(
+            _make_candidate(
+                "cust-leg-1",
+                started_at="2026-01-01T00:00:10Z",
+                ended_at=None,
+                messages=[],
+            ),
+            id="score-zero",
+        ),
+    ],
+)
+@patch("ee.voice.services.vapi_service.send_critical_slack_notification")
+def test_lone_call_needs_no_score(mock_slack, candidate):
+    assert _find_match(_make_our_call(), [candidate]) == "cust-leg-1"
+    mock_slack.assert_not_called()
 
 
 @pytest.mark.unit
 @patch("ee.voice.services.vapi_service.send_critical_slack_notification")
-def test_single_low_score_candidate_is_refused(mock_slack):
-    service = _make_vapi_service()
-    ours = _make_our_call()
-    low_score_candidate = _make_candidate(
-        "low-score-leg",
-        started_at="2026-01-01T00:00:08Z",
-        ended_at="2026-01-01T00:04:00Z",
-        messages=[
-            {"role": "bot", "message": "Unrelated automated message."},
-            {"role": "user", "message": "Completely different topic."},
-        ],
-    )
-
-    with (
-        patch.dict(os.environ, VAPI_TEST_ENV),
-        patch.object(VapiService, "list_calls", return_value=[low_score_candidate]),
-    ):
-        matched = service._find_customer_vapi_call_id(
-            "customer-key", "customer-assistant", ours
+def test_best_of_several_low_score_calls_is_refused(mock_slack):
+    candidates = [
+        _make_candidate(
+            f"low-score-leg-{second}",
+            started_at=f"2026-01-01T00:00:0{second}Z",
+            ended_at="2026-01-01T00:04:00Z",
+            messages=UNRELATED_MESSAGES,
         )
+        for second in (5, 8)
+    ]
 
-    assert matched is None
+    assert _find_match(_make_our_call(), candidates) is None
     mock_slack.assert_called_once()
+
+
+@pytest.mark.unit
+def test_agent_number_stored_without_country_code_matches_as_it_is_dialled():
+    ours = _make_our_call(customer_phone="555-000-2222")
+    candidates = [
+        _make_candidate("cust-leg-1"),
+        _make_candidate("stranger", customer_number="+15559999999"),
+    ]
+
+    assert _find_match(ours, candidates) == "cust-leg-1"
 
 
 @pytest.mark.unit

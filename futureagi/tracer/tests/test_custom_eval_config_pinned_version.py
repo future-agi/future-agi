@@ -545,6 +545,50 @@ class TestPinnedRun:
         [fields] = written
         assert fields["output_str_list"] == ["Yes"]
 
+    @pytest.mark.parametrize(
+        ("run", "context"),
+        [
+            (_run_span, "span_context"),
+            (_run_trace, "trace_context"),
+            (_run_session, "session_context"),
+        ],
+    )
+    def test_a_pinned_run_is_given_the_context_its_version_reads(
+        self,
+        run,
+        context,
+        observation_span,
+        trace,
+        trace_session,
+        custom_eval_config,
+        stub_run_eval,
+        stamped,
+        monkeypatch,
+    ):
+        for build in ("span", "trace", "session"):
+            monkeypatch.setattr(
+                f"tracer.utils.eval.build_{build}_context",
+                lambda *_, **__: {"id": "read"},
+            )
+        template = custom_eval_config.eval_template
+        config = {**ROW_PROMPT_CONFIG, "eval_type_id": "AgentEvaluator"}
+        _set_row_config(template, {**config, "data_injection": {}})
+        pinned = _version(
+            template, 1, config_snapshot={**config, "data_injection": {context: True}}
+        )
+        target = {
+            "observation_span": observation_span,
+            "custom_eval_config": custom_eval_config,
+            "trace": trace,
+            "trace_session": trace_session,
+        }
+        run(**target)
+        _pin(custom_eval_config, pinned)
+        run(**target)
+        as_today, as_pinned = stub_run_eval.requests
+        assert context not in as_today.inputs
+        assert as_pinned.inputs[context]["id"] == "read"
+
     def test_a_pin_from_another_template_does_not_apply(
         self, organization, workspace, custom_eval_config, versions
     ):
@@ -732,7 +776,7 @@ def test_billing_names_the_model_the_run_resolved(monkeypatch):
 @pytest.mark.integration
 @pytest.mark.django_db
 class TestSerializer:
-    def test_the_pin_is_read_only(self, custom_eval_config, versions):
+    def test_the_pin_is_read_and_written(self, custom_eval_config, versions):
         from tracer.serializers.custom_eval_config import CustomEvalConfigSerializer
 
         pinned, other = versions
@@ -746,10 +790,313 @@ class TestSerializer:
             partial=True,
         )
         assert serializer.is_valid(), serializer.errors
-        assert "pinned_version" not in serializer.validated_data
+        assert serializer.validated_data["pinned_version"].id == other.id
 
     def test_an_unpinned_config_serializes_a_null_pin(self, custom_eval_config):
         from tracer.serializers.custom_eval_config import CustomEvalConfigSerializer
 
         data = CustomEvalConfigSerializer(custom_eval_config).data
         assert data["pinned_version"] is None
+
+
+_CONFIGS = "/tracer/custom-eval-config/"
+_DETAILS = "/tracer/eval-task/get_eval_details/"
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+class TestChoosingAVersion:
+    """The version chosen in a task's evaluator drawer is the one that runs."""
+
+    def _body(self, project, template, version, **extra):
+        """The drawer's request (TaskConfigPanel.handleEvalAdded)."""
+        return {
+            "project": str(project.id),
+            "eval_template": str(template.id),
+            "name": "Chosen version",
+            "model": "gpt-4o",
+            "mapping": {"input": "input", "output": "output"},
+            "config": {
+                "mapping": {"input": "input", "output": "output"},
+                "run_config": {"model": "gpt-4o"},
+            },
+            "error_localizer": False,
+            "pinned_version": version and str(version.id),
+            **extra,
+        }
+
+    def _details(self, client, task):
+        response = client.get(_DETAILS, {"eval_id": str(task.id)})
+        assert response.status_code == 200, response.content
+        return response.json()["result"]["evals_applied"][0]
+
+    def test_the_chosen_version_is_saved_shown_again_and_run(
+        self,
+        auth_client,
+        project,
+        eval_template,
+        prompt_versions,
+        eval_task,
+        observation_span,
+        stub_run_eval,
+        stamped,
+        monkeypatch,
+    ):
+        from types import SimpleNamespace
+
+        from tracer.models.observation_span import (
+            EvalEntryStatus,
+            EvalLogger,
+            EvalTargetType,
+        )
+        from tracer.services.eval_tasks.run_entry import run_entry
+
+        monkeypatch.setattr(
+            "ee.usage.services.metering.check_usage",
+            lambda *a, **k: SimpleNamespace(allowed=True, error_code="", reason=""),
+        )
+        chosen, default = prompt_versions
+        created = auth_client.post(
+            _CONFIGS, self._body(project, eval_template, chosen), format="json"
+        )
+        assert created.status_code == 200, created.content
+        config = CustomEvalConfig.objects.get(id=created.json()["result"]["id"])
+        assert config.pinned_version_id == chosen.id
+        eval_task.evals.set([config])
+
+        shown = self._details(auth_client, eval_task)
+        assert shown["pinned_version"] == str(chosen.id)
+        assert shown["pinned_version_number"] == 1
+
+        entry = EvalLogger.objects.create(
+            target_type=EvalTargetType.SPAN,
+            observation_span=observation_span,
+            trace=observation_span.trace,
+            custom_eval_config=config,
+            eval_task_id=str(eval_task.id),
+            status=EvalEntryStatus.RUNNING,
+        )
+        assert run_entry(entry) == EvalEntryStatus.COMPLETED
+        [request] = stub_run_eval.requests
+        kwargs = _evaluator_kwargs(request)
+        assert kwargs["rule_prompt"] == "V1 prompt"
+        assert kwargs["model"] == "gpt-4o"
+        assert kwargs["check_internet"] is False
+        [usage] = stamped
+        assert usage["version_id"] == str(chosen.id)
+
+    def test_a_version_with_another_kind_of_answer_replaces_the_old_answer(
+        self,
+        auth_client,
+        custom_eval_config,
+        eval_task,
+        observation_span,
+        stub_run_eval,
+        stamped,
+        monkeypatch,
+    ):
+        """The rerun writes onto the row of the old Pass: a condition or a
+        webhook must read the new score, not the answer it replaced."""
+        from types import SimpleNamespace
+
+        from tracer.models.observation_span import (
+            EvalEntryStatus,
+            EvalLogger,
+            EvalTargetType,
+        )
+        from tracer.services.eval_tasks.gates import result_value
+        from tracer.services.eval_tasks.run_entry import run_entry
+
+        monkeypatch.setattr(
+            "ee.usage.services.metering.check_usage",
+            lambda *a, **k: SimpleNamespace(allowed=True, error_code="", reason=""),
+        )
+        template = custom_eval_config.eval_template
+        _set_row_config(template, dict(ROW_PROMPT_CONFIG))
+        scored = _version(
+            template, 1, config_snapshot={**ROW_PROMPT_CONFIG, "output": "score"}
+        )
+        entry = EvalLogger.objects.create(
+            target_type=EvalTargetType.SPAN,
+            observation_span=observation_span,
+            trace=observation_span.trace,
+            custom_eval_config=custom_eval_config,
+            eval_task_id=str(eval_task.id),
+            status=EvalEntryStatus.RUNNING,
+        )
+        assert run_entry(entry) == EvalEntryStatus.COMPLETED
+        entry.refresh_from_db()
+        assert result_value(entry) is True
+
+        chosen = auth_client.patch(
+            f"{_CONFIGS}{custom_eval_config.id}/",
+            {"pinned_version": str(scored.id)},
+            format="json",
+        )
+        assert chosen.status_code == 200, chosen.content
+        EvalLogger.objects.filter(id=entry.id).update(status=EvalEntryStatus.RUNNING)
+        stub_run_eval(value=0.2)
+        assert run_entry(entry) == EvalEntryStatus.COMPLETED
+        entry.refresh_from_db()
+        assert entry.output_bool is None
+        assert result_value(entry) == 0.2
+
+    def test_an_edit_changes_keeps_and_removes_the_version(
+        self, auth_client, project, custom_eval_config, versions, eval_task
+    ):
+        chosen, other = versions
+        url = f"{_CONFIGS}{custom_eval_config.id}/"
+
+        for body, expected in (
+            ({"pinned_version": str(chosen.id)}, chosen.id),
+            ({"pinned_version": str(other.id)}, other.id),
+            # An edit that names no version keeps the saved one.
+            ({"name": "Renamed"}, other.id),
+            ({"pinned_version": None}, None),
+        ):
+            response = auth_client.patch(url, body, format="json")
+            assert response.status_code == 200, response.content
+            custom_eval_config.refresh_from_db()
+            assert custom_eval_config.pinned_version_id == expected
+
+        shown = self._details(auth_client, eval_task)
+        assert shown["pinned_version"] is None
+        assert shown["pinned_version_number"] is None
+
+    def test_a_pick_stored_only_in_the_settings_runs_as_before(
+        self,
+        auth_client,
+        custom_eval_config,
+        eval_task,
+        versions,
+        observation_span,
+        stub_run_eval,
+        stamped,
+    ):
+        # Saved by an earlier release: the version sits in run_config, which no
+        # run reads. It stays unpinned until someone saves a choice.
+        chosen, default = versions
+        CustomEvalConfig.objects.filter(id=custom_eval_config.id).update(
+            config={
+                "run_config": {
+                    "version_pin": "v1",
+                    "pinned_version_id": str(chosen.id),
+                }
+            }
+        )
+        custom_eval_config.refresh_from_db()
+        assert self._details(auth_client, eval_task)["pinned_version"] is None
+        _run_span(observation_span, custom_eval_config)
+        [usage] = stamped
+        assert usage["version_id"] == str(default.id)
+
+        response = auth_client.patch(
+            f"{_CONFIGS}{custom_eval_config.id}/", {"name": "Renamed"}, format="json"
+        )
+        assert response.status_code == 200, response.content
+        custom_eval_config.refresh_from_db()
+        assert custom_eval_config.pinned_version_id is None
+
+    def _refused_versions(self, organization, user, template):
+        from accounts.models.organization import Organization
+        from accounts.models.workspace import Workspace
+
+        other_template = EvalTemplate.objects.create(
+            name="Another evaluator",
+            organization=organization,
+            config={"type": "pass_fail"},
+        )
+        sibling = Workspace.objects.create(
+            name="Sibling workspace", organization=organization, created_by=user
+        )
+        deleted = _version(template, 11)
+        _soft_delete(deleted)
+        return {
+            "another evaluator": _version(other_template, 1).id,
+            "another organization": EvalTemplateVersion.objects.create(
+                eval_template=template,
+                version_number=12,
+                organization=Organization.objects.create(name="Foreign"),
+            ).id,
+            "another workspace": EvalTemplateVersion.objects.create(
+                eval_template=template,
+                version_number=13,
+                organization=organization,
+                workspace=sibling,
+            ).id,
+            "deleted": deleted.id,
+            "unknown": uuid.uuid4(),
+        }
+
+    def test_a_version_that_would_not_run_is_refused_with_one_answer(
+        self, auth_client, organization, user, custom_eval_config
+    ):
+        refused = self._refused_versions(
+            organization, user, custom_eval_config.eval_template
+        )
+        answers = set()
+        for version_id in refused.values():
+            response = auth_client.patch(
+                f"{_CONFIGS}{custom_eval_config.id}/",
+                {"pinned_version": str(version_id)},
+                format="json",
+            )
+            assert response.status_code == 400, response.content
+            answers.add(json.dumps(response.json()["result"], sort_keys=True))
+        assert len(answers) == 1, answers
+        custom_eval_config.refresh_from_db()
+        assert custom_eval_config.pinned_version_id is None
+
+    def test_a_composite_takes_no_version(
+        self, auth_client, custom_eval_config, versions
+    ):
+        chosen, _ = versions
+        EvalTemplate.objects.filter(id=custom_eval_config.eval_template_id).update(
+            template_type="composite"
+        )
+        response = auth_client.patch(
+            f"{_CONFIGS}{custom_eval_config.id}/",
+            {"pinned_version": str(chosen.id)},
+            format="json",
+        )
+        assert response.status_code == 400, response.content
+
+    def test_moving_to_another_evaluator_drops_the_old_version(
+        self, auth_client, organization, workspace, custom_eval_config, versions
+    ):
+        chosen, _ = versions
+        _pin(custom_eval_config, chosen)
+        other = EvalTemplate.objects.create(
+            name="Another evaluator",
+            organization=organization,
+            workspace=workspace,
+            config={"type": "pass_fail"},
+        )
+        response = auth_client.patch(
+            f"{_CONFIGS}{custom_eval_config.id}/",
+            {"eval_template": str(other.id)},
+            format="json",
+        )
+        assert response.status_code == 200, response.content
+        custom_eval_config.refresh_from_db()
+        assert custom_eval_config.eval_template_id == other.id
+        assert custom_eval_config.pinned_version_id is None
+
+    def test_the_mapping_is_checked_by_the_chosen_versions_inputs(
+        self, auth_client, project, eval_template
+    ):
+        # The evaluator now needs a context; the chosen version did not.
+        _set_row_config(
+            eval_template, {**ROW_PROMPT_CONFIG, "required_keys": ["input", "context"]}
+        )
+        chosen = _version(eval_template, 1, config_snapshot=dict(ROW_PROMPT_CONFIG))
+
+        accepted = auth_client.post(
+            _CONFIGS, self._body(project, eval_template, chosen), format="json"
+        )
+        assert accepted.status_code == 200, accepted.content
+
+        config_url = f"{_CONFIGS}{accepted.json()['result']['id']}/"
+        refused = auth_client.patch(config_url, {"pinned_version": None}, format="json")
+        assert refused.status_code == 400
+        assert "'context'" in json.dumps(refused.json())

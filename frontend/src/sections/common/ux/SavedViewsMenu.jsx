@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
+import _ from "lodash";
 import {
   Box,
   Button,
@@ -26,7 +27,10 @@ import { gridViewHref } from "src/sections/develop-detail/DataTab/DataGrid/gridV
 import { copyText } from "./CopyButton";
 import { notify } from "./toast";
 
-const same = (a, b) => JSON.stringify(a ?? {}) === JSON.stringify(b ?? {});
+// The database keeps an object's keys in its own order, so a saved state is
+// compared by content; JSON drops the keys that hold nothing.
+const plain = (value) => JSON.parse(JSON.stringify(value ?? {}));
+const same = (a, b) => _.isEqual(plain(a), plain(b));
 
 /** Keys of a saved view's state that are never URL params: `layout` (one
  * view, ONE-VIEW-SPEC §3 persistence) and the legacy `ui` mode (G-10). */
@@ -258,6 +262,8 @@ export function SaveViewDialog({ open, onClose, onSave, isSaving, canShare }) {
     } catch (e) {
       setError(
         e?.response?.data?.result ??
+          // The app's axios rejects with the server's answer itself.
+          e?.result ??
           (e?.message === "Give the view a name." ||
           e?.message === SAVED_VIEWS_NOT_STORED
             ? e.message

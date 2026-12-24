@@ -13,6 +13,10 @@ cost nothing.
 With ``lenses`` given (a new grouping on a live project), only those lenses'
 answers and vectors are merged into the stored readings; units without a
 reading are left to the sweep.
+
+A unit left for a later pass (still going, or not answered) holds the
+project's watermark back only to its own last exchange (``waits_from``), and
+one that is never answered only for PASSES_TO_BASIC passes.
 """
 
 from __future__ import annotations
@@ -25,16 +29,26 @@ from datetime import datetime, timedelta
 from typing import Any
 
 import structlog
+from django.core.cache import cache
 from django.db import transaction
 
+from ee.agenthub.insights.facets import says_nothing
 from ee.agenthub.insights.llm import InsightModelError, Spend
 from ee.agenthub.topics import assign, basic, embed, read, summarise
+from tracer.utils import pii_scrubber
+from tracer.utils.pii_scrubber import PIIScrubError
 
 logger = structlog.get_logger(__name__)
 
 BATCH = 50
 WORKERS = 8
 FAILURES_TO_BASIC = 3
+# A unit that fails on this many passes, within the time below, is read basic.
+# Passes come every 90 s and one in FAILED_PASS_GAP_S counts, so a model that
+# is down for some minutes costs no unit its reading.
+PASSES_TO_BASIC = 3
+FAILED_PASSES_S = 24 * 3600
+FAILED_PASS_GAP_S = 600
 MAP_ONLY_LENS = "did"
 BUILTIN_LENS_IDS = ("want", "short", "feel")
 LIVE, BACKFILL, RESORT = "live", "backfill", "resort"
@@ -46,7 +60,6 @@ MAX_QUOTES = 3
 VECTOR_DECIMALS = 4
 # The window unit numbers and attributes are read over.
 DATA_WINDOW = timedelta(days=31)
-_NONE_WORDS = ("", "none", "null")
 _TURN = re.compile(r"\[Turn (\d+)\]")
 
 
@@ -123,22 +136,17 @@ def _billing():
 def _load_units(project_id: str, unit: str, unit_ids: list[str], redact_pii: bool):
     from ee.agenthub.insights import units
 
-    if unit == TRACES:
-        return units.load_traces(str(project_id), list(unit_ids))
-    return units.load_sessions(
-        str(project_id), list(unit_ids), clear_cuts=bool(redact_pii)
-    )
+    load = units.load_traces if unit == TRACES else units.load_sessions
+    return load(str(project_id), list(unit_ids), clear_cuts=bool(redact_pii))
 
 
 def _parse_time(value) -> datetime | None:
-    if isinstance(value, datetime):
-        return value
-    if not value:
-        return None
-    try:
-        return datetime.fromisoformat(str(value))
-    except ValueError:
-        return None
+    """The time with its zone; one without a zone is UTC, as ClickHouse
+    gives it."""
+    from tracer.services.analysis_retention import source_time
+
+    parsed: datetime | None = source_time(value)
+    return parsed
 
 
 def batch_source_id(project_id, reason: str, unit_ids) -> str:
@@ -274,10 +282,8 @@ def _sentiment(value) -> int | None:
 def _metrics(numbers: dict | None, unit_text) -> dict:
     """The stored numbers: from the unit's roots, else from its text."""
     if numbers:
-        kept = {
-            k: v for k, v in numbers.items() if k not in ("started_at", "last_seen_at")
-        }
-        return kept
+        times = ("started_at", "last_started_at", "last_seen_at")
+        return {k: v for k, v in numbers.items() if k not in times}
     raw = dict(getattr(unit_text, "metrics", None) or {})
     duration_s = raw.get("duration_s")
     return {
@@ -310,7 +316,7 @@ def fact_fields(
     """Everything a fact stores for one full reading."""
     started = (
         _parse_time((numbers or {}).get("started_at"))
-        or getattr(unit_text, "time", None)
+        or _parse_time(getattr(unit_text, "time", None))
         or now
     )
     last_seen = _parse_time((numbers or {}).get("last_seen_at")) or started
@@ -347,9 +353,7 @@ def fact_fields(
         "sentiment": _sentiment(reading.get("sentiment")),
         "feeling": str(reading.get("feeling") or ""),
         "failure_present": failed,
-        "failure_mode": ""
-        if failure_mode.strip().lower() in _NONE_WORDS
-        else failure_mode[:255],
+        "failure_mode": "" if says_nothing(failure_mode) else failure_mode[:255],
         "signals": {name: 1 if signals.get(name) else 0 for name in summarise.SIGNALS},
         "no_tool": bool(reading.get("no_tool")),
         "silent_failure": bool(reading.get("silent_failure")),
@@ -389,6 +393,37 @@ def _ready(unit_id, numbers, existing, config, now, reason) -> bool:
     return True
 
 
+def _wait_for(totals, numbers) -> None:
+    """Notes a unit left for a later pass by the start of its last exchange:
+    a watermark no later than that finds the unit again."""
+    since = _parse_time((numbers or {}).get("last_started_at"))
+    totals.setdefault("_waiting", []).append(since)
+
+
+def _still_going(numbers, config, now) -> bool:
+    """Whether the unit had activity within readiness_s, so it is read once
+    it is quiet. A time still to come is a wrong clock, not worth a wait."""
+    last_seen = _parse_time((numbers or {}).get("last_seen_at"))
+    quiet_since = now - timedelta(seconds=int(config.readiness_s or 0))
+    return last_seen is not None and quiet_since < last_seen <= now
+
+
+def _out_of_passes(project_id, unit_id) -> bool:
+    """Counts a pass on which the unit got no reading, at most one in
+    FAILED_PASS_GAP_S; True once it had PASSES_TO_BASIC of them, and from then
+    on. Asked for ever, one such unit would hold the project's watermark back
+    and cost a model call every pass."""
+    key = f"topics-failed-passes:{project_id}:{unit_id}"
+    try:
+        if not cache.add(f"{key}:counted", 1, timeout=FAILED_PASS_GAP_S):
+            return int(cache.get(key) or 0) >= PASSES_TO_BASIC
+        cache.add(key, 0, timeout=FAILED_PASSES_S)
+        return int(cache.incr(key)) >= PASSES_TO_BASIC
+    except Exception:  # noqa: BLE001 - without the count it is asked again
+        logger.warning("topics_drain_failed_passes_uncounted")
+        return False
+
+
 def _unit_data(project_id, unit, unit_ids, window):
     try:
         from tracer.services.topics import unit_data
@@ -415,7 +450,7 @@ def _unit_data(project_id, unit, unit_ids, window):
 def _drain_batch(
     project, config, unit, batch, lenses, reason, restricted, gate_denied, totals
 ):
-    from tracer.services.topics import store
+    from tracer.services.topics import store, sweep
 
     now = _now()
     window = (now - DATA_WINDOW, now + timedelta(minutes=5))
@@ -450,13 +485,20 @@ def _drain_batch(
     from ee.agenthub.topics.discover import _retained, _retention_cutoff
 
     cutoff = _retention_cutoff(str(project.id))
-    ready = [
-        texts[unit_id]
-        for unit_id in batch
-        if unit_id in texts
-        and _retained(texts[unit_id], cutoff)
-        and _ready(unit_id, numbers.get(unit_id), existing, config, now, reason)
-    ]
+    ready = []
+    for unit_id in batch:
+        found = numbers.get(unit_id)
+        if unit_id not in texts or not _retained(texts[unit_id], cutoff):
+            seen = _parse_time((found or {}).get("last_seen_at"))
+            if seen and not _still_going(found, config, now):
+                sweep.note_no_text(project.pk, unit_id, seen)
+            continue
+        if _ready(unit_id, found, existing, config, now, reason):
+            ready.append(texts[unit_id])
+        elif _still_going(found, config, now):
+            # The sweep finds a unit by when an exchange began: one that began
+            # before this pass's window closed is in no later window.
+            _wait_for(totals, found)
     if not ready:
         return
     spend = Spend()
@@ -464,17 +506,36 @@ def _drain_batch(
     with ThreadPoolExecutor(max_workers=WORKERS) as pool:
         results = list(pool.map(reader.one, ready))
     readings: dict[str, tuple[dict, str]] = {}
+    given_up: set[str] = set()
     for unit_text, (reading, mode) in zip(ready, results, strict=True):
+        unit_id = store.canonical_unit_id(unit_text.unit_id)
+        out_of_passes = False
         if reading is None and reader.switched:
-            reading, mode = basic.basic_reading(unit_text.content, lenses), read.BASIC
-        if reading is None:
-            totals["failed"] += 1
-            continue
+            mode = read.BASIC
+        elif reading is None and _out_of_passes(project.pk, unit_id):
+            mode, out_of_passes = read.BASIC, True
         if mode == read.BASIC:
-            reading = basic.local_reading(
-                unit_text.content, lenses, redact_pii=config.redact_pii
-            )
-        readings[store.canonical_unit_id(unit_text.unit_id)] = (reading, mode)
+            try:
+                reading = basic.local_reading(
+                    unit_text.content, lenses, redact_pii=config.redact_pii
+                )
+            except PIIScrubError:
+                # Never kept unredacted, and never a reason to lose the batch.
+                # Without a scanner the unit waits for one; a text the scanner
+                # can't read is left out after as many passes.
+                logger.warning("topics_drain_redaction_failed")
+                if pii_scrubber._ensure_engines() and (
+                    out_of_passes or _out_of_passes(project.pk, unit_id)
+                ):
+                    continue
+                mode = None
+        if mode is None:
+            totals["failed"] += 1
+            _wait_for(totals, numbers.get(unit_id))
+            continue
+        if out_of_passes:
+            given_up.add(unit_id)
+        readings[unit_id] = (reading, mode)
     if not readings:
         return
     pinned = (getattr(config, "embed_model", "") or "") or None
@@ -482,8 +543,10 @@ def _drain_batch(
         {unit_id: reading for unit_id, (reading, _) in readings.items()},
         lenses,
         pinned,
+        # A unit given up on is one of a project read by the model: embedded
+        # as the others are, or it could not be sorted beside them.
         local_only=gate_denied
-        or all(mode == read.BASIC for _, mode in readings.values()),
+        or (not given_up and all(mode == read.BASIC for _, mode in readings.values())),
     )
     with transaction.atomic():
         store.lock_for_write(project, config)
@@ -549,6 +612,8 @@ def _drain_batch(
             assign.assign_fact(project, fact, lenses, frozen_centroids=frozen_centroids)
             if mode == read.BASIC:
                 totals["basic"] += 1
+                if unit_id in given_up:
+                    totals["_given_up"] = totals.get("_given_up", 0) + 1
             else:
                 totals["summarised"] += 1
                 model_reads += 1
@@ -577,7 +642,9 @@ def drain_units(
     heartbeat=None,
 ) -> dict:
     """Reads, stores and sorts the units, BATCH at a time. Returns ``{read,
-    summarised, basic, failed, billed_credits, paused}``. A project whose
+    summarised, basic, failed, billed_credits, paused}``, and with units left
+    for a later pass ``waits_from``: when the first of their last exchanges
+    began (None when that is not known). A project whose
     credits ran out is paused before the next batch (``paused``: True).
     ``billing.CreditCheckUnavailable`` is raised for the caller to retry:
     nothing is read unchecked."""
@@ -649,8 +716,14 @@ def drain_units(
         if heartbeat is not None:
             heartbeat()
     totals.pop("_billing", None)
-    if totals["read"] and not restricted:
-        mode = read.BASIC if totals["basic"] else read.MODEL
+    waiting = totals.pop("_waiting", [])
+    if waiting:
+        totals["waits_from"] = None if None in waiting else min(waiting).isoformat()
+    if totals["read"] > totals.pop("_given_up", 0) and not restricted:
+        # A unit the model could not answer on, alone in its pass or not, does
+        # not make the project's readings basic: the page would drop its
+        # outcomes.
+        mode = read.MODEL if totals["summarised"] else read.BASIC
         TopicConfig._base_manager.filter(pk=config.pk).update(reading_mode=mode)
     logger.info(
         "topics_drained",

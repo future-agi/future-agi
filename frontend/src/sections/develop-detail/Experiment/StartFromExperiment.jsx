@@ -32,7 +32,6 @@ import { useExperimentForm } from "./ExperimentFormContext";
 import { valuesFromExperiment } from "./experimentFormValues";
 import { withInlinePromptCards } from "./copiedPrompts";
 import {
-  CARRY_OVER_OFFERED,
   carryOverLine,
   carryOverState,
   savedVersionIdOf,
@@ -288,7 +287,7 @@ export function cardsFromExperiment(
  * experiment). Switching the source asks before replacing the cards.
  */
 const StartFromExperiment = ({ control, setValue, getValues }) => {
-  const { datasetId, startFromPreset, versions } = useExperimentForm();
+  const { datasetId, startFromPreset } = useExperimentForm();
   const [, patchLayout] = useLayoutPrefs("newExperiment");
   const queryClient = useQueryClient();
   const runCatalogOffered2 = isDevelopEndpointOffered(
@@ -370,14 +369,12 @@ const StartFromExperiment = ({ control, setValue, getValues }) => {
           rows: exp.rows,
           // v2.1 g4 (action:start-from): the copied cards run as they are on
           // the one run engine (no designed story replays over them), and
-          // unchanged rows carry over (the toggle turns it off) where carry
-          // over is offered: the create asks for it only with versionMoved.
+          // unchanged rows carry over (Review's toggle turns it off). The
+          // create asks for it only once Review has the server's count
+          // (versionMoved).
           preset: preset ?? null,
           carryOver: true,
-          versionMoved:
-            CARRY_OVER_OFFERED &&
-            Number(exp.versionNumber) <
-              Math.max(0, ...(versions ?? []).map((v) => v.number)),
+          versionMoved: false,
         },
         { shouldDirty: true },
       );
@@ -631,12 +628,15 @@ StartFromExperiment.propTypes = {
  * row text) · run 6 new rows × 5 runs × 3 trials = 90 attempts · ≈ $6.21
  * in Future AGI · …` with a toggle (on by default; off = run every row).
  */
-export const CarryOverToggle = (props) =>
-  CARRY_OVER_OFFERED ? <CarryOverToggleBody {...props} /> : null;
-
-const CarryOverToggleBody = ({ control, setValue }) => {
-  const { datasetId, versions, savedVersions, exampleCount } =
-    useExperimentForm();
+export const CarryOverToggle = ({ control, setValue }) => {
+  const {
+    datasetId,
+    versions,
+    savedVersions,
+    runsCurrentRows,
+    mappingColumns,
+    exampleCount,
+  } = useExperimentForm();
   const values = useWatch({ control });
   const runCatalogOffered = isDevelopEndpointOffered(endpoints?.develop?.datasetRuns?.list);
   const r1 = useRunConfigs(runCatalogOffered ? datasetId : null, { enabled: runCatalogOffered });
@@ -644,22 +644,26 @@ const CarryOverToggleBody = ({ control, setValue }) => {
   const version = versionNumberOf(values, versions);
   const versionId = savedVersionIdOf(values, savedVersions);
   const history = useMemo(() => historyFromRuns(r1.data?.results), [r1.data]);
-  const { preview, failed } = useCarryPreview({
+  const { preview, failed, reason, pending } = useCarryPreview({
     values,
     versions,
     savedVersions,
+    runsCurrentRows,
+    columns: mappingColumns,
     datasetId,
   });
   const state = carryOverState({
     source: sf,
     versionNumber: version,
     versionId,
+    currentRows: runsCurrentRows,
     preview: failed ? { carried: 0, toRun: 0 } : preview,
   });
   const line = carryOverLine({
     source: sf,
     versionNumber: version,
     versionId,
+    currentRows: runsCurrentRows,
     preview,
     promptConfig: values.promptConfig,
     trials: values.trials,
@@ -693,18 +697,26 @@ const CarryOverToggleBody = ({ control, setValue }) => {
     const sourceName = sf.label ?? "the source experiment";
     const text =
       state.kind === "checking"
-        ? "Checking which rows are unchanged…"
+        ? pending
+          ? "Checking which rows are unchanged…"
+          : "The unchanged rows are counted once every step is complete."
         : state.kind === "none"
           ? `No rows can be carried over from ${sourceName}${
               failed
-                ? ": the unchanged rows could not be counted, so every row runs"
+                ? reason
+                  ? `. ${reason}`
+                  : ": the unchanged rows could not be counted, so every row runs"
                 : state.reason
                   ? ` (${state.reason}): every row runs`
                   : ": every row runs"
             }`
-          : `Dataset unchanged since ${sourceName}${
+          : `${sourceName} ran on this same dataset version${
               sf.versionNumber ? ` (v${sf.versionNumber})` : ""
-            }: nothing to carry`;
+            }: every row runs again${
+              runsCurrentRows
+                ? ". Choose Current rows on the Data step to keep the results of unchanged rows"
+                : ""
+            }`;
     return (
       <Stack {...frame}>
         <Switch
@@ -749,7 +761,7 @@ const CarryOverToggleBody = ({ control, setValue }) => {
   );
 };
 
-CarryOverToggleBody.propTypes = {
+CarryOverToggle.propTypes = {
   control: PropTypes.object.isRequired,
   setValue: PropTypes.func.isRequired,
 };

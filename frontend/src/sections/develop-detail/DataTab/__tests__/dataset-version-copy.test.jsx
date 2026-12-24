@@ -195,9 +195,8 @@ describe.each([
   });
 
   it("renders the immediate-save split tooltip on both profiles", async () => {
-    // The Row view shows this chip only with the splits surface, which a
-    // launch build hides (RowViewHeader.jsx).
-    expect(isSurfaceShown("dataset.splits")).toBe(!launch);
+    // Keep the splits claim: an editable current row exposes + Split at launch.
+    expect(isSurfaceShown("dataset.splits")).toBe(true);
     expect(isSurfaceShown("dataset.versions")).toBe(shown);
     const onAssign = vi.fn();
     render(<AddSplitChip onClick={onAssign} disabled={false} />);

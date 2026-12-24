@@ -3,11 +3,11 @@ import { setLaunchOverrideForTest } from "src/launch/launchSwitch";
 import { datasetCaps } from "src/sections/develop/realBackendCaps";
 
 afterEach(() => setLaunchOverrideForTest(null));
-it("offers the production palette command only with its own claim", () => {
-  for (const [madeReal, expected] of [
-    [[], false],
-    [["dataset.addRows"], false],
-    [["dataset.fromProduction"], true],
+it("offers the production palette command on a hosted build whatever is claimed", () => {
+  for (const madeReal of [
+    [],
+    ["dataset.addRows"],
+    ["dataset.fromProduction"],
   ]) {
     setLaunchOverrideForTest({
       launch: true,
@@ -15,6 +15,6 @@ it("offers the production palette command only with its own claim", () => {
       experimentsBasic: false,
       madeReal,
     });
-    expect(datasetCaps(true).listFromTracesCommand).toBe(expected);
+    expect(datasetCaps(true).listFromTracesCommand).toBe(true);
   }
 });

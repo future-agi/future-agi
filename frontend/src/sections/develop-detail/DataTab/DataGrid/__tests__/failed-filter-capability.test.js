@@ -19,38 +19,33 @@ beforeEach(() => setLaunchOverrideForTest({ showUnreleased: false }));
 afterEach(() => setLaunchOverrideForTest(null));
 
 describe("failed-filter capability isolation", () => {
-  it("is not claimed: the latest table read ignores the filter", () => {
-    expect(MADE_REAL.GRID).not.toContain(PILLS);
+  it("registers the proven pill in the grid slot", () => {
+    expect(MADE_REAL.GRID).toContain(PILLS);
     expect(
       surfaceShownIn(PILLS, {
         ...state(false),
         madeReal: madeRealSurfaceIds(),
       }),
-    ).toBe(false);
+    ).toBe(true);
   });
 
-  it("its claim shows the pills alone; versions and saved views need none", () => {
-    for (const claimed of [false, true]) {
-      expect(surfaceShownIn(PILLS, state(claimed))).toBe(claimed);
+  it("shows pills, expressions, versions, splits and saved views, claimed or not", () => {
+    for (const claimed of [false, true])
       for (const id of [
+        PILLS,
         "dataset.filtersSystem.expressions",
+        "dataset.versions",
         "dataset.splits",
+        "dataset.savedViews",
       ])
-        expect(surfaceShownIn(id, state(claimed)), id).toBe(false);
-      for (const id of ["dataset.versions", "dataset.savedViews"])
         expect(surfaceShownIn(id, state(claimed)), id).toBe(true);
-    }
   });
 
-  it("keeps the failed-filter link keys only with the claim", () => {
+  it("keeps a link's filters with every parameter, claimed or not", () => {
     const query =
       "?failed=1&fevals=quality&expr=value&splits=training&version=1";
     const path = "/dashboard/develop/filter-dataset";
-    expect(sanitizeLaunchSearch(query, path, state(true)).search).toBe(
-      "?failed=1&fevals=quality&version=1",
-    );
-    expect(sanitizeLaunchSearch(query, path, state(false)).search).toBe(
-      "?version=1",
-    );
+    expect(sanitizeLaunchSearch(query, path, state(true)).search).toBe(query);
+    expect(sanitizeLaunchSearch(query, path, state(false)).search).toBe(query);
   });
 });

@@ -160,14 +160,20 @@ class SharingPolicyResponseSerializer(serializers.Serializer):
     updated_at = serializers.DateTimeField(allow_null=True)
 
 
+def _refuse_unknown_fields(serializer, data):
+    if isinstance(data, dict) and (unknown := set(data) - set(serializer.fields)):
+        raise serializers.ValidationError(
+            {str(key): ["Unknown field."] for key in unknown}
+        )
+
+
 class DatasetPublicIncludeSerializer(serializers.Serializer):
     rows = serializers.BooleanField(default=True)
     experiments = serializers.BooleanField(default=False)
     feedback = serializers.BooleanField(default=False)
 
     def to_internal_value(self, data):
-        if isinstance(data, dict) and set(data) - set(self.fields):
-            raise serializers.ValidationError("Unknown field.")
+        _refuse_unknown_fields(self, data)
         return super().to_internal_value(data)
 
     def validate_rows(self, value):
@@ -175,42 +181,75 @@ class DatasetPublicIncludeSerializer(serializers.Serializer):
             raise serializers.ValidationError("Dataset links always include rows.")
         return value
 
+    def validate(self, attrs):
+        # Refused, never dropped: the link would show less than was asked for.
+        if attrs.get("experiments") or attrs.get("feedback"):
+            raise serializers.ValidationError(
+                "Dataset links show rows only, not experiments or feedback."
+            )
+        return attrs
+
 
 class DatasetPublicLinkInputSerializer(serializers.Serializer):
     resource_type = serializers.ChoiceField(choices=["dataset"])
     resource_id = serializers.UUIDField()
     access_type = serializers.ChoiceField(choices=["public"])
     expires_in_days = serializers.IntegerField(min_value=1, max_value=30)
-    version = serializers.ChoiceField(choices=["frozen", "latest"], default="frozen")
-    include = DatasetPublicIncludeSerializer()
+    # Named one by one: a column is never published by default.
+    column_ids = serializers.ListField(
+        child=serializers.UUIDField(), min_length=1, max_length=1000
+    )
+    # A link shows the dataset's rows as they are when it is opened.
+    version = serializers.ChoiceField(
+        choices=["latest"],
+        default="latest",
+        error_messages={
+            "invalid_choice": "Dataset links always show the latest rows.",
+        },
+    )
+    include = DatasetPublicIncludeSerializer(required=False)
 
     def to_internal_value(self, data):
-        if isinstance(data, dict) and set(data) - set(self.fields):
-            raise serializers.ValidationError("Unknown field.")
+        _refuse_unknown_fields(self, data)
         return super().to_internal_value(data)
 
 
 class DatasetPublicLinkSerializer(serializers.Serializer):
-    id = serializers.UUIDField()
-    resource_type = serializers.ChoiceField(choices=["dataset"])
-    resource_id = serializers.UUIDField()
-    access_type = serializers.ChoiceField(choices=["public"])
-    dataset_name = serializers.CharField(allow_blank=True, allow_null=True)
-    token = serializers.CharField(required=False)
-    url_path = serializers.CharField(required=False)
+    """What a dataset link has besides the fields of every shared link."""
+
+    url_path = serializers.CharField(allow_null=True)
     expires_at = serializers.DateTimeField()
     expires_at_requested = serializers.DateTimeField(required=False)
-    expires_in_days = serializers.IntegerField(min_value=1, max_value=30)
-    version = serializers.ChoiceField(choices=["frozen", "latest"])
-    version_id = serializers.UUIDField()
-    version_number = serializers.IntegerField()
-    version_tags = serializers.ListField(child=serializers.CharField())
+    expires_in_days = serializers.IntegerField(allow_null=True)
+    version = serializers.ChoiceField(choices=["latest"])
     include = DatasetPublicIncludeSerializer()
-    created_by = DatasetSharePersonSerializer()
-    created_at = serializers.DateTimeField()
+    column_names = serializers.ListField(child=serializers.CharField())
     revoked_at = serializers.DateTimeField(allow_null=True)
-    revoked_by = DatasetSharePersonSerializer(allow_null=True)
     views = serializers.IntegerField()
     last_opened_at = serializers.DateTimeField(allow_null=True)
     state = serializers.ChoiceField(choices=["active", "expired", "revoked"])
     opens = serializers.BooleanField()
+
+
+class DatasetPublicPageQuerySerializer(serializers.Serializer):
+    page = serializers.IntegerField(min_value=1, required=False)
+    search = serializers.CharField(max_length=200, required=False, allow_blank=True)
+
+
+class DatasetPublicColumnSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    name = serializers.CharField(allow_blank=True)
+    data_type = serializers.CharField(allow_null=True)
+
+
+class DatasetPublicRowSerializer(serializers.Serializer):
+    row_id = serializers.UUIDField()
+    n = serializers.IntegerField()
+    values = serializers.DictField(child=serializers.CharField(allow_null=True))
+
+
+class DatasetPublicRowsSerializer(serializers.Serializer):
+    total = serializers.IntegerField()
+    page = serializers.IntegerField()
+    page_size = serializers.IntegerField()
+    items = DatasetPublicRowSerializer(many=True)

@@ -5,6 +5,7 @@ import axios, { endpoints } from "src/utils/axios";
 import { serializeFilterListForApi } from "src/api/contracts/filter-contract";
 import { useSafeAuthContext } from "src/auth/hooks/use-auth-context";
 import { getRequestErrorMessage } from "src/utils/errorUtils";
+import { TRACE_DRAWER_TAB_TYPE } from "./saved-view-types";
 
 export const SAVED_VIEWS_KEY = "saved-views";
 
@@ -120,6 +121,7 @@ const DEFAULT_VIEW_NAMES = {
   spans: "Default spans view",
   sessions: "Default sessions view",
   users: "Default users view",
+  [TRACE_DRAWER_TAB_TYPE]: "Default trace drawer view",
 };
 
 export const defaultViewNameFor = (tabType) =>

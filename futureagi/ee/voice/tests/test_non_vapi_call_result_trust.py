@@ -536,8 +536,31 @@ class _NoopHeartbeater:
 
 @pytest.mark.django_db(transaction=True)
 async def test_eval_activities_refuse_unverified_and_mismatched_results(call_execution):
+    from model_hub.models.evals_metric import EvalTemplate
+    from simulate.models import SimulateEvalConfig
+
     @sync_to_async
     def _seed_unverified():
+        run_test = call_execution.test_execution.run_test
+        template = EvalTemplate.objects.create(
+            name="trust-test-eval",
+            organization=run_test.organization,
+            workspace=run_test.workspace,
+            owner="user",
+            config={"output": "Pass/Fail"},
+        )
+        for name in ("Resolved", "Polite"):
+            configs[name] = str(
+                SimulateEvalConfig.objects.create(
+                    name=name,
+                    eval_template=template,
+                    run_test=run_test,
+                    mapping={"conversation": "transcript"},
+                    config={},
+                ).id
+            )
+        # A score the call already holds is not taken away by the refusal.
+        call_execution.eval_outputs = {configs["Polite"]: stored_verdict}
         call_execution.service_provider_call_id = "retell-initiated"
         call_execution.customer_call_id = "retell-initiated"
         call_execution.provider_call_data = {
@@ -548,9 +571,18 @@ async def test_eval_activities_refuse_unverified_and_mismatched_results(call_exe
                 "service_provider_call_id",
                 "customer_call_id",
                 "provider_call_data",
+                "eval_outputs",
             ]
         )
 
+    configs: dict[str, str] = {}
+    stored_verdict = {
+        "name": "Polite",
+        "output": "Passed",
+        "output_type": "Pass/Fail",
+        "status": "Completed",
+        "reason": "Polite throughout",
+    }
     await _seed_unverified()
 
     with (
@@ -578,6 +610,16 @@ async def test_eval_activities_refuse_unverified_and_mismatched_results(call_exe
     assert tool_out.error == RESULT_UNVERIFIED_REASON
     mock_eval.assert_not_called()
     mock_tool_eval.assert_not_called()
+
+    # The call workflow completes the call after this, so the empty score has to
+    # say itself why it is empty.
+    await sync_to_async(call_execution.refresh_from_db)()
+    refused = call_execution.eval_outputs[configs["Resolved"]]
+    assert refused["status"] == "skipped"
+    assert refused["output"] is None
+    assert refused["reason"] == RESULT_UNVERIFIED_REASON
+    assert call_execution.eval_outputs[configs["Polite"]] == stored_verdict
+    assert call_execution.call_metadata["eval_completed"] is True
 
 
 @pytest.mark.django_db(transaction=True)

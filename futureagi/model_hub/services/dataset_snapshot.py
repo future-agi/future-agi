@@ -6,6 +6,7 @@ from django.db import connection, transaction
 
 from model_hub.models.choices import DatasetSourceChoices, SourceChoices
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+from model_hub.services.dataset_row_state import ARCHIVED, shown_rows
 from model_hub.services.row_activity_writes import row_activity_write
 from tfc.routers import force_primary
 
@@ -46,8 +47,17 @@ def _version_values(item):
     return values
 
 
-def _version_source(source_dataset, experiment, version):
-    """Lock the live rows an earlier version was saved from.
+def _archived_in_version(item):
+    """A saved version keeps the row's state under "metadata", a run's own beside it."""
+    state = item.metadata if isinstance(item.metadata, dict) else {}
+    if "row_id" in state:
+        state = state.get("metadata")
+    return isinstance(state, dict) and state.get("status") == ARCHIVED
+
+
+def _version_source(source_dataset, experiment, version, *, lock_source=True):
+    """Lock (unless ``lock_source`` is off) the live rows an earlier version was
+    saved from.
 
     Returns (version, items, rows by id). Every item must come from a live row
     of this dataset with plain cell values, so the copy can equal the version.
@@ -71,6 +81,8 @@ def _version_source(source_dataset, experiment, version):
             dataset_version=live, deleted=False
         )
     )
+    # The version's own table hides the rows that were archived in it.
+    items = [item for item in items if not _archived_in_version(item)]
     if not items or len(items) > 10000:
         raise RunWriteError(VERSION_SIZE_REFUSAL)
     row_ids = [item.legacy_row_id for item in items]
@@ -81,12 +93,12 @@ def _version_source(source_dataset, experiment, version):
         or any(_version_values(item) is None for item in items)
     ):
         raise RunWriteError(VERSION_NOT_FROM_TABLE_REFUSAL)
-    rows = {
-        row.id: row
-        for row in Row.no_workspace_objects.select_for_update().filter(
-            id__in=row_ids, dataset=source_dataset, deleted=False
-        )
-    }
+    live_rows = Row.no_workspace_objects.filter(
+        id__in=row_ids, dataset=source_dataset, deleted=False
+    )
+    if lock_source:
+        live_rows = live_rows.select_for_update()
+    rows = {row.id: row for row in live_rows}
     if len(rows) != len(row_ids):
         raise RunWriteError(VERSION_ROWS_GONE_REFUSAL)
     items.sort(key=lambda item: (rows[item.legacy_row_id].order, item.legacy_row_id))
@@ -163,6 +175,7 @@ def create_dataset_snapshot(
     native_identity=False,
     dataset_version=None,
     rows_from_version=None,
+    lock_source=True,
 ):
     """
     Create a full snapshot of a dataset for experiment isolation.
@@ -188,6 +201,9 @@ def create_dataset_snapshot(
             cell values, onto the live rows they were saved from) and pin the
             run to that version; a version that can't be copied exactly is
             refused.
+        lock_source: Off only for a copy that is always thrown away (the
+            carry-over count): locks on the source dataset, its rows and its
+            columns would stop everyone else's work on it until the copy ends.
 
     Returns:
         tuple: (snapshot_dataset, column_mapping, row_mapping)
@@ -213,7 +229,7 @@ def create_dataset_snapshot(
         from model_hub.services.native_run_binding import live_dataset
 
         # Dataset-before-experiment lock order matches canonical run creation.
-        source_dataset = live_dataset(source_dataset, lock=True)
+        source_dataset = live_dataset(source_dataset, lock=lock_source)
         locked = (
             ExperimentsTable.no_workspace_objects.select_for_update()
             .filter(pk=experiment.pk, dataset=source_dataset, deleted=False)
@@ -233,11 +249,15 @@ def create_dataset_snapshot(
                     "pass a version to reuse or a version to copy, not both"
                 )
             dataset_version, version_items, version_rows = _version_source(
-                source_dataset, experiment, rows_from_version
+                source_dataset, experiment, rows_from_version, lock_source=lock_source
             )
             source_rows = [version_rows[item.legacy_row_id] for item in version_items]
         else:
-            source_rows = list(snapshot_source_rows(source_dataset, experiment))
+            source_rows = list(
+                snapshot_source_rows(
+                    source_dataset, experiment, lock_source=lock_source
+                )
+            )
             if (
                 not source_rows
                 and DatasetVersionItem.no_workspace_objects.filter(
@@ -256,17 +276,18 @@ def create_dataset_snapshot(
                 )
             if not source_rows or len(source_rows) > 10000:
                 raise RunWriteError("native snapshot requires 1 to 10000 rows")
-            # Lock actual selected rows even for the full-dataset legacy path.
-            row_ids = [row.id for row in source_rows]
-            source_rows = list(
-                Row.no_workspace_objects.select_for_update()
-                .filter(id__in=row_ids, dataset=source_dataset, deleted=False)
-                .order_by("order", "id")
-            )
-            if len(source_rows) != len(row_ids):
-                raise RunWriteError(
-                    "selected source rows changed before snapshot capture"
+            if lock_source:
+                # Lock actual selected rows even for the full-dataset legacy path.
+                row_ids = [row.id for row in source_rows]
+                source_rows = list(
+                    Row.no_workspace_objects.select_for_update()
+                    .filter(id__in=row_ids, dataset=source_dataset, deleted=False)
+                    .order_by("order", "id")
                 )
+                if len(source_rows) != len(row_ids):
+                    raise RunWriteError(
+                        "selected source rows changed before snapshot capture"
+                    )
 
     # 1. Create snapshot Dataset
     snapshot_dataset = Dataset(
@@ -292,7 +313,7 @@ def create_dataset_snapshot(
     source_columns = Column.objects.filter(
         dataset=source_dataset, deleted=False
     ).exclude(source=SourceChoices.EXPERIMENT_EVALUATION.value)
-    if native:
+    if native and lock_source:
         source_columns = source_columns.select_for_update()
     column_mapping = {}  # old_col_id -> new_column
 
@@ -359,11 +380,13 @@ def create_dataset_snapshot(
     if source_rows is None and getattr(experiment, "run_scope", None):
         from model_hub.services.experiment_run_scope import snapshot_source_rows
 
-        source_rows = list(snapshot_source_rows(source_dataset, experiment))
+        source_rows = list(
+            snapshot_source_rows(source_dataset, experiment, lock_source=lock_source)
+        )
     rows_to_copy: Iterable[Row] = (
         source_rows
         if source_rows is not None
-        else Row.objects.filter(dataset=source_dataset, deleted=False)
+        else shown_rows(Row.objects.filter(dataset=source_dataset, deleted=False))
         .order_by("order")
         .iterator(chunk_size=batch_size)
     )
@@ -477,6 +500,7 @@ def create_dataset_snapshot(
             column_mapping=column_mapping,
             row_mapping=row_mapping,
             dataset_version=dataset_version,
+            lock_source=lock_source,
         )
 
     logger.info(

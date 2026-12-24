@@ -53,6 +53,7 @@ import { comparedChipOf } from "../results/pageCandidate";
 import { fixCounterText } from "./iterateStore";
 import CustomTooltip from "src/components/tooltip";
 import { useLayoutPrefs } from "src/sections/common/ux/oneview/layoutPrefs";
+import { useShortcutStore } from "src/sections/common/ux/useShortcuts";
 
 export const DOCK_HEIGHT = 360;
 /**
@@ -259,6 +260,7 @@ const IterateDock = ({ datasetId, runIds, baselineId }) => {
   }, [nothingToChange, expanded, collapse]);
 
   // `I` toggles (never while typing); Esc leaves the editor, then collapses.
+  // One Esc is one step: the page and the open row panel do not act on it too.
   useEffect(() => {
     const onKey = (e) => {
       if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
@@ -266,13 +268,18 @@ const IterateDock = ({ datasetId, runIds, baselineId }) => {
       const typing = Boolean(t?.closest?.(EDITABLE));
       if (e.key === "Escape") {
         if (typing && rootRef.current?.contains(t)) {
+          e.preventDefault();
           t.blur();
           return;
         }
-        if (!typing && !modalOpen() && useIterateStore.getState().expanded)
+        if (!typing && !modalOpen() && useIterateStore.getState().expanded) {
+          e.preventDefault();
           collapse();
+        }
         return;
       }
+      // Side by side has its own `I` (the Inspect panel).
+      if (useShortcutStore.getState().current() === "taskCompare") return;
       if ((e.key === "i" || e.key === "I") && !typing && !modalOpen()) {
         e.preventDefault();
         // options-truth L5 G2: the first `I` opens on every row, like the

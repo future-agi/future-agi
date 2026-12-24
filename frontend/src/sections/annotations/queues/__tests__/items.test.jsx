@@ -159,6 +159,7 @@ describe("SourceBadge", () => {
     ["observation_span", "Span"],
     ["prototype_run", "Prototype"],
     ["call_execution", "Simulation"],
+    ["pairwise", "Pair"],
   ])("renders %s source as '%s'", (type, label) => {
     render(<SourceBadge sourceType={type} />);
     expect(screen.getByText(label)).toBeInTheDocument();
@@ -258,6 +259,43 @@ describe("QueueItemsTable", () => {
       "data-actions-column-resizable",
       "false",
     );
+  });
+
+  it("previews both sources of a pair, also when one is gone", () => {
+    const pair = (id, source_a, source_b) => ({
+      ...MOCK_ITEMS[0],
+      id,
+      source_type: "pairwise",
+      source_id: null,
+      source_preview: { type: "pairwise", source_a, source_b },
+    });
+    render(
+      <QueueItemsTable
+        {...tableProps}
+        data={[
+          pair("pair-1", MOCK_ITEMS[0].source_preview, {
+            type: "trace",
+            name: "Hello trace",
+          }),
+          pair(
+            "pair-2",
+            {
+              type: "trace_session",
+              session_id: "0123456789ab",
+              name: "",
+            },
+            { type: "dataset_row", deleted: true },
+          ),
+        ]}
+      />,
+    );
+
+    expect(
+      screen.getByText("A: My Dataset - Row 0 · B: Hello trace"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("A: Session 01234567 · B: Source deleted"),
+    ).toBeInTheDocument();
   });
 
   it("renders table headers", () => {

@@ -155,6 +155,18 @@ def _vertex_openai_base_url(project_id: str, location: str) -> str:
     )
 
 
+def operator_provider() -> str | None:
+    """The provider the operator chose for Falcon chat and agent evaluators.
+
+    None keeps the managed gateway. FALCON_AI_PROVIDER alone does not leave it:
+    earlier versions ignored that name there, so an old value must not redirect
+    every chat after an upgrade. FALCON_AI_USE_PROVIDER=true asks for it.
+    """
+    if os.environ.get("FALCON_AI_USE_PROVIDER", "").strip().lower() != "true":
+        return None
+    return _clean_optional(os.environ.get("FALCON_AI_PROVIDER"))
+
+
 class EmptyStreamError(RuntimeError):
     """Raised when an upstream streaming response closes without events."""
 

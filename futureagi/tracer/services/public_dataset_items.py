@@ -228,6 +228,8 @@ def _validation_error(exc: Exception) -> bool:
     """A refusal the route answers with a 400 and its message, as the view does."""
     import tracer.views.dataset as _dataset_views
 
+    if isinstance(exc, _dataset_tasks.RowsRefusedBySchema):
+        return True
     bulk_validation_messages = getattr(_dataset_views, "_BULK_VALIDATION_MESSAGES", ())
     if not isinstance(exc, ValueError) or len(exc.args) != 1:
         return False
@@ -316,7 +318,7 @@ def add_dataset_items(
                     "public_dataset_items_chunk_failed",
                     dataset_id=str(dataset.id),
                     error_type=type(exc).__name__,
-                    # A fixed, allow-listed refusal text (no request data).
+                    # A refusal the caller may read: no trace content in it.
                     reason=exc.args[0] if _validation_error(exc) else None,
                     chunk_size=len(chunk),
                     exc_info=not _expected(exc),

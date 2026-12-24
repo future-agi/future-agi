@@ -6,9 +6,15 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
+from django.db import OperationalError
 
 from simulate.utils.recording_visibility import withhold_every_url, without_urls
 from tracer.services.simulation_recordings import RecordingLookupUnavailable
+from tracer.services.simulation_visibility import (
+    RESOURCE_MARK_KEY,
+    SIMULATION_MARK_KEY,
+    SIMULATION_ORIGIN_VALUE,
+)
 from tracer.utils.observability_provider import process_and_store_logs
 
 pytestmark = pytest.mark.unit
@@ -41,12 +47,13 @@ def _run_provider_pull(
     is_simulated: bool,
     matched_call_exec_id: str | None,
     keeps_recordings: bool | Exception,
+    captured: list[dict] | None = None,
 ):
     project = SimpleNamespace(id="proj-1", organization_id="org-1")
     provider = SimpleNamespace(
         provider="vapi", organization_id="org-1", project=project
     )
-    captured: list[dict] = []
+    captured = [] if captured is None else captured
 
     def _fake_normalize(_log, **_kwargs):
         return {
@@ -130,15 +137,44 @@ def test_provider_pull_withholds_recordings_for_no_recording_simulation_run():
     usage_mock.assert_not_called()
 
 
-def test_provider_pull_fails_closed_when_recording_lookup_unavailable():
+def test_provider_pull_keeps_recordings_of_simulated_call_matched_to_no_run():
+    """An inbound phone test is recognised by its caller number only. Its
+    recording is stored whole, so evaluations can read it, with the origin mark
+    the reads decide by."""
     normalized, usage_mock = _run_provider_pull(
         is_simulated=True,
-        matched_call_exec_id="exec-1",
-        keeps_recordings=RecordingLookupUnavailable("db timeout"),
+        matched_call_exec_id=None,
+        keeps_recordings=False,
     )
-    assert REC_URL not in str(normalized)
-    assert AUDIO_DATA_URI not in str(normalized)
-    usage_mock.assert_not_called()
+    attributes = normalized["span_attributes"]
+    assert attributes["recording_url"] == REC_URL
+    assert attributes["raw_log"] == {
+        "recordingUrl": REC_URL,
+        "inline_audio": AUDIO_DATA_URI,
+    }
+    assert attributes[RESOURCE_MARK_KEY] == SIMULATION_ORIGIN_VALUE
+    assert SIMULATION_MARK_KEY not in attributes
+    usage_mock.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "error",
+    [RecordingLookupUnavailable("db timeout"), OperationalError("db timeout")],
+    ids=["lookup-unavailable", "database-error"],
+)
+def test_provider_pull_stores_nothing_when_recording_lookup_fails(error):
+    """The failure reaches the poll as one error, whatever the database raised.
+    The poll keeps its position and fetches the call again, so its recording is
+    neither lost nor stored unchecked."""
+    captured: list[dict] = []
+    with pytest.raises(RecordingLookupUnavailable):
+        _run_provider_pull(
+            is_simulated=True,
+            matched_call_exec_id="exec-1",
+            keeps_recordings=error,
+            captured=captured,
+        )
+    assert captured == []
 
 
 def test_provider_pull_preserves_recordings_for_kept_simulation_and_production_calls():

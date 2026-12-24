@@ -21,6 +21,7 @@ from tracer.models.trace_error_analysis import (
     ErrorClusterTraces,
     TraceErrorGroup,
 )
+from tracer.services import trace_delete
 from tracer.views.trace import _soft_delete_trace_tree
 
 pytestmark = pytest.mark.django_db
@@ -169,6 +170,32 @@ def test_only_the_spans_of_the_project_go(project, trace, other_project):
 
     _soft_delete_trace_tree([trace])
 
+    assert _deleted(own)
+    assert not _deleted(other)
+
+
+def test_only_the_spans_of_the_project_count_towards_the_limit(
+    project, trace, other_project, settings
+):
+    """Those of another project under the same trace id are not deleted, so
+    they don't make a public delete too large either."""
+    settings.PUBLIC_TRACE_DELETE_MAX_SPANS = 1
+    own, other = _span(project, trace), _span(other_project, trace)
+
+    def delete():
+        return trace_delete.delete_traces(
+            project,
+            [str(trace.id)],
+            actor=None,
+            source=trace_delete.SOURCE_PUBLIC_API,
+        )
+
+    second = _span(project, trace)
+    with pytest.raises(trace_delete.DeleteTooLarge):
+        delete()
+    ObservationSpan.objects.filter(pk=second.pk).update(deleted=True)
+
+    assert delete() == ([str(trace.id)], [])
     assert _deleted(own)
     assert not _deleted(other)
 

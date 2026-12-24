@@ -35,6 +35,7 @@ import {
 import useFalconStore from "../store/useFalconStore";
 import ToolsSkeleton from "./ToolsSkeleton";
 import ConnectorDetailError from "./ConnectorDetailError";
+import GatewayServerDetail, { isGatewayServer } from "./GatewayServerDetail";
 import { useConnectorToolPermissions } from "../hooks/useConnectorToolPermissions";
 import { useOAuthPopup } from "../hooks/useOAuthPopup";
 import OAuthSignInNotice from "./OAuthSignInNotice";
@@ -1623,6 +1624,10 @@ function ConnectorDetailPanel({
     );
   }
 
+  if (isGatewayServer(connector)) {
+    return <GatewayServerDetail connector={connector} />;
+  }
+
   const tools = connector.tools || connector.discovered_tools || [];
   const enabledNames = connector.enabled_tool_names || [];
   const isVerified = connector.is_verified ?? false;
@@ -2246,7 +2251,9 @@ export default function CustomizePanel() {
       setToolError(null); // stale error from the previously selected connector
       setDetailError(null);
 
-      if (!item?.id) {
+      // A gateway server has no record in the connector API: its row is all
+      // there is to show here.
+      if (!item?.id || isGatewayServer(item)) {
         abandonDetailRequest();
         return;
       }

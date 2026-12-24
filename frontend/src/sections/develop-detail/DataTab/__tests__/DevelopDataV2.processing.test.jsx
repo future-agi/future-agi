@@ -1,7 +1,7 @@
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useSearchParams } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AllCommunityModule, ModuleRegistry } from "ag-grid-community";
 import { AllEnterpriseModule } from "ag-grid-enterprise";
@@ -126,7 +126,9 @@ import {
   useDevelopSearchStore,
   useDevelopSelectedRowsStore,
 } from "../../states";
+import { describeShownRows } from "../DataGrid/shownRows";
 import { useDataGridViewStore } from "../DataGrid/useDataGridView";
+import { useAsOfViewStore } from "../Versions/versionedSource";
 import DevelopDataV2 from "../DevelopDataV2";
 import { DUMMY_ROWS } from "../common";
 
@@ -201,11 +203,13 @@ const createClient = () =>
     defaultOptions: { queries: { retry: false, staleTime: 5000 } },
   });
 
-const renderGrid = (client = createClient()) =>
+// `versioned` is the dataset page's grid; scenario grids are not.
+const renderGrid = (client = createClient(), { versioned, extra } = {}) =>
   render(
     <QueryClientProvider client={client}>
       <MemoryRouter>
-        <DevelopDataV2 datasetId="dataset-1" />
+        <DevelopDataV2 datasetId="dataset-1" versioned={versioned} />
+        {extra}
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -601,6 +605,8 @@ describe("DevelopDataV2 select all when the filters change", () => {
     useDevelopSearchStore.getState().setSearch("");
     useDevelopSelectedRowsStore.setState(NONE);
     useDataGridViewStore.setState({ views: {} });
+    useAsOfViewStore.setState({ views: {} });
+    window.history.replaceState(null, "", "/");
   };
 
   beforeEach(() => {
@@ -624,7 +630,8 @@ describe("DevelopDataV2 select all when the filters change", () => {
     ["is joined by a split", () => setView({ splitIds: ["split-1"] })],
   ])("clears it at once when the filter %s", async (_label, change) => {
     filterBy("reply");
-    renderGrid();
+    // The dataset page's grid: only it reads splits.
+    renderGrid(undefined, { versioned: true });
     await advance(1000);
     expect(gridRowIds()).toEqual(ROW_IDS.slice(0, 2));
     await select(ALL_BUT_ONE);
@@ -657,6 +664,97 @@ describe("DevelopDataV2 select all when the filters change", () => {
     act(() => useDevelopFilterStore.getState().resetFilters());
     expect(stored()).toEqual(ticked);
     expect(gridState.api.getServerSideSelectionState()).toEqual(ticked);
+  });
+
+  it("clears it when the grid turns to the rows added since a version, and back", async () => {
+    renderGrid(undefined, { versioned: true });
+    await advance(1000);
+    await select(ALL_BUT_ONE);
+    const addedSince = (value) =>
+      useAsOfViewStore.getState().setView("dataset-1", { addedSince: value });
+    act(() => addedSince(5));
+    expect(stored()).toEqual(NONE);
+    expect(gridState.api.getServerSideSelectionState()).toEqual(NONE);
+
+    act(() => useDevelopSelectedRowsStore.setState(ALL_BUT_ONE));
+    act(() => addedSince(null));
+    expect(stored()).toEqual(NONE);
+  });
+
+  it("clears it when the URL opens a version, and when it leaves it", async () => {
+    let setParams;
+    const Probe = () => {
+      [, setParams] = useSearchParams();
+      return null;
+    };
+    renderGrid(undefined, { versioned: true, extra: <Probe /> });
+    await advance(1000);
+    // A browser router and the address bar move together.
+    const open = (version) =>
+      act(() => {
+        window.history.replaceState(null, "", version ? `/?${version}` : "/");
+        setParams(new URLSearchParams(version));
+      });
+    act(() => useDevelopSelectedRowsStore.setState(ALL_BUT_ONE));
+    open("version=5");
+    expect(stored()).toEqual(NONE);
+    act(() => useDevelopSelectedRowsStore.setState(ALL_BUT_ONE));
+    open("");
+    expect(stored()).toEqual(NONE);
+  });
+
+  it("clears it when a sort comes on: the table may leave rows out", async () => {
+    renderGrid();
+    await advance(1000);
+    await select(ALL_BUT_ONE);
+    act(() =>
+      gridState.api.applyColumnState({
+        state: [{ colId: "col-a", sort: "desc" }],
+      }),
+    );
+    await advance(1000);
+    expect(stored()).toEqual(NONE);
+    expect(gridState.api.getServerSideSelectionState()).toEqual(NONE);
+    expect(gridState.api.getGridOption("context").shownKey).toBe(
+      describeShownRows("dataset-1", {
+        versioned: false,
+        sort: [{ column_id: "col-a", type: "descending" }],
+      }).key,
+    );
+  });
+
+  it("does not turn 'every row unticked' into 'every row but these'", async () => {
+    renderGrid();
+    await advance(1000);
+    act(() =>
+      gridState.api.setServerSideSelectionState({
+        selectAll: true,
+        toggledNodes: ROW_IDS,
+      }),
+    );
+    await advance(250);
+    expect(stored()).toEqual(NONE);
+  });
+
+  it("says which rows its count is of", async () => {
+    renderGrid();
+    await advance(1000);
+    const context = () => gridState.api.getGridOption("context");
+    expect(context()).toMatchObject({
+      totalRowCount: 3,
+      shownKey: describeShownRows("dataset-1", { versioned: false }).key,
+    });
+    act(() => filterBy("reply"));
+    // The filter is on, the count is still the earlier read's.
+    expect(context().shownKey).not.toBe(
+      describeShownRows("dataset-1", { versioned: false }).key,
+    );
+    act(() => gridState.api.onFilterChanged());
+    await advance(1000);
+    expect(context()).toMatchObject({
+      totalRowCount: 2,
+      shownKey: describeShownRows("dataset-1", { versioned: false }).key,
+    });
   });
 
   it("keeps it when the view changes but not its rows", async () => {

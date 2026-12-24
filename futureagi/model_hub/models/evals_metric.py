@@ -790,13 +790,19 @@ class EvalTemplateVersionManager(models.Manager):
         site (playground, dataset single/batch, EvaluationRunner): a live
         pinned version wins; a soft-deleted pin falls back to the template
         default; no pin means the template default. Returns None only when
-        the template has no versions at all.
+        the template has no version this evaluator's organization may use.
         """
         if getattr(user_eval_metric, "pinned_version_id", None):
             pinned = user_eval_metric.pinned_version
             if pinned and not getattr(pinned, "deleted", False):
                 return pinned
-        return self.get_default(user_eval_metric.template)
+        template = user_eval_metric.template
+        organization_id = getattr(user_eval_metric, "organization_id", None)
+        if organization_id and getattr(template, "organization_id", "") is None:
+            # Every organization shares a built-in evaluator, not the versions
+            # one of them may have saved on it.
+            return self.get_default(template, organization=organization_id)
+        return self.get_default(template)
 
 
 class EvalTemplateVersion(ModelBaseModel):

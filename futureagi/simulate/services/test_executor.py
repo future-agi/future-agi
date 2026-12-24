@@ -615,6 +615,7 @@ from simulate.utils.processing_outcomes import (
     set_processing_skip_metadata,
 )
 from simulate.utils.recording_sources import RECORDING_KEYS
+from simulate.utils.template_rows import is_detached_from_template_row
 from simulate.utils.test_execution_utils import (
     accrue_run_eval_cost,
     eval_source,
@@ -738,7 +739,8 @@ def conversation_presence_signals(
     return message_count, has_agent_message, has_customer_message
 
 
-MAX_TOOL_CALLS_PER_EVALUATION = 25
+# Stops a runaway agent only: calls past it are shown as "Skipped", not checked.
+MAX_TOOL_CALLS_PER_EVALUATION = 200
 MAX_TOOL_EVAL_CONTEXT_CHARS = 12_000
 MAX_TOOL_EVAL_NEIGHBOR_CALLS = 10
 
@@ -1560,7 +1562,13 @@ class TestExecutor:
             }
 
     def _saved_row_selection(self, run_test: RunTest) -> tuple[set[str], int]:
-        """The saved dataset rows a run can still run, and how many it skips."""
+        """The saved dataset rows a run can still run, and how many it skips.
+
+        Saved ids that never named a row of these scenarios select nothing, so the
+        run covers every row: scenarios hold copies of their dataset's rows, and
+        nothing checked the ids when they were saved. Only chosen rows that were
+        deleted since leave a selection with no row in it.
+        """
         raw_saved = run_test.dataset_row_ids or []
         if not raw_saved:
             return set(), 0
@@ -1570,7 +1578,7 @@ class TestExecutor:
         }
         row_ids = {row_id for row_id in saved_row_ids if _is_uuid(row_id)}
         if not row_ids:
-            return set(), len(saved_row_ids)
+            return set(), 0
         from simulate.models.scenarios import run_test_column_scope
 
         attached_dataset_ids = run_test.scenarios.filter(
@@ -1586,6 +1594,15 @@ class TestExecutor:
                 dataset__deleted=False,
             ).values_list("id", flat=True)
         }
+        if (
+            not available_row_ids
+            and not Row.all_objects.filter(
+                run_test_column_scope(run_test),
+                id__in=row_ids,
+                dataset_id__in=attached_dataset_ids,
+            ).exists()
+        ):
+            return set(), 0
         return available_row_ids, len(saved_row_ids) - len(available_row_ids)
 
     def _parse_dataset_scenario(self, scenario: Scenarios) -> list[str]:
@@ -6658,9 +6675,12 @@ class TestExecutor:
                     # Keep original value if not a special mapping
                     elif value in scenario_column_order_list:
                         metadata = call_execution.call_metadata or {}
-                        row_id = getattr(
-                            call_execution, "row_id", None
-                        ) or metadata.get("row_id")
+                        row_id = (
+                            None
+                            if is_detached_from_template_row(metadata, call_execution)
+                            else getattr(call_execution, "row_id", None)
+                            or metadata.get("row_id")
+                        )
                         if not row_id:
                             logger.warning(
                                 f"row_id not found in call_metadata for call_execution {call_execution.id}, "

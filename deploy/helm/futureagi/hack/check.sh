@@ -182,6 +182,7 @@ refused=(
   "noProxy without a proxy|global.proxy.noProxy is set without|--set global.proxy.noProxy=.corp"
   "a proxy that is not a URL|re:httpsProxy.*oes not match pattern|--set global.proxy.httpsProxy=proxy:3128"
   "two CA bundle sources|global.caBundle.configMap or global.caBundle.secret, not both|--set global.caBundle.configMap=a --set global.caBundle.secret=b"
+  "the removed in-worker code evals without the sandbox|codeExecutor.localFallback=true no longer runs code evals in the worker pods|--set codeExecutor.localFallback=true --set codeExecutor.enabled=false"
   "air-gapped serving without its volume|global.airgap with serving.enabled needs serving.persistence.enabled|--set global.airgap=true --set serving.enabled=true"
   "half an OAuth client|auth.google needs both clientId and clientSecret|--set auth.google.clientId=x"
   "an ExternalSecret the chart would not read|externalSecrets.secrets.app needs secrets.existingSecret|--set externalSecrets.enabled=true --set externalSecrets.secretStoreRef.name=vault --set externalSecrets.secrets.app.dataFrom[0].extract.key=a"

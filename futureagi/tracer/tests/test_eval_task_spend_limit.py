@@ -17,6 +17,8 @@ import pytest
 from django.utils import timezone
 from structlog.testing import capture_logs
 
+from model_hub.models.evals_metric import CompositeEvalChild, EvalTemplate
+from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.eval_task import EvalTask, EvalTaskCost
 from tracer.models.observation_span import (
     EvalEntryStatus,
@@ -25,6 +27,7 @@ from tracer.models.observation_span import (
     ObservationSpan,
 )
 from tracer.models.trace_session import TraceSession
+from tracer.services.eval_tasks import gates
 from tracer.services.eval_tasks.costs import (
     billable_eval_cost,
     ledger_run_id,
@@ -35,7 +38,13 @@ from tracer.services.eval_tasks.entries import (
     running_entry_epoch,
     writing_onto_entry,
 )
-from tracer.services.eval_tasks.gates import SPEND_REASON, spend_gate, week_start
+from tracer.services.eval_tasks.gates import (
+    CONDITION_NOT_MET,
+    SPEND_REASON,
+    running_spend,
+    spend_gate,
+    week_start,
+)
 from tracer.services.eval_tasks.run_entry import run_entry
 from tracer.tests._ch_seed import seed_ch_span, seed_ch_trace, seed_ch_trace_sessions
 from tracer.utils.eval import _run_eval_with_task_cost
@@ -425,6 +434,31 @@ class TestRunEntrySpendLimit:
         assert len(cost_log) == 2
         assert len(_costs(eval_task)) == 2
 
+    def test_the_gate_of_each_run_adds_up_only_the_new_charges(
+        self, eval_task, monkeypatch
+    ):
+        start = timezone.now() - timedelta(days=3)
+        earlier = _seed_cost(
+            eval_task, "1.00", incurred_at=start + timedelta(minutes=1)
+        )
+        _seed_cost(eval_task, "9.00", incurred_at=start - timedelta(minutes=1))
+        _seed_cost(eval_task, "0.25")
+        assert running_spend(eval_task.id, start) == Decimal("1.25")
+
+        # The ledger never changes, so what was added up is not read again.
+        earlier.delete()
+        _seed_cost(eval_task, "0.50")
+        assert running_spend(eval_task.id, start) == Decimal("1.75")
+        monkeypatch.setattr(gates, "SPEND_SETTLES_AFTER", timedelta(0))
+        assert running_spend(eval_task.id, start) == Decimal("1.75")
+        assert running_spend(eval_task.id, start) == Decimal("1.75")
+
+        # Without the cache it reads the week, and an unknown charge still counts.
+        monkeypatch.setattr(gates, "cache", None)
+        assert running_spend(eval_task.id, start) == Decimal("0.75")
+        _seed_cost(eval_task, None)
+        assert running_spend(eval_task.id, start) is None
+
     def test_an_entry_claimed_again_is_a_new_execution_and_recorded_again(
         self,
         fee,
@@ -575,6 +609,167 @@ class TestRunEntrySpendLimit:
         assert _costs(eval_task) == [(entry.id, None)]
 
 
+@pytest.fixture
+def judged(monkeypatch):
+    """The judge calls of a composite's children. Each hands over its evaluator
+    as ``run_eval_func`` does, reporting ``state.cost`` and ``state.tokens``; a
+    child named in ``state.failing`` fails after its paid call started."""
+    from agentic_eval.core.utils.paid_dispatch import mark_paid_dispatch
+
+    state = SimpleNamespace(
+        cost={"total_cost": 0.6}, tokens=None, failing=set(), calls=[]
+    )
+
+    def _run_eval_func(config, mapping, template, org, **kwargs):
+        state.calls.append(template.name)
+        if kwargs.get("on_evaluator"):
+            kwargs["on_evaluator"](
+                SimpleNamespace(cost=state.cost, token_usage=state.tokens)
+            )
+        if template.name in state.failing:
+            mark_paid_dispatch()
+            raise RuntimeError("provider went away")
+        return {"output": 0.9, "reason": "fine", "output_type": "score"}
+
+    monkeypatch.setattr("model_hub.views.utils.evals.run_eval_func", _run_eval_func)
+    return state
+
+
+@pytest.fixture
+def composite_config(project, organization, workspace):
+    """A composite of two evaluators, as a task runs it."""
+
+    def _template(name, **fields):
+        return EvalTemplate.no_workspace_objects.create(
+            name=name, organization=organization, workspace=workspace, **fields
+        )
+
+    parent = _template(
+        "both",
+        template_type="composite",
+        aggregation_enabled=True,
+        aggregation_function="weighted_avg",
+        config={},
+    )
+    for order, name in enumerate(("first", "second")):
+        child = _template(
+            name,
+            config={"output": "score"},
+            output_type_normalized="percentage",
+            model="gpt-4o",
+        )
+        CompositeEvalChild.objects.create(
+            parent=parent, child=child, order=order, weight=1.0
+        )
+    return CustomEvalConfig.objects.create(
+        name="Both",
+        project=project,
+        eval_template=parent,
+        config={},
+        mapping={"input": "input"},
+        filters={},
+    )
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+class TestCompositeSpend:
+    """A composite is paid by its children, and the limit counts each of them."""
+
+    def test_its_children_count_until_the_limit_refuses_the_next_row(
+        self,
+        fee,
+        project,
+        trace,
+        observation_span,
+        composite_config,
+        eval_task,
+        judged,
+    ):
+        fee(0.05)
+        _limit(eval_task, "1.00")
+        first = _entry(eval_task, observation_span, composite_config)
+        second = _entry(eval_task, _span(project, trace), composite_config)
+
+        assert run_entry(first) == EvalEntryStatus.COMPLETED
+        assert _costs(eval_task) == [(first.id, Decimal("0.65"))] * 2
+        assert run_entry(second) == EvalEntryStatus.SKIPPED
+        second.refresh_from_db()
+        assert second.skipped_reason == SPEND_REASON
+        assert judged.calls == ["first", "second"]
+
+    def test_a_child_that_reports_only_tokens_is_recorded_as_it_is_billed(
+        self, fee, observation_span, composite_config, eval_task, judged
+    ):
+        from agentic_eval.core_evals.fi_utils.token_count_helper import (
+            calculate_total_cost,
+        )
+
+        judged.cost = {}
+        judged.tokens = {
+            "prompt_tokens": 1000,
+            "completion_tokens": 1000,
+            "total_tokens": 2000,
+        }
+        entry = _entry(eval_task, observation_span, composite_config)
+
+        assert run_entry(entry) == EvalEntryStatus.COMPLETED
+        priced = calculate_total_cost("gpt-4o", judged.tokens)["total_cost"]
+        assert priced > 0
+        assert _costs(eval_task) == [(entry.id, Decimal(str(priced)))] * 2
+
+    def test_a_child_of_unknown_cost_closes_the_gate(
+        self, fee, observation_span, composite_config, eval_task, judged
+    ):
+        _limit(eval_task, "100")
+        judged.failing = {"first"}
+        entry = _entry(eval_task, observation_span, composite_config)
+
+        assert run_entry(entry) == EvalEntryStatus.COMPLETED
+        assert _costs(eval_task) == [(entry.id, None), (entry.id, Decimal("0.6"))]
+        assert spend_gate(eval_task) == "spend unknown"
+
+    def test_a_child_run_again_for_the_same_row_is_paid_again(
+        self, fee, organization, workspace, composite_config, judged
+    ):
+        """A jury asks one evaluator once for every step of a row."""
+        from model_hub.utils.composite_execution import _execute_child
+
+        link = CompositeEvalChild.objects.filter(
+            parent=composite_config.eval_template
+        ).first()
+
+        def _ask():
+            return _execute_child(
+                child_template=link.child,
+                link=link,
+                weight=1.0,
+                mapping={"input": "step"},
+                config={},
+                model=None,
+                org=organization,
+                workspace=workspace,
+                input_data_types={},
+                row_context=None,
+                span_context=None,
+                trace_context=None,
+                session_context=None,
+                call_context=None,
+                error_localizer=False,
+                source="tracer_composite",
+            )
+
+        with (
+            running_entry_epoch(timezone.now()),
+            writing_onto_entry(str(uuid.uuid4()), task_id=str(uuid.uuid4())),
+        ):
+            assert [_ask().status, _ask().status] == ["completed", "completed"]
+        assert EvalTaskCost.objects.count() == 2
+        # Outside a task (a dataset, an experiment) there is no limit to count for.
+        assert _ask().status == "completed"
+        assert EvalTaskCost.objects.count() == 2
+
+
 _CREATE = "/tracer/eval-task/"
 _UPDATE = "/tracer/eval-task/update_eval_task/"
 
@@ -663,6 +858,37 @@ class TestLimitIsStored:
         response = self._update(auth_client, eval_task, weekly_spend_limit_usd=None)
         assert response.status_code == 200, response.content
         assert _stored_limit(eval_task.id) is None
+
+    def test_removing_the_limit_puts_back_the_rows_it_held(
+        self,
+        auth_client,
+        project,
+        trace,
+        observation_span,
+        custom_eval_config,
+        eval_task,
+        no_workflow,
+    ):
+        """The passes of a continuous task without a limit do not look for them."""
+        _limit(eval_task, "1.00")
+        held = _entry(eval_task, observation_span, custom_eval_config)
+        left_out = _entry(eval_task, _span(project, trace), custom_eval_config)
+        for entry, reason in ((held, SPEND_REASON), (left_out, CONDITION_NOT_MET)):
+            EvalLogger.objects.filter(id=entry.id).update(
+                status=EvalEntryStatus.SKIPPED, skipped_reason=reason
+            )
+
+        response = self._update(auth_client, eval_task, name="Renamed")
+        assert response.status_code == 200, response.content
+        held.refresh_from_db()
+        assert held.status == EvalEntryStatus.SKIPPED
+
+        response = self._update(auth_client, eval_task, weekly_spend_limit_usd=None)
+        assert response.status_code == 200, response.content
+        held.refresh_from_db()
+        left_out.refresh_from_db()
+        assert (held.status, held.skipped_reason) == (EvalEntryStatus.PENDING, None)
+        assert left_out.skipped_reason == CONDITION_NOT_MET
 
     def test_public_create_stores_and_shows_the_limit(
         self, auth_client, project, custom_eval_config, no_workflow

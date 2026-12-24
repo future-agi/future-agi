@@ -12,6 +12,7 @@ import {
   catalogEntry,
   isOffered,
   modesFor,
+  opensHarnessDoor,
   runSourceCard,
   stepCardShown,
 } from "./catalog";
@@ -46,7 +47,7 @@ export const CATALOG_CARDS = Object.freeze(["running", "harness"]);
  */
 export function opensLevel3(entryId) {
   const e = catalogEntry(entryId);
-  if (!e || !isOffered(entryId)) return false;
+  if (!e || !isOffered(entryId) || opensHarnessDoor(entryId)) return false;
   return ["code", "harness"].includes(e.kind);
 }
 
@@ -143,7 +144,8 @@ export function pickCard(state, cardId) {
 
 /** Pick a catalog entry (Level 2 → 3). */
 export function pickEntry(state, entryId) {
-  if (!isOffered(entryId)) return state ?? { level: 1 };
+  if (!isOffered(entryId) || opensHarnessDoor(entryId))
+    return state ?? { level: 1 };
   const e = catalogEntry(entryId);
   return {
     ...(state ?? {}),

@@ -5,7 +5,6 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, renderWithRouter, screen } from "src/utils/test-utils";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { madeRealSurfaceIds } from "src/launch/madeReal";
-import * as launchSwitch from "src/launch/launchSwitch";
 import { setLaunchOverrideForTest } from "src/launch/launchSwitch";
 import { createDoorShown, offeredImportOptions } from "../importOptions";
 import DevelopView from "../DevelopView";
@@ -119,11 +118,6 @@ beforeEach(() => {
     experimentsBasic: false,
     madeReal: madeRealSurfaceIds(),
   });
-  // Staging builds show every surface. This test pins the launch profile,
-  // where production traces are not offered, so answer as launch does.
-  vi.spyOn(launchSwitch, "isSurfaceShown").mockImplementation(
-    (id) => id !== "dataset.fromProduction",
-  );
   const noNetwork = () => {
     throw new Error("Network is forbidden in this test");
   };
@@ -145,7 +139,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("names neither hidden production traces nor disabled Hugging Face in the launch empty state", () => {
+it("names the production import, and not disabled Hugging Face, in the launch empty state", () => {
   renderWithRouter(
     <QueryClientProvider client={client}>
       <DevelopView />
@@ -155,15 +149,15 @@ it("names neither hidden production traces nor disabled Hugging Face in the laun
   expect(screen.getByText("Add your first dataset")).toBeVisible();
   expect(screen.getByRole("button", { name: "New dataset" })).toBeEnabled();
   expect(createDoorShown("manuallyCreateDataset")).toBe(true);
-  expect(createDoorShown("fromProduction")).toBe(false);
+  expect(createDoorShown("fromProduction")).toBe(true);
   expect(
     offeredImportOptions().find(({ id }) => id === "importFromHuggingface"),
   ).toEqual(expect.objectContaining({ disabled: true }));
   expect(screen.getByText(/A dataset holds the tasks/)).not.toHaveTextContent(
-    /production traces|Hugging Face/i,
+    /Hugging Face/i,
   );
   expect(screen.getByText(/A dataset holds the tasks/)).toHaveTextContent(
-    "A dataset holds the tasks you test your prompt or agent on. Upload a file or start with a blank grid.",
+    "A dataset holds the tasks you test your prompt or agent on. Upload a file, write rows by hand or import production traces.",
   );
   expect(h.request).not.toHaveBeenCalled();
 });

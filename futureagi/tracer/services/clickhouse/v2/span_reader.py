@@ -4741,11 +4741,12 @@ class CHSpanReader:
         project_id: str,
         limit: int,
         observation_type: list[str] | str | None = None,
-        created_at_gte: datetime | None = None,
-        created_at_range: tuple[datetime, datetime] | None = None,
+        start_time_gte: datetime | None = None,
+        start_time_range: tuple[datetime, datetime] | None = None,
     ) -> list[str]:
         """Ids of up to ``limit`` of a project's newest spans, narrowed by the
-        same eval-task filter subset ``count_with_filters`` takes.
+        same eval-task filter subset ``count_with_filters`` takes. Dates are
+        event time, as in a historical run.
 
         A small sample read for a synchronous request: no FINAL, and a short
         execution cap. Without FINAL a just-deleted or just-updated span can
@@ -4763,12 +4764,13 @@ class CHSpanReader:
             else:
                 where.append("observation_type = %(otype)s")
                 params["otype"] = observation_type
-        if created_at_gte:
-            where.append("created_at >= %(cag)s")
-            params["cag"] = created_at_gte
-        if created_at_range:
-            where.append("created_at BETWEEN %(cr_s)s AND %(cr_e)s")
-            params["cr_s"], params["cr_e"] = created_at_range
+        if start_time_gte:
+            where.append("start_time >= %(stg)s")
+            params["stg"] = start_time_gte
+        if start_time_range:
+            where.append("start_time >= %(str_s)s")
+            where.append("start_time < %(str_e)s")
+            params["str_s"], params["str_e"] = start_time_range
         rows = self._client.query(
             "SELECT DISTINCT id, start_time FROM spans "
             f"WHERE {' AND '.join(where)} "

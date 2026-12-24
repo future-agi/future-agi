@@ -4,15 +4,16 @@ a new task targets.
 The project attribute list is a union over every span, so a mapping path that
 only appears on one span type passes evaluator creation and then reads empty
 on the type a task is scoped to. That task errors or skips every row it runs.
-Before a historical span task is saved, a few of the spans it would read are
-sampled from ClickHouse (where the run reads them) and each evaluator's
-mapping is resolved on them with the run's own resolver. An evaluator whose
-mapping reads nothing on any sampled span refuses the create.
+Before a historical span task over a few spans is saved, those spans are read
+from ClickHouse (where the run reads them) and each evaluator's mapping is
+resolved on them with the run's own resolver. An evaluator whose mapping reads
+nothing on any of them refuses the create.
 
 The check is advisory in every other case: it gives no opinion when the
 sample cannot be scoped like the task (filters it cannot apply, a sampling
-policy, trace or session rows, a continuous task), when there is nothing to
-sample, or when the sample cannot be read.
+policy, trace or session rows, a continuous task), when the task may target
+more spans than the sample holds, when there is nothing to sample, or when
+the sample cannot be read.
 """
 
 from __future__ import annotations
@@ -98,9 +99,10 @@ def _sample_spans(project_id: str, filters: dict | None) -> list:
     from tracer.services.clickhouse.v2.span_reader import CHSpanReader
 
     ch_filters = CHSpanReader.parsing_evaltask_filters_for_ch(filters or {})
-    created_at_gte = _parse_ch_datetime(ch_filters.get("created_at_gte"))
+    # A historical run applies the task's dates to the time a span started.
+    start_time_gte = _parse_ch_datetime(ch_filters.get("created_at_gte"))
     raw_range = ch_filters.get("created_at_range")
-    created_at_range = (
+    start_time_range = (
         (_parse_ch_datetime(raw_range[0]), _parse_ch_datetime(raw_range[1]))
         if raw_range is not None
         else None
@@ -110,9 +112,12 @@ def _sample_spans(project_id: str, filters: dict | None) -> list:
             project_id=project_id,
             limit=SAMPLE_SIZE,
             observation_type=ch_filters.get("observation_type"),
-            created_at_gte=created_at_gte,
-            created_at_range=created_at_range,
+            start_time_gte=start_time_gte,
+            start_time_range=start_time_range,
         )
+        if len(ids) >= SAMPLE_SIZE:
+            # Older target spans may exist, and the newest prove nothing about them.
+            return []
         rows = reader.list_by_ids(ids, project_id=project_id) if ids else []
     spans = []
     for row in rows:

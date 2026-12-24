@@ -17,7 +17,7 @@ import NodeDrawerSkeleton from "./NodeDrawerSkeleton";
 import NodeCard from "../../components/NodeCard";
 import SvgColor from "src/components/svg-color";
 import { getNodeFormSchema } from "./forms/nodeFormSchemas";
-import { NODE_TYPE_CONFIG } from "../../utils/constants";
+import { getNodeTypeConfig } from "../../utils/constants";
 import {
   useAgentPlaygroundStore,
   useAgentPlaygroundStoreShallow,
@@ -402,7 +402,7 @@ export default function NodeDrawer({
               justifyContent="space-between"
               alignItems="flex-start"
             >
-              <NodeCard node={NODE_TYPE_CONFIG[activeNode?.type]} readOnly />
+              <NodeCard node={getNodeTypeConfig(activeNode)} readOnly />
               <Stack direction="row" spacing={0.25} alignItems="center">
                 {!isReadOnly && (
                   <>

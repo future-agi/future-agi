@@ -19,7 +19,10 @@ import { ClosableDialog, ConfirmDialog } from "src/components/custom-dialog";
 import axios, { endpoints } from "src/utils/axios";
 import IntegrationAdminOnly from "src/sections/settings/integrations/IntegrationAdminOnly";
 import { useCanManageIntegrations } from "src/sections/settings/integrations/access";
-import { SCHEDULE_ADMIN_NOTICE, refusalMessage } from "./exportScheduleAccess";
+import {
+  SCHEDULE_ADMIN_NOTICE,
+  requestErrorMessage,
+} from "./exportScheduleAccess";
 
 const ROW_TYPE_LABELS = {
   traces: "Traces",
@@ -80,8 +83,22 @@ const WAREHOUSE_SECRETS = {
   ],
 };
 
-const formatLastRun = (value) =>
-  value ? new Date(value).toLocaleString() : "Never";
+// last_run_at is the end of the last exported window, not the time of the run.
+const exportedLabel = (value) =>
+  value
+    ? `Exported up to ${new Date(value).toLocaleString()}`
+    : "Never exported";
+
+// The newest attempt and the next one, as the server reports them. A due time in
+// the past belongs to a window that waits to be repeated or for a place to run,
+// so it is not shown.
+const progressLabel = ({ enabled, last_status, next_run_at }) => {
+  if (last_status === "queued" || last_status === "running")
+    return "Exporting now";
+  if (!enabled || !next_run_at || new Date(next_run_at) <= new Date())
+    return null;
+  return `Next run after ${new Date(next_run_at).toLocaleString()}`;
+};
 
 const replaceSchedule = (list, id, data, fallback) =>
   list.map((item) =>
@@ -154,7 +171,7 @@ function WarehouseEditForm({ schedule, onSaved, onCancel }) {
       onSaved(data, visible);
     } catch (requestError) {
       setError(
-        refusalMessage(
+        requestErrorMessage(
           requestError,
           "Could not update export schedule. Check the destination and retry.",
         ),
@@ -315,7 +332,7 @@ function S3ScheduleEditForm({ schedule, onSaved, onCancel }) {
       onSaved(data, visible);
     } catch (requestError) {
       setError(
-        refusalMessage(
+        requestErrorMessage(
           requestError,
           "Could not update export schedule. Check the destination and retry.",
         ),
@@ -455,7 +472,7 @@ export default function BulkExportSchedulesDialog({ projectId, onClose }) {
       );
     } catch (requestError) {
       setActionError(
-        refusalMessage(
+        requestErrorMessage(
           requestError,
           "Could not update export schedule. Please retry.",
         ),
@@ -475,7 +492,7 @@ export default function BulkExportSchedulesDialog({ projectId, onClose }) {
       setDeleting(null);
     } catch (requestError) {
       setActionError(
-        refusalMessage(
+        requestErrorMessage(
           requestError,
           "Could not delete export schedule. Please retry.",
         ),
@@ -487,6 +504,9 @@ export default function BulkExportSchedulesDialog({ projectId, onClose }) {
   };
 
   const editingSchedule = schedules.find((item) => item.id === editing);
+  const waitsToRetry = schedules.some(
+    (item) => item.enabled && item.last_status === "failed",
+  );
 
   return (
     <ClosableDialog
@@ -554,9 +574,20 @@ export default function BulkExportSchedulesDialog({ projectId, onClose }) {
                           INTERVAL_LABELS[schedule.interval] ||
                             schedule.interval,
                           String(schedule.format || "").toUpperCase(),
-                          `Last run: ${formatLastRun(schedule.last_run_at)}`,
-                        ].join(" · ")}
+                          exportedLabel(schedule.last_run_at),
+                          progressLabel(schedule),
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
                       </Typography>
+                      {schedule.last_status === "failed" && (
+                        <Typography variant="caption" color="error.main">
+                          {`Last attempt failed: ${
+                            schedule.last_error ||
+                            "Export could not be completed."
+                          }`}
+                        </Typography>
+                      )}
                     </Stack>
                     <IntegrationAdminOnly allowed={canManage}>
                       <FormControlLabel
@@ -610,6 +641,18 @@ export default function BulkExportSchedulesDialog({ projectId, onClose }) {
                   </ListItem>
                 ))}
               </List>
+            )}
+            {!loading && !loadError && canManage && waitsToRetry && (
+              <Typography
+                variant="caption"
+                component="p"
+                color="text.secondary"
+                sx={{ mt: 1 }}
+              >
+                A failed export is tried again after a wait of up to one day.
+                Once the cause is fixed, switch its schedule off and on to try
+                again without the wait.
+              </Typography>
             )}
             {actionError && (
               <Typography role="alert" sx={{ mt: 1 }}>

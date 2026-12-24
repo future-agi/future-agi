@@ -19,12 +19,11 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 import { enqueueSnackbar } from "notistack";
 import axios, { endpoints } from "src/utils/axios";
-import V1PreviewLine from "./V1PreviewLine";
+import V1PreviewLine from "src/sections/develop/AddDatasetDrawer/V1PreviewLine";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import { useDevelopDatasetList } from "src/api/develop/develop-detail";
 import { openAddData } from "src/sections/common/AddData/addDataStore";
-import { isSurfaceShown } from "src/launch/launchSwitch";
 
 const STANDARD_COLUMNS = [
   "title",
@@ -50,22 +49,16 @@ const START_FROM = [
   {
     id: "sessions",
     label: "Production sessions (as tasks)",
-    help: "Pick sessions in Observe; each becomes a task with drafted checks",
+    help: "Pick Observe sessions; each becomes a task with its first message as title and instruction",
     icon: "solar:chat-round-line-linear",
   },
   {
     id: "file",
     label: "A file",
-    help: "CSV or JSONL with the standard columns",
+    help: "CSV, JSON or JSONL; name its columns like the standard columns",
     icon: "solar:document-text-linear",
   },
 ];
-
-// The other two starts add tasks in the Add-data sheet: offered with it only.
-const startOptions = () =>
-  isSurfaceShown("dataset.fromProduction")
-    ? START_FROM
-    : START_FROM.filter((o) => o.id === "empty");
 
 /**
  * New dataset › Task suite (R2-SPEC §5.3.8 a), 600 px: name, environment
@@ -319,7 +312,7 @@ const NewTaskSuiteDialog = ({ open, onClose }) => {
             Start from
           </Typography>
           <Stack gap={0.75} role="radiogroup" aria-label="Start from">
-            {startOptions().map((o) => {
+            {START_FROM.map((o) => {
               const on = startFrom === o.id;
               return (
                 <CustomTooltip
@@ -404,8 +397,8 @@ const NewTaskSuiteDialog = ({ open, onClose }) => {
         {startFrom !== "empty" && !reason ? (
           <Typography typography="s3" color="text.secondary">
             {startFrom === "file"
-              ? "Then the file's tasks are added as pending changes, saved as v2."
-              : "Then the sessions you pick are added as pending changes, saved as v2."}
+              ? "Then choose the file; its rows are added to the suite."
+              : "Then pick the sessions; each one is added to the suite as a task."}
           </Typography>
         ) : null}
       </Stack>

@@ -161,6 +161,7 @@ from model_hub.services.eval_template_as_of import (
     differing_graded_fields,
     resolve_version_model,
     resolved_snapshot_values,
+    version_check_records,
 )
 from model_hub.services.eval_template_as_of import (
     apply_version_to_template as _apply_version_snapshot_to_template,
@@ -191,6 +192,7 @@ from model_hub.utils.function_eval_params import (
     has_function_params_schema,
     normalize_eval_runtime_config,
 )
+from model_hub.utils.judge_instructions import with_instructions
 from model_hub.utils.SQL_queries import SQLQueryHandler
 from model_hub.views.utils.evals import (
     EVALUATION_FAILED_REASON,
@@ -252,15 +254,30 @@ except ImportError:
 PLAYGROUND_CALL_METADATA_KEYS = ("agent_description", "language", "initial_message")
 
 
-def playground_call_metadata(call_metadata: Any) -> dict:
-    """The allow-listed part of a call's metadata, for the playground judge."""
+def playground_call_metadata(
+    call_metadata: Any, execution_metadata: Any = None
+) -> dict:
+    """The allow-listed part of a call's metadata, for the playground judge.
+
+    A large run stores its repeated prompts once on the run and only names them
+    on each call, so the agent's description is read as the run grader reads it.
+    """
     if not isinstance(call_metadata, dict):
         return {}
-    return {
+    from simulate.services.call_metadata_prompts import resolve_call_metadata_prompt
+
+    kept = {
         key: call_metadata[key]
         for key in PLAYGROUND_CALL_METADATA_KEYS
         if key in call_metadata
     }
+    if "agent_description" not in kept:
+        description = resolve_call_metadata_prompt(
+            call_metadata, "agent_description", execution_metadata=execution_metadata
+        )
+        if description is not None:
+            kept["agent_description"] = description
+    return kept
 
 
 def _is_recording_key(key: Any) -> bool:
@@ -456,7 +473,9 @@ def load_playground_call(request, org, call_id, run_test_id=None):
             "error_message": call.error_message,
             "message_count": call.message_count,
             "response_time_ms": call.response_time_ms,
-            "call_metadata": playground_call_metadata(call.call_metadata),
+            "call_metadata": playground_call_metadata(
+                call.call_metadata, call.test_execution.execution_metadata
+            ),
             "analysis_data": call.analysis_data or {},
             "evaluation_data": call.evaluation_data or {},
             "eval_outputs": call.eval_outputs or {},
@@ -4594,7 +4613,9 @@ class EvalTemplateUpdateView(APIView):
                     )
                     if not keep_stored_keys:
                         template.config["required_keys"] = sorted(extracted_keys)
-                    template.config["rule_prompt"] = req.instructions
+                    template.config = with_instructions(
+                        template.config, req.instructions
+                    )
                     if _auto_flags:
                         di = template.config.get("data_injection") or {}
                         di.update(_auto_flags)
@@ -5108,6 +5129,10 @@ class EvalTemplateVersionCreateView(APIView):
                 # Use live template.config; FE-supplied snapshot is incomplete.
                 effective_config = copy.deepcopy(template.config or {})
                 supplied_snapshot = req.config_snapshot or {}
+                try:
+                    check_records = version_check_records(template, supplied_snapshot)
+                except ValueError as exc:
+                    return self._gm.bad_request(str(exc))
                 mapping_provided = (
                     "jev_mapping" in request.validated_data
                     or "jev_mapping" in supplied_snapshot
@@ -5148,7 +5173,7 @@ class EvalTemplateVersionCreateView(APIView):
                 version = EvalTemplateVersion.objects.create_version(
                     eval_template=template,
                     prompt_messages=effective_config.get("messages") or [],
-                    config_snapshot=effective_config,
+                    config_snapshot={**effective_config, **check_records},
                     criteria=req.criteria or template.criteria or "",
                     model=req.model or template.model or "",
                     user=request.user,

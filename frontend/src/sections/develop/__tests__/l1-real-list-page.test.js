@@ -90,7 +90,7 @@ describe("L1 a production build is the real set by default", () => {
 });
 
 describe("L1 the list's columns on the real backend", () => {
-  it("lists the get-datasets columns, source and updated included, with Name · Rows · Created · Updated shown by default", async () => {
+  it("lists the served columns, owner, source and updated included, with Name · Rows · Created · Updated shown by default", async () => {
     const { datasetListCatalog } = await import(
       "src/sections/develop/datasetList"
     );
@@ -110,6 +110,7 @@ describe("L1 the list's columns on the real backend", () => {
       "createdAt",
       "numberOfOptimisations",
       "derivedDatasets",
+      "owner",
       "source",
       "updatedAt",
     ]);
@@ -130,8 +131,7 @@ describe("L1 the list's columns on the real backend", () => {
     setLaunchOverrideForTest(null);
   });
 
-  // The server reports no dataset_stars, so the release shows no star.
-  it("has the drag handle but no star in the Name cell, and a plain Experiments count", async () => {
+  it("has the star and drag handle in the Name cell and a plain Experiments count", async () => {
     const { setLaunchOverrideForTest } = await import(
       "src/launch/launchSwitch"
     );
@@ -159,6 +159,7 @@ describe("L1 the list's columns on the real backend", () => {
       "numberOfExperiments",
       "updatedAt",
       "createdAt",
+      "owner",
       "numberOfOptimisations",
       "derivedDatasets",
       "source",
@@ -177,7 +178,7 @@ describe("L1 the list's columns on the real backend", () => {
     expect(rows.description).toBe("Rows in this dataset");
     const name = cols.find((c) => c.id === "name");
     const el = name.cell({ row: { original: { id: "d", name: "n" } } });
-    expect(el.props.star).toBe(false);
+    expect(el.props.star).toBe(true);
     expect(el.props.draggable).toBe(true);
     const exp = cols.find((c) => c.id === "numberOfExperiments");
     const cell = exp.cell({ row: { original: {} }, getValue: () => 2 });
@@ -195,26 +196,31 @@ describe("L1 the list's columns on the real backend", () => {
       .find((column) => column.id === "name")
       .cell({ row: { original: { id: "d", name: "n" } } });
     expect(folderCell.props.draggable).toBe(true);
-    expect(folderCell.props.star).toBe(false);
+    expect(folderCell.props.star).toBe(true);
     setLaunchOverrideForTest(null);
   });
 
-  it("offers folders, but no stars, metadata or agents in a production build", async () => {
+  it("offers stars, metadata, folders and agents in a production build", async () => {
     const { datasetCaps } = await asProductionBuild(
       "src/sections/develop/realBackendCaps",
     );
     expect(datasetCaps()).toMatchObject({
       real: true,
-      listStars: false,
-      listMetadata: false,
+      listStars: true,
+      listMetadata: true,
       listOrganize: true,
       listFolders: true,
       listFilters: true,
+      searchScope: "full",
     });
     const { offeredOrganizeItems } = await import(
       "src/sections/develop/organize/organizeItems"
     );
-    expect(offeredOrganizeItems().map((item) => item.kind)).toEqual(["folder"]);
+    expect(offeredOrganizeItems().map((item) => item.kind)).toEqual([
+      "metadata",
+      "folder",
+      "agents",
+    ]);
   });
 });
 

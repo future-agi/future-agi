@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from typing import TYPE_CHECKING
 
 from django.db.models import Count
@@ -11,6 +11,8 @@ from django.db.models import Count
 from tracer.models.observation_span import EvalEntryStatus, EvalLogger
 
 if TYPE_CHECKING:
+    from django.db.models import QuerySet
+
     from tracer.models.eval_task import EvalTask
 
 
@@ -67,3 +69,40 @@ def has_undrained_work(task: EvalTask) -> bool:
         )
         .exists()
     )
+
+
+def rows_skipped_for(task: EvalTask, reasons: Collection[str]) -> QuerySet[EvalLogger]:
+    """The task's rows skipped unevaluated for one of ``reasons``, for the
+    evaluators still on it."""
+    return EvalLogger.objects.using("default").filter(
+        eval_task_id=str(task.id),
+        status=EvalEntryStatus.SKIPPED,
+        skipped_reason__in=reasons,
+        custom_eval_config_id__in=task.evals.using("default").values("id"),
+    )
+
+
+def rows_held_by_spend_limit(task: EvalTask) -> QuerySet[EvalLogger]:
+    """The task's rows its weekly spend limit skipped unevaluated. The
+    reconciler takes them up again once the limit allows it."""
+    from tracer.services.eval_tasks.gates import SPEND_SKIP_REASONS
+
+    return rows_skipped_for(task, SPEND_SKIP_REASONS)
+
+
+def held_by_spend_limit(task: EvalTask) -> bool:
+    """Whether a drained task still has rows to evaluate once its weekly spend
+    limit allows it.
+
+    With the limit open again (a new week, or it was raised), only the rows
+    this run itself held back count: earlier ones were offered to this run's
+    reconcile, and what it left is out of the task's scope.
+    """
+    from tracer.services.eval_tasks.gates import spend_gate
+
+    held = rows_held_by_spend_limit(task)
+    if spend_gate(task) is None:
+        if task.start_time is None:
+            return False
+        held = held.filter(updated_at__gte=task.start_time)
+    return held.exists()

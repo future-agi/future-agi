@@ -36,6 +36,7 @@ from tracer.services.public_dataset_items import (
     TooManySpans,
     add_dataset_items,
 )
+from tracer.tasks.dataset import RowsRefusedBySchema
 from tracer.views.public_query import (
     PublicApiWriteScope,
     PublicTraceDeleteThrottle,
@@ -151,7 +152,9 @@ class PublicDatasetItemsView(_PublicQueryView):
             "`not_found`. Spans are written in parts of up to 200, each "
             "committed on its own: if a later part cannot be written, the "
             "answer is a 207 whose `failed` lists the ids to send again (ids in "
-            "`added` are done). A 503 means nothing was added; retry. Rows "
+            "`added` are done). A 503 means nothing was added; retry. A 400 "
+            "with code `schema_mismatch` names a row that a dataset set to "
+            "reject mismatching rows refuses; nothing was added. Rows "
             "added by the older background import or by hand carry no import "
             "receipt, so their traces or spans can be added again; a row a "
             "user deleted keeps its receipt, so adding it again reports "
@@ -188,6 +191,10 @@ class PublicDatasetItemsView(_PublicQueryView):
                 f"These traces hold more than {MAX_ITEMS} root spans. "
                 "Send fewer traces per request.",
                 code="payload_too_large",
+            )
+        except RowsRefusedBySchema as exc:
+            return self._gm.custom_error_response(
+                status.HTTP_400_BAD_REQUEST, str(exc), code="schema_mismatch"
             )
         except ValueError as exc:
             message = exc.args[0] if len(exc.args) == 1 else None

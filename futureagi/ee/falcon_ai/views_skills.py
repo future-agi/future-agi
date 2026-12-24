@@ -311,3 +311,20 @@ def models_workspace_filter(workspace):
     from django.db.models import Q
 
     return Q(workspace=workspace) | Q(workspace__isnull=True)
+
+
+def usable_skill(organization, workspace, skill_id):
+    """The active skill a chat in this workspace may run, or None.
+
+    Same workspace scope as the skills REST endpoints.
+    """
+    from django.db.models import Q
+
+    skills = Skill.no_workspace_objects.filter(
+        Q(organization=organization) | Q(organization__isnull=True, is_builtin=True),
+        id=skill_id,
+        is_active=True,
+    )
+    if workspace:
+        skills = skills.filter(models_workspace_filter(workspace))
+    return skills.first()

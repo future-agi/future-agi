@@ -8,6 +8,7 @@ from drf_yasg.utils import swagger_auto_schema
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
 
 from model_hub.models.choices import (
@@ -17,6 +18,8 @@ from model_hub.models.choices import (
     SourceChoices,
 )
 from model_hub.models.develop_dataset import Column, Dataset
+from model_hub.services.dataset_schema import rejecting_schema
+from model_hub.services.dataset_share import SharingRefusal, require_saved_edit
 from model_hub.utils.dataset_limit import DatasetLimitOutcome
 from model_hub.views.utils.dataset_limit import (
     DatasetLimitCheckFailed,
@@ -141,9 +144,17 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         if self._export_scope(request, org, workspace) is None:
             return self._gm.bad_request(get_error_message("PROJECT_NOT_FOUND"))
 
+        # Rows picked elsewhere name their project, as the two add routes read it.
+        project_id = validated_data.get("project") or _project_id_from_selected_ids(
+            validated_data.get("trace_ids"),
+            validated_data.get("span_ids"),
+            org,
+            workspace,
+            session_ids=validated_data.get("session_ids"),
+        )
         project = Project.no_workspace_objects.filter(
             workspace_scope_q("workspace", workspace, org),
-            id=validated_data["project"],
+            id=project_id,
             organization=org,
             deleted=False,
         ).first()
@@ -151,7 +162,10 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             return self._gm.bad_request(get_error_message("PROJECT_NOT_FOUND"))
 
         return self._gm.success_response(
-            preview_sources(project, validated_data, request=request)
+            {
+                "project_id": str(project.id),
+                **preview_sources(project, validated_data, request=request),
+            }
         )
 
     @swagger_auto_schema(responses={503: DatasetLimitCheckFailedErrorSerializer})
@@ -342,6 +356,8 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             except Dataset.DoesNotExist:
                 logger.exception(f"Dataset with id {dataset_id} does not exist.")
                 return self._gm.bad_request(get_error_message("DATASET_NOT_FOUND"))
+            require_saved_edit(request, dataset)
+            _refuse_names_of_result_columns(dataset, new_mapping_config)
 
             if (
                 project
@@ -463,8 +479,18 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     "dataset_id": str(dataset.id),
                     "status": "processing",
                     "message": "Data is being added to existing dataset in background.",
+                    # The rows are read later, so the person is told now that
+                    # the worker leaves out the ones the schema refuses.
+                    **(
+                        {"schema_enforced": True}
+                        if rejecting_schema(dataset) is not None
+                        else {}
+                    ),
                 }
             )
+
+        except SharingRefusal as refused:
+            return Response(refused.detail, status=refused.status_code)
 
         except (ValidationError, ValueError) as e:
             logger.exception(f"Error in adding to existing dataset:  {str(e)}")
@@ -486,6 +512,29 @@ def _request_organization(request):
 
 def _request_workspace(request):
     return getattr(request, "workspace", None)
+
+
+def _refuse_names_of_result_columns(dataset, new_columns):
+    """Refuse a new column named like a prompt or evaluation column.
+
+    The screens list only plain columns, so they call such a name new. Rows
+    written there would pass for the results of that prompt or evaluation.
+    """
+    name = (
+        Column.no_workspace_objects.filter(
+            dataset=dataset,
+            deleted=False,
+            name__in=[item.get("col_name") for item in new_columns],
+        )
+        .exclude(source=SourceChoices.OTHERS.value)
+        .values_list("name", flat=True)
+        .first()
+    )
+    if name is not None:
+        raise ValueError(
+            f'because "{name}" already holds the results of a prompt, an evaluation '
+            "or another step. Choose another name for the new column."
+        )
 
 
 def _bulk_source_context(source_kind, project_id):

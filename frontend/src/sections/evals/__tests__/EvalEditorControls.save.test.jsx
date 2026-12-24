@@ -156,7 +156,60 @@ describe("E731-6 EvalDetailPage & CompositeDetailPanel save integration", () => 
     vi.useRealTimers();
   });
 
-  it("offers no structured few-shot editor, and Save Version keeps the stored examples as they are", async () => {
+  it.each(["llm", "agent"])(
+    "saves an added example with its verdict on an %s judge, and refuses an unfinished one",
+    async (evalType) => {
+      state.detail.eval_type = evalType;
+      const dataset = state.detail.config.few_shot_examples[0];
+      render(<EvalDetailPage />);
+      await finishPopulation();
+
+      fireEvent.click(screen.getByRole("button", { name: /Add example/i }));
+      fireEvent.click(
+        screen.getByRole("button", { name: "Mark example 1 negative" }),
+      );
+      fireEvent.change(screen.getByLabelText("Example 1 input"), {
+        target: { value: "Capital of France?" },
+      });
+      const save = () =>
+        act(async () => {
+          fireEvent.click(screen.getByRole("button", { name: "Save Version" }));
+        });
+      await save();
+      expect(state.updateEval.mutateAsync).not.toHaveBeenCalled();
+      expect(state.snackbar).toHaveBeenCalledWith(
+        "Few-shot example 1: Output or expected output is required",
+        { variant: "error" },
+      );
+
+      fireEvent.change(screen.getByLabelText("Example 1 output"), {
+        target: { value: "Berlin" },
+      });
+      fireEvent.change(screen.getByLabelText("Example 1 expected output"), {
+        target: { value: "Paris" },
+      });
+      fireEvent.change(screen.getByLabelText("Example 1 rationale"), {
+        target: { value: "Wrong city" },
+      });
+      await save();
+      expect(
+        state.updateEval.mutateAsync.mock.calls[0][0].few_shot_examples,
+      ).toEqual([
+        dataset,
+        {
+          input: "Capital of France?",
+          output: "Berlin",
+          expected_output: "Paris",
+          verdict: "fail",
+          score: 0,
+          label: "negative",
+          rationale: "Wrong city",
+        },
+      ]);
+    },
+  );
+
+  it("shows stored examples with a verdict in the editor, and Save Version keeps every one as it is", async () => {
     // The detail answer returns config.few_shot_examples as stored
     // (EvalDetailResponse.config): what the API or an earlier save wrote.
     const stored = [
@@ -176,8 +229,13 @@ describe("E731-6 EvalDetailPage & CompositeDetailPanel save integration", () => 
     render(<EvalDetailPage />);
     await finishPopulation();
 
-    expect(screen.queryByTestId("few-shot-examples-editor")).toBeNull();
-    expect(screen.queryByRole("button", { name: /Add example/i })).toBeNull();
+    expect(screen.getByLabelText("Example 1 output")).toHaveValue("Berlin");
+    expect(screen.getByLabelText("Example 1 rationale")).toHaveValue(
+      "Wrong city",
+    );
+    // The plain example stays in the selector, and is no example to judge.
+    expect(screen.getByText("Summarize doc")).toBeInTheDocument();
+    expect(screen.queryByTestId("few-shot-example-2")).toBeNull();
 
     fireEvent.change(screen.getByLabelText("LLM Prompt"), {
       target: { value: "Judge strictly the faithfulness of {{output}}" },

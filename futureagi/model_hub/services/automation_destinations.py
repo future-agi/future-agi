@@ -316,29 +316,43 @@ def write_dataset_spans(span_ids, dataset, mapping, project):
     from tracer.utils.media_offload import resolve_media
 
     spans = {sid: resolve_media(by_id[sid], project.pk) for sid in span_ids}
+    written = [
+        [
+            mapper._serialize_cell_value(
+                mapper._export_span_field_value(spans[sid], item["span_field"])
+            )
+            for item in mapping
+        ]
+        for sid in span_ids
+    ]
+    # Nobody is there to correct a row: one the dataset's schema refuses is
+    # left out, and the rule's other rows are still added.
+    mismatches = mapper._schema_mismatches(dataset.pk, mapping, written)
+    if mismatches:
+        logger.warning(
+            "automation_rule_rows_out_of_schema",
+            dataset_id=str(dataset.pk),
+            count=len(mismatches),
+            reasons=list(mismatches.values())[:3],
+        )
+        written = [row for i, row in enumerate(written) if i not in mismatches]
     rows = Row.no_workspace_objects.bulk_create(
         [
             Row(dataset=dataset, order=start_order + index)
-            for index in range(len(span_ids))
+            for index in range(len(written))
         ]
     )
     cells = [
-        Cell(
-            dataset=dataset,
-            row=row,
-            column_id=item["column_id"],
-            value=mapper._serialize_cell_value(
-                mapper._export_span_field_value(spans[sid], item["span_field"])
-            ),
-        )
-        for row, sid in zip(rows, span_ids, strict=True)
-        for item in mapping
+        Cell(dataset=dataset, row=row, column_id=item["column_id"], value=value)
+        for row, values in zip(rows, written, strict=True)
+        for item, value in zip(mapping, values, strict=True)
     ]
     Cell.no_workspace_objects.bulk_create(cells, batch_size=1000)
     return {
         "rows_created": len(rows),
         "cells_created": len(cells),
         "row_ids": [str(row.pk) for row in rows],
+        "left_out": len(mismatches),
     }
 
 
@@ -395,6 +409,7 @@ def evaluate_dataset_rule(rule, user, *, dry_run=False, cap=10000):
         if not dry_run:
             _update_rule_stats(rule, 0)
         return {"matched": 0, "sampled": 0, "added": 0, "duplicates": 0}
+    left_out = 0
     try:
         result = select_unreceipted(rule, project, workspace, user, cap)
         if result.total_matching > len(result.ids):
@@ -450,9 +465,9 @@ def evaluate_dataset_rule(rule, user, *, dry_run=False, cap=10000):
                     span_ids = list(root_ids)
                     if len(span_ids) > cap:
                         raise ValueError(AUTOMATION_RULE_MATCH_LIMIT_ERROR)
-                write_dataset_spans(
+                left_out = write_dataset_spans(
                     span_ids, dataset, rule.column_span_mapping, project
-                )
+                )["left_out"]
                 record_receipts(rule, selected, project.pk)
     except Exception as exc:
         # Expected read/identity failures surface after the write savepoint has
@@ -482,6 +497,6 @@ def evaluate_dataset_rule(rule, user, *, dry_run=False, cap=10000):
     return {
         "matched": result.total_matching,
         "sampled": len(selected),
-        "added": len(selected),
+        "added": max(0, len(selected) - left_out),
         "duplicates": 0,
     }

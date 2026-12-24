@@ -1373,6 +1373,11 @@ const WorkbenchProvider = ({ children }) => {
     async ({ index, startRun }) => {
       if (startRun) {
         const payload = getSaveTemplatePayload(index, "prompt");
+        // saveAndRun has saved every edit, so run the stored version, as the
+        // socket does. For a committed version whose stored configuration has
+        // fewer fields, sending this one would run a new draft instead, and
+        // the poll below would show this version's old answer.
+        delete payload.prompt_config;
         await axios.post(
           endpoints.develop.runPrompt.runTemplatePrompt(promptIdRef.current),
           payload,

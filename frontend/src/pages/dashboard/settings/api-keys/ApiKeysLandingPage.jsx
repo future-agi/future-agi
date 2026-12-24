@@ -20,6 +20,7 @@ import { fDateLocal } from "src/utils/format-time";
 import { LocalDateTime } from "src/components/date-time/LocalDateTime";
 import Iconify from "src/components/iconify";
 import KeysEmptyState from "src/sections/keys/view/KeysEmptyState";
+import { keyAccessLabel } from "src/sections/keys/view/keyScopes";
 import { personalKeyRows } from "src/sections/keys/view/personalKeys";
 import {
   keyNameColumnWidth,
@@ -85,11 +86,17 @@ const ApiKeysLandingPage = () => {
         const pageSize = request.endRow - request.startRow;
         const pageNumber = Math.floor(request.startRow / pageSize);
 
+        const [sort] = request.sortModel ?? [];
+
         try {
+          // The server leaves out the other kinds of key before it pages:
+          // dropped here, one of them in a page would end the list there.
           const apiParams = {
             search: debouncedSearchQuery?.length ? debouncedSearchQuery : null,
+            type: "user",
             current_page_index: pageNumber,
             page_size: pageSize,
+            ...(sort && { sort_field: sort.colId, sort_order: sort.sort }),
           };
 
           const { data } = await axios.get(endpoints.keys.getKeys, {
@@ -101,12 +108,13 @@ const ApiKeysLandingPage = () => {
           const rows = personalKeyRows(
             (data?.status ? data?.result?.table : []) ?? [],
           );
-          if (rows.length === 0 && !debouncedSearchQuery) {
+          if (pageNumber === 0 && rows.length === 0 && !debouncedSearchQuery) {
             setHasData(false);
           }
 
           params.success({
             rowData: rows,
+            rowCount: data?.result?.metadata?.total_rows,
           });
         } catch (error) {
           params.fail();
@@ -132,6 +140,8 @@ const ApiKeysLandingPage = () => {
         field: "api_key",
         flex: 1,
         minWidth: MIN_KEY_HINT_WIDTH,
+        // Only the masked hint is known here, so the server cannot order by it.
+        sortable: false,
         cellRenderer: (params) => <SecretKeyRenderer value={params.value} />,
       },
       {
@@ -139,7 +149,16 @@ const ApiKeysLandingPage = () => {
         field: "secret_key",
         flex: 1,
         minWidth: MIN_KEY_HINT_WIDTH,
+        sortable: false,
         cellRenderer: (params) => <SecretKeyRenderer value={params.value} />,
+      },
+      {
+        // What the key may do, as chosen when it was created.
+        headerName: "Access",
+        field: "scope",
+        width: 150,
+        sortable: false,
+        cellRenderer: (params) => keyAccessLabel(params.value),
       },
       {
         headerName: "Created by",
@@ -164,8 +183,7 @@ const ApiKeysLandingPage = () => {
         headerName: "Expires",
         field: "expires_at",
         flex: 1,
-        // The data source sends no sort order, so a sort arrow here would
-        // not reorder the keys.
+        // Most keys never expire, so an order by date says little here.
         sortable: false,
         cellRenderer: CellRenderer,
       },
@@ -222,7 +240,9 @@ const ApiKeysLandingPage = () => {
   };
 
   return (
-    <Box sx={{ height: "100%", pb: 9, display: "flex", flexDirection: "column" }}>
+    <Box
+      sx={{ height: "100%", pb: 9, display: "flex", flexDirection: "column" }}
+    >
       {/* On a wide screen this is one row; on a phone the description and the
           controls wrap onto their own rows, so nothing scrolls sideways. */}
       <Box

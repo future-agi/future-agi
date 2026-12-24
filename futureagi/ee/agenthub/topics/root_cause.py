@@ -145,7 +145,7 @@ def write_root_cause(project, topic, summaries: list[dict], *, spend) -> dict:
         SYSTEM,
         build_prompt(topic, summaries),
         tier=llm.THINKING,
-        max_tokens=MAX_TOKENS,
+        max_tokens=MAX_TOKENS + llm.THINKING_TOKENS,
         temperature=TEMPERATURE,
         spend=spend,
     )

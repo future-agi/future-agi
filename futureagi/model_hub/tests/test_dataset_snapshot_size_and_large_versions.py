@@ -7,6 +7,7 @@ import pytest
 from django.test import override_settings
 from django.urls import reverse
 from rest_framework import status
+from rest_framework.exceptions import ValidationError as RequestValidationError
 
 from accounts.models import Organization, User
 from accounts.models.organization_membership import OrganizationMembership
@@ -323,7 +324,8 @@ def test_delete_rows_selection_rejects_nested_column_id_without_deleting_rows():
     assert Row.objects.filter(dataset=dataset, deleted=False).count() == len(rows)
     assert DatasetVersion.objects.filter(dataset=dataset).count() == 1
 
-    with pytest.raises(ValueError, match="Unknown filter column"):
+    # The table applies a path into a JSON or array column; this one is text.
+    with pytest.raises(RequestValidationError, match="Nested dataset paths require"):
         GetDatasetTableView()._apply_filters(
             Cell.objects.filter(dataset=dataset, deleted=False),
             Row.objects.filter(dataset=dataset),

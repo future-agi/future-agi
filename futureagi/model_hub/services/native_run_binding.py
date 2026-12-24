@@ -42,6 +42,16 @@ from model_hub.services.experiment_run_writes import (
     _uuid,
     verified_prompt_evidence,
 )
+from model_hub.services.experiment_spend_cap import SPEND_CAP_LIMIT_KEY
+from model_hub.services.recorded_evaluators import (
+    DEFINITION,
+    DEFINITION_SOURCE,
+    is_definition,
+    pins_definition,
+    recorded_definition,
+    recorded_version,
+)
+from model_hub.services.trial_reducers import reducer_refusal
 from tfc.routers import force_primary
 
 
@@ -376,9 +386,10 @@ def persist_snapshot_identity(
     column_mapping,
     row_mapping,
     dataset_version=None,
+    lock_source=True,
 ):
     """Capture copied cells and exact source IDs; never infer identity by order."""
-    dataset = live_dataset(dataset, lock=True)
+    dataset = live_dataset(dataset, lock=lock_source)
     if experiment.dataset_id != dataset.id or experiment.deleted:
         raise RunWriteError("experiment is not in the snapshot dataset")
     if (
@@ -441,6 +452,7 @@ def persist_snapshot_identity(
                     row_mapping,
                 ),
             },
+            lock_dataset=lock_source,
         )
     else:
         version = DatasetVersion.no_workspace_objects.filter(
@@ -508,9 +520,11 @@ def persist_snapshot_identity(
 
 
 def _settings(requested, effective):
-    """Validate enforced native scheduling settings (trials 1..10, concurrency >= 1)."""
-    allowed = {"trials", "concurrency"}
-    if not isinstance(effective, dict) or set(effective) - allowed:
+    """Validate a native run's settings: trials, concurrency, spend cap, reducer."""
+    allowed = {"trials", "concurrency", "trial_reducer"}
+    if not isinstance(effective, dict) or set(effective) - allowed - {
+        SPEND_CAP_LIMIT_KEY
+    }:
         raise RunWriteError("effective settings must contain only enforced S1 settings")
     if (
         type(effective.get("trials")) is not int
@@ -522,11 +536,16 @@ def _settings(requested, effective):
         type(effective["concurrency"]) is not int or effective["concurrency"] < 1
     ):
         raise RunWriteError("effective concurrency must be a positive integer")
+    if "trial_reducer" in effective:
+        refusal = reducer_refusal(effective["trial_reducer"], effective["trials"])
+        if refusal:
+            raise RunWriteError(refusal)
     requested = {} if requested is None else requested
     if not isinstance(requested, dict) or set(requested) - allowed:
         raise RunWriteError("requested settings contain unsupported S1 fields")
     if any(
-        type(value) is not int or effective.get(key) != value
+        (key != "trial_reducer" and type(value) is not int)
+        or effective.get(key) != value
         for key, value in requested.items()
     ):
         raise RunWriteError("requested settings cannot be silently downgraded")
@@ -623,23 +642,11 @@ def _http_output_ancestors(snapshot, links):
     raise RunWriteError("HTTP output generation has invalid ancestry")
 
 
-def native_output_sources(
-    snapshot, variant, output, links, *, pinned=None, parent_runs=None
-):
-    """Resolve actual terminal output receipts at admission, or exact pins later.
-
-    No Cell read, row-order join or worker-side latest-run lookup is permitted.
-    Several selected rows may legitimately reference different previous runs.
-    """
+def _stored_outputs(snapshot, variant, output, examples):
+    """The finished items of ended runs that hold this output of ``examples``."""
     from model_hub.models.experiments import ExperimentRunItem
-    from model_hub.services.experiment_run_writes import _RUN_KEY
 
-    examples = {
-        str(link.version_item.example_id): str(link.snapshot_row_id) for link in links
-    }
-    candidates = ExperimentRunItem.no_workspace_objects.select_related(
-        "run__native_binding"
-    ).filter(
+    return ExperimentRunItem.no_workspace_objects.filter(
         run__native_binding__snapshot=snapshot,
         run__native_binding__variant=variant,
         run__native_binding__output_column=output,
@@ -650,6 +657,44 @@ def native_output_sources(
         trial_number=1,
         status__in=["completed", "failed", "skipped"],
         deleted=False,
+    )
+
+
+def rows_with_stored_output(snapshot, variant, output):
+    """The snapshot rows of a prompt variant that have an output to score.
+
+    A stopped run, or a fix tried on some rows, leaves the others without one:
+    native_output_sources refuses a selection that names such a row.
+    """
+    rows = {
+        str(link.version_item.example_id): str(link.snapshot_row_id)
+        for link in snapshot_examples(snapshot)
+    }
+    stored = _stored_outputs(snapshot, variant, output, rows).filter(
+        run__dataset_version_id=snapshot.dataset_version_id
+    )
+    return {
+        rows[str(example)]
+        for example in stored.values_list("example_id", flat=True).distinct()
+    }
+
+
+def native_output_sources(
+    snapshot, variant, output, links, *, pinned=None, parent_runs=None
+):
+    """Resolve actual terminal output receipts at admission, or exact pins later.
+
+    No Cell read, row-order join or worker-side latest-run lookup is permitted.
+    Several selected rows may legitimately reference different previous runs.
+    """
+    from model_hub.services.experiment_run_writes import _RUN_KEY
+
+    examples = {
+        str(link.version_item.example_id): str(link.snapshot_row_id) for link in links
+    }
+    link_of = {str(link.snapshot_row_id): link for link in links}
+    candidates = _stored_outputs(snapshot, variant, output, examples).select_related(
+        "run__native_binding"
     )
     http_links = None
     http_parents = {}
@@ -733,18 +778,8 @@ def native_output_sources(
         if (
             not receipt.get("payload_hash")
             or _digest(identity) != item.run.native_binding.request_hash
-            or item.input
-            != next(
-                link.version_item.input
-                for link in links
-                if str(link.snapshot_row_id) == row_id
-            )
-            or item.expected
-            != next(
-                link.version_item.expected
-                for link in links
-                if str(link.snapshot_row_id) == row_id
-            )
+            or item.input != link_of[row_id].version_item.input
+            or item.expected != link_of[row_id].version_item.expected
         ):
             raise RunWriteError("eval-only output has no immutable receipt identity")
         verified_prompt_evidence(item)
@@ -821,11 +856,12 @@ def native_evaluator_version(
         if retired_ok
         else EvalTemplateVersion.no_workspace_objects.filter(deleted=False)
     )
-    pin = (
-        versions.filter(pk=recorded["evaluator_version_id"]).first()
-        if recorded is not None
-        else EvalTemplateVersion.objects.resolve_for_metric(metric)
-    )
+    if recorded is None:
+        pin = recorded_version(metric, dataset.organization_id, workspace_id)
+    elif pins_definition(recorded):
+        pin = recorded_definition(template, recorded)
+    else:
+        pin = versions.filter(pk=recorded["evaluator_version_id"]).first()
     if (
         pin is None
         or (pin.deleted and not retired_ok)
@@ -921,6 +957,7 @@ def native_evaluator_pins(
                 "definition_sha256": definition_sha256(pin),
                 "template_id": str(template.id),
                 "version_number": pin.version_number,
+                **({DEFINITION_SOURCE: DEFINITION} if is_definition(pin) else {}),
                 "binding_config": {"sha256": _digest(metric.config)},
                 "binding_model": {"sha256": _digest(metric.model)},
                 "output_type_normalized": pin.output_type_normalized,

@@ -316,11 +316,18 @@ def _claim_batch_sync(task_id: str, n: int) -> dict:
     the same row, then returns the claimed entry ids for the workflow to fan out
     one ``run_eval_entry`` activity per id. Returns ``{"entry_ids": []}`` when no
     pending work remains, which the drain loop treats as "batch is drained".
+
+    With nothing to claim, ``retry_in`` is added when a running historical task
+    still has entries waiting for the task its run condition reads: the seconds
+    until the first of them may be claimed. A continuous task polls anyway.
     """
     close_old_connections()
     try:
-        from tracer.models.eval_task import EvalTask
-        from tracer.services.eval_tasks.entries import claim_pending_batch
+        from tracer.models.eval_task import EvalTask, EvalTaskStatus, RunType
+        from tracer.services.eval_tasks.entries import (
+            claim_pending_batch,
+            seconds_until_due,
+        )
 
         task = EvalTask.objects.get(id=task_id)
         _require_instant_eval_license(task)
@@ -345,7 +352,17 @@ def _claim_batch_sync(task_id: str, n: int) -> dict:
             connection.execute_wrapper(track_submission),
         ):
             entries = claim_pending_batch(task, n)
-        return {"entry_ids": [str(e.id) for e in entries]}
+        claimed: dict[str, Any] = {"entry_ids": [str(e.id) for e in entries]}
+        if (
+            not entries
+            and task.run_condition
+            and task.run_type != RunType.CONTINUOUS
+            and task.status == EvalTaskStatus.RUNNING
+        ):
+            retry_in = seconds_until_due(task)
+            if retry_in is not None:
+                claimed["retry_in"] = retry_in
+        return claimed
     finally:
         close_old_connections()
 
@@ -809,13 +826,19 @@ def _finalize_task_sync(task_id: str) -> dict:
     pending/running; otherwise it's a no-op returning ``finalized=False`` (the
     loop keeps draining). Only the historical workflow calls this at end-of-drain
     — continuous tasks never finalize.
+
+    A task whose weekly spend limit held rows back is not completed: it is
+    paused, so Resume takes those rows up again once the limit allows it.
     """
     close_old_connections()
     try:
         from django.utils import timezone
 
         from tracer.models.eval_task import EvalTask, EvalTaskStatus
-        from tracer.selectors.eval_tasks.progress import has_undrained_work
+        from tracer.selectors.eval_tasks.progress import (
+            has_undrained_work,
+            held_by_spend_limit,
+        )
 
         task = EvalTask.objects.get(id=task_id)
         if has_undrained_work(task):
@@ -824,15 +847,20 @@ def _finalize_task_sync(task_id: str) -> dict:
                 "finalized": False,
                 "status": task.status or "",
             }
-        task.status = EvalTaskStatus.COMPLETED
-        task.failure_reason = None
-        task.end_time = timezone.now()
-        task.save(update_fields=["status", "failure_reason", "end_time"])
+        if held_by_spend_limit(task):
+            task.status = EvalTaskStatus.PAUSED
+            task.failure_reason = None
+            task.save(update_fields=["status", "failure_reason", "updated_at"])
+        else:
+            task.status = EvalTaskStatus.COMPLETED
+            task.failure_reason = None
+            task.end_time = timezone.now()
+            task.save(update_fields=["status", "failure_reason", "end_time"])
         _prewarm_instant_summary(task_id)
         return {
             "task_id": str(task_id),
             "finalized": True,
-            "status": str(EvalTaskStatus.COMPLETED),
+            "status": str(task.status),
         }
     finally:
         close_old_connections()
@@ -863,6 +891,9 @@ def _prewarm_instant_summary(task_id: str) -> None:
 # Poll a busy sampling cohort lease until it can have expired.
 _BUSY_LEASE_POLL_SECONDS = 10
 _BUSY_LEASE_MARGIN_SECONDS = 30
+# How long a claim waits for entries that wait for an upstream task: past the
+# longest pause between two looks at one (``gates.UPSTREAM_BACKOFF_CAP``).
+_WAITING_CLAIM_SECONDS = 330
 _busy_clock = time.monotonic
 
 
@@ -968,10 +999,19 @@ async def reconcile_eval_task_activity(
 @activity.defn
 @database_control_activity()
 async def claim_eval_batch_activity(input: ClaimBatchInput) -> ClaimBatchOutput:
+    claim = otel_sync_to_async(_claim_batch_sync, thread_sensitive=False)
     async with Heartbeater():
-        result = await otel_sync_to_async(_claim_batch_sync, thread_sensitive=False)(
-            input.task_id, input.n
-        )
+        result = await claim(input.task_id, input.n)
+        # Every pending entry waits for the upstream task: wait here for the
+        # first one due. An empty claim would send the drain into its ten-minute
+        # idle waits, whose number is capped for entries a dead worker left.
+        # Each round reads the task again, so a pause ends the wait.
+        deadline = _busy_clock() + _WAITING_CLAIM_SECONDS
+        while result.get("retry_in") is not None and _busy_clock() < deadline:
+            await _busy_wait(
+                min(max(result["retry_in"], 1.0), _BUSY_LEASE_POLL_SECONDS)
+            )
+            result = await claim(input.task_id, input.n)
     logger.info(
         "eval_task_batch_claimed",
         task_id=str(input.task_id),

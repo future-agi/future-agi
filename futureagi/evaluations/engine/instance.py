@@ -544,10 +544,16 @@ def resolve_custom_code_spec(
     - Code that calls model serving is ``system`` only on a saved system template
       or as an exact copy: the backend scores ``system`` code of that kind as
       the built-in eval, which must never stand in for code a user changed.
+
+    The code decides the language, as the evaluator page says. The configured
+    one counts only when the code could be either: it is "python" for every
+    eval created without one, and a built-in can take an input of that name
+    (syntax_validation's ``language``).
     """
     from agentic_eval.core_evals.fi_evals.function.internal_service_code import (
         builtin_for_internal_service_code,
     )
+    from agentic_eval.core_evals.fi_utils.fi_code_execution import language_of_code
     from agentic_eval.core_evals.fi_utils.sandbox import (
         CODE_PROVENANCE_SYSTEM,
         CODE_PROVENANCE_UNKNOWN,
@@ -582,7 +588,7 @@ def resolve_custom_code_spec(
             or template_config.get("code_language")
         )
 
-    selected_language = (
+    selected_language = language_of_code(selected_code) or (
         raw_lang.strip().lower()
         if isinstance(raw_lang, str) and raw_lang.strip()
         else None

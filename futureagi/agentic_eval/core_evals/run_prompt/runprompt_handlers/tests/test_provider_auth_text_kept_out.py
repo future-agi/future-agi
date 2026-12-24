@@ -112,15 +112,28 @@ class _HttpStatusWrapper(Exception):
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("status_code", [401, 403])
-def test_custom_tts_and_stt_http_status_wrappers_get_fixed_ws_message(status_code):
-    handler = SpeechAPIHandler(_context("tts-1", uses_saved_provider_key=False))
+@pytest.mark.parametrize(
+    "status_code, saved_key, expected",
+    [
+        (401, False, "The provider rejected this model's credentials."),
+        # The row fails with the same text; only a LiteLLM authentication error
+        # is recorded as a rejected key.
+        (401, True, "Authentication failed:"),
+        # A 403 refuses the request, not the key.
+        (403, False, "The provider refused this request (403)."),
+        (403, True, "The provider refused this request (403)."),
+    ],
+)
+def test_custom_tts_and_stt_http_status_wrappers_get_fixed_ws_message(
+    status_code, saved_key, expected
+):
+    handler = SpeechAPIHandler(_context("tts-1", uses_saved_provider_key=saved_key))
     err = _HttpStatusWrapper(f"Provider rejected key: {SECRET}", status_code)
 
     text = handler._ws_error_text(err)
 
     assert SECRET not in text
-    assert text.startswith("The provider rejected this model's credentials.")
+    assert text.startswith(expected)
 
 
 @pytest.mark.unit

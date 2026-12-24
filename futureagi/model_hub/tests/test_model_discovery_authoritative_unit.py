@@ -312,11 +312,41 @@ def test_native_key_save_writes_models_list(listing_enabled, api_key_updates):
     stored = api_key_updates.updates[-1][1]["config_json"]
     # Stored encrypted like every config_json value, and read back decrypted.
     assert "gpt-6" not in str(stored)
-    assert ApiKey().decrypt_json(stored)["models_list"] == ["gpt-6", "gpt-6-sol"]
+    assert ApiKey().decrypt_json(stored) == {
+        "provider_listing": ["gpt-6", "gpt-6-sol"],
+        "provider_listing_authoritative": True,
+    }
     # The discovery keys are not credentials: the key stays the credential.
     assert api_key.actual_json == {}
     assert api_key.actual_key == "sk-test-native-key"
     assert "gpt" not in (api_key.masked_actual_key or "")
+
+
+def _v168_extract_models_list(raw_cfg):
+    """How v1.68.0 reads a saved key's listing (its gateway_provider_keys.py,
+    ``_extract_models_list_from_api_key``): from config_json as stored."""
+    models_list = raw_cfg.get("models_list") or raw_cfg.get("discovered_models")
+    if not isinstance(models_list, list):
+        return [], False
+    return models_list, bool(raw_cfg.get("models_catalog_authoritative", False))
+
+
+def test_v168_finds_no_listing_on_a_key_saved_by_this_version(
+    api_key_updates, settings
+):
+    """Both versions share the row during a rollout and after a rollback. v1.68.0
+    would take the encrypted ids for the provider's catalog and refuse every
+    real model of that provider."""
+    settings.FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET = False
+    api_key = _native_key()
+    # As a pre-release build stored it: the older names go with the next listing.
+    api_key._actual_json = {"models_list": ["o3"], "models_catalog_authoritative": True}
+
+    api_key.record_discovered_models(["gpt-4o-mini", "gpt-5", "o3", "tts-1"])
+
+    stored = api_key_updates.updates[-1][1]["config_json"]
+    assert _v168_extract_models_list(stored) == ([], False)
+    assert api_key.discovered_models == (["gpt-4o-mini", "gpt-5", "o3", "tts-1"], True)
 
 
 @pytest.mark.parametrize(
@@ -446,6 +476,23 @@ def test_authoritative_discovery_drops_stale_bundled_ids_for_that_provider_only(
     assert manager.find_hidden_model(stale)["model_name"] == stale
 
 
+@pytest.mark.parametrize("authoritative", [{"openai"}, set()])
+def test_a_listed_bare_id_is_the_bundled_prefixed_model(authoritative):
+    """OpenAI lists "tts-1"; the bundled row with its voices is "openai/tts-1"."""
+    manager = _manager_with(
+        [{"model_name": "tts-1", "providers": "openai", "mode": "tts"}], authoritative
+    )
+    rows = [m for m in manager.models if m["model_name"].endswith("tts-1")]
+    [row] = [m for m in rows if m["providers"] == "openai"]
+
+    assert row["model_name"] == "openai/tts-1"
+    assert len(row["supported_voices"]) == 6
+    assert manager.find_hidden_model("openai/tts-1") is None
+    # A saved reference to the bare id still resolves.
+    assert manager.resolve_model_alias("tts-1") == ("openai", "tts-1")
+    assert len(manager.find_hidden_model("tts-1")["supported_voices"]) == 6
+
+
 def test_retired_ids_are_hidden_but_saved_references_resolve():
     manager = LiteLLMModelManager(model_name="")
     names = {m["model_name"] for m in manager.models}
@@ -470,11 +517,12 @@ def test_client_config_json_cannot_carry_discovery_keys():
                 "api_version": "2024-02-01",
                 "models_list": ["forged"],
                 "models_catalog_authoritative": True,
+                "provider_listing": ["forged"],
+                "provider_listing_authoritative": True,
             },
         }
     )
-    assert "models_list" not in payload["config_json"]
-    assert "models_catalog_authoritative" not in payload["config_json"]
+    assert set(payload["config_json"]) == {"api_base", "api_key", "api_version"}
 
 
 def test_failed_listing_restores_the_previous_flag_as_it_was(

@@ -19,10 +19,10 @@ vi.mock("../alignmentApi", () => ({
   },
 }));
 /* eslint-disable react/prop-types */
-// The tab must not mount ComparePanel or TrainJudgePanel: stand-ins show it.
+// The panels have their own tests (judge-panels.test.jsx); here: what they get.
 vi.mock("../ComparePanel", () => ({
-  default: () => (
-    <div data-testid="compare-control">Compare with another judge</div>
+  default: ({ report }) => (
+    <div data-testid="compare-control">{report.judge_model}</div>
   ),
 }));
 vi.mock("../ImproveJudgePanel", () => ({
@@ -32,7 +32,9 @@ vi.mock("../ImproveJudgePanel", () => ({
   },
 }));
 vi.mock("../TrainJudgePanel", () => ({
-  default: ({ mode }) => <div data-testid="train-control">{mode}</div>,
+  default: ({ report }) => (
+    <div data-testid="train-control">{report.judge_model}</div>
+  ),
 }));
 vi.mock("../CheckedVersions", () => ({ default: () => null }));
 vi.mock("../ConfidencePanel", () => ({
@@ -136,15 +138,18 @@ describe("show-all Agreement with the stored-report contract", () => {
     expect(screen.getByTestId("w7-cand-0")).toHaveTextContent("rows: 50%");
   });
 
-  it("mounts improvement and confidence, never compare or training, for categorical reports", () => {
+  it("mounts every panel for categorical reports, and compares the dataset's own judge", () => {
+    state.data.report.judge_model = "gpt-4o";
     state.data.improvement = {
       mode: "improve", judge_model: "turing_large", version: null, from_saved: false,
     };
     mount();
     expect(screen.getByTestId("improve-control")).toHaveTextContent("improve");
     expect(screen.getByTestId("confidence-control")).toBeInTheDocument();
-    expect(screen.queryByTestId("compare-control")).toBeNull();
-    expect(screen.queryByTestId("train-control")).toBeNull();
+    // Improve edits the evaluator; the stored scores are the dataset judge's.
+    expect(state.report.judge_model).toBe("turing_large");
+    expect(screen.getByTestId("compare-control")).toHaveTextContent("gpt-4o");
+    expect(screen.getByTestId("train-control")).toHaveTextContent("gpt-4o");
     expect(state.params).toEqual({
       source: null, dataset_id: null, label_id: null, include: "pairs",
     });
@@ -163,9 +168,7 @@ describe("show-all Agreement with the stored-report contract", () => {
     expect(screen.getByTestId("w7-kappa-strength")).toHaveTextContent(
       "Moderate (κ) · 3/4 exact match",
     );
-    expect(screen.queryByTestId("compare-control")).toBeNull();
     expect(screen.getByTestId("improve-control")).toBeEmptyDOMElement();
-    expect(screen.queryByTestId("train-control")).toBeNull();
     expect(screen.getByTestId("confidence-control")).toBeInTheDocument();
   });
 
@@ -269,7 +272,7 @@ describe("show-all Agreement with the stored-report contract", () => {
     expect(screen.queryByTestId("w7-agreement-matrix")).toBeNull();
   });
 
-  it("preserves enriched reports without treating the legacy improve mode as training support", () => {
+  it("preserves enriched reports and the legacy improve mode", () => {
     const enriched = {
       ...state.data.report,
       source_key: KEY,
@@ -291,8 +294,6 @@ describe("show-all Agreement with the stored-report contract", () => {
     expect(screen.getByTestId("w7-dis-Example 1")).toHaveTextContent("Saved output");
     expect(screen.getByTestId("w7-dis-Example 1")).toHaveTextContent("A supplied review");
     expect(screen.getByTestId("improve-control")).toHaveTextContent("improve");
-    expect(screen.queryByTestId("train-control")).toBeNull();
-    expect(screen.queryByTestId("compare-control")).toBeNull();
     expect(screen.getByTestId("w7-cell-Fail-Pass")).not.toBeDisabled();
   });
 

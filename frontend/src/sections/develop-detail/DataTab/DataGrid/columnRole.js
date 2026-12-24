@@ -1,10 +1,7 @@
 import { enqueueSnackbar } from "notistack";
 import axios, { endpoints } from "src/utils/axios";
+import { refusalSentence } from "../Versions/classicWrites";
 import { ROLE_LABEL } from "./dataGridView";
-
-// The server does not store a column's role yet: edit_dataset_behavior and
-// add_static_column drop it. Every control that sets one stays hidden.
-export const COLUMN_ROLES_SAVED = false;
 
 // G3 "Set role ▸": persists `column_config[id].role` through
 // edit_dataset_behavior and patches the cached column configs so the header
@@ -51,8 +48,11 @@ export async function saveColumnRole({ queryClient, datasetId, column, role }) {
         : `${column.name} has no role`,
       { variant: "success" },
     );
-  } catch {
-    enqueueSnackbar("Couldn't change the column role.", { variant: "error" });
+  } catch (error) {
+    enqueueSnackbar(
+      refusalSentence(error, "Couldn't change the column role."),
+      { variant: "error" },
+    );
   } finally {
     // Header stats depend on the role (e.g. `4 empty` on Expected columns).
     queryClient.invalidateQueries({

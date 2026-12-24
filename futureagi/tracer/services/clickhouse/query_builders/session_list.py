@@ -253,6 +253,11 @@ class SessionListQueryBuilder(BaseQueryBuilder):
         "total_traces_count": "traces_count",
     }
 
+    # A duration filter compares whole seconds, as the session graph does
+    # (``session_duration``) and saved views expect: "equals 30" matches 30.4 s.
+    # The selected ``duration`` keeps its fraction for display and sorting.
+    _DURATION_FILTER_SQL = "dateDiff('second', min(start_time), max(end_time))"
+
     MESSAGE_FILTER_MAP: dict[str, str] = {
         "first_message": "first_message",
         "last_message": "last_message",
@@ -4574,6 +4579,9 @@ class SessionListQueryBuilder(BaseQueryBuilder):
             ch_col = (
                 self.SESSION_FILTER_MAP.get(col_id) or self.MESSAGE_FILTER_MAP[col_id]
             )
+            if col_id == "duration" and not self._has_resolved_span_source():
+                # The sampling statements select whole seconds as ``duration``.
+                ch_col = self._DURATION_FILTER_SQL
 
             if col_id in self.MESSAGE_FILTER_MAP:
                 if filter_op in ("is_null", "is_not_null"):

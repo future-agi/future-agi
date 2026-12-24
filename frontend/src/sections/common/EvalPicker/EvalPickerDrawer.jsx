@@ -460,6 +460,9 @@ const EvalPickerDrawer = ({
   hideCompositeCreate = false,
   // Opt-in: the context options a new eval starts with, ticked and untickable.
   defaultContextOptions = null,
+  // Opt-in: the caller has run its evals already, and evaluates those rows
+  // again once an eval on it runs another version.
+  hasEarlierResults = false,
 }) => {
   const [currentStep, setCurrentStep] = useState("list");
   const drawerSize =
@@ -530,6 +533,7 @@ const EvalPickerDrawer = ({
         requireInputs={requireInputs}
         hideCompositeCreate={hideCompositeCreate}
         defaultContextOptions={defaultContextOptions}
+        hasEarlierResults={hasEarlierResults}
       >
         <EvalPickerContent
           onStepChange={setCurrentStep}
@@ -590,6 +594,7 @@ EvalPickerDrawer.propTypes = {
   requireInputs: PropTypes.bool,
   hideCompositeCreate: PropTypes.bool,
   defaultContextOptions: PropTypes.arrayOf(PropTypes.string),
+  hasEarlierResults: PropTypes.bool,
 };
 
 export default EvalPickerDrawer;

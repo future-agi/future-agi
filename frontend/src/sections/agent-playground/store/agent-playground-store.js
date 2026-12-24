@@ -13,6 +13,7 @@ import {
 } from "../utils/constants";
 import { parseVersionResponse } from "../utils/versionPayloadUtils";
 import { getPromptResponseDataSchema } from "../utils/promptPortUtils";
+import { renameSettingsReferences } from "../utils/stepReferences";
 import _ from "lodash";
 import { useWorkflowRunStore } from "./workflow-run-store";
 
@@ -710,7 +711,8 @@ export const useAgentPlaygroundStore = create(
         });
       },
 
-      // Propagate variable renames to all downstream nodes' message content
+      // Propagate variable renames to the messages, mappings and settings of all
+      // downstream nodes
       propagateVariableRename: (
         nodeId,
         oldLabel,
@@ -784,6 +786,13 @@ export const useAgentPlaygroundStore = create(
                 },
               };
             }
+          }
+
+          // Update the settings of HTTP requests and of steps set up through the API
+          const settings = renameSettingsReferences(node, oldPrefix, newPrefix);
+          if (!_.isEqual(settings, node.data?.config)) {
+            nodeChanged = true;
+            updatedConfig = settings;
           }
 
           if (nodeChanged) {

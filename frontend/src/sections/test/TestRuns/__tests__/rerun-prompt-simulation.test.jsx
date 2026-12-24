@@ -163,6 +163,68 @@ describe("Re-Run Simulation on the selected runs of a run test", () => {
     },
   );
 
+  it.each([
+    [
+      "nothing was re-run",
+      {
+        message:
+          "Nothing was rerun (call_and_eval): Test execution is in 'running' status",
+        overall_success_count: 0,
+        overall_failure_count: 0,
+        results: [
+          {
+            test_execution_id: "run-1",
+            success_count: 0,
+            failure_count: 0,
+            successful_reruns: [],
+            failed_reruns: [],
+            skipped: true,
+            reason: "Test execution is in 'running' status",
+          },
+        ],
+      },
+      "error",
+    ],
+    [
+      "one call was left out",
+      {
+        message:
+          "Bulk test execution rerun started (call_and_eval); 1 not rerun: snapshot failed",
+        overall_success_count: 1,
+        overall_failure_count: 1,
+        results: [
+          {
+            test_execution_id: "run-1",
+            success_count: 1,
+            failure_count: 1,
+            successful_reruns: ["call-1"],
+            failed_reruns: [
+              { call_execution_id: "call-2", error: "snapshot failed" },
+            ],
+            dispatch_error: null,
+          },
+        ],
+      },
+      "warning",
+    ],
+  ])("does not call it a success when %s", async (_case, data, variant) => {
+    mocks.toggledNodes = ["run-1"];
+    mocks.post.mockResolvedValueOnce({ data });
+    renderSelection();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Re-Run Simulation (1)" }),
+    );
+    const dialog = screen.getByRole("dialog", { name: /Re-Run Simulation/ });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Re-Run" }));
+
+    await waitFor(() =>
+      expect(mocks.snackbar).toHaveBeenCalledWith(data.message, { variant }),
+    );
+    expect(mocks.snackbar).toHaveBeenCalledTimes(1);
+    expect(mocks.refresh).toHaveBeenCalled();
+  });
+
   it("shows the server's sentence when a prompt simulation has no prompt version selected", async () => {
     mocks.testData = { source_type: "prompt", prompt_template: "prompt-1" };
     mocks.toggledNodes = ["run-1", "run-2"];

@@ -21,6 +21,7 @@ from django.db.models import (
     When,
 )
 from django.db.models.functions import Cast, Length, Substr
+from rest_framework.exceptions import ValidationError
 
 from model_hub.models.dataset_collab_translate import DatasetTranslation
 from model_hub.models.dataset_versions import DatasetVersion, DatasetVersionItem
@@ -32,7 +33,9 @@ from model_hub.services.bounded_dataset_read import (
     BoundedDatasetReadLimitExceeded,
     assert_bounded_projection,
     bounded_dataset_read,
+    rows_with_ids,
 )
+from model_hub.services.dataset_row_state import ARCHIVED, with_row_status
 from model_hub.services.dataset_table_snapshot import (
     DATASET_TABLE_EXACT_MAX_CELL_VALUE_BYTES as MAX_LANGUAGE_VALUE_BYTES,
 )
@@ -57,6 +60,7 @@ LANGUAGES = {
     "hi-Latn": "Hinglish",
     "ar": "Arabic",
 }
+OTHER_LANGUAGE = "__other__"
 MAX_TEXT = 12000
 SCRIPTS = [
     ("ko", "[가-힯ᄀ-ᇿ]"),
@@ -93,7 +97,11 @@ WORDS = {
     "aaya aayi aaye ho sakta sakti hua hui maine mujhe galat kyun "
     "wala wali bhi se haan bilkul ji gaya gayi raha rahi",
 }
-WORD_SETS = {code: set(words.split()) for code, words in WORDS.items()}
+# Each word with the languages that list it: one lookup a word, not one a language.
+WORD_LANGUAGES: dict[str, list[str]] = {}
+for _code, _words in WORDS.items():
+    for _word in set(_words.split()):
+        WORD_LANGUAGES.setdefault(_word, []).append(_code)
 LETTERS = {"es": "[ñ¿¡]", "de": "[ßäöü]", "fr": "[çèêëœîïûù]", "pt": "[ãõ]"}
 SCRIPT_PATTERNS = [(code, re.compile(pattern)) for code, pattern in SCRIPTS]
 LETTER_PATTERNS = [(code, re.compile(pattern)) for code, pattern in LETTERS.items()]
@@ -111,7 +119,9 @@ def detect(text, *, deadline=None):
     checkpoint()
     if not isinstance(text, str) or not text.strip():
         return None
-    for code, pattern in SCRIPT_PATTERNS:
+    # Every script and marker letter is outside ASCII.
+    plain = text.isascii()
+    for code, pattern in () if plain else SCRIPT_PATTERNS:
         checkpoint()
         found = pattern.search(text)
         checkpoint()
@@ -119,12 +129,12 @@ def detect(text, *, deadline=None):
             return code
     scores = dict.fromkeys(LANGUAGES, 0)
     lowered = text.lower()
-    for index, match in enumerate(re.finditer(WORD_PATTERN, lowered)):
+    for index, match in enumerate(WORD_PATTERN.finditer(lowered)):
         if index % 256 == 0:
             checkpoint()
-        for code, words in WORD_SETS.items():
-            scores[code] += match.group() in words
-    for code, pattern in LETTER_PATTERNS:
+        for code in WORD_LANGUAGES.get(match[0], ()):
+            scores[code] += 1
+    for code, pattern in () if plain else LETTER_PATTERNS:
         checkpoint()
         scores[code] += 2 * len(pattern.findall(lowered))
     checkpoint()
@@ -268,13 +278,12 @@ def _language_values(projection, *, limit, deadline):
     return values
 
 
-@bounded_dataset_read()
-def language_statistics(dataset, columns, rows, *, deadline=None):
-    deadline = deadline or BoundedDatasetReadDeadline.start()
+def _row_languages(dataset, columns, rows, deadline):
+    """``{row id: language code or None}`` from the dataset's input columns."""
     deadline.checkpoint()
     inputs = [column for column in columns if role(dataset, column) == "input"]
     if not inputs:
-        return None, []
+        return {}
     assert_bounded_projection(column_count=len(inputs), page_row_count=1)
     # Callers pass scoped columns, but objects may predate a soft deletion.
     # Resolve liveness once to literal keys, never inside the cell scan.
@@ -288,7 +297,7 @@ def language_statistics(dataset, columns, rows, *, deadline=None):
     )
     inputs = [column for column in inputs if column.id in live_columns]
     if not inputs:
-        return None, []
+        return {}
     rows = rows.filter(dataset_id=dataset.pk, deleted=False)
     column_order = {column.id: index for index, column in enumerate(inputs)}
     # Reserve small-value slots instead of a maximum-sized cell for every row.
@@ -446,23 +455,45 @@ def language_statistics(dataset, columns, rows, *, deadline=None):
                 deadline.checkpoint()
         last_id, last_order = batch[-1]
         after = Q(order__gt=last_order) | Q(order=last_order, id__gt=last_id)
-    counts: Counter[str] = Counter()
-    for code in row_languages.values():
-        deadline.checkpoint()
-        if code:
-            counts[code] += 1
-    language = max(LANGUAGES, key=lambda code: counts[code]) if counts else None
-    others = []
-    for row, code in row_languages.items():
-        deadline.checkpoint()
-        if code and code != language:
-            others.append(str(row))
+    return row_languages
+
+
+def _main_language(row_languages):
+    """The language most rows are in; the catalog order settles a tie."""
+    counts = Counter(code for code in row_languages.values() if code)
+    return max(LANGUAGES, key=lambda code: counts[code]) if counts else None
+
+
+@bounded_dataset_read()
+def language_statistics(dataset, columns, rows, *, deadline=None):
+    deadline = deadline or BoundedDatasetReadDeadline.start()
+    row_languages = _row_languages(dataset, columns, rows, deadline)
+    language = _main_language(row_languages)
+    others = [
+        str(row) for row, code in row_languages.items() if code and code != language
+    ]
+    if others:
+        # The grid hides archived rows, so its "Show them" can't show those.
+        deadline.before_query()
+        archived = set(
+            with_row_status(rows)
+            .filter(_row_status=ARCHIVED)
+            .values_list("id", flat=True)
+        )
+        others = [row for row in others if UUID(row) not in archived]
+    deadline.checkpoint()
     return language, others
 
 
 @bounded_dataset_read()
-def filter_other_language_rows(dataset, rows, *, deadline):
-    """Use the summary's full dataset, not a prior filter's changed majority."""
+def filter_language_rows(dataset, rows, values, *, negative, deadline):
+    """Rows in one of these languages; ``__other__`` is any but the main one.
+
+    Use the summary's full dataset, not a prior filter's changed majority. A row
+    whose language is unknown is in none of them, so only ``negative`` keeps it.
+    """
+    if not set(values) <= {*LANGUAGES, OTHER_LANGUAGE}:
+        raise ValidationError({"filters": "Unknown language in the filter."})
     deadline.before_query()
     columns = text_columns(
         Column.no_workspace_objects.filter(deleted=False).only(
@@ -472,10 +503,21 @@ def filter_other_language_rows(dataset, rows, *, deadline):
         dataset,
     )
     live = Row.no_workspace_objects.filter(dataset=dataset, deleted=False)
-    _, other_ids = language_statistics(dataset, columns, live, deadline=deadline)
+    row_languages = _row_languages(dataset, columns, live, deadline)
+    wanted = set(values)
+    if OTHER_LANGUAGE in wanted:
+        wanted |= LANGUAGES.keys() - {_main_language(row_languages)}
+    matching = [
+        row
+        for row, code in row_languages.items()
+        if (code is not None and code in wanted) != negative
+    ]
+    if negative and not row_languages:
+        # No input column says a language: nothing is dropped.
+        return rows
     # The caller resolved dataset through tenant/workspace authorization. Keep
     # its row scope too; a live predicate must never widen the reader's set.
-    return rows.filter(id__in=other_ids)
+    return rows_with_ids(rows, matching)
 
 
 def historical_row(dataset, row_id, version):

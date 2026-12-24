@@ -429,7 +429,7 @@ export default function ChatInput({
           }}
         >
           <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
-            <ContextSelector />
+            <ContextSelector store={useChatStore} />
             <IconButton
               size="small"
               title="Attach file"

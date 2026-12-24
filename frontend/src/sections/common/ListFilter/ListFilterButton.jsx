@@ -77,7 +77,14 @@ ScalarInput.propTypes = {
   label: PropTypes.string,
 };
 
-function ValueInput({ field, cond, facets, labelOf, onValue }) {
+function ValueInput({
+  field,
+  cond,
+  facets,
+  labelOf,
+  onValue,
+  loading = false,
+}) {
   const op = cond.filter_config.filter_op;
   const v = cond.filter_config.filter_value;
   if (isNoValueOp(op)) return null;
@@ -87,7 +94,10 @@ function ValueInput({ field, cond, facets, labelOf, onValue }) {
       <Autocomplete
         multiple
         size="small"
-        freeSolo={!options.length}
+        // Without a list of values one is typed; while it loads, wait for it.
+        freeSolo={!options.length && !loading}
+        loading={loading}
+        loadingText="Loading values…"
         options={options.map((o) => String(o.value))}
         value={(Array.isArray(v) ? v : []).map(String)}
         onChange={(_, next) => onValue(next)}
@@ -172,6 +182,7 @@ ValueInput.propTypes = {
   facets: PropTypes.object,
   labelOf: PropTypes.func,
   onValue: PropTypes.func.isRequired,
+  loading: PropTypes.bool,
 };
 
 /** Only complete conditions are sent. */
@@ -186,6 +197,9 @@ export default function ListFilterButton({
   labelOf,
   title = "Filter",
   disabled = false,
+  onOpen,
+  valuesLoading = false,
+  valuesError = null,
 }) {
   const [anchor, setAnchor] = useState(null);
   const [draft, setDraft] = useState(filters ?? []);
@@ -246,6 +260,7 @@ export default function ListFilterButton({
           onClick={(e) => {
             setDraft(filters ?? []);
             setAnchor(e.currentTarget);
+            onOpen?.();
           }}
           aria-haspopup="dialog"
           // The list toolbar's text-button look (as View and Group by).
@@ -273,6 +288,16 @@ export default function ListFilterButton({
           >
             {title}
           </Typography>
+          {valuesError && (
+            <Typography
+              typography="s2"
+              color="error.main"
+              role="alert"
+              sx={{ mb: 1 }}
+            >
+              {valuesError}
+            </Typography>
+          )}
           {!draft.length && (
             <Typography typography="s2" color="text.secondary" sx={{ mb: 1 }}>
               No conditions yet.
@@ -350,6 +375,7 @@ export default function ListFilterButton({
                           facets={facets}
                           labelOf={labelOf}
                           onValue={(v) => setValue(i, v)}
+                          loading={valuesLoading}
                         />
                       </Box>
                     )}
@@ -424,4 +450,8 @@ ListFilterButton.propTypes = {
   labelOf: PropTypes.func,
   title: PropTypes.string,
   disabled: PropTypes.bool,
+  // A host that reads the value lists only when they are needed.
+  onOpen: PropTypes.func,
+  valuesLoading: PropTypes.bool,
+  valuesError: PropTypes.string,
 };

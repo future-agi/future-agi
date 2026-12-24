@@ -20,8 +20,10 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext, override_settings
 from django.utils import timezone
 from rest_framework import status
+from rest_framework.test import APIClient
 from rest_framework.utils.encoders import JSONEncoder
 
+from accounts.models.user import OrgApiKey
 from model_hub.models.annotation_queues import AnnotationExportJob, QueueItem
 from model_hub.models.choices import (
     AnnotationExportJobStatus,
@@ -254,6 +256,66 @@ def test_scheduled_export_uses_declared_response_serializer(
     }
     contract = QueueExportScheduledResponseSerializer(data=response.json())
     assert contract.is_valid(), contract.errors
+
+
+def _api_key_client(organization, workspace, user):
+    key = OrgApiKey.objects.create(
+        name="queue export key",
+        organization=organization,
+        workspace=workspace,
+        user=user,
+        type="user",
+    )
+    client = APIClient()
+    client.credentials(HTTP_X_API_KEY=key.api_key, HTTP_X_SECRET_KEY=key.secret_key)
+    return client
+
+
+@pytest.mark.django_db(transaction=True)
+@override_settings(ANNOTATION_EXPORT_SYNC_MAX=1)
+@pytest.mark.parametrize("export_format", ["json", "csv"])
+def test_oversize_export_with_an_api_key_is_refused_not_scheduled(
+    organization, workspace, user, export_format
+):
+    """Released SDKs would save the body of a 202 as the annotations."""
+    seed = _build_dataset_queue(
+        organization=organization, workspace=workspace, user=user, n_rows=2
+    )
+    with mock.patch("tfc.temporal.drop_in.runner.start_activity_sync") as start:
+        response = _api_key_client(organization, workspace, user).get(
+            EXPORT_URL.format(queue_id=seed["queue"].id)
+            + f"?export_format={export_format}"
+        )
+
+    assert response.status_code == status.HTTP_413_REQUEST_ENTITY_TOO_LARGE
+    body = response.json()
+    assert body["status"] is False
+    assert body["code"] == "export_too_large"
+    assert "more than 1 items" in body["result"]
+    start.assert_not_called()
+    assert not AnnotationExportJob.objects.filter(queue=seed["queue"]).exists()
+
+
+@pytest.mark.django_db(transaction=True)
+@override_settings(ANNOTATION_EXPORT_SYNC_MAX=1)
+def test_an_api_key_can_ask_for_a_background_export(organization, workspace, user):
+    seed = _build_dataset_queue(
+        organization=organization, workspace=workspace, user=user, n_rows=2
+    )
+    client = _api_key_client(organization, workspace, user)
+    with mock.patch(
+        "tfc.temporal.drop_in.runner.start_activity_sync",
+        return_value="export-api-key-workflow",
+    ):
+        response = client.get(
+            EXPORT_URL.format(queue_id=seed["queue"].id) + "?background=true"
+        )
+
+    assert response.status_code == status.HTTP_202_ACCEPTED, response.data
+    job_id = response.json()["job_id"]
+    polled = client.get(JOB_URL.format(queue_id=seed["queue"].id, job_id=job_id))
+    assert polled.status_code == status.HTTP_200_OK, polled.data
+    assert _unwrap(polled.data)["job_id"] == job_id
 
 
 @pytest.mark.django_db(transaction=True)

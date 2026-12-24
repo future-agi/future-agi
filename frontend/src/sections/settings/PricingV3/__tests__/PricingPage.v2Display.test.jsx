@@ -176,6 +176,30 @@ const PRICING_V2 = {
   ],
 };
 
+// billing.yaml entitlements of the stored plan (free, payg, payg, enterprise).
+const SAME_ON_SELF_SERVE = {
+  monitors: 3,
+  queues: 3,
+  automation_rules: 1,
+  shadow_experiments: 1,
+  gateway_webhooks: 3,
+  gateway_email_alerts: 3,
+};
+const COUNTED_LIMITS = {
+  developer: SAME_ON_SELF_SERVE,
+  team: SAME_ON_SELF_SERVE,
+  business: SAME_ON_SELF_SERVE,
+  enterprise: Object.fromEntries(
+    Object.keys(SAME_ON_SELF_SERVE).map((key) => [key, -1]),
+  ),
+};
+
+// The catalog as the plans reply sends it (plans_and_addons_fields).
+const CATALOG_WITH_LIMITS = {
+  ...PRICING_V2,
+  plans: CATALOG_PLANS.map((p) => ({ ...p, ...COUNTED_LIMITS[p.key] })),
+};
+
 function v2Tier(plan, currentPlan, securityPackOn) {
   const sec =
     plan.key === "enterprise" || (plan.key === "business" && securityPackOn);
@@ -194,6 +218,7 @@ function v2Tier(plan, currentPlan, securityPackOn) {
       gateway_rpm: plan.gateway_rpm,
       mcp_servers_limit: plan.mcp_servers_limit,
       retention_included_days: plan.retention.included_days,
+      ...COUNTED_LIMITS[plan.key],
       has_saml_sso: sec,
       has_scim: plan.key === "enterprise",
       has_audit_logs: sec,
@@ -225,7 +250,7 @@ function v2Reply({
         hard_cap_usd: 450,
         plan_minimum_usd: 150,
         addon_fees_usd: securityPack ? 250 : 0,
-        pricing_v2: PRICING_V2,
+        pricing_v2: CATALOG_WITH_LIMITS,
         tiers: CATALOG_PLANS.map((p) => v2Tier(p, plan, securityPack)),
         addons: [
           {
@@ -763,7 +788,107 @@ describe("PricingPage with the Pricing V2 reply", () => {
     expect(screen.queryByText("Team ($29.00/mo)")).not.toBeInTheDocument();
   });
 
-  it("shows which V2 plans get monitors and alerts, RBAC, SSO and audit logs", async () => {
+  // The reply for an org on Pay-as-you-go from before Pricing V2: its own tiers
+  // and add-ons with the billing.yaml entitlements, and the V2 catalog.
+  const oldPlanReply = () => ({
+    data: {
+      result: {
+        current_plan: "payg",
+        plan_v2: "team",
+        billing_interval: "monthly",
+        pricing_v2: CATALOG_WITH_LIMITS,
+        tiers: [
+          { key: "free", display_name: "Free" },
+          { key: "payg", display_name: "Pay-as-you-go" },
+        ].map((tier) => ({
+          ...tier,
+          platform_fee_monthly: 0,
+          features: { ...SAME_ON_SELF_SERVE },
+        })),
+        addons: [
+          {
+            key: "enterprise",
+            display_name: "Enterprise",
+            platform_fee_monthly: 2000,
+            features: { ...COUNTED_LIMITS.enterprise },
+          },
+        ],
+      },
+    },
+  });
+
+  it.each([
+    ["a new plan", () => v2Reply({ plan: "team" })],
+    ["an old plan", oldPlanReply],
+  ])(
+    "shows an org on %s how many monitors, queues and rules each plan allows",
+    async (_name, makeReply) => {
+      await renderPage(makeReply());
+
+      const cells = (label) => {
+        const row = screen
+          .getAllByRole("row")
+          .find((r) => r.firstChild?.textContent === label);
+        return within(row)
+          .getAllByRole("cell")
+          .slice(1)
+          .map((c) => c.textContent);
+      };
+      const three = ["3", "3", "3", "Unlimited"];
+      const one = ["1", "1", "1", "Unlimited"];
+      expect(cells("Monitors & alerts")).toEqual(three);
+      expect(cells("Annotation queues")).toEqual(three);
+      expect(cells("Automation rules")).toEqual(one);
+      expect(cells("Shadow experiments")).toEqual(one);
+      expect(cells("Gateway webhooks")).toEqual(three);
+      expect(cells("Gateway email alerts")).toEqual(three);
+    },
+  );
+
+  it.each([
+    [
+      "payg",
+      "Your monthly spend limit on the Billing page stays as it is",
+      "Default spend cap",
+    ],
+    ["free", "Default spend cap $87.00/mo, editable.", "stays as it is"],
+  ])(
+    "says what a move from %s does to the spend limit",
+    async (plan, told, notTold) => {
+      const reply = oldPlanReply();
+      reply.data.result.current_plan = plan;
+      await renderPage(reply);
+
+      const team = screen.getByTestId("v2-plan-card-team");
+      expect(team).toHaveTextContent(told);
+      expect(team).not.toHaveTextContent(notTold);
+    },
+  );
+
+  it("shows no number for a limit that the server could not read", async () => {
+    const reply = v2Reply({ plan: "team" });
+    const { result } = reply.data;
+    result.pricing_v2 = PRICING_V2;
+    result.tiers.forEach((tier) => {
+      delete tier.features.monitors;
+    });
+    await renderPage(reply);
+
+    const row = screen
+      .getAllByRole("row")
+      .find((r) => r.firstChild?.textContent === "Monitors & alerts");
+    const shown = within(row).getAllByRole("cell").slice(1);
+    expect(shown.map((c) => c.textContent)).toEqual(["—", "—", "—", "—"]);
+  });
+
+  it("promises custom roles on no old add-on, as the server grants none", async () => {
+    const { ADDON_DESCRIPTIONS } = await import("../constants");
+    expect(Object.values(ADDON_DESCRIPTIONS).flat()).not.toContain(
+      "Custom roles",
+    );
+  });
+
+  it("shows which V2 plans get RBAC, SSO and audit logs", async () => {
     await renderPage(v2Reply({ plan: "team" }));
 
     const matrixRow = (label) =>
@@ -775,7 +900,7 @@ describe("PricingPage with the Pricing V2 reply", () => {
 
     // On every plan (billing.yaml turns them on for all plans): a check in
     // each of the four plan columns.
-    ["Monitors & alerts", "Project RBAC", "OAuth SSO"].forEach((label) => {
+    ["Project RBAC", "OAuth SSO"].forEach((label) => {
       const cells = planCells(label);
       expect(cells).toHaveLength(4);
       cells.forEach((cell) => {

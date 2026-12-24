@@ -270,9 +270,93 @@ def test_static_graph_with_naive_start_and_no_end_reads_data():
     assert fake_builder.build_time_series_query.call_args.args[3] == 7200
 
 
-def test_get_graph_data_returns_anomaly_not_supported_for_anomaly_monitors():
-    anomaly_monitor = _make_monitor(
-        threshold_type=ThresholdCalculationMethodChoices.ANOMALY_DETECTION
+def _anomaly_graph(values, *, metric_type, start, end, operator="greater_than"):
+    """The graph of an hourly anomaly monitor over ``{hour: value}``."""
+    monitor = _make_monitor(
+        alert_frequency=60,
+        metric_type=metric_type,
+        threshold_type=ThresholdCalculationMethodChoices.ANOMALY_DETECTION,
     )
-    result = get_graph_data(anomaly_monitor)
-    assert result == {"graph_data": [], "reason": "anomaly_not_supported"}
+    monitor.threshold_operator = operator
+    monitor.anomaly_std_multiplier = 3.0
+    monitor.anomaly_history_periods = 7
+    builder = MagicMock()
+    builder.build_time_series_query.return_value = ("SELECT 1", {})
+    del builder.validate_result
+    analytics = MagicMock()
+    # ClickHouse answers naive UTC times.
+    analytics.execute_ch_query.return_value = SimpleNamespace(
+        data=[
+            {"timestamp": hour.replace(tzinfo=None), "value": value}
+            for hour, value in sorted(values.items())
+        ]
+    )
+    builder_patch, analytics_patch, _ = _patched_graph_reads(builder, analytics)
+    with builder_patch, analytics_patch:
+        graph = get_graph_data(monitor, start, end)
+    return graph, builder
+
+
+def test_anomaly_graph_judges_each_period_against_the_ones_before_it():
+    start = datetime(2026, 12, 1, 12, tzinfo=UTC)
+    values = {start - timedelta(hours=n): 10.0 for n in range(1, 8)}
+    values |= {start: 11.0, start + timedelta(hours=1): 60.0}
+    graph, builder = _anomaly_graph(
+        values,
+        metric_type=MonitorMetricTypeChoices.SPAN_RESPONSE_TIME,
+        start=start,
+        end=start + timedelta(hours=2),
+    )
+    assert [point["value"] for point in graph["graph_data"]] == [11.0, 60.0]
+    assert [bar["status"] for bar in graph["alert_bar_data"]] == ["healthy", "critical"]
+    first, second = graph["alert_bar_data"]
+    assert first["end_timestamp"] == second["start_timestamp"]
+    # The read begins one history before the window and keeps whole periods.
+    _metric, read_start, _end, seconds = builder.build_time_series_query.call_args.args
+    assert (read_start, seconds) == (start - timedelta(hours=7), 3600)
+
+
+def test_anomaly_graph_says_where_it_has_no_history_yet():
+    start = datetime(2026, 12, 1, 12, tzinfo=UTC)
+    values = {start + timedelta(hours=n): 10.0 for n in range(5)}
+    graph, _ = _anomaly_graph(
+        values,
+        metric_type=MonitorMetricTypeChoices.SPAN_RESPONSE_TIME,
+        start=start,
+        end=start + timedelta(hours=5),
+    )
+    assert [bar["status"] for bar in graph["alert_bar_data"]] == [
+        "insufficient_data",
+        "insufficient_data",
+        "insufficient_data",
+        "healthy",
+        "healthy",
+    ]
+
+
+def test_anomaly_graph_does_not_judge_the_period_still_running():
+    # Ten minutes into an hour, a count is low because the hour is not over.
+    hour = timezone.now().replace(minute=0, second=0, microsecond=0)
+    values = {hour - timedelta(hours=n): 1000.0 for n in range(1, 8)} | {hour: 5.0}
+    graph, _ = _anomaly_graph(
+        values,
+        metric_type=MonitorMetricTypeChoices.TOKEN_USAGE,
+        start=hour - timedelta(hours=1),
+        end=hour + timedelta(days=1),
+        operator="less_than",
+    )
+    assert [bar["status"] for bar in graph["alert_bar_data"]] == [
+        "healthy",
+        "insufficient_data",
+    ]
+
+
+def test_anomaly_graph_is_empty_without_data():
+    now = timezone.now()
+    graph, _ = _anomaly_graph(
+        {},
+        metric_type=MonitorMetricTypeChoices.COUNT_OF_ERRORS,
+        start=now - timedelta(days=1),
+        end=now,
+    )
+    assert graph == {"graph_data": [], "alert_bar_data": []}

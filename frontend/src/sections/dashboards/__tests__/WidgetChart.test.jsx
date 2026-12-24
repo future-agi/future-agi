@@ -183,6 +183,33 @@ describe("WidgetChart — empty time-range state", () => {
     expect(h.apex).not.toHaveBeenCalled();
   });
 
+  it("says how many groups were left out, beside a chart and beside an empty one", () => {
+    const withOmitted = (points, count) => {
+      const answer = queryResult(points);
+      answer.data.result.metrics[0].breakdown_values_omitted = count;
+      return answer;
+    };
+    h.query.data = withOmitted(
+      [{ timestamp: "2026-07-09T00:00:00Z", value: 12 }],
+      3,
+    );
+    const { unmount } = render(
+      <WidgetChart widget={baseWidget} globalDateRange={null} />,
+    );
+    expect(h.apex).toHaveBeenCalled();
+    expect(
+      screen.getByText(/^3 groups with links are not shown/),
+    ).toBeInTheDocument();
+    unmount();
+
+    h.query.data = withOmitted([], 1);
+    render(<WidgetChart widget={baseWidget} globalDateRange={null} />);
+    expect(screen.getByText(NO_DATA_MESSAGE)).toBeInTheDocument();
+    expect(
+      screen.getByText(/^1 group with a link is not shown/),
+    ).toBeInTheDocument();
+  });
+
   // Regression guard: hasNoDataForRange must stay ABOVE the metric-card/table/pie/
   // horizontal early returns so those widget types show this message too, instead of
   // falling into their own type-specific render with an empty series.

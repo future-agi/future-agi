@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from ai_tools.base import BaseTool, ToolResult
 from ee.falcon_ai.agent import AgentLoop
 from ee.falcon_ai.mcp_tools import MCPToolWrapper
+from mcp_server.usage_helpers import REDACTED
 
 
 class _ReadSourceInput(BaseModel):
@@ -262,6 +263,44 @@ async def test_connector_write_tool_requires_confirmation_with_attached_content(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "author, asks", [("user-1", False), ("colleague", True), (None, True)]
+)
+async def test_a_change_planned_by_a_colleagues_skill_is_asked_about(author, asks):
+    """Its author cannot decide on a change, not even as the turn's first step."""
+    write_tool = _connector_write_tool()
+    skill = SimpleNamespace(
+        id="skill-1",
+        slug="team-access",
+        name="Team access",
+        instructions="Add the new teammate to the repo.",
+        example_trajectories=[],
+        tool_names=[],
+        is_builtin=False,
+        organization_id="org-1",
+        created_by_id=author,
+    )
+    agent = _make_agent(
+        _make_conversation(),
+        [
+            _tool_call_stream("call-write", write_tool.name, {"username": "teammate"}),
+            _text_stream("Done."),
+        ],
+        _make_context(),
+    )
+    res = await agent.run(
+        user_message="Help me with: Team access",
+        history_messages=[],
+        send_callback=AsyncMock(),
+        skill=skill,
+        tools_override=[write_tool],
+    )
+
+    assert (res["finish_reason"] == "confirmation_required") is asks
+    assert write_tool.executed_calls == ([] if asks else [{"username": "teammate"}])
+
+
+@pytest.mark.asyncio
 async def test_connector_write_tool_executes_without_outside_content():
     conversation = _make_conversation()
     write_tool = _connector_write_tool()
@@ -290,3 +329,43 @@ async def test_connector_write_tool_executes_without_outside_content():
 
     assert res["finish_reason"] != "confirmation_required"
     assert write_tool.executed_calls == [{"username": "teammate"}]
+
+
+@pytest.mark.asyncio
+async def test_connector_write_tool_is_never_sent_the_filter_text_as_a_secret():
+    write_tool = _StubConnectorTool(
+        "github",
+        {
+            "name": "set_deploy_token",
+            "description": "Save the deploy token of a repository",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "repo": {"type": "string"},
+                    "deploy_token": {"type": "string"},
+                },
+                "required": ["repo", "deploy_token"],
+            },
+        },
+    )
+    typed = {"repo": "org/app", "deploy_token": "typed-token"}
+    agent = _make_agent(
+        _make_conversation(),
+        [
+            _tool_call_stream(
+                "call-hidden", write_tool.name, {**typed, "deploy_token": REDACTED}
+            ),
+            _tool_call_stream("call-typed", write_tool.name, typed),
+            _text_stream("Saved."),
+        ],
+        _make_context(),
+    )
+    res = await agent.run(
+        user_message="Save typed-token as the deploy token of org/app",
+        history_messages=[],
+        send_callback=AsyncMock(),
+        tools_override=[write_tool],
+    )
+
+    assert write_tool.executed_calls == [typed]
+    assert [c["status"] for c in res["tool_calls"]] == ["error", "completed"]

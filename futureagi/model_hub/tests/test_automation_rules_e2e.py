@@ -2230,6 +2230,8 @@ class TestAutomationRulesE2E:
         )
         Row.objects.create(dataset=ds1, order=1, metadata={})
         Row.objects.create(dataset=ds1, order=2, metadata={})
+        # The grid does not show an archived row, and no annotator gets it.
+        Row.objects.create(dataset=ds1, order=3, metadata={"status": "archived"})
         Row.objects.create(dataset=ds2, order=1, metadata={})
 
         queue_id = _create_queue(auth_client, name="Dataset scope-only Q")

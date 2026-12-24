@@ -778,6 +778,117 @@ def _resolve_catalog_server_vs(
     return None
 
 
+def _virtual_server_open_to(
+    vs_cfg: Mapping[str, object], principals: set[str]
+) -> bool:
+    """Whether the gateway would serve this virtual server to the person's key.
+
+    ``principals`` is the user id and ``group:<workspace id>`` of each of their
+    workspaces, as ``access`` names people. A rule that names the person keeps
+    the whole server from them: the gateway cannot apply it to Falcon's call.
+    """
+    access = vs_cfg.get("access")
+    if not isinstance(access, Mapping):
+        return True
+
+    def names_person(entries: object) -> bool:
+        return isinstance(entries, list) and any(
+            isinstance(entry, str) and entry.strip() in principals for entry in entries
+        )
+
+    rules = access.get("rules")
+    for rule in rules if isinstance(rules, list) else []:
+        match = rule.get("match") if isinstance(rule, Mapping) else None
+        if isinstance(match, Mapping) and names_person(match.get("user_ids")):
+            return False
+    if access.get("default_for_org") is True:
+        return True
+    if not any(access.get(kind) for kind in ("keys", "agents", "users")):
+        return True
+    return names_person(access.get("users"))
+
+
+def _gateway_tools_of_person(
+    tools: Sequence[GatewayMCPToolWrapper],
+    organization: Any,
+    user: object,
+    workspace: Any = None,
+) -> list[GatewayMCPToolWrapper]:
+    """The tools ``user``'s own role allows now, read from live rows.
+
+    The gateway runs Falcon's calls as its admin, so the limits it puts on a
+    person's own key are applied here. Organization Owners and Admins run every
+    tool, as in the gateway console. Everyone else uses only the servers open
+    to them, and only tools marked read-only unless a gateway key of their own
+    could make the change: they are a Member of the organization who can write
+    to the workspace, and the organization opened the server to its keys.
+    """
+    from accounts.models import Workspace
+    from accounts.models.user import User
+    from agentcc.permissions import may_change_gateway
+    from agentcc.services.connector_virtual_bundles import active_user_group_ids
+    from tfc.constants.levels import Level
+
+    person = User.objects.filter(pk=getattr(user, "pk", None), is_active=True).first()
+    if person is None:
+        return []
+    if may_change_gateway(person, organization):
+        return list(tools)
+
+    org_id = _organization_id_value(organization)
+    level = person.get_membership_level(organization)
+    live_workspace = (
+        Workspace.no_workspace_objects.filter(
+            id=workspace.id, organization_id=org_id, is_active=True
+        ).first()
+        if workspace is not None
+        else None
+    )
+    can_write = (
+        level is not None
+        and level >= Level.MEMBER
+        and live_workspace is not None
+        and person.can_write_to_workspace(live_workspace)
+    )
+    principals = {
+        str(person.pk),
+        *(f"group:{group}" for group in active_user_group_ids(org_id, person.pk)),
+    }
+    mcp_cfg = _active_gateway_mcp_config(org_id) or {}
+    raw_vservers = mcp_cfg.get("virtual_servers")
+    virtual_servers = raw_vservers if isinstance(raw_vservers, Mapping) else {}
+    org_access = mcp_cfg.get("access")
+    open_to_keys = (
+        isinstance(org_access, Mapping) and org_access.get("default") == "allow"
+    )
+
+    def served_by(tool: GatewayMCPToolWrapper) -> Mapping[str, object] | None:
+        """The virtual server the call goes through: the tool's, else the default."""
+        for slug in sorted(virtual_servers):
+            cfg = virtual_servers[slug]
+            if not isinstance(cfg, Mapping):
+                continue
+            if tool._virtual_server:
+                if _virtual_server_identifier(slug, cfg) == tool._virtual_server:
+                    return cfg
+                continue
+            access = cfg.get("access")
+            if isinstance(access, Mapping) and access.get("default_for_org") is True:
+                return cfg
+        return None
+
+    allowed: list[GatewayMCPToolWrapper] = []
+    for tool in tools:
+        vs_cfg = served_by(tool)
+        if vs_cfg is not None and not _virtual_server_open_to(vs_cfg, principals):
+            continue
+        if _is_read_only_tool({"annotations": tool.annotations}) or (
+            can_write and (vs_cfg is not None or open_to_keys)
+        ):
+            allowed.append(tool)
+    return allowed
+
+
 def _format_gateway_tool_result(payload: Mapping[str, object]) -> ToolResult:
     """Convert a gateway MCP tool execution response into a ToolResult."""
     error_text = str(payload.get("error") or "").strip()
@@ -901,6 +1012,12 @@ class GatewayMCPToolWrapper(MCPToolWrapper):
                 return ToolResult.permission_denied(
                     f"Tool '{self._remote_tool_name}' is no longer available in this organization."
                 )
+        if ctx_user is not None and not _gateway_tools_of_person(
+            [self], ctx_org, ctx_user, ctx_workspace
+        ):
+            return ToolResult.permission_denied(
+                f"Tool '{self._remote_tool_name}' is no longer available in this workspace."
+            )
         return None
 
     def _call_gateway_sync(self, raw_params: dict[str, object]) -> ToolResult:
@@ -1159,6 +1276,8 @@ def load_gateway_mcp_tools(
         tools.extend(
             _fetch_gateway_tools_for_scope(org_id, vs_servers, virtual_server=vs_id)
         )
+    if effective_user is not None and tools:
+        tools = _gateway_tools_of_person(tools, organization, effective_user, workspace)
 
     disambiguate_mcp_tool_names(tools)
     logger.info(

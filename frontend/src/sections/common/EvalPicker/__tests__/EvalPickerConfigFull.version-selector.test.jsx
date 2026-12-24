@@ -195,6 +195,42 @@ vi.mock("src/sections/evals/hooks/useEvalVersions", () => ({
   useCreateEvalVersion: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
 
+const { composite, childInputs } = vi.hoisted(() => ({
+  composite: {
+    single: {},
+    loaded: {
+      data: {
+        aggregation_enabled: true,
+        aggregation_function: "avg",
+        children: [
+          { child_id: "child-1", child_name: "Tone", eval_type: "llm" },
+        ],
+      },
+      isPending: false,
+      isFetching: false,
+      isError: false,
+    },
+  },
+  childInputs: {
+    keys: ["output"],
+    required: ["output"],
+    unknown: false,
+    hasData: true,
+    isLoading: false,
+    isError: false,
+    retry: () => {},
+  },
+}));
+
+vi.mock("src/sections/evals/hooks/useCompositeEval", () => ({
+  useCompositeDetail: (_id, enabled) =>
+    enabled ? composite.loaded : composite.single,
+}));
+
+vi.mock("src/sections/evals/hooks/useCompositeChildrenKeys", () => ({
+  useCompositeChildrenInputs: () => childInputs,
+}));
+
 function renderPicker({
   source = "dataset",
   evalData = {},
@@ -251,7 +287,7 @@ afterEach(() => {
 });
 
 describe("EvalPickerConfigFull saved-version selector & pin clarity (E735-5)", () => {
-  it.each(["dataset", "simulation", "create-simulate", "experiment"])(
+  it.each(["dataset", "task", "simulation", "create-simulate", "experiment"])(
     "renders an interactive Saved eval version selector, pin clarity badge, and saves chosen version on %s host",
     async (source) => {
       const { onSave } = renderPicker({ source });
@@ -295,29 +331,83 @@ describe("EvalPickerConfigFull saved-version selector & pin clarity (E735-5)", (
     },
   );
 
-  // A task's run reads no picked version, so its drawer offers none, and the
-  // evaluator is added with no version and its current model.
-  it("offers no version on the task host and saves none", async () => {
+  it("adds the evaluator to a task on its default version when none is chosen", async () => {
     const { onSave } = renderPicker({ source: "task" });
 
-    expect(
-      await screen.findByText(DEFAULT_VERSION_RUNS_LINE),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByRole("combobox", { name: "Saved eval version" }),
-    ).toBeNull();
-    expect(screen.queryByTestId("eval-picker-pin-status")).toBeNull();
-
-    const addBtn = screen.getByRole("button", { name: /Add Evaluation/i });
+    const addBtn = await screen.findByRole("button", {
+      name: /Add Evaluation/i,
+    });
     await waitFor(() => expect(addBtn).toBeEnabled());
     fireEvent.click(addBtn);
 
     await waitFor(() => expect(onSave).toHaveBeenCalled());
-    const { config } = serializeEvalConfig(onSave.mock.calls[0][0]);
-    expect(config).not.toHaveProperty("version_pin");
-    expect(config.run_config).not.toHaveProperty("version_pin");
-    expect(config.run_config).not.toHaveProperty("pinned_version_id");
-    expect(config.run_config.model).toBe("gpt-4.1-mini");
+    const selection = onSave.mock.calls[0][0];
+    expect(selection).not.toHaveProperty("pinned_version_id");
+    expect(serializeEvalConfig(selection).config.run_config.model).toBe(
+      "gpt-4.1-mini",
+    );
+  });
+
+  // Each child of a composite runs its own version on a task.
+  it("offers no version of a composite evaluation on a task", async () => {
+    const single = detail.data;
+    detail.data = { ...single, template_type: "composite" };
+    try {
+      renderPicker({ source: "task" });
+      expect(
+        await screen.findByText(DEFAULT_VERSION_RUNS_LINE),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("combobox", { name: "Saved eval version" }),
+      ).toBeNull();
+    } finally {
+      detail.data = single;
+    }
+  });
+
+  // A task hands the version its server stored; the settings of an earlier
+  // release can still name another one, which no run of that task reads.
+  it.each([
+    ["ver-1", /Pinned · V1/],
+    [null, /Auto · Default \(V2\)/],
+  ])(
+    "reopens a task's evaluator on the stored version %s",
+    async (stored, status) => {
+      renderPicker({
+        source: "task",
+        evalData: {
+          userEvalId: "binding-9",
+          pinned_version_id: stored,
+          config: {
+            run_config: { version_pin: "v1", pinned_version_id: "ver-1" },
+          },
+        },
+      });
+      await waitFor(() =>
+        expect(screen.getByTestId("eval-picker-pin-status")).toHaveTextContent(
+          status,
+        ),
+      );
+    },
+  );
+
+  // On New task an evaluator can be edited before the task has run anything.
+  it("says nothing of earlier results where the host has none", async () => {
+    renderPicker({
+      source: "task",
+      evalData: { userEvalId: "binding-9", pinned_version_id: null },
+    });
+    fireEvent.mouseDown(
+      await screen.findByRole("combobox", { name: "Saved eval version" }),
+    );
+    const listbox = await screen.findByRole("listbox");
+    fireEvent.click(within(listbox).getByRole("option", { name: /^V1\b/ }));
+    await waitFor(() =>
+      expect(screen.getByTestId("eval-picker-pin-status")).toHaveTextContent(
+        /Pinned · V1/,
+      ),
+    );
+    expect(screen.queryByText(/billed again/)).toBeNull();
   });
 
   it("shows explicit Pinned status when reopening a simulation binding pinned to V1 and switches back to Auto on Default", async () => {

@@ -10,9 +10,11 @@ The order of precedence:
 2. ``CORS_ALLOWED_ORIGINS`` with origins: exactly those.
 3. ``CORS_ALLOWED_ORIGIN_REGEXES``: only origins those match.
 4. A public UI URL (``FRONTEND_URL`` or ``APP_URL`` naming a host other than
-   ``localhost`` or a loopback address): the UI's origins, the API's own
-   origin (``BASE_URL``) and, on local or debug installs, the usual dev-server
-   origins.
+   ``localhost`` or a loopback address): the UI's origins, the origins the
+   sign-in checks already trust (``trusted_origins``), the API's own origin
+   (``BASE_URL``) and, on local or debug installs, the usual dev-server
+   origins. A trusted ``https://*.example.com`` cannot be listed as an origin:
+   settings add it with ``wildcard_origin_regexes``.
 5. Otherwise, any origin, as before explicit defaults existed. A compose
    install ships ``APP_URL=localhost:<port>``, so "APP_URL is set" does not
    mean the operator named the UI's address: the UI may be served from another
@@ -27,6 +29,7 @@ from __future__ import annotations
 
 import ipaddress
 import logging
+import re
 from collections.abc import Iterable
 from urllib.parse import urlsplit
 
@@ -110,6 +113,21 @@ def _unique(values: Iterable[str | None]) -> list[str]:
     return out
 
 
+def wildcard_origin_regexes(origins: Iterable[str] | None) -> list[str]:
+    """A ``CORS_ALLOWED_ORIGIN_REGEXES`` entry for each ``scheme://*.host`` origin.
+
+    That is the wildcard form ``CSRF_TRUSTED_ORIGINS`` takes. Other entries are
+    skipped: ``resolve_cors_policy`` lists those.
+    """
+    out: list[str] = []
+    for item in origins or []:
+        origin = normalize_cors_origin(item) or ""
+        scheme, _, host = origin.partition("://*.")
+        if host and "*" not in host:
+            out.append(rf"^{scheme}://[a-z0-9.-]+\.{re.escape(host)}$")
+    return out
+
+
 def resolve_cors_policy(
     *,
     explicit_origins: Iterable[str] | None,
@@ -118,6 +136,7 @@ def resolve_cors_policy(
     frontend_base_url: str | None,
     base_url: str | None,
     is_local: bool,
+    trusted_origins: Iterable[str] | None = None,
     log: logging.Logger | None = None,
 ) -> tuple[bool, list[str]]:
     """``(allow_all, allowed_origins)``; see the module docstring for the order."""
@@ -134,7 +153,14 @@ def resolve_cors_policy(
         normalize_cors_origin(url) for url in (frontend_base_url, app_base_url)
     )
     if any(is_public_origin(origin) for origin in ui_origins):
-        origins = _unique([*ui_origins, normalize_cors_origin(base_url)])
+        trusted = [normalize_cors_origin(item) for item in (trusted_origins or [])]
+        origins = _unique(
+            [
+                *ui_origins,
+                *(origin for origin in trusted if origin and "*" not in origin),
+                normalize_cors_origin(base_url),
+            ]
+        )
         if is_local:
             origins = _unique([*origins, *LOCAL_DEV_CORS_ORIGINS])
         return False, origins

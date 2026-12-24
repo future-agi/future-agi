@@ -347,6 +347,34 @@ def test_a_shared_trace_with_every_stored_row_served_still_reads_the_evidence(
     assert STEREO_URL in _served(served["plain"].json()["data"])
 
 
+def test_a_shared_trace_reads_the_evidence_of_the_spans_it_leaves_out(
+    api_client, auth_client, observe_project, organization, workspace, monkeypatch
+):
+    """A trace past the span limit opens with its first spans; a call that
+    only a later span links still decides its recordings."""
+    call = linked_call(organization, workspace, "traces")
+    seeded = _Seeded(observe_project)
+    monkeypatch.setattr(shared_link, "SHARED_TRACE_MAX_SPANS", 1)
+
+    def opened(name, last_span):
+        trace_id = seeded.add(
+            name,
+            linked_attributes(None),
+            children=[last_span],
+            children_started=seeded.start + timedelta(minutes=30),
+        )
+        resolved = _open(api_client, _shared_link(auth_client, trace_id))
+        assert resolved.status_code == status.HTTP_200_OK, resolved.content
+        data = resolved.json()["data"]
+        assert data["spans_truncated"] is True
+        (entry,) = data["observation_spans"]
+        assert entry["children"] == []
+        return _served(data)
+
+    assert STEREO_URL in opened("plain", CHILD_ATTRIBUTES)
+    assert "://" not in opened("linked", linked_attributes(call.id))
+
+
 # Attributes of a span version that the evidence read selects nothing in
 # (``evidence_aliases_sql``): string values only, so ``attributes_extra``
 # holds none, under keys that are no link spelling, simulation mark, raw

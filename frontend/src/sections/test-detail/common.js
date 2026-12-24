@@ -793,6 +793,7 @@ export const ToolEvalStatus = {
   RUNNING: "running",
   FAILED: "failed",
   COMPLETED: "completed",
+  SKIPPED: "skipped",
 };
 
 export function replaceToolOutputIdsWithNames(data) {

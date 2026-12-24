@@ -1746,6 +1746,7 @@ const TestPlayground = React.forwardRef(
                     errorLocalizerEnabled={errorLocalizerEnabled}
                     onReadyChange={handleDatasetReady}
                     isComposite={isComposite}
+                    isSystemEval={isSystemEval}
                     compositeAdhocConfig={compositeAdhocConfig}
                     useWorkingCopy={useWorkingCopy}
                     preferredMapping={seededDatasetMapping}

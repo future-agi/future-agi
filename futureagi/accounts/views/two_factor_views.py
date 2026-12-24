@@ -638,6 +638,16 @@ class RecoveryCodesRegenerateView(APIView):
                 )
             if not (verify_totp_code(user, code) or verify_recovery_code(user, code)):
                 return self._gm.bad_request("Invalid code.")
+        elif has_passkey and not user.has_usable_password():
+            # Signed up through a provider, so there is no password to ask
+            # for: one of the remaining recovery codes proves the same.
+            if not code:
+                return self._gm.bad_request(
+                    "This account has no password. Enter one of your remaining "
+                    "recovery codes, or set a password with Reset Password first."
+                )
+            if not verify_recovery_code(user, code):
+                return self._gm.bad_request("Invalid code.")
         elif has_passkey:
             # Passkey-only user — require password verification
             if not password:

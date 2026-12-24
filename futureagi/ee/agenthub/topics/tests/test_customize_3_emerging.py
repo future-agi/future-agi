@@ -92,6 +92,8 @@ def group(
     text="Refund status. where is my refund status",
     language="English",
     quote="Where is my refund?",
+    lens=LENS,
+    failed=False,
 ):
     """``count`` unsorted units near ``axis``, spread over ``days_ago``."""
     first, last = days_ago
@@ -106,10 +108,11 @@ def group(
             started_at=at,
             last_seen_at=at,
             summary=text,
-            lens_readings={LENS: {"label": text.split(".")[0], "answer": text}},
+            lens_readings={lens: {"label": text.split(".")[0], "answer": text}},
             outcome="unresolved",
+            failure_present=failed,
             # A tight arc of distinct points (cosine > 0.999 to the axis).
-            embeddings={LENS: direction(axis, wobble=0.001 * i)},
+            embeddings={lens: direction(axis, wobble=0.001 * i)},
             embed_model="hash-v1",
             reading_mode="model",
             read_at=at,
@@ -117,10 +120,20 @@ def group(
             quotes=[{"quote": quote, "turn": 0}],
         )
         store.assign(
-            project, LENS, fact, None, assigned_by="centroid", taxonomy_version=1
+            project, lens, fact, None, assigned_by="centroid", taxonomy_version=1
         )
         facts.append(fact)
     return facts
+
+
+def test_sessions_with_no_problem_are_no_new_shortfall(project, namer):
+    """A reading stored with the word 'none' has a vector for it, and those
+    are the most alike of all: they are never a group of shortfalls."""
+    group(project, 5, 60, text="No shortfall. none", lens="short")
+    assert emerging.find_emerging(str(project.id), "short") == []
+    group(project, REFUND, 40, text="Refused. refused", lens="short", failed=True)
+    (found,) = emerging.find_emerging(str(project.id), "short")
+    assert found.sessions == 40
 
 
 def topics_with_centroids(project):

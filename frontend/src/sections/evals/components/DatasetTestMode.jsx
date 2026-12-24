@@ -770,6 +770,7 @@ const DatasetTestMode = React.forwardRef(
       // it with the version.
       onTestMappingChange,
       isComposite = false,
+      isSystemEval = false,
       compositeAdhocConfig = null,
       sourceColumns,
       extraColumns,
@@ -783,9 +784,11 @@ const DatasetTestMode = React.forwardRef(
     // When sourceColumns is provided (workbench mode), skip dataset fetching
     // and use the provided columns for variable mapping instead.
     const isWorkbenchMode = !!sourceColumns?.length;
-    // The server ranks a preview only for a single LLM or code evaluator.
+    // The server ranks a preview for every evaluator type it can score, but
+    // never for a built-in one, which every organization shares.
     const canPromotePreview =
-      !isComposite && (evalType === "llm" || evalType === "code");
+      !isSystemEval &&
+      (isComposite || ["llm", "code", "agent"].includes(evalType));
 
     // Keep ref to templateId for imperative calls
     const templateIdRef = useRef(templateId);
@@ -2104,6 +2107,9 @@ const DatasetTestMode = React.forwardRef(
             result={!isRunning ? result : null}
             mapping={columnNameMapping}
             columns={columns}
+            rowCount={totalRows}
+            // A code or composite evaluator is not priced by one judge model.
+            model={isComposite || evalType === "code" ? undefined : model}
             onPromoteToRankedRun={onPromoteToRankedRun}
           />
         )}
@@ -2148,6 +2154,7 @@ DatasetTestMode.propTypes = {
   sourceColumns: PropTypes.array,
   extraColumns: PropTypes.array,
   isComposite: PropTypes.bool,
+  isSystemEval: PropTypes.bool,
   compositeAdhocConfig: PropTypes.object,
   useWorkingCopy: PropTypes.bool,
   customEvalConfigId: PropTypes.string,

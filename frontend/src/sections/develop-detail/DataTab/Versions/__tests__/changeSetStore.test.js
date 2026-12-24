@@ -133,6 +133,32 @@ describe("revert, index and operations", () => {
   });
 });
 
+describe("a restored row's status change", () => {
+  it("saves only the fields the server takes", () => {
+    // save_dataset_version (dataset_version_save.py) refuses the whole save
+    // when an operation has any other field.
+    const status = { op: "set_status", row_ids: ["r1"], status: "approved" };
+    expect(
+      toOperations([{ id: "op_1", at: 1, ...status, restore: true }]),
+    ).toEqual([status]);
+  });
+
+  it("goes as several operations when it covers more rows than one takes", () => {
+    const ids = Array.from({ length: 23_000 }, (_, i) => `r${i}`);
+    const saved = toOperations([
+      { op: "set_status", row_ids: ids, status: "archived", reason: "Old" },
+    ]);
+    expect(saved.map((o) => o.row_ids.length)).toEqual([10_000, 10_000, 3000]);
+    expect(saved.flatMap((o) => o.row_ids)).toEqual(ids);
+    for (const op of saved)
+      expect(op).toMatchObject({
+        op: "set_status",
+        status: "archived",
+        reason: "Old",
+      });
+  });
+});
+
 describe("useChangeSet", () => {
   beforeEach(() => useChangeSetStore.setState({ sets: {} }));
 

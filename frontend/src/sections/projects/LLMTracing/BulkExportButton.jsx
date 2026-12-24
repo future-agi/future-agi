@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { Box, Button, MenuItem, Select, Typography } from "@mui/material";
 import axios, { endpoints } from "src/utils/axios";
+import IntegrationAdminOnly from "src/sections/settings/integrations/IntegrationAdminOnly";
+import { useCanManageIntegrations } from "src/sections/settings/integrations/access";
 import BulkExportScheduleDialog from "./BulkExportScheduleDialog";
 import BulkExportSchedulesDialog from "./BulkExportSchedulesDialog";
 import { fetchExportColumns } from "./bulkExportCatalog";
@@ -20,6 +22,9 @@ export default function BulkExportButton({
   onOpenDialog,
   unavailableReason,
 }) {
+  // Scheduling is open to the roles the API allows (exportScheduleAccess.js);
+  // one-off exports and reading the schedules stay open to every member.
+  const canManageSchedules = useCanManageIntegrations();
   const [format, setFormat] = useState("csv");
   const [fields, setFields] = useState([]);
   const [fieldsFor, setFieldsFor] = useState(null);
@@ -99,11 +104,12 @@ export default function BulkExportButton({
     try {
       let sendFields = fields;
       if (fields.length && fieldsFor !== exportFiltersKey) {
-        const known = new Set(
-          (
-            await fetchExportColumns(projectId, rowType, exportFiltersKey)
-          ).map((c) => c.id),
+        const columns = await fetchExportColumns(
+          projectId,
+          rowType,
+          exportFiltersKey,
         );
+        const known = new Set(columns.map((c) => c.id));
         sendFields = fields.filter((id) => known.has(id));
         if (!sendFields.length) {
           if (mounted.current)
@@ -234,8 +240,17 @@ export default function BulkExportButton({
           </Button>
         </>
       )}
-      {/* No "Schedule export" button: nothing runs export schedules yet. The
-          ones already saved can still be seen, switched off and deleted. */}
+      <IntegrationAdminOnly allowed={canManageSchedules}>
+        <Button
+          size="small"
+          onClick={() => openOptions("schedule")}
+          disabled={
+            !canManageSchedules || !projectId || creating || isPending(job)
+          }
+        >
+          Schedule export
+        </Button>
+      </IntegrationAdminOnly>
       <Button
         size="small"
         onClick={() => {

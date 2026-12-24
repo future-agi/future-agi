@@ -247,6 +247,10 @@ if ($NoTelemetry) {
 if ((Get-EnvValue 'OSS_RETURN_PASSWORD_RESET_LINK') -eq 'true') {
   Warn "OSS_RETURN_PASSWORD_RESET_LINK=true hands password-reset links to anyone who can reach the API, so anyone can take over any account. Delete it from .env unless every user of this host is trusted (INSTALLATION.md > Reset a password)."
 }
+# Up to v1.68 this ran code evals inside the Distributed backend and workers.
+if ((Get-EnvValue 'CODE_EXECUTOR_LOCAL_FALLBACK') -in 'true', '1', 'yes') {
+  Warn "CODE_EXECUTOR_LOCAL_FALLBACK no longer has any effect: code evals, built-in ones such as Is JSON included, run only in the code-executor service and fail while it is not running (INSTALLATION.md > Code evals and the sandbox)."
+}
 
 # The command that re-runs this install with the switches it was given.
 function Get-InstallRetryCommand {

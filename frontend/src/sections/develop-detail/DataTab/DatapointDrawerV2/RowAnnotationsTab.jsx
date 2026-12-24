@@ -357,6 +357,7 @@ const RowAnnotationsTab = ({ datasetId, rowId, onAddToQueue, canEdit }) => {
       <Collapse in={annotating} unmountOnExit>
         <Box
           ref={formRef}
+          data-row-label-form=""
           sx={{
             mb: 2,
             border: "1px solid",

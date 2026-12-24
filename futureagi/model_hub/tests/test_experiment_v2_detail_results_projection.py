@@ -196,9 +196,11 @@ class TestExperimentV2DetailResultsProjection:
         assert all(r["experiment_id"] == str(experiment.id) for r in result["runs"])
         assert "config" in result["runs"][0]
 
-    def test_evaluator_without_a_version_opens_in_the_original_results_view(
+    def test_results_that_only_the_cells_hold_open_in_the_original_results_view(
         self, auth_client, organization, workspace, user
     ):
+        from model_hub.services.experiment_submit import mark_results_in_cells
+
         dataset, _version = _make_dataset_and_version(organization, workspace, user)
         experiment, snapshot = _make_experiment_with_snapshot(dataset, user)
         _make_native_run(dataset, experiment, snapshot, user, name="Recorded")
@@ -219,8 +221,15 @@ class TestExperimentV2DetailResultsProjection:
         )
         experiment.user_eval_template_ids.add(metric)
 
-        # Its scores, and every rerun from now on, are in the original tables.
-        assert auth_client.get(url).json()["result"]["opens_in_full_results"] is False
+        # Added, not run: the recorded runs are still all there is to show.
+        assert auth_client.get(url).json()["result"]["opens_in_full_results"] is True
+
+        # Work that no recorded run holds is only in the original tables.
+        mark_results_in_cells(experiment.pk)
+        result = auth_client.get(url).json()["result"]
+        assert result["opens_in_full_results"] is False
+        # The older runs stay readable: the page alone decides to leave them out.
+        assert result["runs_total"] == 1
 
     def test_get_supports_bounded_pagination_and_rejects_invalid_query_params(
         self, auth_client, organization, workspace, user
@@ -528,9 +537,16 @@ class TestExperimentV2DetailResultsProjection:
             ],
         }
 
-        with patch(
-            "tfc.temporal.experiments.start_experiment_v2_workflow",
-            return_value="wf-wizard-1",
+        # As over more rows than a snapshot of recorded runs holds.
+        with (
+            patch(
+                "model_hub.services.experiment_run_scope.fits_native_snapshot",
+                return_value=False,
+            ),
+            patch(
+                "tfc.temporal.experiments.start_experiment_v2_workflow",
+                return_value="wf-wizard-1",
+            ),
         ):
             create_resp = auth_client.post(
                 "/model-hub/experiments/v2/",

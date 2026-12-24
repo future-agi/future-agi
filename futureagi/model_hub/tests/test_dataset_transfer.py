@@ -346,6 +346,24 @@ def test_copy_persists_rows_and_input_columns_in_the_target(actors):
 
 
 @pytest.mark.django_db
+def test_a_failed_cell_stays_failed_in_the_copy(actors):
+    # Its value is the raw error of a run, which no reader may show as data.
+    a, _b, target, (client, _) = actors
+    Cell.no_workspace_objects.filter(pk=a["cells"][0].pk).update(status="error")
+
+    response = post(client, a["dataset"], target, "copy")
+
+    assert response.status_code == 200, response.content
+    copied = Cell.no_workspace_objects.filter(
+        dataset_id=response.data["result"]["dataset_id"]
+    )
+    assert list(copied.order_by("row__order").values_list("status", flat=True)) == [
+        "error",
+        "pass",
+    ]
+
+
+@pytest.mark.django_db
 @pytest.mark.parametrize("used_by", ["nothing", "experiment", "queue item"])
 def test_every_move_is_refused_and_leaves_the_dataset_where_it_is(actors, used_by):
     # Nothing coordinates the writers that add references to a dataset's rows,

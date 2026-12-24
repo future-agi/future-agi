@@ -5,7 +5,7 @@
 import React, { useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import { Box } from "@mui/material";
-import { savedViewsServed } from "src/api/develop/r3";
+import { isSurfaceShown } from "src/launch/launchSwitch";
 import { notify } from "src/sections/common/ux/toast";
 import {
   rowLabel,
@@ -13,7 +13,6 @@ import {
 } from "src/sections/common/Datasets/datasetKind";
 import { rowNumberOf } from "src/sections/develop-detail/DataTab/DatapointDrawerV2/rowModel";
 import {
-  LAYOUT_SURFACE,
   defaultLayout,
   layoutColumns,
   rowKindOf,
@@ -32,6 +31,7 @@ import RowLayoutView from "./RowLayoutView";
 import useRowLayouts, {
   canDeleteLayout,
   draftConsentView,
+  needsRunConsent,
   withRendererAuthor,
 } from "./useRowLayouts";
 
@@ -61,6 +61,9 @@ const RowLayouts = ({
   const { kind } = useDatasetKind(datasetId);
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState(null);
+  // The layout the draft started from. The list is read again while Customize
+  // is open, and code its author changed or took away must still ask here.
+  const [draftFrom, setDraftFrom] = useState(null);
   const [copying, setCopying] = useState(false);
   const columns = useMemo(() => layoutColumns(model), [model]);
   const { selected } = layouts;
@@ -97,11 +100,13 @@ const RowLayouts = ({
     () => rowPayload(model, row, rowId),
     [model, row, rowId],
   );
+  const asksFor = draft ? draftConsentView(draft, draftFrom) : selected;
   const renderer = spec?.renderer?.html ? (
     <RendererSlot
-      view={draft ? draftConsentView(draft, selected) : selected}
+      view={asksFor}
       trusted={layouts.trusted}
-      onTrust={layouts.trust}
+      // The code shown here, which the list may not hold any more.
+      onTrust={(id) => layouts.trust(id, asksFor)}
       html={spec.renderer.html}
       height={spec.renderer.height}
       payload={payload}
@@ -111,6 +116,7 @@ const RowLayouts = ({
       datasetId={datasetId}
       layout={layout}
       viewer={viewer}
+      canEdit={edit?.canEdit}
       asOfVersion={asOfVersion}
       pendingDelete={pendingDelete}
     />
@@ -125,6 +131,7 @@ const RowLayouts = ({
       rowLabel={label}
       layout={layout}
       viewer={viewer}
+      canEdit={edit?.canEdit}
       asOfVersion={asOfVersion}
       pendingDelete={pendingDelete}
       rowStatus={
@@ -141,23 +148,24 @@ const RowLayouts = ({
   const customize = () => {
     const from =
       selected?.state?.layout ?? defaultLayout(columns, rowKindOf(kind));
+    setDraftFrom(selected);
     setDraft({ ...from, fields: editableFields(from, columns) });
   };
   const save = async (name, shared, replaceIt) => {
     setBusy(true);
     // Someone else's renderer saved unchanged still asks before it runs
     // (and stays agreed to if the user already ran it here).
-    const spec = withRendererAuthor(draft, selected);
+    const spec = withRendererAuthor(draft, draftFrom);
     const agreed =
       Boolean(spec.renderer?.author) &&
-      Boolean(draftConsentView(draft, selected)) &&
-      Boolean(layouts.trusted[selected?.id]);
+      Boolean(draftConsentView(draft, draftFrom)) &&
+      !needsRunConsent(draftFrom, layouts.trusted);
     try {
       const view = replaceIt
         ? await layouts.replace(editing, name, spec, { shared })
         : await layouts.create(name, spec, { shared });
       if (view?.id) layouts.select(view.id);
-      if (view?.id && agreed) layouts.trust(view.id);
+      if (view?.id && agreed) layouts.trust(view.id, view);
       setDraft(null);
       notify(
         `Saved the layout “${name}” ${shared ? "for everyone on this dataset" : "for you"}`,
@@ -222,13 +230,9 @@ const RowLayouts = ({
   );
 };
 
-/**
- * Layouts only where this server keeps them: it stores grid views alone and
- * has no route that changes one, so a layout could be neither saved nor
- * edited. The plain Row tab shows instead.
- */
+/** Layouts are saved views: they follow the switch of the grid's View menu. */
 const RowLayoutTab = (props) =>
-  savedViewsServed(LAYOUT_SURFACE, props.datasetId) ? (
+  isSurfaceShown("dataset.savedViews") ? (
     <RowLayouts {...props} />
   ) : (
     props.children ?? null

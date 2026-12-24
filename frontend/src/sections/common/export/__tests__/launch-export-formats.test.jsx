@@ -103,10 +103,10 @@ it("offers every export format while CSV still downloads real-backend rows", asy
   await waitFor(() =>
     expect(screen.getByTestId("export-download")).toBeEnabled(),
   );
-  // The download is every row; a launch build offers no split to choose.
-  expect(screen.getByText("All current rows")).toBeInTheDocument();
-  expect(screen.queryByTestId("export-rows")).not.toBeInTheDocument();
-  expect(net.get.mock.calls.some(([url]) => isSplitsList(url))).toBe(false);
+  // The default download is every row: the Rows choice is "All". Its splits are
+  // offered beside it.
+  expect(screen.getByTestId("export-rows")).toHaveValue("all");
+  expect(net.get.mock.calls.some(([url]) => isSplitsList(url))).toBe(true);
   fireEvent.click(screen.getByTestId("export-download"));
   expect(close).toHaveBeenCalledOnce();
   expect(saved).toHaveLength(1);
@@ -248,8 +248,10 @@ it("names the older version whose rows the file holds", async () => {
     return latestRead(url, config);
   });
   mount({ versionNumber: 5 });
-  expect(await screen.findByText("All rows of v5")).toBeInTheDocument();
-  expect(screen.queryByText("All current rows")).not.toBeInTheDocument();
+  await waitFor(() =>
+    expect(screen.getByTestId("export-version")).toHaveValue("version-5"),
+  );
+  expect(screen.getByTestId("export-rows")).toHaveValue("all");
   await waitFor(() =>
     expect(screen.getByTestId("export-download")).toBeEnabled(),
   );

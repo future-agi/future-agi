@@ -1,5 +1,5 @@
 import React from "react";
-import { describe, expect, it, vi, beforeEach } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, userEvent, within } from "src/utils/test-utils";
 import { enqueueSnackbar } from "src/components/snackbar";
 import QueueDetailView from "../queue-detail-view";
@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   annotators: null,
   assignedUsers: [],
   isDefaultQueue: false,
+  queueMode: "standard",
   navigate: vi.fn(),
   viewerRoles: ["manager"],
   queryClient: {
@@ -67,6 +68,7 @@ vi.mock("src/api/annotation-queues/annotation-queues", () => ({
     data: {
       id: "queue-1",
       name: "Bulk Queue",
+      mode: mocks.queueMode,
       status: "active",
       auto_assign: false,
       is_default: mocks.isDefaultQueue,
@@ -165,6 +167,10 @@ vi.mock("../queue-analytics-tab", () => ({
   default: () => null,
 }));
 
+vi.mock("../pairwise-results-summary", () => ({
+  default: () => <div data-testid="pairwise-results" />,
+}));
+
 vi.mock("../queue-agreement-tab", () => ({
   default: ({ canViewSubmissions }) => (
     <div
@@ -227,6 +233,67 @@ describe("QueueDetailView item click for a viewer who is not a manager", () => {
       { variant: "warning" },
     );
     expect(mocks.navigate).not.toHaveBeenCalled();
+  });
+});
+
+describe("QueueDetailView of a pairwise queue", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.annotators = [];
+    mocks.assignedUsers = [];
+    mocks.isDefaultQueue = false;
+    mocks.viewerRoles = ["manager"];
+    mocks.queueMode = "pairwise";
+  });
+  afterEach(() => {
+    mocks.queueMode = "standard";
+  });
+
+  const tabs = () =>
+    screen.getAllByRole("tab").map((tab) => tab.textContent.trim());
+
+  it("adds pairs and shows the votes beside the usual tabs", async () => {
+    const user = userEvent.setup();
+    render(<QueueDetailView />);
+
+    expect(screen.getByRole("button", { name: "Add pair" })).toBeVisible();
+    expect(tabs()).toEqual([
+      "Items",
+      "Settings",
+      "Analytics",
+      "Agreement",
+      "Rules",
+    ]);
+    await user.click(screen.getByRole("tab", { name: "Analytics" }));
+    expect(screen.getByTestId("pairwise-results")).toBeInTheDocument();
+  });
+
+  it("does not ask for the votes when the viewer has no role in the queue", async () => {
+    const user = userEvent.setup();
+    mocks.viewerRoles = [];
+    render(<QueueDetailView />);
+
+    await user.click(screen.getByRole("tab", { name: "Analytics" }));
+
+    expect(screen.queryByTestId("pairwise-results")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add pair" })).toBeNull();
+  });
+
+  it("changes nothing for an ordinary queue", async () => {
+    const user = userEvent.setup();
+    mocks.queueMode = "standard";
+    render(<QueueDetailView />);
+
+    expect(screen.getByRole("button", { name: "Add Items" })).toBeVisible();
+    expect(tabs()).toEqual([
+      "Items",
+      "Settings",
+      "Analytics",
+      "Agreement",
+      "Rules",
+    ]);
+    await user.click(screen.getByRole("tab", { name: "Analytics" }));
+    expect(screen.queryByTestId("pairwise-results")).toBeNull();
   });
 });
 

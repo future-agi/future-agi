@@ -33,7 +33,10 @@ const BaseNode = ({
 }) => {
   const { label, preview, ports } = data;
   const outputPort = ports?.find((p) => p.direction === PORT_DIRECTION.OUTPUT);
-  const outputPortLabel = outputPort?.display_name;
+  // An API step can have several outputs, named by its settings: no single one
+  // to show or rename here.
+  const outputPortLabel =
+    type === NODE_TYPES.API_STEP ? undefined : outputPort?.display_name;
   const typeConfig = NODE_TYPE_CONFIG[type] ?? {};
   const iconColor = typeConfig.color ?? "status.warning.fg";
   const accessibleNodeLabel = label || typeConfig.title || type;

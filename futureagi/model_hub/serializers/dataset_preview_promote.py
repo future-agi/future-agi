@@ -50,6 +50,10 @@ class DatasetPreviewPromoteRequestSerializer(StrictInputSerializer):
         return attrs
 
 
+class DatasetPreviewPromoteProgressQuerySerializer(serializers.Serializer):
+    run_id = serializers.UUIDField()
+
+
 class DatasetPreviewPromoteProgressSerializer(serializers.Serializer):
     status = serializers.CharField()
     total_rows = serializers.IntegerField()
@@ -57,6 +61,8 @@ class DatasetPreviewPromoteProgressSerializer(serializers.Serializer):
     failed_rows = serializers.IntegerField()
     pending_rows = serializers.IntegerField()
     percent_complete = serializers.FloatField()
+    # No row finished for hours: sending run_id again resumes the run.
+    stalled = serializers.BooleanField()
 
 
 class DatasetPreviewPromoteResultSerializer(serializers.Serializer):

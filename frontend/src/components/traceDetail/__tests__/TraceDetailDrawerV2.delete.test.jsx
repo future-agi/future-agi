@@ -129,6 +129,19 @@ describe("TraceDetailDrawerV2 delete", () => {
     expect(dialog().open).toBe(false);
   });
 
+  it("reads the list again but stays open when the outcome is unknown", () => {
+    const onClose = vi.fn();
+    const refreshParentGrid = vi.fn();
+    renderDrawer({ onClose, refreshParentGrid });
+
+    act(() => header().onDelete());
+    act(() => dialog().onOutcomeUnknown());
+
+    expect(refreshParentGrid).toHaveBeenCalledTimes(1);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(dialog().open).toBe(false);
+  });
+
   it("keeps the drawer open when the dialog is dismissed", () => {
     const onClose = vi.fn();
     renderDrawer({ onClose });

@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Box,
   Chip,
@@ -25,6 +25,7 @@ import {
   errorTurnsOf,
   firstErrorOf,
 } from "src/sections/simulate/components/logs";
+import { takesArrowStep } from "src/utils/arrowStep";
 
 import { SCORING_STATUS } from "../runs.constants";
 import {
@@ -123,12 +124,11 @@ export default function ChatCallDrawer({
   reviewable = false,
 }) {
   const [shareOpen, setShareOpen] = useState(false);
+  const rootRef = useRef(null);
   useEffect(() => {
     if (shareOpen || traceOpen) return undefined;
     const onKeyDown = (e) => {
-      const tag = e.target?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || e.target?.isContentEditable)
-        return;
+      if (!takesArrowStep(e, rootRef.current)) return;
       if (e.key === "ArrowDown" && hasNext) {
         e.preventDefault();
         onNext?.();
@@ -339,7 +339,7 @@ export default function ChatCallDrawer({
     : 0;
 
   return (
-    <Stack sx={{ height: "100%" }}>
+    <Stack ref={rootRef} sx={{ height: "100%" }}>
       <Stack
         direction="row"
         alignItems="center"

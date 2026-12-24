@@ -14,7 +14,10 @@ import {
   useDatasetVersions,
   versionByNumber,
 } from "src/api/develop/dataset-versions";
-import { versionedQueryOptions } from "./Versions/versionedSource";
+import {
+  useSavedRowsShown,
+  versionedQueryOptions,
+} from "./Versions/versionedSource";
 import { asOfFooterCounts } from "./asOfFooterCounts";
 import { summarizeRunningColumns } from "./runningColumnStatus";
 import { useDevelopDetailContext } from "../Context/DevelopDetailContext";
@@ -153,6 +156,10 @@ const DataTabStatusBar = ({ datasetId, versioned = false }) => {
   // `?version=5` (read-only as-of view) labels the bar with that version.
   const [searchParams] = useSearchParams();
   const asOfVersion = Number(searchParams.get("version")) || null;
+  const savedRowsShown = useSavedRowsShown(
+    datasetId,
+    searchParams.get("version"),
+  );
   // Latest from the versions list (refetched after Save version); the
   // page-0 table read below can be an idle, stale cache entry.
   const { data: versions } = useDatasetVersions(
@@ -281,10 +288,10 @@ const DataTabStatusBar = ({ datasetId, versioned = false }) => {
     rowsTotal: source?.metadata?.total_rows,
     edits: asOfVersion ? [] : pendingEdits,
     // The failed count describes the saved rows of latest; hide it while
-    // Failed only is already on (the grid shows exactly those) and as of
-    // an older version (its generated columns are not shown).
+    // Failed only is already on (the grid shows exactly those) and over the
+    // rows a version saved (they hold no results to filter by).
     failedRows:
-      gridView.failedOnly || asOfVersion ? null : base?.counts?.failed_rows,
+      gridView.failedOnly || savedRowsShown ? null : base?.counts?.failed_rows,
     selected,
     version: asOfVersion ?? latestOf(versions)?.number ?? base?.version?.number,
     added: asOfVersion ? 0 : added,
@@ -355,7 +362,8 @@ const DataTabStatusBar = ({ datasetId, versioned = false }) => {
       <RunningColumnsStatusBadge runningStatus={runningStatus} />
       <CollabFooterLinks
         datasetId={datasetId}
-        gridView={gridView}
+        // Saved rows can be narrowed to the rows named now, not to a live view.
+        gridView={savedRowsShown ? { setRowIds: gridView.setRowIds } : gridView}
         selection={{ selectAll, toggledNodes, count: selected, api }}
       />
     </Box>

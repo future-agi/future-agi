@@ -57,7 +57,6 @@ function useSavedSelectedRows(datasetId, ids, enabled) {
   const key = ids.join(",");
   return useQuery({
     queryKey: ["experiment-create", "selected-rows", datasetId, key],
-    // The table has no filter for row ids: read its pages until all are found.
     queryFn: ({ signal }) => {
       const { url, params } = tableRequestFor({ datasetId });
       return readAllTableRows(url, params, { rowIds: ids, signal });

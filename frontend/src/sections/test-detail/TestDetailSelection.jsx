@@ -35,7 +35,8 @@ const TestDetailSelection = ({ agentType }) => {
     if (!gridApi) return 0;
     const context = gridApi.getGridOption("context");
     if (selectAll) {
-      return context.totalRowCount - toggledNodes.length;
+      // No total until the calls have been read once: nothing to rerun yet.
+      return (context?.totalRowCount ?? 0) - toggledNodes.length;
     } else {
       return toggledNodes.length;
     }
@@ -108,6 +109,7 @@ const TestDetailSelection = ({ agentType }) => {
           selectedNodes={toggledNodes}
           selectAll={selectAll}
           selectedCount={selectedCount}
+          getView={() => gridApi?.getGridOption("context")}
           executionId={executionId}
         />
       </ShowComponent>

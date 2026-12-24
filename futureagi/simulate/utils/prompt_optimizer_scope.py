@@ -3,17 +3,23 @@
 Historical runs have no immutable tenant anchor. Never backfill one from their
 mutable links: they fail closed until an independently verified migration exists.
 
-One exception, so an upgrade does not stop work in progress: a run created before
-the anchor existed that is still pending or running may continue while its links
+One exception, so an upgrade does not stop work in progress: a run the previous
+version created that is still pending or running may continue while its links
 pass the checks a new run has to pass. Nothing is stored for it, and once it ends
 it fails closed like any other historical run.
 """
+
+from datetime import timedelta
 
 from django.db import router, transaction
 
 from tfc.utils.upgrade_time import created_before_migration
 
 LINEAGE_MIGRATION = ("simulate", "0187_sdk_prompt_chat_send_and_prompt_opt_lineage")
+
+# The migration runs before the new version is out. Until its last web process is
+# gone, the previous version keeps creating runs without an anchor.
+ROLLOUT_GRACE = timedelta(days=1)
 
 SCOPE_FAILURE_MESSAGE = (
     "Prompt optimization refused because its tenant scope could not be verified. "
@@ -66,7 +72,9 @@ def _lineage_of_run_active_at_upgrade(run, using):
     if (
         run.tenant_lineage is not None
         or run.status not in (run.Status.PENDING, run.Status.RUNNING)
-        or not created_before_migration(run.created_at, *LINEAGE_MIGRATION, using=using)
+        or not created_before_migration(
+            run.created_at - ROLLOUT_GRACE, *LINEAGE_MIGRATION, using=using
+        )
     ):
         return None
     return creation_lineage(run, using)

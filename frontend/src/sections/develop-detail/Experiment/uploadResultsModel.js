@@ -14,16 +14,6 @@ const isPlainObject = (v) =>
 const finiteNonNegative = (v) =>
   typeof v === "number" && Number.isFinite(v) && v >= 0;
 
-function rowIdByNumber(rows, num) {
-  if (!Array.isArray(rows) || !rows.length) return null;
-  const byOrder = rows.find(
-    (r) => Number.isFinite(r?.order) && r.order + 1 === num,
-  );
-  const hit = byOrder ?? rows[num - 1] ?? null;
-  const id = hit?.row_id ?? hit?.example_id ?? hit?.id ?? null;
-  return typeof id === "string" && UUID_RE.test(id) ? id : null;
-}
-
 function parseRawRecords(rawText) {
   const trimmed = String(rawText ?? "").trim();
   if (!trimmed) return { records: [], error: null };
@@ -81,12 +71,12 @@ function parseRawRecords(rawText) {
 
 /**
  * Parse and validate uploaded JSONL or JSON result records against the
- * bounded external-run contract.
+ * bounded external-run contract. Each item keeps how its line names a row
+ * (`row`: {number} or {id}); upload-rows.js finds the row when it uploads.
  * @param {string} rawText
- * @param {{rows?: object[]}} [options]
  * @returns {{items: object[], rowCount: number, error: string|null}}
  */
-export function parseUploadedResults(rawText, { rows = [] } = {}) {
+export function parseUploadedResults(rawText) {
   const { records, error } = parseRawRecords(rawText);
   if (error) return { items: [], rowCount: 0, error };
   if (!records.length) return { items: [], rowCount: 0, error: null };
@@ -99,7 +89,7 @@ export function parseUploadedResults(rawText, { rows = [] } = {}) {
 
   const items = [];
   const seen = new Set();
-  const exampleIds = new Set();
+  const rowNames = new Set();
 
   for (let i = 0; i < records.length; i += 1) {
     const rec = records[i];
@@ -111,23 +101,21 @@ export function parseUploadedResults(rawText, { rows = [] } = {}) {
         error: `Row ${pos} must be a JSON object.`,
       };
 
-    let exampleId = null;
+    let row = null;
     const directId = rec.example_id ?? rec.id;
     if (typeof directId === "string" && UUID_RE.test(directId.trim())) {
-      exampleId = directId.trim();
-    } else if (
-      Number.isSafeInteger(rec.number) &&
-      rec.number >= 1
-    ) {
-      exampleId = rowIdByNumber(rows, rec.number);
+      row = { id: directId.trim().toLowerCase() };
+    } else if (Number.isSafeInteger(rec.number) && rec.number >= 1) {
+      row = { number: rec.number };
     }
 
-    if (!exampleId)
+    if (!row)
       return {
         items: [],
         rowCount: 0,
-        error: `Row ${pos} needs a valid UUID in example_id (or id), or a matching 1-based row number.`,
+        error: `Row ${pos} needs a valid UUID in example_id (or id), or a row number from 1.`,
       };
+    const rowName = row.id ?? `row ${row.number}`;
 
     const rawTrial = rec.trial_number ?? rec.trial ?? 1;
     if (!Number.isSafeInteger(rawTrial) || rawTrial < 1)
@@ -137,15 +125,15 @@ export function parseUploadedResults(rawText, { rows = [] } = {}) {
         error: `Row ${pos} trial must be a positive integer.`,
       };
 
-    const identityKey = `${exampleId}:${rawTrial}`;
+    const identityKey = `${rowName}:${rawTrial}`;
     if (seen.has(identityKey))
       return {
         items: [],
         rowCount: 0,
-        error: `Duplicate result for row ${exampleId} (trial ${rawTrial}).`,
+        error: `Duplicate result for ${row.id ? `row ${rowName}` : rowName} (trial ${rawTrial}).`,
       };
     seen.add(identityKey);
-    exampleIds.add(exampleId);
+    rowNames.add(rowName);
 
     const hasError = rec.error !== undefined && rec.error !== null;
     const status =
@@ -194,7 +182,8 @@ export function parseUploadedResults(rawText, { rows = [] } = {}) {
         : String(rec.root_span_id);
 
     items.push({
-      example_id: exampleId,
+      row,
+      line: pos,
       trial_number: rawTrial,
       status,
       output: rec.output === undefined ? null : rec.output,
@@ -207,7 +196,7 @@ export function parseUploadedResults(rawText, { rows = [] } = {}) {
     });
   }
 
-  return { items, rowCount: exampleIds.size, error: null };
+  return { items, rowCount: rowNames.size, error: null };
 }
 
 /**

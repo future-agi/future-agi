@@ -254,6 +254,64 @@ describe("AgGridReact without an AG Grid licence key", () => {
     expect(gridMessages(warnSpy)).toEqual([]);
   });
 
+  // The dataset and test run grids title their selection column with a blank
+  // header of their own.
+  it("keeps the select-all checkbox beside a selection header the grid brings", async () => {
+    const ref = createRef();
+    const OwnHeader = () => <span>own header</span>;
+    render(
+      <div style={{ height: 400, width: 600 }}>
+        <AgGridReact
+          ref={ref}
+          rowModelType="serverSide"
+          serverSideDatasource={serverSideDatasource()}
+          getRowId={({ data }) => String(data.id)}
+          rowSelection={{ mode: "multiRow" }}
+          selectionColumnDef={{ pinned: "left", headerComponent: OwnHeader }}
+          columnDefs={[{ field: "name" }]}
+        />
+      </div>,
+    );
+    await waitFor(() => expect(screen.getByText("gamma")).toBeTruthy());
+    const header = document.querySelector(
+      '.ag-header-cell[col-id="ag-Grid-SelectionColumn"]',
+    );
+    expect(header.textContent).toBe("own header");
+    fireEvent.click(header.querySelector('input[type="checkbox"]'));
+    await waitFor(() =>
+      expect(ref.current.api.getServerSideSelectionState()).toEqual({
+        selectAll: true,
+        toggledNodes: [],
+      }),
+    );
+    expect(ref.current.api.getSelectedNodes()).toHaveLength(3);
+    expect(gridMessages(errorSpy)).toEqual([]);
+    expect(gridMessages(warnSpy)).toEqual([]);
+  });
+
+  it("leaves the header without a checkbox when the grid turns it off", async () => {
+    render(
+      <div style={{ height: 400, width: 600 }}>
+        <AgGridReact
+          rowModelType="serverSide"
+          serverSideDatasource={serverSideDatasource()}
+          getRowId={({ data }) => String(data.id)}
+          rowSelection={{ mode: "multiRow", headerCheckbox: false }}
+          selectionColumnDef={{
+            headerComponent: () => <span>own header</span>,
+          }}
+          columnDefs={[{ field: "name" }]}
+        />
+      </div>,
+    );
+    await waitFor(() => expect(screen.getByText("gamma")).toBeTruthy());
+    const header = document.querySelector(
+      '.ag-header-cell[col-id="ag-Grid-SelectionColumn"]',
+    );
+    expect(header.textContent).toBe("own header");
+    expect(header.querySelector("input")).toBeNull();
+  });
+
   it("keeps a column's menu when its definitions are read back and set again", async () => {
     const ref = createRef();
     const renameColumn = vi.fn();

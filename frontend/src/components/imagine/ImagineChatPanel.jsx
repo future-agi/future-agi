@@ -190,10 +190,12 @@ const ImagineChatPanel = forwardRef(function ImagineChatPanel(
 
       stoppedRef.current = false;
 
+      const { attachedFiles, clearAttachedFiles } = panelStore.getState();
       const userMsg = {
         id: `user-${Date.now()}`,
         role: "user",
         content: text,
+        files: attachedFiles,
         created_at: new Date().toISOString(),
       };
       addMessage(userMsg);
@@ -290,7 +292,8 @@ const ImagineChatPanel = forwardRef(function ImagineChatPanel(
         owner: requestOwner,
         messageId: null,
       });
-      if (sendChat(text, convId, context) === false) {
+      const fileIds = attachedFiles.map((file) => file.id);
+      if (sendChat(text, convId, context, fileIds) === false) {
         // The socket is not open, so nothing went out and no reply is this
         // request's: frames the reopened socket replays keep the request that
         // asked for them, and with nothing answering it resumes no run.
@@ -302,7 +305,10 @@ const ImagineChatPanel = forwardRef(function ImagineChatPanel(
         enqueueSnackbar("Falcon isn't connected. Try again in a moment.", {
           variant: "warning",
         });
+        return;
       }
+      // Sent: the files are in the chat now. Unsent ones stay for "Ask again".
+      clearAttachedFiles();
     },
     [
       viewKey,
@@ -385,11 +391,7 @@ const ImagineChatPanel = forwardRef(function ImagineChatPanel(
 
       {/* Input */}
       <Box sx={{ flexShrink: 0 }}>
-        <ChatInput
-          onSend={handleSend}
-          onStop={handleStop}
-          store={panelStore}
-        />
+        <ChatInput onSend={handleSend} onStop={handleStop} store={panelStore} />
       </Box>
     </Box>
   );

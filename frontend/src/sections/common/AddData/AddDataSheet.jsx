@@ -105,6 +105,7 @@ import {
   shapesFor,
 } from "./shapes";
 import RunOnRowsButton from "src/sections/common/RunSources/RunOnRowsButton"; // R4-F frozen line
+import { usesClassicDatasetWrites } from "src/sections/develop-detail/DataTab/dataAccessGate";
 import { revealNewRows } from "src/sections/develop-detail/DataTab/DataGrid/newRowsReveal";
 import {
   gridWritesClassic,
@@ -1614,13 +1615,40 @@ SheetBody.propTypes = {
   setDirty: PropTypes.func.isRequired,
 };
 
+/**
+ * A file as the source: the row upload of Add rows, or the New dataset upload
+ * without a target. Both add the rows at once.
+ */
+const FileRowsUpload = ({ datasetId, onClose }) => {
+  const queryClient = useQueryClient();
+  const refresh = () => {
+    queryClient.invalidateQueries({ queryKey: ["develop"] });
+    if (datasetId) notifyProductionImport(datasetId);
+  };
+  return datasetId ? (
+    <RowUploadFileModal
+      open
+      onClose={onClose}
+      refreshGrid={refresh}
+      datasetId={datasetId}
+    />
+  ) : (
+    <NewDatasetUploadFileModal open onClose={onClose} refreshGrid={refresh} />
+  );
+};
+
+FileRowsUpload.propTypes = {
+  datasetId: PropTypes.string,
+  onClose: PropTypes.func.isRequired,
+};
+
 let openSeq = 0;
 
 /**
  * The Add-data sheet (R2-SPEC P5): import sessions, traces, annotation
  * queue items or simulation runs into a dataset; preview, map, commit to
- * pending changes. Opened only through openAddData(...). No layout mounts it
- * yet, so every door to it follows the unclaimed `dataset.fromProduction`.
+ * pending changes. Opened only through openAddData(...); AddDataSheetHost in
+ * the dashboard layout mounts it once.
  *
  * Props (frozen, R2 manifest row 25): none; it reads useAddDataStore
  * `{open, source, target, shape, close}`.
@@ -1666,7 +1694,18 @@ const AddDataSheet = () => {
     }
   };
 
-  const Body = gridWritesClassic() ? ProductionDataSheet : SheetBody;
+  // The grid's own write mode: the staged body adds pending changes, which
+  // only a grid that saves versions can keep.
+  const writesNow = usesClassicDatasetWrites(gridWritesClassic(), endpoints);
+  const Body = writesNow ? ProductionDataSheet : SheetBody;
+  if (writesNow && snap.current?.source?.kind === "file")
+    return open ? (
+      <FileRowsUpload
+        key={snap.current.key}
+        datasetId={target?.dataset_id ?? null}
+        onClose={close}
+      />
+    ) : null;
   return (
     <>
       <SideDrawer

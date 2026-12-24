@@ -556,6 +556,40 @@ describe("a new question the server holds for its confirm", () => {
     expect(where().params.run).toBe("task-new");
   });
 
+  it("keeps what to compare on the run of a question about a change", async () => {
+    fakes.startAskRun.mockResolvedValue({
+      taskId: "task-new",
+      questions: QUESTIONS,
+    });
+    const at = "2026-11-10T00:00:00.000Z";
+    renderAt(
+      askLink(PROJECT, {
+        unit: "sessions",
+        label: "Past 7D",
+        split: { lane: "prompt", value: "version-1", label: "Prompt v2.4" },
+        windows: { before: null, after: [at, "2026-11-17T00:00:00.000Z"] },
+      }),
+    );
+    await screen.findByText(/104,233 sessions in the Sessions view/);
+    fireEvent.change(screen.getByRole("textbox", { name: "Question 1" }), {
+      target: { value: QUESTION },
+    });
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: "Ask Jev about a sample of 1,000 sessions",
+        }),
+      );
+    });
+    expect(where().params.run).toBe("task-new");
+    expect(JSON.parse(where().params.split)).toEqual({
+      by: "prompt_version",
+      value: "version-1",
+      label: "Prompt v2.4",
+      at,
+    });
+  });
+
   it("drops the server's confirm when the unit changes", async () => {
     const { AskNeedsConfirm } = await import("../../useInstantEval");
     fakes.startAskRun.mockRejectedValueOnce(
@@ -1772,6 +1806,46 @@ describe("a run whose project was deleted", () => {
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
     expect(screen.queryByText(/couldn't be loaded/)).toBeNull();
   });
+
+  // The comparison was read while the run could be: it stays in the cache.
+  it.each([
+    ["opened by its link", []],
+    ["started on this page", QUESTIONS],
+  ])(
+    "shows none of the answers of a run about a change, %s",
+    (_, questions) => {
+      const change = JSON.stringify({ at: "2026-10-14T00:00:00.000Z" });
+      const answers = (Yes, No) => ({
+        n: Yes + No,
+        answers: { [CONFIG]: { Yes, No } },
+      });
+      const client = new QueryClient({
+        defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+      });
+      client.setQueryData(
+        ["ask-split", PROJECT, "task-sessions", "UTC", change, false],
+        {
+          sides: ["Since the change", "Before the change"],
+          split: {
+            available: true,
+            with: answers(3, 1),
+            without: answers(1, 3),
+          },
+        },
+      );
+      const url = `/dashboard/observe/${PROJECT}/ask?run=task-sessions&unit=sessions&tab=sessions&split=${encodeURIComponent(change)}`;
+      fakes.askRuns["task-sessions"] = runOf();
+      const open = renderAt(url, { client });
+      expect(screen.getByText("75% Yes · 25% No")).toBeInTheDocument();
+      open.unmount();
+
+      fakes.askRuns["task-sessions"] = { ...gone(), questions };
+      renderAt(url, { client });
+      expect(screen.getByText(/This run can't be opened/)).toBeInTheDocument();
+      expect(screen.queryByText("Since the change")).toBeNull();
+      expect(screen.queryByText("75% Yes · 25% No")).toBeNull();
+    },
+  );
 
   it("keeps the retry for a read that failed on the way", () => {
     fakes.askRuns["task-sessions"] = {

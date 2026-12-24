@@ -147,14 +147,9 @@ const OutputCard = ({
     "Run Prompt";
   const model =
     cell?.value_infos?.model ?? column.metadata?.model ?? column.model ?? null;
-  // Python execution is off. Conditional cells also cannot use the row
-  // action: it targets Run Prompt IDs and returns 404 for conditional IDs.
-  // Row projections may omit branch metadata, so do not infer code support.
-  const rerunOff = isCodeColumn(column)
-    ? CODE_COLUMNS_DISABLED_REASON
-    : (column.origin_type ?? column.originType) === "conditional"
-      ? "Re-running individual conditional cells is not supported. Existing values remain readable."
-      : null;
+  // A conditional column with a code branch is refused by the server, which
+  // says why: row projections may omit the branches.
+  const rerunOff = isCodeColumn(column) ? CODE_COLUMNS_DISABLED_REASON : null;
   const isRunPromptOrigin =
     (column.origin_type ?? column.originType) === "run_prompt";
   const footer = outputFooter(cell);

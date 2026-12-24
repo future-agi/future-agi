@@ -268,9 +268,15 @@ export default function SharedDatasetView({ token, shared }) {
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState("");
   const [open, setOpen] = useState(null);
-  const q = useDebounce(search.trim(), 300);
+  // The server refuses a visitor who searches at every key stroke.
+  const q = useDebounce(search.trim(), 500);
   const first = page === 1 && !q;
-  const { data: more } = useQuery({
+  const {
+    data: more,
+    isError,
+    error,
+    refetch,
+  } = useQuery({
     queryKey: ["shared-dataset", token, page, q],
     queryFn: () =>
       axios.get(endpoints.sharedLinks.resolve(token), {
@@ -280,7 +286,13 @@ export default function SharedDatasetView({ token, shared }) {
     enabled: !first,
     placeholderData: keepPreviousData,
     retry: false,
+    // This page says so itself, in place of the rows.
+    meta: { errorHandled: true },
   });
+  // Other rows than the asked ones must never stand under the search or page.
+  const failed = !first && isError;
+  const closed = failed && [404, 410].includes(error?.statusCode);
+  const tooMany = failed && error?.statusCode === 429;
   const data = first ? shared.data : more ?? shared.data;
   const tabs = tabsFor(data);
   const info = pageInfo(data.rows);
@@ -316,7 +328,14 @@ export default function SharedDatasetView({ token, shared }) {
           ))}
         </Tabs>
         <Divider />
-        <Stack direction="row" alignItems="center" spacing={2} sx={{ py: 1.5 }}>
+        <Stack
+          direction="row"
+          alignItems="center"
+          spacing={2}
+          useFlexGap
+          flexWrap="wrap"
+          sx={{ py: 1.5 }}
+        >
           <TextField
             size="small"
             placeholder="Search rows"
@@ -334,31 +353,49 @@ export default function SharedDatasetView({ token, shared }) {
             color="text.secondary"
             data-testid="shared-range"
           >
-            {rangeLine(data.rows)}
+            {failed ? "" : rangeLine(data.rows)}
           </Typography>
           <Button
             size="small"
-            disabled={data.rows.page <= 1}
+            disabled={failed || data.rows.page <= 1}
             onClick={() => setPage(data.rows.page - 1)}
           >
             Previous
           </Button>
           <Button
             size="small"
-            disabled={data.rows.page >= info.pages}
+            disabled={failed || data.rows.page >= info.pages}
             onClick={() => setPage(data.rows.page + 1)}
           >
             Next
           </Button>
         </Stack>
         <Box sx={{ pb: 4 }}>
-          {tab === "rows" && (
+          {failed && (
+            <Stack direction="row" alignItems="center" spacing={1} role="alert">
+              <Typography variant="s2">
+                {closed
+                  ? "This link was turned off or has expired."
+                  : tooMany
+                    ? "Too many searches on this link. Wait a few seconds."
+                    : "These rows couldn't be loaded."}
+              </Typography>
+              {!closed && (
+                <Button size="small" onClick={() => refetch()}>
+                  Try again
+                </Button>
+              )}
+            </Stack>
+          )}
+          {!failed && tab === "rows" && (
             <RowsTable data={data} open={open} setOpen={setOpen} />
           )}
-          {tab === "experiments" && data.experiments && (
+          {!failed && tab === "experiments" && data.experiments && (
             <ExperimentsTab data={data} />
           )}
-          {tab === "feedback" && data.feedback && <FeedbackTab data={data} />}
+          {!failed && tab === "feedback" && data.feedback && (
+            <FeedbackTab data={data} />
+          )}
         </Box>
       </Box>
     </Box>

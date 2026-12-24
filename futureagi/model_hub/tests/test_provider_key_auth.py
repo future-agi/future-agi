@@ -4,6 +4,7 @@ admins told once a day, further rows failing fast with one clear message."""
 from datetime import timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import litellm
 import pytest
 from asgiref.sync import async_to_sync
@@ -14,6 +15,7 @@ from django.utils import timezone
 from accounts.models import Organization, User
 from accounts.models.organization_membership import OrganizationMembership
 from agentic_eval.core_evals.run_prompt.error_handler import (
+    ACCESS_DENIED_USER_MESSAGE,
     find_provider_auth_error,
     litellm_try_except,
 )
@@ -294,6 +296,48 @@ class TestProviderKeyRejection:
         saved_key.refresh_from_db()
         for field in STATE_FIELDS:
             assert getattr(saved_key, field) is None
+
+    @pytest.mark.parametrize("run_async", [False, True])
+    @pytest.mark.parametrize("denied", [True, False])
+    def test_refusals_that_do_not_reject_the_key_never_stop_it(
+        self, saved_key, denied, run_async
+    ):
+        """A 403 for one model, and a 400 that names a tool of the customer."""
+
+        class RefusingHandler:
+            def execute_sync(self, streaming=False):
+                with litellm_try_except():
+                    if denied:
+                        raise litellm.PermissionDeniedError(
+                            message=f"Project may not use gpt-4o, key {RAW_KEY}",
+                            model="gpt-4o",
+                            llm_provider="openai",
+                            response=httpx.Response(
+                                403, request=httpx.Request("POST", "https://x.test")
+                            ),
+                        )
+                    raise litellm.BadRequestError(
+                        message="Invalid schema for function 'authenticate_user'",
+                        model="gpt-4o",
+                        llm_provider="openai",
+                    )
+
+            async def execute_async(self, streaming=False):
+                return self.execute_sync()
+
+        for _ in range(SHORT_CIRCUIT_THRESHOLD):
+            error, _ = _run_row(saved_key, RefusingHandler(), run_async=run_async)
+            assert not isinstance(error, ProviderKeyRejectedError)
+            assert (str(error) == ACCESS_DENIED_USER_MESSAGE) is denied
+            assert RAW_KEY not in str(error)
+
+        saved_key.refresh_from_db()
+        for field in STATE_FIELDS:
+            assert getattr(saved_key, field) is None
+        # Other models on the same key keep running.
+        result, create_handler = _run_row(saved_key, AcceptingHandler())
+        create_handler.assert_called_once()
+        assert result[0] == "ok"
 
     def test_repeated_rejections_fail_fast_then_probe_after_window(self, saved_key):
         ApiKey.no_workspace_objects.filter(id=saved_key.id).update(

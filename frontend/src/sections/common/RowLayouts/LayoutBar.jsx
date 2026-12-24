@@ -130,6 +130,24 @@ const LayoutBar = ({ layouts, onCustomize, onCopy, children }) => {
           }`}
         </Typography>
       )}
+      {layouts.loadError && (
+        <Typography
+          typography="s3"
+          color="error.main"
+          role="alert"
+          data-testid="row-layout-load-error"
+        >
+          Saved layouts didn&apos;t load.{" "}
+          <Button
+            size="small"
+            color="inherit"
+            onClick={() => layouts.reload()}
+            sx={{ typography: "s3", px: 0.5, minWidth: 0 }}
+          >
+            Retry
+          </Button>
+        </Typography>
+      )}
       <Box sx={{ flex: 1 }} />
       {children}
       <Menu
@@ -223,6 +241,8 @@ LayoutBar.propTypes = {
     selected: PropTypes.object,
     select: PropTypes.func.isRequired,
     remove: PropTypes.func.isRequired,
+    loadError: PropTypes.any,
+    reload: PropTypes.func,
   }).isRequired,
   onCustomize: PropTypes.func,
   onCopy: PropTypes.func,

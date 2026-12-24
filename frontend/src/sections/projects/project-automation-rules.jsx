@@ -47,7 +47,10 @@ import {
   defaultFiltersForSource,
   ruleConditionsToFilters,
 } from "src/sections/annotations/queues/utils/automation-rule-utils";
-import { TRIGGER_FREQUENCY_OPTIONS } from "src/sections/annotations/queues/constants";
+import {
+  TRIGGER_FREQUENCY_OPTIONS,
+  isPairwiseQueue,
+} from "src/sections/annotations/queues/constants";
 
 const paths = {
   list: (projectId) => endpoints.project.automationRules(projectId),
@@ -83,7 +86,10 @@ function RuleEditor({ projectId, rule, onCancel, onSaved }) {
     { search: queueSearch, page_size: 100 },
     { enabled: destination.destination === "queue" },
   );
-  const queueOptions = queues.data?.results || [];
+  // A rule adds single items, which a pairwise queue does not take.
+  const queueOptions = (queues.data?.results || []).filter(
+    (queue) => !isPairwiseQueue(queue),
+  );
   const sourceScope = { project: projectId, is_default: false };
   const save = useMutation({
     mutationFn: () => {

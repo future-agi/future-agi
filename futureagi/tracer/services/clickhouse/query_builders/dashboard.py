@@ -64,6 +64,7 @@ from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
     _validate_attribute_key,
     compile_span_attribute_row_predicate,
 )
+from tracer.services.clickhouse.read_budget import ReadDeadline
 from tracer.services.clickhouse.trace_project_scope import (
     latest_live_project_traces_sql,
 )
@@ -77,12 +78,13 @@ from tracer.services.clickhouse.v2.query_builders.env_release_sql import (
     RELEASE_READ_SQL,
 )
 from tracer.services.clickhouse.value_recording_gate import (
+    UrlValueVerdicts,
     decide_url_values,
     value_holds_a_url,
 )
 
 if TYPE_CHECKING:
-    from tracer.services.clickhouse.read_budget import ReadDeadline
+    from tracer.services.clickhouse.query_service import QueryExecutor
     from tracer.services.simulation_recordings import EvidenceExecute
 
 logger = logging.getLogger(__name__)
@@ -96,7 +98,13 @@ DASHBOARD_QUERY_METADATA_FIELDS = (
     "query_sampling_interval_seconds",
     "query_sample_limit",
     "query_sample_per_bucket",
+    "breakdown_values_omitted",
 )
+
+# How long one request looks up the recording verdicts of its URL labels; the
+# snapshot worker goes on for longer (``gate_breakdown_results``).
+_BREAKDOWN_LOOKUP_REQUEST_WALL_MS = 10_000
+_NO_URL_VERDICTS = UrlValueVerdicts(frozenset(), frozenset(), frozenset())
 
 # Allowed characters for ClickHouse map keys: alphanumeric, dots, underscores, hyphens
 _SAFE_ATTR_KEY_RE = re.compile(r"^[a-zA-Z0-9._\-]+$")
@@ -3576,6 +3584,8 @@ class DashboardQueryBuilder:
                     slots.append(("other", bd_name))
                 elif bd_name == "tag":
                     slots.append(("eval_tag", "tag"))
+                elif bd_name in {"user", "user_id", "user_id_type"}:
+                    slots.append(("end_user", bd_name))
                 elif system_metric_url_source_spec(bd_name) is not None:
                     slots.append(("system_metric", bd_name))
                 else:
@@ -3617,20 +3627,25 @@ class DashboardQueryBuilder:
         trace_execute: "EvidenceExecute | None" = None,
         memo: dict[Any, Any] | None = None,
         degrade_on_lookup_error: bool = False,
+        analytics: "QueryExecutor | None" = None,
     ) -> list[tuple[dict, list[dict]]]:
         """Gate URL-bearing dashboard breakdown labels by trace recording verdicts.
 
         A row whose label holds a URL is kept only when every URL-bearing part
         has a source trace that keeps its recordings. Rows that are withheld or
         cannot be verified (a slot with no span source such as an annotation
-        label or an end user, a label that does not split into the breakdown
-        slots, a failed or timed-out lookup, a read-only lane) are dropped. The
-        metric keeps its completeness, so the widget still renders every other
-        row instead of failing the whole query.
+        label, an end user without ``analytics`` to look it up, a label that
+        does not split into the breakdown slots, a failed or timed-out lookup,
+        a read-only lane) are dropped. The metric keeps its completeness, so
+        the widget still renders every other row instead of failing the whole
+        query, and ``breakdown_values_omitted`` counts the labels dropped
+        without a verdict. ``breakdown_lookup_over_budget`` marks a metric
+        whose lookup was stopped at a read or time limit.
 
         With ``degrade_on_lookup_error`` (the exact-snapshot worker), a metric
-        whose lookup failed or timed out is marked degraded instead, so the
-        snapshot is not published and the refresh is retried.
+        whose lookup failed is marked degraded instead, so the snapshot is not
+        published and the refresh is retried. A lookup stopped at a limit is
+        not a failure: the retry would stop there again.
         """
         if not self.breakdowns or not metric_results:
             return metric_results
@@ -3647,6 +3662,16 @@ class DashboardQueryBuilder:
         project_ids = [str(project) for project in self.project_ids if project]
         active_memo: dict[Any, Any] = memo if memo is not None else {}
         gated_results: list[tuple[dict, list[dict]]] = []
+        if deadline is not None:
+            # The widget is still finished after the lookups, on what they
+            # leave of the same wall.
+            wall_ms = int((deadline.total_ms - deadline.elapsed_ms()) * 0.8)
+            if not degrade_on_lookup_error:
+                wall_ms = min(wall_ms, _BREAKDOWN_LOOKUP_REQUEST_WALL_MS)
+            deadline = ReadDeadline.start(max(1, wall_ms))
+        # The verdicts of each slot, shared by the metrics of the widget: they
+        # are split by the same values.
+        decided: dict[tuple[str, str, bool], UrlValueVerdicts] = {}
 
         for metric_info, rows in metric_results:
             if not any(
@@ -3680,7 +3705,11 @@ class DashboardQueryBuilder:
                     if not value_holds_a_url(part):
                         continue
                     slot_kind, slot_key = slots[slot_idx]
-                    if slot_kind in {"custom_attribute", "system_metric", "eval_tag"}:
+                    if slot_kind in {
+                        "custom_attribute",
+                        "system_metric",
+                        "eval_tag",
+                    } or (slot_kind == "end_user" and analytics is not None):
                         needed.setdefault((slot_idx, slot_kind, slot_key), []).append(
                             part
                         )
@@ -3688,9 +3717,18 @@ class DashboardQueryBuilder:
                         row_checkable = False
                 parsed_rows.append((row, True, parts if row_checkable else None))
 
-            served_by_slot: dict[int, frozenset[str]] = {}
-            lookup_errored = False
+            verdicts_by_slot: dict[int, UrlValueVerdicts] = {}
             for (slot_idx, slot_kind, slot_key), candidates in needed.items():
+                known = decided.get(
+                    (slot_kind, slot_key, widen_on_miss), _NO_URL_VERDICTS
+                )
+                candidates = [
+                    value
+                    for value in candidates
+                    if value not in known.served
+                    and value not in known.withheld
+                    and value not in known.omitted
+                ]
                 attribute_key: str | None = None
                 use_tag_array = False
                 if slot_kind == "custom_attribute":
@@ -3700,6 +3738,8 @@ class DashboardQueryBuilder:
                 elif slot_kind == "eval_tag":
                     value_sql = "toString(tags)"
                     held_sql = "tags != '' AND tags != '[]'"
+                elif slot_kind == "end_user":
+                    value_sql = held_sql = ""
                 else:
                     from tracer.services.clickhouse.filter_value_reads import (
                         system_metric_url_source_spec,
@@ -3710,46 +3750,75 @@ class DashboardQueryBuilder:
                         continue
                     value_sql, held_sql, use_tag_array = spec
 
-                verdicts = decide_url_values(
-                    candidates,
-                    project_ids=project_ids,
-                    value_sql=value_sql,
-                    held_sql=held_sql,
-                    attribute_key=attribute_key,
-                    window_start=start_date,
-                    window_end=end_date,
-                    widen_on_miss=widen_on_miss,
-                    use_tag_array=use_tag_array,
-                    organization=organization,
-                    deadline=deadline,
-                    trace_execute=trace_execute,
-                    memo=active_memo,
-                )
-                served_by_slot[slot_idx] = verdicts.served
-                lookup_errored = lookup_errored or verdicts.errored
+                scope: dict[str, Any] = {
+                    "project_ids": project_ids,
+                    "window_start": start_date,
+                    "window_end": end_date,
+                    "widen_on_miss": widen_on_miss,
+                    "slice_over_budget": True,
+                    "organization": organization,
+                    "deadline": deadline,
+                    "trace_execute": trace_execute,
+                    "memo": active_memo,
+                }
+                if not candidates:
+                    verdicts = _NO_URL_VERDICTS
+                elif slot_kind == "end_user" and analytics is not None:
+                    from tracer.services.clickhouse.filter_value_reads import (
+                        decide_end_user_url_values,
+                    )
+
+                    verdicts = decide_end_user_url_values(
+                        analytics,
+                        candidates,
+                        source_column=(
+                            "user_id_type" if slot_key == "user_id_type" else "user_id"
+                        ),
+                        **scope,
+                    )
+                else:
+                    verdicts = decide_url_values(
+                        candidates,
+                        value_sql=value_sql,
+                        held_sql=held_sql,
+                        attribute_key=attribute_key,
+                        use_tag_array=use_tag_array,
+                        **scope,
+                    )
+                verdicts = known.joined(verdicts)
+                decided[(slot_kind, slot_key, widen_on_miss)] = verdicts
+                verdicts_by_slot[slot_idx] = verdicts
 
             filtered_rows: list[dict] = []
+            unchecked_labels: set[str] = set()
             for row, is_url_row, row_parts in parsed_rows:
                 if not is_url_row:
                     filtered_rows.append(row)
                     continue
                 if row_parts is None:
+                    unchecked_labels.add(row["breakdown_value"])
                     continue
-                if all(
-                    (not value_holds_a_url(part))
-                    or part in served_by_slot.get(slot_idx, frozenset())
+                url_parts = [
+                    (part, verdicts_by_slot.get(slot_idx, _NO_URL_VERDICTS))
                     for slot_idx, part in enumerate(row_parts)
-                ):
+                    if value_holds_a_url(part)
+                ]
+                if all(part in verdicts.served for part, verdicts in url_parts):
                     filtered_rows.append(row)
+                elif not any(part in verdicts.withheld for part, verdicts in url_parts):
+                    unchecked_labels.add(row["breakdown_value"])
 
-            if lookup_errored and degrade_on_lookup_error:
-                updated_info = dict(metric_info)
+            lookups = verdicts_by_slot.values()
+            updated_info = dict(metric_info)
+            if unchecked_labels:
+                updated_info["breakdown_values_omitted"] = len(unchecked_labels)
+            if any(verdicts.over_budget for verdicts in lookups):
+                updated_info["breakdown_lookup_over_budget"] = True
+            if degrade_on_lookup_error and any(v.errored for v in lookups):
                 updated_info["query_complete"] = False
                 updated_info["query_status"] = "degraded"
                 updated_info["query_error_code"] = "query_failed"
-                gated_results.append((updated_info, filtered_rows))
-            else:
-                gated_results.append((metric_info, filtered_rows))
+            gated_results.append((updated_info, filtered_rows))
 
         return gated_results
 

@@ -626,6 +626,21 @@ def process_experiment_evaluation(user_eval_metric):
         instance_id=evaluation_tracker.instance_id,
     )
 
+    from model_hub.services.experiment_submit import (
+        mark_results_in_cells,
+        recorded_run_scores,
+    )
+
+    if recorded_run_scores(experiment_id, user_eval_metric.id):
+        # Picked up between the save of a run and its start: that run scores it,
+        # and scoring it here as well would be paid for twice.
+        logger.info(
+            "process_experiment_evaluation_left_to_recorded_run",
+            experiment_id=str(experiment_id),
+            eval_metric_id=str(user_eval_metric.id),
+        )
+        return
+
     # Check if experiment is already running and request cancellation if needed
     if evaluation_tracker.is_running(tracking_key):
         running_info = evaluation_tracker.get_running_info(tracking_key)
@@ -698,6 +713,8 @@ def process_experiment_evaluation(user_eval_metric):
                 tracking_key
             )
 
+        # These scores go to the result cells only, never to a recorded run.
+        mark_results_in_cells(experiment_id)
         runner.run_additional_evaluations([user_eval_metric.id])
 
         # Check if all evaluations for this experiment are finished. An eval

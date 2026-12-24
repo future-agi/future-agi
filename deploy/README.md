@@ -374,8 +374,10 @@ Tag edits in Observe can be kept in their own ClickHouse table, `saved_tags`
 or trace that exists only in ClickHouse can be tagged too. The backend uses the
 table only while `FI_SAVED_TAGS_ENABLED=true` (set it on the backend and worker
 services alike). It is off by default, and while it
-is off no reader queries the table and both tag endpoints edit Postgres only, as
-in earlier releases.
+is off no reader queries the table. A tag edit then goes to Postgres, and for a
+trace that exists only in ClickHouse to the trace's own row in `traces`: names
+only, and a later batch of the same trace resets them. A span that exists only in
+ClickHouse can't be tagged while the flag is off.
 
 Create the table before you turn the flag on:
 
@@ -641,7 +643,7 @@ TLS proxy (Caddy/nginx)
    └── api.example.com → backend   (port 8000)
 ```
 
-Set `FRONTEND_URL=https://app.example.com` and set both `BASE_URL` and `VITE_HOST_API` to `https://api.example.com`. Make sure backend's `CORS_ALLOWED_ORIGINS` includes `https://app.example.com`.
+Set `FRONTEND_URL=https://app.example.com` and set both `BASE_URL` and `VITE_HOST_API` to `https://api.example.com`. The API then accepts browsers from `https://app.example.com`. List a second UI address in `EXTRA_CSRF_ORIGINS`; if you set `CORS_ALLOWED_ORIGINS`, include `https://app.example.com`, because that list replaces the default.
 
 ### B. Single-origin via reverse proxy route-split
 
@@ -912,6 +914,23 @@ leaves the running `code-executor` to the update). `./bin/update --production`
 and `deploy/setup.sh` refuse to restart while it is not loaded. To opt out, set
 `CODE_EXECUTOR_APPARMOR_PROFILE=fa-code-executor-relaxed` (once loaded) or
 `unconfined` in `deploy/.env.production`.
+
+The API now accepts browsers only from `FRONTEND_URL`, `APP_URL`,
+`EXTRA_CSRF_ORIGINS` and its own address, or from exactly the origins in
+`CORS_ALLOWED_ORIGINS` when that is set; releases up to v1.68 accepted every
+web page. Write the full `https://` URL people open, and add any other address
+to `deploy/.env.production` before the `up` below. The overlay passes these
+settings to the backend from this release on.
+
+If you serve HTTPS from the UI image itself
+([Native HTTPS](#native-https-for-the-gateway-and-dashboard-compose)): it now
+runs as uid 101 and listens on 8080 and 8443, not as root on 80 and 443.
+Before the `up`, run `sudo chown 101:101 certs/dashboard/tls.key`, set
+`FRONTEND_HTTP_PORT` to `"8080"` and `FRONTEND_TLS_PORT` to `"8443"` in your
+override, and publish `443:8443` instead of `443:443`. Otherwise the frontend
+does not start, or nothing answers on the published ports. A `config.js`
+mounted from the host must belong to uid 101 too, and a proxy container must
+call `frontend:8080`, not `frontend:80`.
 
 The UI (`FRONTEND_PORT`, `3000`) and LLM gateway (`AGENTCC_GATEWAY_PORT`,
 `8090`) now listen on `127.0.0.1` unless `deploy/.env.production` sets

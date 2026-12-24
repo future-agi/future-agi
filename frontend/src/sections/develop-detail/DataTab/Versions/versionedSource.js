@@ -127,11 +127,45 @@ export function currentTableView(datasetId, versionNumber = versionParamNow()) {
 }
 
 /**
+ * Whether the grid reads the rows a version saved: `?version=` (its param is
+ * passed in) or "Rows added after v5". They hold data columns only, so that
+ * read refuses filters on results, comments and assignments.
+ */
+export function useSavedRowsShown(datasetId, versionParam) {
+  useAsOfView(datasetId);
+  return currentTableView(datasetId, parseVersionParam(versionParam)) != null;
+}
+
+/**
+ * `{url, params}` of a table read for a view (currentTableView). `versions` is
+ * the N1 list; a version it does not have is refused, never read as latest.
+ */
+export function viewTableRequest(datasetId, view, versions, params) {
+  const version = versionByNumber(versions, view.versionNumber);
+  if (!version?.id) {
+    throw new Error(
+      `Version v${view.versionNumber} is unavailable. Retry or go back to latest.`,
+    );
+  }
+  const onLatest =
+    version.number === latestOf(versions)?.number && !view.change;
+  return tableRequestFor({
+    datasetId,
+    versionNumber: onLatest ? null : view.versionNumber,
+    versionId: onLatest ? null : version.id,
+    compare: view.compare,
+    change: view.change,
+    params,
+  });
+}
+
+/**
  * Drop-in for getDatasetQueryOptions inside the grid datasource: latest
  * reads stay on get-dataset-table; an as-of view (or the "added since"
  * filter) reads N3. The version id is resolved from N1 inside the query, so
  * a cold `?version=5` load never shows latest rows first. Keys start with
- * "dataset-detail" so refreshGrid invalidates them too.
+ * "dataset-detail" so refreshGrid invalidates them too. `extra.view` is the
+ * view to read (null: latest); without it, the view of this moment.
  */
 export function versionedQueryOptions(
   queryClient,
@@ -140,9 +174,8 @@ export function versionedQueryOptions(
   filters,
   sort,
   search,
-  extra = {},
+  { view = currentTableView(datasetId), ...extra } = {},
 ) {
-  const view = currentTableView(datasetId);
   if (!view)
     return getDatasetQueryOptions(
       datasetId,
@@ -180,23 +213,12 @@ export function versionedQueryOptions(
       const res = await queryClient.fetchQuery(
         datasetVersionsQueryOptions(datasetId),
       );
-      const versions = res?.data?.result?.versions ?? [];
-      const latest = latestOf(versions);
-      const version = versionByNumber(versions, view.versionNumber);
-      if (!version?.id) {
-        throw new Error(
-          `Version v${view.versionNumber} is unavailable. Retry or go back to latest.`,
-        );
-      }
-      const onLatest = version.number === latest?.number && !view.change;
-      const req = tableRequestFor({
+      const req = viewTableRequest(
         datasetId,
-        versionNumber: onLatest ? null : view.versionNumber,
-        versionId: onLatest ? null : version.id,
-        compare: view.compare,
-        change: view.change,
+        view,
+        res?.data?.result?.versions ?? [],
         params,
-      });
+      );
       return axios.get(req.url, { params: req.params });
     },
     staleTime: Infinity,

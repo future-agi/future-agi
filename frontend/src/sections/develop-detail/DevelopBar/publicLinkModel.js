@@ -18,6 +18,33 @@ export function expiryChoices(policy) {
   ].sort((a, b) => a - b);
 }
 
+// Never on a public page (PRIVATE_SOURCES of services/dataset_public_link.py,
+// which refuses them too).
+const PRIVATE_ORIGINS = new Set([
+  "experiment",
+  "experiment_evaluation",
+  "experiment_evaluation_tags",
+  "evaluation_reason",
+  "evaluation_tags",
+  "annotation_label",
+]);
+
+/**
+ * The table's columns a link may show, in the order and with the hidden state
+ * of this person's view (`useDataGridLayout().columns`). A column hidden for
+ * everyone (`is_visible: false`) is not offered: the server refuses it.
+ */
+export function publishableColumns(layoutColumns, columnConfig) {
+  const allowed = new Set(
+    (columnConfig ?? [])
+      .filter(
+        (c) => c.is_visible !== false && !PRIVATE_ORIGINS.has(c.origin_type),
+      )
+      .map((c) => c.id),
+  );
+  return (layoutColumns ?? []).filter((c) => allowed.has(c.id));
+}
+
 export const expiryLabel = (days) => (days === 1 ? "1 day" : `${days} days`);
 
 /** The server's default when it is one of the choices, else the longest. */

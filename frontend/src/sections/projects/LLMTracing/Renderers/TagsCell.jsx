@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { Box, Typography } from "@mui/material";
 import { normalizeTag } from "src/components/traceDetail/tagUtils";
@@ -16,6 +16,7 @@ const TagsCell = ({
   onTagsUpdated,
 }) => {
   const [anchorEl, setAnchorEl] = useState(null);
+  const openRef = useRef(false);
   const tags = Array.isArray(value) ? value : [];
 
   // Resolve which single entity this cell tags from the grid context (trace
@@ -35,20 +36,32 @@ const TagsCell = ({
   const visible = tags.slice(0, MAX_VISIBLE);
   const overflowCount = tags.length - MAX_VISIBLE;
 
+  const openPopover = (event) => {
+    openRef.current = true;
+    setAnchorEl(event.currentTarget);
+  };
+
   const handleClick = (event) => {
     event.stopPropagation();
-    setAnchorEl(event.currentTarget);
+    openPopover(event);
   };
 
   const handleKeyDown = (event) => {
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
       event.stopPropagation();
-      setAnchorEl(event.currentTarget);
+      openPopover(event);
     }
   };
 
+  const handleSaved = () => {
+    // Saved after the popover was closed: the refresh on close read the list
+    // before these tags were stored.
+    if (!openRef.current) onTagsUpdated?.();
+  };
+
   const handleClose = () => {
+    openRef.current = false;
     setAnchorEl(null);
     // This grid is AG-Grid server-side: refreshing rebuilds the row and would
     // unmount this cell. The popover stays open across multiple adds, so we
@@ -112,6 +125,7 @@ const TagsCell = ({
           open={Boolean(anchorEl)}
           anchorEl={anchorEl}
           onClose={handleClose}
+          onSuccess={handleSaved}
           traceId={targetTraceId}
           spanId={targetSpanId}
           currentTags={value}

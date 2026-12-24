@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import PropTypes from "prop-types";
 import ButtonBase from "@mui/material/ButtonBase";
 import Menu from "@mui/material/Menu";
 import MenuItem from "@mui/material/MenuItem";
@@ -26,11 +27,14 @@ const CONTEXT_OPTIONS = [
   { value: "prompts", label: "Prompts", icon: "solar:notes-linear" },
 ];
 
-export default function ContextSelector() {
+// The pick belongs to the chat it sits in: `store` is that chat's own store.
+export default function ContextSelector({
+  store: useChatStore = useFalconStore,
+}) {
   const [anchorEl, setAnchorEl] = useState(null);
 
-  const selectedContext = useFalconStore((s) => s.selectedContext);
-  const setSelectedContext = useFalconStore((s) => s.setSelectedContext);
+  const selectedContext = useChatStore((s) => s.selectedContext);
+  const setSelectedContext = useChatStore((s) => s.setSelectedContext);
 
   const open = Boolean(anchorEl);
   const current =
@@ -146,3 +150,7 @@ export default function ContextSelector() {
     </>
   );
 }
+
+ContextSelector.propTypes = {
+  store: PropTypes.func,
+};

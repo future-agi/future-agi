@@ -800,6 +800,57 @@ class TestEditRunPromptColumnView:
         assert response.status_code == status.HTTP_200_OK
 
     @pytest.mark.usefixtures("owner_membership")
+    def test_an_edit_that_cannot_start_keeps_the_prompt_and_its_answers(
+        self,
+        auth_client,
+        dataset,
+        row,
+        run_prompt_column,
+        run_prompter,
+        valid_run_prompt_config,
+    ):
+        run_prompt_column.source_id = str(run_prompter.id)
+        run_prompt_column.save()
+        run_prompter.status = StatusType.COMPLETED.value
+        run_prompter.save()
+        answer = Cell.objects.create(
+            dataset=dataset,
+            column=run_prompt_column,
+            row=row,
+            value="earlier answer",
+            value_infos={"kept": True},
+            status=CellStatus.PASS.value,
+        )
+
+        with patch(
+            "model_hub.tasks.run_prompt.process_prompts_single.apply_async",
+            side_effect=RuntimeError("the job queue is down"),
+        ):
+            response = auth_client.post(
+                "/model-hub/develops/edit_run_prompt_column/",
+                {
+                    "dataset_id": str(dataset.id),
+                    "column_id": str(run_prompt_column.id),
+                    "name": "Updated AI Response",
+                    "config": valid_run_prompt_config,
+                },
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+        assert "Failed to start run prompt workflow" in str(response.json())
+        answer.refresh_from_db()
+        assert answer.value == "earlier answer"
+        assert answer.value_infos == {"kept": True}
+        assert answer.status == CellStatus.PASS.value
+        run_prompter.refresh_from_db()
+        assert run_prompter.status == StatusType.COMPLETED.value
+        assert run_prompter.name == "Test Run Prompter"
+        assert run_prompter.messages == [{"role": "user", "content": "Test prompt"}]
+        run_prompt_column.refresh_from_db()
+        assert run_prompt_column.name == "Run Prompt Output"
+
+    @pytest.mark.usefixtures("owner_membership")
     def test_edit_run_prompt_column_model_switch_drops_old_model_keys(
         self,
         auth_client,
@@ -1169,6 +1220,46 @@ class TestRunPromptForRowsView:
         assert mock_task.call_args.kwargs["kwargs"]["revisions"] == {
             str(run_prompter.id): run_prompter.updated_at.isoformat()
         }
+        # The prompt holds the rows; 100,000 ids would not fit in the job.
+        assert mock_task.call_args.kwargs["args"] == ([run_prompter.id], [])
+
+    def test_a_run_that_cannot_start_keeps_the_answers(
+        self, auth_client, dataset, run_prompter, run_prompt_column, row
+    ):
+        run_prompt_column.source_id = str(run_prompter.id)
+        run_prompt_column.save()
+        run_prompter.status = StatusType.COMPLETED.value
+        run_prompter.save()
+        answer = Cell.objects.create(
+            dataset=dataset,
+            column=run_prompt_column,
+            row=row,
+            value="earlier answer",
+            value_infos={"kept": True},
+            status=CellStatus.PASS.value,
+        )
+
+        with patch(
+            "model_hub.views.run_prompt.run_all_prompts_task.apply_async",
+            side_effect=RuntimeError("the job queue is down"),
+        ):
+            response = auth_client.post(
+                "/model-hub/run-prompt-for-rows/",
+                {"run_prompt_ids": [str(run_prompter.id)], "row_ids": [str(row.id)]},
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+        answer.refresh_from_db()
+        assert answer.value == "earlier answer"
+        assert answer.value_infos == {"kept": True}
+        assert answer.status == CellStatus.PASS.value
+        # Nor does the next, smaller run take these rows along.
+        revision = run_prompter.updated_at
+        run_prompter.refresh_from_db()
+        assert run_prompter.status == StatusType.COMPLETED.value
+        assert run_prompter.queued_row_ids is None
+        assert run_prompter.updated_at == revision
 
     def test_run_prompt_for_rows_all_rows(
         self, auth_client, dataset, run_prompter, row

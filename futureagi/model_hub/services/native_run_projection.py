@@ -273,7 +273,7 @@ def project_run(run, *, dataset):
         "agent_version_id": str(run.agent_version_id) if run.agent_version_id else None,
         "trials": effective.get("trials"),
         "concurrency": effective.get("concurrency"),
-        "trial_reducer": None,
+        "trial_reducer": effective.get("trial_reducer"),
         "error_policy": None,
         "requested_settings": dict(requested),
         "effective_settings": dict(effective),
@@ -319,7 +319,7 @@ def project_run(run, *, dataset):
             if run.task_kind != "external"
             else "plan_not_recorded",
             "settings": None if binding else "not_recorded",
-            "trial_reducer": "not_recorded",
+            "trial_reducer": None if effective.get("trial_reducer") else "not_recorded",
             "error_policy": "not_recorded",
             "lineage": None if parents else "not_recorded",
             "metrics": "provided_by_results_analysis",

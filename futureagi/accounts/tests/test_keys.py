@@ -443,6 +443,33 @@ class TestGetSecretKeysPagination:
         assert metadata["total_rows"] == 3
         assert metadata["total_pages"] == 2
 
+    def test_type_is_filtered_before_paging(
+        self, auth_client, seeded_keys, user, organization
+    ):
+        """A page of one kind of key is full and counted, whatever else exists."""
+        from accounts.models.user import OrgApiKey
+
+        for index in range(2):  # Newest first, so these head the unfiltered list.
+            OrgApiKey.objects.create(
+                name=f"mcp-{index}",
+                api_key=f"api-mcp-{index}-{uuid.uuid4().hex[:8]}",
+                secret_key=f"secret-mcp-{index}-{uuid.uuid4().hex[:8]}",
+                organization=organization,
+                type="mcp",
+                user=user,
+            )
+
+        everything = auth_client.get(SECRET_KEYS_URL)
+        assert _metadata(everything)["total_rows"] == 5
+
+        first = auth_client.get(f"{SECRET_KEYS_URL}?type=user&page_size=2")
+        second = auth_client.get(
+            f"{SECRET_KEYS_URL}?type=user&page_size=2&current_page_index=1"
+        )
+        assert _metadata(first)["total_rows"] == 3
+        assert len(_rows(first)) == 2
+        assert _seeded_order(first) + _seeded_order(second) == SEEDED_NAMES[::-1]
+
     def test_current_page_index_is_honoured_like_page_number(
         self, auth_client, seeded_keys
     ):

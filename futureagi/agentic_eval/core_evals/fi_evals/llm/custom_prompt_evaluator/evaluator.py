@@ -32,6 +32,10 @@ from agentic_eval.core.utils.jinja_utils import (
     replace_placeholders_literally,
 )
 from agentic_eval.core.utils.json_utils import extract_dict_from_string
+from agentic_eval.core.utils.judged_examples import (
+    is_judged_example,
+    judged_examples_section,
+)
 from agentic_eval.core.utils.llm_payloads import detect_and_build_media_blocks
 from agentic_eval.core.utils.model_config import ModelConfigs
 from agentic_eval.core.utils.score import clamp_unit_score
@@ -700,6 +704,10 @@ class CustomPromptEvaluator(BaseEvaluator, LLM):
             system_content = (
                 (system_content or "") + "\n\n" + GT_CALIBRATION_INSTRUCTION
             )
+        judged_examples = judged_examples_section(self._few_shot_examples)
+        if judged_examples:
+            # Appended after rendering: an example's own braces stay text.
+            system_content = f"{system_content or ''}\n\n{judged_examples}".strip()
 
         messages = [
             {
@@ -715,9 +723,11 @@ class CustomPromptEvaluator(BaseEvaluator, LLM):
             media_block_count=len(media_blocks),
         )
 
-        # Add few-shot examples as user/assistant message pairs
+        # Add plain few-shot examples as user/assistant message pairs
         if self._few_shot_examples:
             for example in self._few_shot_examples:
+                if is_judged_example(example):
+                    continue  # Already in the system message, with its verdict
                 if example.get("input"):
                     messages.append({"role": "user", "content": example["input"]})
                 if example.get("output"):

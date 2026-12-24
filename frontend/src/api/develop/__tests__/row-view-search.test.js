@@ -79,26 +79,53 @@ describe("searched dataset row detail", () => {
   });
 });
 
-// GetRowDataView (model_hub/views/develop_dataset.py) answers 400 "Unknown or
-// inaccessible dataset column" for any id that is not a column.
+// GetRowDataView (model_hub/views/develop_dataset.py) applies the grid's own
+// filters and refuses a sort that is not one of the dataset's columns.
 describe("a grid narrowed or sorted by a system column", () => {
   const column = {
     column_id: "3f0c",
     filter_config: { filter_type: "text", filter_op: "equals", filter_value: "a" },
   };
+  const splits = {
+    column_id: "system:splits",
+    filter_config: {
+      filter_type: "categorical",
+      filter_op: "in",
+      filter_value: ["split-1"],
+    },
+  };
 
-  it("sends the dataset's own columns only and leaves the order to the grid", async () => {
+  it("asks for the row inside the same filters, so next is the grid's next", async () => {
+    const saved = { ...current, row_meta: { split_ids: ["split-1"] } };
+    http.post.mockResolvedValue({
+      data: { result: { current: saved, next: { row_id: ["next-in-split"] } } },
+    });
+    const row = await fetchRowInView("dataset", "matching-row", {
+      filters: [column, splits],
+      sort: [],
+    });
+    expect(http.post).toHaveBeenCalledExactlyOnceWith(
+      "/datasets/dataset/get-row-data/",
+      { row_id: "matching-row", filters: [column, splits], sort: [] },
+    );
+    expect(row).toMatchObject({ current: saved, next: ["next-in-split"] });
+    // The row carries its splits: nothing else is read for them.
+    expect(http.get).not.toHaveBeenCalled();
+  });
+
+  it("leaves the order to the grid for a sort the row read refuses", async () => {
     http.post.mockResolvedValue({
       data: { result: { current, next: { row_id: ["by-row-number"] } } },
     });
     const row = await fetchRowInView("dataset", "matching-row", {
-      filters: [column, { column_id: "system:status", filter_config: {} }],
+      filters: [splits],
       sort: [{ column_id: "system:order", type: "descending" }],
     });
-    expect(http.post).toHaveBeenCalledExactlyOnceWith(
-      "/datasets/dataset/get-row-data/",
-      { row_id: "matching-row", filters: [column], sort: [] },
-    );
+    expect(http.post.mock.calls[0][1]).toEqual({
+      row_id: "matching-row",
+      filters: [splits],
+      sort: [],
+    });
     expect(row).toMatchObject({ current, prev: null, next: null });
   });
 

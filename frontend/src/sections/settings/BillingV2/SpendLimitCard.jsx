@@ -13,7 +13,7 @@ import { enqueueSnackbar } from "notistack";
 import Section from "src/components/section";
 import axios from "src/utils/axios";
 import { fCurrency } from "src/utils/format-number";
-import { getBillingV2Endpoint, getHttpStatus } from "./retentionConstants";
+import { getBillingV2Endpoint } from "./retentionConstants";
 
 const SPEND_LIMIT_ENDPOINT = () => getBillingV2Endpoint("spendLimit");
 
@@ -32,16 +32,7 @@ export default function SpendLimitCard() {
 
   const { data, isLoading, isError } = useQuery({
     queryKey: ["v2-spend-limit"],
-    queryFn: async () => {
-      try {
-        return await axios.get(SPEND_LIMIT_ENDPOINT());
-      } catch (err) {
-        // The server refuses plans whose usage this limit cannot count. That
-        // is an answer, not a failure: no error toast on every visit.
-        if (getHttpStatus(err) === 400) return null;
-        throw err;
-      }
-    },
+    queryFn: () => axios.get(SPEND_LIMIT_ENDPOINT()),
     select: (res) => res?.data?.result ?? null,
     retry: false,
   });
@@ -81,13 +72,11 @@ export default function SpendLimitCard() {
     },
   });
 
-  if (isLoading) {
+  if (isLoading && suggestedHardCap == null) {
     return <Skeleton variant="rounded" height={120} />;
   }
 
-  // null: this plan has no spend limit, so a suggested one is not offered
-  // either. A read that only failed still lets a suggested limit be saved.
-  if (data === null || ((isError || !data) && suggestedHardCap == null)) {
+  if ((isError || !data) && suggestedHardCap == null) {
     return null;
   }
 
@@ -112,7 +101,8 @@ export default function SpendLimitCard() {
           </Typography>
           <Typography variant="body2" color="text.secondary">
             Set a hard monthly USD cap across your organization&apos;s billable
-            usage.
+            usage. Usage pauses when it reaches the cap. Plan and add-on fees do
+            not count toward it.
           </Typography>
         </Box>
 

@@ -16,6 +16,8 @@ from model_hub.serializers.contracts import (
 from model_hub.serializers.develop_dataset_contracts import (
     DatasetRowsImportedResponseSerializer,
 )
+from model_hub.services.dataset_row_state import shown_rows
+from model_hub.services.dataset_schema import copied_rows_refusal
 from model_hub.views.utils.dataset_limit import dataset_row_add_refusal
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.utils.api_contracts import validated_request
@@ -159,21 +161,40 @@ class AddRowsFromExistingView(APIView):
                 deleted=False,
             ).count() != len(source_column_ids):
                 return self._gm.bad_request(get_error_message("COLUMN_NOT_FOUND"))
-            if Column.objects.filter(
-                id__in=target_column_ids,
-                dataset=target_dataset,
-                deleted=False,
-            ).count() != len(target_column_ids):
+            target_names = dict(
+                Column.objects.filter(
+                    id__in=target_column_ids,
+                    dataset=target_dataset,
+                    deleted=False,
+                ).values_list("id", "name")
+            )
+            if len(target_names) != len(target_column_ids):
                 return self._gm.bad_request(get_error_message("COLUMN_NOT_FOUND"))
+
+            # The rows the source's grid shows: a copy keeps no row status, so an
+            # archived row would come back as a live one.
+            source_rows = shown_rows(
+                Row.objects.filter(dataset=source_dataset, deleted=False)
+            ).order_by("order")
+
+            schema_refusal = copied_rows_refusal(
+                target_dataset,
+                # The rows copied below: all of them, or the first num_rows.
+                source_rows[:num_rows],
+                {
+                    str(source_id): target_names[target_id]
+                    for source_id, target_id in column_mapping.items()
+                },
+            )
+            if schema_refusal is not None:
+                return schema_refusal
 
             # --- Row Limit Check Start ---
 
             existing_rows_count = Row.objects.filter(
                 dataset=target_dataset, deleted=False
             ).count()
-            new_rows_count = Row.objects.filter(
-                dataset=source_dataset, deleted=False
-            ).count()
+            new_rows_count = source_rows.count()
             # Without num_rows every source row is imported; with it, only the
             # first num_rows by order.
             if num_rows is not None:
@@ -210,9 +231,6 @@ class AddRowsFromExistingView(APIView):
                 max_order = -1
 
             # Copy rows and cells in batches
-            source_rows = Row.objects.filter(
-                dataset=source_dataset, deleted=False
-            ).order_by("order")
             batch_size = 1000
             current_order = max_order + 1
 

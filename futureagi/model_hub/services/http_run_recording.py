@@ -39,6 +39,7 @@ from model_hub.services.native_run_binding import (
     snapshot_examples,
     validate_snapshot,
 )
+from model_hub.services.recorded_evaluators import pins_definition, recorded_version
 from tfc.routers import force_primary
 
 logger = logging.getLogger(__name__)
@@ -231,6 +232,8 @@ def validate_http_binding(binding, run, dataset, *, retired_ok=False):
         }
         for metric in metrics:
             pin = pins[str(metric.pk)]
+            if pins_definition(pin) and str(metric.template_id) == pin["template_id"]:
+                continue  # Its own definition was pinned: no version row to read.
             version = versions.get(pin["evaluator_version_id"])
             if version is None or str(version.eval_template_id) != pin["template_id"]:
                 raise RunWriteError("HTTP evaluator pin does not match its template")
@@ -737,13 +740,13 @@ def record_http_evaluation(runner, row, response, value, status):
         workspace=scope,
         check_definition=True,
     )
-    resolved = (
-        runner._resolved_version
-        or EvalTemplateVersion.objects.resolve_for_metric(runner.user_eval_metric)
+    resolved = runner._resolved_version or recorded_version(
+        runner.user_eval_metric,
+        experiment.dataset.organization_id,
+        scope.pk if scope else None,
     )
     if (
-        resolved is None
-        or str(resolved.pk) != pin["evaluator_version_id"]
+        str(resolved.pk) != pin["evaluator_version_id"]
         or runner._runs_version(resolved) != pin["explicit_pin"]
     ):
         raise RunWriteError("HTTP evaluator ran a different version than its pin")

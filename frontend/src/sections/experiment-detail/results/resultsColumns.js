@@ -358,8 +358,17 @@ export function versionNoteOf(
 export function resolveAgg(entry, agg) {
   if (agg !== "run") return agg;
   const own = entry?.run_reducer;
-  return own && entry?.reducers?.[own] ? own : "avg";
+  if (!own || !entry?.reducers?.[own]) return "avg";
+  // `median` is the middle of the rows' values, a run's own median the middle
+  // of each row's tries.
+  return own === "median" ? TRIES_MEDIAN : own;
 }
+const TRIES_MEDIAN = "tries_median";
+/** The read's per-try aggregate a resolved mode names, if any. */
+const reducedEntry = (entry, agg) =>
+  agg === "median"
+    ? undefined
+    : entry?.reducers?.[agg === TRIES_MEDIAN ? "median" : agg];
 
 /**
  * The rule a header aggregate reads: a reducer, `avg`, `median`, `lowest`,
@@ -415,7 +424,7 @@ export function aggregateFor(def, entry, aggMode) {
   // its place.
   // A per-try aggregate the read's reducers leave out (at least n beyond
   // the run's tries) is unknown too, never the Average under its name.
-  const red = entry.reducers?.[agg];
+  const red = reducedEntry(entry, agg);
   const perTry = /^(mode|max|pass_at_k|pass_hat_k|at_least:\d+)$/.test(agg);
   if (red || (perTry && entry.reducers)) {
     const share =
@@ -425,7 +434,7 @@ export function aggregateFor(def, entry, aggMode) {
       value: red?.value ?? null,
       agg: share ? "pass_rate" : "avg",
       ci95: red?.ci95 ?? null,
-      reducer: agg,
+      reducer: agg === TRIES_MEDIAN ? "median" : agg,
     };
   }
   // The read's summary names a run's average `value` (rule
@@ -852,9 +861,12 @@ export function buildResultColumns({
             aggregate,
             runMeanText,
             // A Minimum or Maximum always names itself, so the lowest or
-            // highest row never reads as the run's average.
+            // highest row never reads as the run's average; so does the rule
+            // a run set for its tries.
             ruleLabel:
-              mixedRules || RANGE_RULES.has(ruleOfAggregate(aggregate))
+              mixedRules ||
+              RANGE_RULES.has(ruleOfAggregate(aggregate)) ||
+              (agg === "run" && aggregate?.reducer && !runMeanText)
                 ? ruleLabelOf(ruleOfAggregate(aggregate), def.trials_k)
                 : undefined,
             // W1-4: rows left out of the value (N/A, score errors).
@@ -889,7 +901,7 @@ export function buildResultColumns({
               // The delta and its interval are of the mean, so a Minimum
               // or Maximum header shows none.
               !RANGE_RULES.has(agg) &&
-              !entry?.reducers?.[resolveAgg(entry, agg)] &&
+              !reducedEntry(entry, resolveAgg(entry, agg)) &&
               Number.isFinite(entry?.delta)
                 ? {
                     delta: sharedDeltaOf(def, entry, agg) ?? entry.delta,
@@ -902,7 +914,7 @@ export function buildResultColumns({
             basis:
               !isBaseline &&
               !single &&
-              !entry?.reducers?.[resolveAgg(entry, agg)]
+              !reducedEntry(entry, resolveAgg(entry, agg))
                 ? basisOf(def, entry, agg, {
                     candLabel: runsById[runId]?.label,
                     baseLabel,

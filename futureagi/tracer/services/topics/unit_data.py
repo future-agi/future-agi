@@ -445,7 +445,9 @@ def attrs_for_units(
 
 
 def _iso(value: datetime | None) -> str | None:
-    return value.isoformat() if isinstance(value, datetime) else None
+    """An ISO time with its zone: ClickHouse gives UTC times without one, and
+    the drain compares these with the clock."""
+    return _as_utc(value).isoformat() if isinstance(value, datetime) else None
 
 
 def unit_metrics(spans: list, unit: str) -> dict:
@@ -455,6 +457,7 @@ def unit_metrics(spans: list, unit: str) -> dict:
     first = spans[0].start_time
     ends = [s.end_time or s.start_time for s in spans]
     last_seen = max(ends) if ends else first
+    starts = [s.start_time for s in spans if s.start_time]
     duration = (
         (last_seen - first).total_seconds() * 1000 if first and last_seen else None
     )
@@ -467,6 +470,7 @@ def unit_metrics(spans: list, unit: str) -> dict:
         "turns": 1 if unit == TRACES else len(spans),
         "duration_ms": max(0.0, duration) if duration is not None else None,
         "started_at": _iso(first),
+        "last_started_at": _iso(max(starts, default=None)),
         "last_seen_at": _iso(last_seen),
     }
 
@@ -475,8 +479,9 @@ def metrics_for_units(
     project_id: str, unit: str, unit_ids: list[str], window
 ) -> dict[str, dict]:
     """{unit id: {cost_usd, latency_ms, tokens, error_count, traces, turns,
-    duration_ms, started_at, last_seen_at}}; the two times are ISO strings
-    (the drain reads them for readiness and re-reads)."""
+    duration_ms, started_at, last_started_at, last_seen_at}}; the times (its
+    first exchange began, its last one began, it was last active) are ISO
+    strings the drain reads for readiness, re-reads and where to look again."""
     roots = roots_for_units(project_id, unit, unit_ids, window)
     return {
         unit_id: unit_metrics(spans, unit) for unit_id, spans in roots.items() if spans
@@ -600,13 +605,19 @@ def evals_for_units(
     project_id: str, unit: str, unit_ids: list[str], window
 ) -> dict[str, dict]:
     """{unit id: {custom_eval_config_id: {passed, score, label}}}: the latest
-    result per trace and eval; a session's traces rolled up (``rollup``)."""
+    result per trace and eval; a session's traces rolled up (``rollup``).
+    A trace deleted in Postgres is left out here too, whichever the unit, and
+    this raises when it can't tell."""
+    from tracer.services.analysis_retention import deleted_source_ids
+
     deadline = _deadline()
     config_ids = project_eval_config_ids(str(project_id))
     if not config_ids:
         return {}
     if unit == TRACES:
-        owner = {_canonical(i): _canonical(i) for i in unit_ids or [] if i}
+        ids = [_canonical(i) for i in unit_ids or [] if i]
+        gone, _ = deleted_source_ids(project_id, ids)
+        owner = {i: i for i in ids if i not in gone}
     else:
         owner = {}
         for session_id, spans in roots_for_units(

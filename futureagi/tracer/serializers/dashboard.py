@@ -864,6 +864,9 @@ class DashboardQueryMetricResultSerializer(serializers.Serializer):
     series_truncated = serializers.BooleanField(required=False)
     # Distribution only: rows from the same filters that carry no numeric score.
     unscored_count = serializers.IntegerField(min_value=0, required=False)
+    # Groups left out because their label holds a link that could not be
+    # checked for a private call recording. Absent where none was.
+    breakdown_values_omitted = serializers.IntegerField(min_value=1, required=False)
     query_complete = serializers.BooleanField(required=False)
     query_sampled = serializers.BooleanField(required=False)
     query_status = serializers.ChoiceField(

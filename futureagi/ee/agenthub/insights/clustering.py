@@ -19,7 +19,13 @@ from dataclasses import dataclass, field
 import numpy as np
 import structlog
 
-from ee.agenthub.insights.llm import FAST, THINKING, Spend, chat_json
+from ee.agenthub.insights.llm import (
+    FAST,
+    THINKING,
+    THINKING_TOKENS,
+    Spend,
+    chat_json,
+)
 from ee.agenthub.insights.summary import model_list
 
 logger = structlog.get_logger(__name__)
@@ -141,7 +147,13 @@ def name_cluster(
         'saying what belongs here and what does not"}. If the statements share '
         'no clear theme, use the name "Mixed".'
     )
-    raw = chat_json(_NAME_SYSTEM, prompt, tier=THINKING, max_tokens=300, spend=spend)
+    raw = chat_json(
+        _NAME_SYSTEM,
+        prompt,
+        tier=THINKING,
+        max_tokens=300 + THINKING_TOKENS,
+        spend=spend,
+    )
     # A reply that isn't an object names nothing: the cluster is "Unnamed"
     # rather than a crash that retries the whole discovery at model cost.
     raw = raw if isinstance(raw, dict) else {}
@@ -207,7 +219,11 @@ def organise(subs: list[Node], context: str, spend: Spend) -> list[Node]:
         'sentence", "children": ["<id>", ...]}]}.'
     )
     raw = chat_json(
-        _ORGANISE_SYSTEM, prompt, tier=THINKING, max_tokens=1500, spend=spend
+        _ORGANISE_SYSTEM,
+        prompt,
+        tier=THINKING,
+        max_tokens=1500 + THINKING_TOKENS,
+        spend=spend,
     )
     by_id = {s.id: s for s in subs}
     tops: list[Node] = []
@@ -437,7 +453,11 @@ def classify(
             "covering every statement."
         )
         raw = chat_json(
-            _CLASSIFY_SYSTEM, prompt, tier=FAST, max_tokens=800, spend=spend
+            _CLASSIFY_SYSTEM,
+            prompt,
+            tier=FAST,
+            max_tokens=800 + THINKING_TOKENS,
+            spend=spend,
         )
         assigned = raw.get("assignments") if isinstance(raw, dict) else None
         # Anything but an object of answers leaves the batch unsorted ("none").

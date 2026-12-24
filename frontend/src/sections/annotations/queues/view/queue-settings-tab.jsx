@@ -5,7 +5,6 @@ import {
   Alert,
   Box,
   Button,
-  Chip,
   Dialog,
   DialogActions,
   DialogContent,
@@ -13,6 +12,7 @@ import {
   Divider,
   FormControl,
   FormControlLabel,
+  FormHelperText,
   FormLabel,
   MenuItem,
   Radio,
@@ -37,7 +37,13 @@ import RHFTextField from "src/components/hook-form/rhf-text-field";
 import { RHFCheckbox } from "src/components/hook-form/rhf-checkbox";
 import LabelPicker from "../components/label-picker";
 import AnnotatorPicker from "../components/annotator-picker";
-import { isQueueAnnotatorRole, queueRoleList } from "../constants";
+import {
+  AUTOMATIC_ASSIGNMENT_STRATEGIES,
+  automaticAssignmentError,
+  isPairwiseQueue,
+  isQueueAnnotatorRole,
+  queueRoleList,
+} from "../constants";
 
 /** @type {Record<string, { label: string; hint: string }>} */
 const ALL_STATUS_OPTIONS = {
@@ -83,6 +89,7 @@ const RESERVATION_TIMEOUT_OPTIONS = [
 
 export default function QueueSettingsTab({ queue, queueId, creatorId }) {
   const navigate = useNavigate();
+  const isPairwise = isPairwiseQueue(queue);
   const { mutateAsync: updateQueue } = useUpdateAnnotationQueue();
   const { mutateAsync: updateStatus } = useUpdateAnnotationQueueStatus();
   const { mutateAsync: addLabel } = useAddLabelToQueue();
@@ -116,6 +123,8 @@ export default function QueueSettingsTab({ queue, queueId, creatorId }) {
   const labelIds = watch("label_ids");
   const annotators = watch("annotators");
   const autoAssign = watch("autoAssign");
+  const assignmentStrategy = watch("assignment_strategy");
+  const needsSeveralAnnotators = Number(watch("annotations_required")) > 1;
   const annotatorCount = annotators.filter(isQueueAnnotatorRole).length;
   const hasInitializedRef = useRef(false);
   const savedLabelsRef = useRef(new Set());
@@ -271,7 +280,8 @@ export default function QueueSettingsTab({ queue, queueId, creatorId }) {
                       }}
                     >
                       {getStatusOptions(currentStatus, {
-                        hasLabels: (labelIds || []).length > 0,
+                        // Votes on pairs need no labels.
+                        hasLabels: isPairwise || (labelIds || []).length > 0,
                       }).map((opt) => (
                         <MenuItem
                           key={opt.value}
@@ -303,19 +313,23 @@ export default function QueueSettingsTab({ queue, queueId, creatorId }) {
               borderRadius: "4px",
             }}
           >
-            <Typography variant="subtitle1" sx={{ mb: 2 }}>
-              Labels
-            </Typography>
+            {!isPairwise && (
+              <Typography variant="subtitle1" sx={{ mb: 2 }}>
+                Labels
+              </Typography>
+            )}
             <Stack spacing={2.5}>
-              <LabelPicker
-                selectedIds={labelIds}
-                lockLastSelected
-                onChange={(ids) =>
-                  setValue("label_ids", ids, { shouldDirty: true })
-                }
-              />
+              {!isPairwise && (
+                <LabelPicker
+                  selectedIds={labelIds}
+                  lockLastSelected
+                  onChange={(ids) =>
+                    setValue("label_ids", ids, { shouldDirty: true })
+                  }
+                />
+              )}
 
-              <Divider />
+              {!isPairwise && <Divider />}
               <Typography variant="subtitle1">Members</Typography>
               <AnnotatorPicker
                 value={annotators}
@@ -353,7 +367,10 @@ export default function QueueSettingsTab({ queue, queueId, creatorId }) {
                     if (n < 1) return "Must be at least 1";
                     if (annotatorCount > 0 && n > annotatorCount)
                       return `Cannot exceed annotator count (${annotatorCount})`;
-                    return true;
+                    return (
+                      automaticAssignmentError(assignmentStrategy, n, queue) ??
+                      true
+                    );
                   },
                 }}
                 render={({ field, fieldState }) => (
@@ -422,6 +439,7 @@ export default function QueueSettingsTab({ queue, queueId, creatorId }) {
 
                 <RHFCheckbox
                   name="autoAssign"
+                  disabled={assignmentStrategy !== "manual" && !autoAssign}
                   label={
                     <Box>
                       <Typography
@@ -454,60 +472,42 @@ export default function QueueSettingsTab({ queue, queueId, creatorId }) {
                 <Controller
                   name="assignment_strategy"
                   control={control}
+                  rules={{ deps: ["annotations_required"] }}
                   render={({ field }) => (
-                    <RadioGroup {...field}>
+                    <RadioGroup
+                      {...field}
+                      onChange={(event) => {
+                        field.onChange(event);
+                        // One annotator per item and all of them exclude
+                        // each other.
+                        if (event.target.value !== "manual")
+                          setValue("autoAssign", false);
+                      }}
+                    >
                       <FormControlLabel
                         value="manual"
                         control={<Radio size="small" />}
                         label="Manual"
                       />
-                      <FormControlLabel
-                        value="round_robin"
-                        disabled
-                        control={<Radio size="small" />}
-                        label={
-                          <Stack
-                            direction="row"
-                            alignItems="center"
-                            spacing={1}
-                          >
-                            <Typography variant="body2" color="text.disabled">
-                              Round Robin
-                            </Typography>
-                            <Chip
-                              label="Coming soon"
-                              size="small"
-                              variant="outlined"
-                              color="primary"
-                            />
-                          </Stack>
-                        }
-                      />
-                      <FormControlLabel
-                        value="load_balanced"
-                        disabled
-                        control={<Radio size="small" />}
-                        label={
-                          <Stack
-                            direction="row"
-                            alignItems="center"
-                            spacing={1}
-                          >
-                            <Typography variant="body2" color="text.disabled">
-                              Load Balanced
-                            </Typography>
-                            <Chip
-                              label="Coming soon"
-                              size="small"
-                              variant="outlined"
-                              color="primary"
-                            />
-                          </Stack>
-                        }
-                      />
+                      {AUTOMATIC_ASSIGNMENT_STRATEGIES.map(
+                        ({ value, label }) => (
+                          <FormControlLabel
+                            key={value}
+                            value={value}
+                            disabled={needsSeveralAnnotators}
+                            control={<Radio size="small" />}
+                            label={label}
+                          />
+                        ),
+                      )}
                     </RadioGroup>
                   )}
                 />
+                <FormHelperText sx={{ ml: 0 }}>
+                  {needsSeveralAnnotators
+                    ? "Round Robin and Load Balanced give each item to one annotator, so they need 1 annotation per item."
+                    : "Round Robin and Load Balanced give each new item, and each waiting item that nobody has, to one annotator."}
+                </FormHelperText>
               </FormControl>
             </Stack>
           </Section>

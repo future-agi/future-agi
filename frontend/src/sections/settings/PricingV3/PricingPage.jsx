@@ -292,6 +292,7 @@ function V2PlanCard({
   currentRank,
   onUpgrade,
   signupCreditEligible = true,
+  keepsSpendLimit = false,
 }) {
   const name = plan?.display_name || tier.display_name || tier.key;
   const isDeveloper = tier.key === "developer";
@@ -339,10 +340,14 @@ function V2PlanCard({
       quote.capMultiplier != null
         ? ` Based on ${quote.capMultiplier}× the ${fCurrency(quote.monthlyMinUsd)}/mo monthly minimum.`
         : "";
-    const capText =
-      quote.defaultHardCapUsd > 0
-        ? ` Default spend cap ${fCurrency(quote.defaultHardCapUsd)}/mo, editable.${capBasisNote}`
-        : "";
+    let capText = "";
+    if (keepsSpendLimit) {
+      // The server sets no default in the month of a move from Pay-as-you-go.
+      capText =
+        " Your monthly spend limit on the Billing page stays as it is; none is set for you.";
+    } else if (quote.defaultHardCapUsd > 0) {
+      capText = ` Default spend cap ${fCurrency(quote.defaultHardCapUsd)}/mo, editable.${capBasisNote}`;
+    }
     body = `${minimumSummary}${capText}`;
   }
 
@@ -418,6 +423,7 @@ V2PlanCard.propTypes = {
   currentRank: PropTypes.number,
   onUpgrade: PropTypes.func.isRequired,
   signupCreditEligible: PropTypes.bool,
+  keepsSpendLimit: PropTypes.bool,
 };
 
 // ── Add-on Card (Boost / Scale / Enterprise) ───────────────────────────────
@@ -643,6 +649,9 @@ AddonCard.propTypes = {
     key: PropTypes.string,
     display_name: PropTypes.string,
     platform_fee_monthly: PropTypes.number,
+    features: PropTypes.shape({
+      eligible_plans: PropTypes.arrayOf(PropTypes.string),
+    }),
   }).isRequired,
   pricingV2: PropTypes.object,
   isCurrent: PropTypes.bool,
@@ -2134,6 +2143,7 @@ export default function PricingPage() {
                     pricingV2={data?.pricing_v2}
                     isAnnual={isAnnual}
                     onUpgrade={handleUpgrade}
+                    keepsSpendLimit={currentPlan === "payg"}
                   />
                 ))}
               </Stack>
@@ -2526,6 +2536,12 @@ export default function PricingPage() {
                     {previewState.data.service_period_end}
                   </Typography>
                 )}
+              {/* Usage of the old plan that is still to be charged. */}
+              {previewState.data.earlier_usage?.note && (
+                <Alert severity="info" data-testid="upgrade-earlier-usage">
+                  {previewState.data.earlier_usage.note}
+                </Alert>
+              )}
               {Array.isArray(previewState.data.removed_addons) &&
                 previewState.data.removed_addons.length > 0 && (
                   <Alert

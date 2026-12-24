@@ -9,11 +9,14 @@ MAX_VALUE_BYTES = 1024 * 1024
 MAX_LIVE_BYTES = 8 * MAX_VALUE_BYTES
 MAX_WORK = 32 * MAX_VALUE_BYTES
 MAX_SECONDS = 1.0
+# Steps, or characters of a text, between two looks at the clocks.
+CLOCK_SLICE = 1024
 
 
 class EvaluationBudget:
     def __init__(self, checkpoint=None):
         self.work = 0
+        self.clock_at = 0
         self.expires_at = time.monotonic() + MAX_SECONDS
         self.checkpoint = checkpoint
 
@@ -21,6 +24,11 @@ class EvaluationBudget:
         self.work += units
         if self.work > MAX_WORK:
             raise ExpressionError("Expression evaluation work limit exceeded.")
+        # The first step reads the clocks, then one step in every slice of work:
+        # a filter over a large dataset spends most of its time here otherwise.
+        if self.work < self.clock_at:
+            return
+        self.clock_at = self.work + CLOCK_SLICE
         if time.monotonic() >= self.expires_at:
             raise ExpressionError("Expression evaluation deadline exceeded.")
         if self.checkpoint is not None:

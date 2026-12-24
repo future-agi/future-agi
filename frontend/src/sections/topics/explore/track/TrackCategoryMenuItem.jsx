@@ -14,6 +14,7 @@ import {
 import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
+import { useCanStartRuns } from "src/sections/projects/runPermission";
 import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { HUB_TABS, hubPath } from "src/sections/insights-hub/insightsHubLinks";
 import { useTopicsTabEnabled } from "src/sections/topics/topicsTabFlag";
@@ -147,6 +148,7 @@ export const TrackCategoryMenuItem = forwardRef(function TrackCategoryMenuItem(
   ref,
 ) {
   const track = useTrackTopic();
+  const canAdd = useCanStartRuns();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const name = lensName || topicLens(lensId)?.name || lensId;
@@ -157,7 +159,11 @@ export const TrackCategoryMenuItem = forwardRef(function TrackCategoryMenuItem(
     `${paths.dashboard.insightsHub.topic(projectId, lens, topicId)}?source=live`;
   const topicsHref = `${hubPath(projectId, HUB_TABS.TOPICS)}?${new URLSearchParams({ lens: lensId })}`;
 
-  let tip = `Adds it to Topics · ${name}, counted on every new ${unitOne}`;
+  // The server refuses a Viewer the add; opening a tracked one stays.
+  const blocked = !canAdd && !tracked;
+  let tip = blocked
+    ? "Viewers can't add topics."
+    : `Adds it to Topics · ${name}, counted on every new ${unitOne}`;
   if (tracked)
     tip = tracked.sorting
       ? `Already in Topics · ${name}, sorting the last 30 days`
@@ -250,7 +256,14 @@ export const TrackCategoryMenuItem = forwardRef(function TrackCategoryMenuItem(
 
   return (
     <Tooltip title={tip} placement="left" arrow describeChild>
-      <MenuItem ref={ref} {...other} onClick={add}>
+      {/* aria-disabled, not disabled: the reason in the tooltip still shows. */}
+      <MenuItem
+        ref={ref}
+        {...other}
+        aria-disabled={blocked || undefined}
+        onClick={blocked ? undefined : add}
+        sx={blocked ? { opacity: 0.5, cursor: "default" } : undefined}
+      >
         <ListItemIcon>
           <Iconify icon={ICON} width={14} />
         </ListItemIcon>

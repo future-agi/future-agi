@@ -231,12 +231,82 @@ describe("Settings > API keys at desktop width", () => {
       "Key name",
       "API key",
       "Secret key",
+      "Access",
       "Created by",
       "Created at",
       "Expires",
       "Status",
       "Actions",
     ]);
+  });
+
+  it("asks the server for personal keys only and hands the grid their count", async () => {
+    // The server pages after it left the other kinds of key out, so a full
+    // list never ends at a page that happened to hold a machine key.
+    state.get.mockImplementation(async () => ({
+      data: {
+        status: true,
+        result: { table: TWO_KEYS, metadata: { total_rows: 37 } },
+      },
+    }));
+    setViewport(1440);
+    await renderKeys();
+
+    expect(state.get).toHaveBeenLastCalledWith(
+      "/accounts/key/get_secret_keys/",
+      { params: expect.objectContaining({ type: "user", page_size: 10 }) },
+    );
+    const success = vi.fn();
+    await state.grid.serverSideDatasource.getRows({
+      request: { startRow: 10, endRow: 20, sortModel: [] },
+      success,
+      fail: vi.fn(),
+    });
+    expect(success).toHaveBeenCalledWith(
+      expect.objectContaining({ rowCount: 37 }),
+    );
+  });
+
+  it("orders the keys on the server by the column that was clicked", async () => {
+    setViewport(1440);
+    await renderKeys();
+    await state.grid.serverSideDatasource.getRows({
+      request: {
+        startRow: 0,
+        endRow: 10,
+        sortModel: [{ colId: "key_name", sort: "asc" }],
+      },
+      success: vi.fn(),
+      fail: vi.fn(),
+    });
+    expect(state.get).toHaveBeenLastCalledWith(
+      "/accounts/key/get_secret_keys/",
+      {
+        params: expect.objectContaining({
+          sort_field: "key_name",
+          sort_order: "asc",
+        }),
+      },
+    );
+    // The hints are masks of values the server cannot order by.
+    for (const field of ["api_key", "secret_key"]) {
+      expect(state.grid.columnDefs.find((c) => c.field === field)).toEqual(
+        expect.objectContaining({ sortable: false }),
+      );
+    }
+  });
+
+  it("says what each key may do, as stored with it", async () => {
+    state.table = [
+      TWO_KEYS[0], // Made before keys had a scope.
+      { ...TWO_KEYS[1], scope: "observe:read" },
+    ];
+    setViewport(1440);
+    await renderKeys();
+    const access = [...document.querySelectorAll('[data-field="scope"]')].map(
+      (cell) => cell.textContent,
+    );
+    expect(access).toEqual(["Full access", "Read-only (Observe)"]);
   });
 
   it("reserves enough desktop column width for each full masked hint", async () => {

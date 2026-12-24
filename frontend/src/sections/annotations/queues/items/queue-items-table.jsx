@@ -31,7 +31,7 @@ import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import Iconify from "src/components/iconify";
 import { getInitials } from "../annotation-queue-table";
-import { isQueueAnnotatorRole } from "../constants";
+import { isQueueAnnotatorRole, shortId } from "../constants";
 import SourceBadge from "./source-badge";
 import ItemStatusBadge from "./item-status-badge";
 import { fToNow } from "src/utils/format-time";
@@ -85,15 +85,28 @@ function getPreviewText(preview) {
       return `${preview.name || "Run"} - ${preview.model || ""}`;
     case "call_execution":
       return `${preview.simulation_call_type || "Call"} - ${preview.status || ""}`;
+    case "pairwise":
+      return `A: ${getPairSideText(preview.source_a)} · B: ${getPairSideText(preview.source_b)}`;
     default:
       return preview.type || "—";
   }
+}
+
+// Two sessions are told apart by their names, not by the word for the type.
+function getPairSideText(preview) {
+  if (preview?.type === "trace_session" && !preview.deleted) {
+    return preview.name || `Session ${shortId(preview.session_id)}`;
+  }
+  return getPreviewText(preview);
 }
 
 // A trace's input_preview is the preview text only when the trace has no
 // name. When the live preview marks that input unavailable, the text is a
 // shortened preview of content that could not be read, so it needs a marker.
 function shownPreviewIsUnavailable(preview) {
+  if (preview?.type === "pairwise") {
+    return [preview.source_a, preview.source_b].some(shownPreviewIsUnavailable);
+  }
   return Boolean(
     preview &&
       preview.type === "trace" &&

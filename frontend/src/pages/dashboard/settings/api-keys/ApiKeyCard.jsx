@@ -2,6 +2,7 @@ import { Box, Typography } from "@mui/material";
 import PropTypes from "prop-types";
 import React from "react";
 import { LocalDateTime } from "src/components/date-time/LocalDateTime";
+import KeyAccessChip from "src/sections/keys/view/KeyAccessChip";
 import { KeyStatusChip } from "src/sections/keys/view/KeyExpiryStatus";
 import { parseExpiry } from "src/sections/keys/view/keyExpiry";
 import SecretKeyRenderer from "src/sections/keys/view/SecretKeyRenderer";
@@ -84,6 +85,7 @@ const ApiKeyCard = (props) => {
             {data.key_name}
           </Typography>
           <KeyStatusChip row={data} />
+          <KeyAccessChip scope={data.scope} />
         </Box>
         <Box sx={{ flexShrink: 0 }}>
           <CellRenderer

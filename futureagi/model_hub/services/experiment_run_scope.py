@@ -3,6 +3,7 @@
 import hashlib
 
 from model_hub.models.develop_dataset import Row
+from model_hub.services.dataset_row_state import shown_rows
 from model_hub.services.experiment_split_scope import split_member_ids
 
 
@@ -30,8 +31,11 @@ def prepare_run_scope(dataset, data, organization, workspace):
         dataset__workspace_id=dataset.workspace_id,
         deleted=False,
     ).order_by("order", "id")
-    source_ids = [str(row_id) for row_id in rows.values_list("id", flat=True)]
     requested = data.get("row_ids")
+    if requested is None:
+        # Archived rows run only when they are picked by hand.
+        rows = shown_rows(rows)
+    source_ids = [str(row_id) for row_id in rows.values_list("id", flat=True)]
     if requested is not None:
         requested = [str(row_id) for row_id in requested]
         if not requested or len(set(requested)) != len(requested):
@@ -85,17 +89,19 @@ def fits_native_snapshot(dataset, run_scope):
     chosen = (
         run_scope["selected_count"]
         if run_scope
-        else Row.objects.filter(
-            dataset=dataset,
-            dataset__organization_id=dataset.organization_id,
-            dataset__workspace_id=dataset.workspace_id,
-            deleted=False,
+        else shown_rows(
+            Row.objects.filter(
+                dataset=dataset,
+                dataset__organization_id=dataset.organization_id,
+                dataset__workspace_id=dataset.workspace_id,
+                deleted=False,
+            )
         ).count()
     )
     return chosen <= NATIVE_SNAPSHOT_ROWS
 
 
-def snapshot_source_rows(source_dataset, experiment):
+def snapshot_source_rows(source_dataset, experiment, *, lock_source=True):
     """Resolve rows before creating the snapshot; never widen a missing scope."""
     if experiment.dataset_id != source_dataset.id:
         raise ValueError("Snapshot dataset does not match the experiment.")
@@ -116,13 +122,14 @@ def snapshot_source_rows(source_dataset, experiment):
                 raise ValueError(
                     "Selected split membership changed before snapshotting."
                 )
-        selected_rows = list(
-            rows.filter(id__in=selected).select_for_update(of=("self",))
-        )
+        rows = rows.filter(id__in=selected)
+        if lock_source:
+            rows = rows.select_for_update(of=("self",))
+        selected_rows = list(rows)
         if len(selected_rows) != len(selected):
             raise ValueError("One or more selected rows are no longer available.")
         return selected_rows
-    return rows.iterator(chunk_size=5000)
+    return shown_rows(rows).iterator(chunk_size=5000)
 
 
 def run_settings_writes(experiment, data):

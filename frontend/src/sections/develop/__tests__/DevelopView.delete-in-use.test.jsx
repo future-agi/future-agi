@@ -342,10 +342,10 @@ describe("dataset list delete failure handling", () => {
   });
 });
 
-// The server keeps saved views of a dataset's grid only
-// (model_hub/serializers/dataset_views.py), so the list's stay in this browser.
-it("offers no sharing on the list's saved views", () => {
+// The server keeps the list's views for the workspace
+// (model_hub/services/dataset_list_views.py), so an editor may share one.
+it("offers sharing on the list's saved views", () => {
   mount();
   expect(h.viewMenu.savedViews).toBeDefined();
-  expect(h.viewMenu.savedViews.canShare).toBeUndefined();
+  expect(h.viewMenu.savedViews.canShare).toBe(true);
 });

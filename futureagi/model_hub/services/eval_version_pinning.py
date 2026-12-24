@@ -11,6 +11,7 @@ from django.db import transaction
 from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
 from model_hub.services.eval_template_as_of import (
     COMPOSITE,
+    VERSION_CHECK_KEYS,
     save_row_as_first_version,
 )
 from model_hub.utils.eval_prompt_variables import sync_required_keys_from_prompt
@@ -24,7 +25,12 @@ def _dedup_json(snapshot):
     runs only when no jury is live, so that marker and its absence (a version
     saved before juries were versioned) compare equal.
     """
-    canonical = dict(snapshot or {})
+    # A version's check records are not part of what it judges by.
+    canonical = {
+        key: value
+        for key, value in (snapshot or {}).items()
+        if key not in VERSION_CHECK_KEYS
+    }
     if canonical.get("jury") is None:
         canonical.pop("jury", None)
     return json.dumps(canonical, sort_keys=True, default=str)
@@ -70,6 +76,10 @@ def maybe_pin_new_version(eval_metric, request_data, user, organization, workspa
     if run_config:
         snap.update(run_config)
     snap["model"] = resolved_model
+    # The editor sends the picked version's whole snapshot, with how that version
+    # was checked: this one was not.
+    for key in VERSION_CHECK_KEYS:
+        snap.pop(key, None)
 
     weight_overrides = request_data.get("composite_weight_overrides")
     if weight_overrides is not None:

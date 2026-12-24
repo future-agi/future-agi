@@ -285,6 +285,9 @@ class ConfigureEvaluationsSerializer(serializers.Serializer):
                 workspace_id=workspace,
                 inputs=inputs,
                 detect_uuid_inputs=eval_type_id == "DeterministicEvaluator",
+                # The first input decides whether the call is a batch, as in
+                # the new-eval view.
+                batched_inputs=isinstance(next(iter(inputs.values()), None), list),
                 require_workspace=True,
             )
         except KnowledgeBaseUnavailable as e:

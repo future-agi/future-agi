@@ -254,6 +254,21 @@ const retryServerFailures = (failureCount, error) => {
 };
 
 /**
+ * The one refusal that passes by itself: a run is still going, or its finished
+ * calls are being graded again. Every other refusal answers the same way.
+ */
+export const isWaitingForRun = (error) =>
+  error?.error === "comparison_run_unfinished";
+
+// Whether asking again will bring something new. A completed run can still
+// have calls scoring (an eval added later, a re-grade). Any other failure ends
+// it: the last data would keep it pending.
+const isMoving = ({ status, error, data }) =>
+  status === "error"
+    ? isWaitingForRun(error)
+    : (data?.runs ?? []).some((run) => run?.summary?.scoring?.pending > 0);
+
+/**
  * @param {string} envId
  * @param {string[]} runIds  First = baseline.
  * @param {{ page?: number, pageSize?: number, search?: string, filters?: Object, groupBy?: string, ordering?: string }} [opts]
@@ -269,16 +284,8 @@ export function compareRunsQueryOptions(envId, runIds, opts) {
     staleTime: 1000 * 60 * 5,
     refetchOnWindowFocus: false,
     refetchIntervalInBackground: false,
-    // A completed run can still have calls scoring (an eval added later, a
-    // re-grade), so poll until none has any pending. A failed refetch stops
-    // it: the last data would keep it pending.
     refetchInterval: (query) =>
-      query.state.status !== "error" &&
-      (query.state.data?.runs ?? []).some(
-        (run) => run?.summary?.scoring?.pending > 0,
-      )
-        ? MIN_FALLBACK_POLL_MS
-        : false,
+      isMoving(query.state) ? MIN_FALLBACK_POLL_MS : false,
     meta: { errorHandled: true },
   };
 }
@@ -303,11 +310,7 @@ export function useCompareRuns(envId, runIds, opts) {
   return useQuery({
     ...compareRunsQueryOptions(envId, runIds, opts),
     refetchInterval: (queryState) => {
-      const active =
-        queryState.state.status !== "error" &&
-        (queryState.state.data?.runs ?? []).some(
-          (run) => run?.summary?.scoring?.pending > 0,
-        );
+      const active = isMoving(queryState.state);
       // With the socket up too: scoring that the server's sweep closes on a
       // finished run sends no event.
       if (connected && active) return MIN_FALLBACK_POLL_MS;

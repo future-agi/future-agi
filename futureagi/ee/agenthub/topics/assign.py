@@ -100,7 +100,9 @@ def assign_fact(
 ) -> dict[str, str | None]:
     """Sorts the fact into each lens's topic and writes the assignments;
     returns ``{lens id: topic id or None}`` for the lenses it wrote. A lens
-    with no centroid of the fact's embedding model is skipped."""
+    with no centroid of the fact's embedding model is skipped, unless the
+    fact was read as having no answer in it: that one is in no topic, and a
+    lens's sessions without a problem are counted by it."""
     from tracer.services.topics import store
 
     placed: dict[str, str | None] = {}
@@ -131,7 +133,11 @@ def assign_fact(
         comparable = [
             c for c in centroids if (c.embed_model or "") == (fact.embed_model or "")
         ]
-        if not comparable:
+        reading = readings.get(lens_id)
+        unanswered = reading is not None and not any(
+            str(reading.get(part) or "").strip() for part in ("answer", "label")
+        )
+        if not comparable and not unanswered:
             continue
         vector = embeddings.get(lens_id) or []
         if not vector:

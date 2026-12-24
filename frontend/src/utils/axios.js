@@ -3298,6 +3298,7 @@ export const endpoints = {
       apiPath("/agentcc/request-logs/{id}/", { id: id }),
     requestLogSearch: apiPath("/agentcc/request-logs/search/"),
     requestLogMetadataValues: apiPath("/agentcc/request-logs/metadata-values/"),
+    requestLogRuns: () => apiPath("/agentcc/request-logs/runs/"),
     requestLogSessions: apiPath("/agentcc/request-logs/sessions/"),
     requestLogSessionDetail: (sessionId) =>
       apiPath("/agentcc/request-logs/sessions/{session_id}/", {

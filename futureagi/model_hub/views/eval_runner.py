@@ -1790,11 +1790,6 @@ class EvaluationRunner:
                 token_usage=getattr(eval_instance, "token_usage", {}),
             )
 
-            credits = (
-                billing_config.calculate_ai_credits(actual_cost)
-                if billing_config
-                else 0
-            )
             emit_org_id = str(
                 self.organization_id
                 or (
@@ -1863,9 +1858,13 @@ class EvaluationRunner:
                                 else ""
                             )
                         ),
+                        "unit": "check" if _is_code_eval else "run",
+                        # One run on every plan. Plans sold before Pricing V2
+                        # pay one credit for it, whatever the model cost.
+                        "count_is_runs": True,
                         **token_usage_properties(_token_usage),
                     }
-                    # The amount charged is recorded either way (the per-run fee
+                    # The model cost is recorded either way (the per-run fee
                     # alone on an unpriced model); an unknown price is flagged.
                     event_props["raw_cost_usd"] = str(actual_cost)
                     if raw_llm_cost is None and _pricing_source == "unknown":
@@ -1874,7 +1873,7 @@ class EvaluationRunner:
                         UsageEvent(
                             org_id=emit_org_id,
                             event_type=eval_event_type,
-                            amount=credits,
+                            amount=1,
                             properties=event_props,
                         )
                     )
@@ -4797,6 +4796,9 @@ class NativeEvaluationRunner(EvaluationRunner):
     """
 
     _native_preview = False
+    # The ``evaluator_version_id`` this run's scores carry: a saved version's id
+    # or the fingerprint of the evaluator's own definition.
+    _native_version_id = ""
 
     def __init__(
         self,
@@ -4815,6 +4817,10 @@ class NativeEvaluationRunner(EvaluationRunner):
         from model_hub.services.native_run_binding import (
             native_evaluator_pins,
             native_workspace,
+        )
+        from model_hub.services.recorded_evaluators import (
+            pins_definition,
+            recorded_definition,
         )
 
         self._native_http_eval = (
@@ -4874,8 +4880,13 @@ class NativeEvaluationRunner(EvaluationRunner):
             workspace=scope,
             check_definition=run.completed_at is None,
         )
-        version = EvalTemplateVersion.no_workspace_objects.get(
-            pk=pin["evaluator_version_id"], deleted=False
+        # A pin on the evaluator's own definition (a built-in one) has no row.
+        version = (
+            recorded_definition(metric.template, pin)
+            if pins_definition(pin)
+            else EvalTemplateVersion.no_workspace_objects.get(
+                pk=pin["evaluator_version_id"], deleted=False
+            )
         )
         # Admission records the template default when the metric pins nothing
         # (or its pin was deleted). Only the metric's own live pin runs as a
@@ -4951,6 +4962,11 @@ class NativeEvaluationRunner(EvaluationRunner):
     ):
         from copy import copy, deepcopy
 
+        from model_hub.services.recorded_evaluators import is_definition
+
+        self._native_version_id = str(version.id)
+        # Usage records name saved versions only, as on the classic path.
+        saved_version = None if is_definition(version) else version
         super().__init__(
             metric.id,
             experiment_dataset=experiment_dataset,
@@ -4960,8 +4976,14 @@ class NativeEvaluationRunner(EvaluationRunner):
             source_id=str(metric.template_id),
             source_configs={
                 **(source_configs or {}),
-                "version_id": str(version.id),
-                "version_number": version.version_number,
+                **(
+                    {
+                        "version_id": str(version.id),
+                        "version_number": version.version_number,
+                    }
+                    if saved_version is not None
+                    else {}
+                ),
             },
             organization_id=dataset.organization_id,
             workspace_id=scope.pk if scope else None,
@@ -4970,7 +4992,7 @@ class NativeEvaluationRunner(EvaluationRunner):
         self.user_eval_metric = copy(metric)
         self.user_eval_metric.config = deepcopy(metric.config or {})
         self.dataset = dataset
-        self._resolved_version = version
+        self._resolved_version = saved_version
         self.eval_template = copy(metric.template)
         self.eval_template.config = deepcopy(metric.template.config or {})
         if self._native_live_pin:
@@ -5365,7 +5387,7 @@ class NativeEvaluationRunner(EvaluationRunner):
 
         pair = {
             "metric_id": str(self.user_eval_metric_id),
-            "evaluator_version_id": str(getattr(self._resolved_version, "id", "")),
+            "evaluator_version_id": self._native_version_id,
         }
         outcome = {
             **pair,
@@ -5450,7 +5472,7 @@ class NativeEvaluationRunner(EvaluationRunner):
 
         pair = {
             "metric_id": str(self.user_eval_metric_id),
-            "evaluator_version_id": str(getattr(self._resolved_version, "id", "")),
+            "evaluator_version_id": self._native_version_id,
         }
         if not self._native_preview and is_experiment_cancelled(
             uuid.UUID(self.source_configs["experiment_id"])

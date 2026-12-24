@@ -134,7 +134,8 @@ builds do not include it, and these features need it:
   Two other daily schedules run in these builds too, and act only on a window an
   organization chose. `agentcc-log-retention` marks gateway request logs deleted
   past a saved retention policy or the gateway setting
-  `privacy.retention.request_log_days`; the database rows stay.
+  `privacy.retention.request_log_days`; the database rows stay. A gateway setting
+  saved on v1.68, which never applied it, counts once it has been changed.
   `org-data-retention-enforcement` applies a saved retention policy: it marks
   expired eval results deleted, and it deletes the audio files of expired
   simulation recordings, which cannot be restored.

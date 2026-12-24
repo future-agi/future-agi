@@ -448,6 +448,48 @@ def test_loading_new_config_after_claim_does_not_adopt_its_revision(
 
 
 @pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("job", ["selected rows", "edit"])
+def test_a_job_started_before_its_request_commits_waits_for_it(
+    prompt_data, tracker, job
+):
+    """The request starts the job in the transaction that empties the answers."""
+    from django.db import connections, transaction
+
+    data = prompt_data
+    prompt_id = str(data.prompt.id)
+    RunPrompter.objects.filter(id=prompt_id).update(status=StatusType.COMPLETED.value)
+    errors = []
+
+    def work(revision):
+        try:
+            if job == "edit":
+                tasks.process_prompts_single._original_func(
+                    {"type": "editing", "prompt_id": prompt_id, "revision": revision}
+                )
+            else:
+                run_all_prompts_task._original_func(
+                    [prompt_id], [], revisions={prompt_id: revision}
+                )
+        except Exception as exc:
+            errors.append(exc)
+        finally:
+            connections.close_all()
+
+    with patch.object(tasks, "RunPrompts") as runner:
+        with transaction.atomic():
+            revisions = queue_prompt_rows([prompt_id], [str(data.rows[0].id)])
+            thread = threading.Thread(target=work, args=(revisions[prompt_id],))
+            thread.start()
+            thread.join(0.5)
+            assert thread.is_alive()
+            runner.assert_not_called()
+        thread.join(10)
+    assert not thread.is_alive()
+    assert not errors
+    runner.return_value.run_prompt.assert_called_once()
+
+
+@pytest.mark.django_db(transaction=True)
 def test_recovery_skips_a_paused_database_writer(prompt_data, tracker):
     from django.db import connections
 

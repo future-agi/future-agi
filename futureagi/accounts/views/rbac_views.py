@@ -1979,7 +1979,7 @@ class MemberRemoveAPIView(APIView):
                     )
 
                     created_gateway_keys = revoke_member_gateway_keys_in_atomic(
-                        organization, target_account.id
+                        organization, target_account.id, actor=request.user
                     )
                     revoke_member_mcp_oauth_grants(
                         target_account.id, organization_id=organization.id
@@ -2114,7 +2114,7 @@ class MemberRemoveAPIView(APIView):
                     )
 
                     created_gateway_keys = revoke_member_gateway_keys_in_atomic(
-                        organization, target_membership.user_id
+                        organization, target_membership.user_id, actor=request.user
                     )
                     revoke_member_mcp_oauth_grants(
                         target_membership.user_id, organization_id=organization.id

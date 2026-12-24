@@ -32,6 +32,7 @@ import {
   getSyntheticDefaultValues,
   isSyntheticGenerationCanceled,
   sanitizeSyntheticColumn,
+  SYNTHETIC_APPEND_CANCELED_MESSAGE,
   SYNTHETIC_REQUEST_CANCELED_MESSAGE,
 } from "./CreateSyntheticData/common";
 import { syntheticDataEventFields } from "./syntheticDataEventFields";
@@ -197,6 +198,7 @@ const CreateSyntheticDataView = ({
 
   const createAbortControllerRef = useRef(null);
   const updateAbortControllerRef = useRef(null);
+  const appendAbortControllerRef = useRef(null);
   const unmountedRef = useRef(false);
 
   useEffect(() => {
@@ -205,12 +207,14 @@ const CreateSyntheticDataView = ({
       unmountedRef.current = true;
       createAbortControllerRef.current?.abort();
       updateAbortControllerRef.current?.abort();
+      appendAbortControllerRef.current?.abort();
     };
   }, []);
 
   const handleStopGeneration = useCallback(() => {
     createAbortControllerRef.current?.abort();
     updateAbortControllerRef.current?.abort();
+    appendAbortControllerRef.current?.abort();
   }, []);
 
   const { mutate: createSyntheticData, isPending } = useMutation({
@@ -315,6 +319,56 @@ const CreateSyntheticDataView = ({
     },
   });
 
+  // Adds rows through the route that only appends: it never deletes or edits.
+  const { mutate: appendSyntheticRows, isPending: isAppending } = useMutation({
+    mutationFn: async (data) => {
+      appendAbortControllerRef.current?.abort();
+      const controller = new AbortController();
+      appendAbortControllerRef.current = controller;
+      try {
+        return await axios.post(
+          endpoints.develop.addSyntheticDataset(dataset),
+          data,
+          { signal: controller.signal },
+        );
+      } finally {
+        if (appendAbortControllerRef.current === controller) {
+          appendAbortControllerRef.current = null;
+        }
+      }
+    },
+    onSuccess: (_res, sent) => {
+      if (onClose) onClose();
+      if (onEditSuccessCallback) onEditSuccessCallback();
+      enqueueSnackbar(
+        `Generating ${sent.num_rows} new rows. They fill in below the existing rows.`,
+        { variant: "success" },
+      );
+      setTimeout(() => {
+        navigate(`/dashboard/develop/${dataset}?tab=data`, { replace: true });
+      }, 0);
+      reset();
+    },
+    meta: { errorHandled: true },
+    onError: (error) => {
+      if (isSyntheticGenerationCanceled(error)) {
+        if (!unmountedRef.current) {
+          enqueueSnackbar(SYNTHETIC_APPEND_CANCELED_MESSAGE, {
+            variant: "info",
+          });
+        }
+        return;
+      }
+      enqueueSnackbar(
+        getSyntheticActionErrorMessage(
+          error,
+          "Could not add rows to this dataset. Check the form and try again.",
+        ),
+        { variant: "error" },
+      );
+    },
+  });
+
   const onSubmit = (formData) => {
     trackEvent(Events.dataAddSuccessfull, {
       [PropertyName.method]: "add using synthetic data",
@@ -392,6 +446,8 @@ const CreateSyntheticDataView = ({
         } else if (option === "new_dataset") {
           // reuse create
           createSyntheticData(updatedPayload);
+        } else if (option === "add_to_existing_dataset") {
+          appendSyntheticRows(updatedPayload);
         }
         setOpenDatasetCreateOptions(false);
       };
@@ -485,7 +541,7 @@ const CreateSyntheticDataView = ({
             title={editMode ? "Configure Dataset" : "Create Synthetic data"}
             description={
               editMode
-                ? "Edit the configuration, then replace this dataset or create a new one."
+                ? "Edit the configuration, then add rows to this dataset, replace it or create a new one."
                 : "Create datasets and experiments to evaluate your application"
             }
           />
@@ -567,7 +623,7 @@ const CreateSyntheticDataView = ({
                   control={control}
                   editMode={editMode}
                   handleNextTab={handleTabChange}
-                  isPending={isPending || isUpdating}
+                  isPending={isPending || isUpdating || isAppending}
                   onStop={handleStopGeneration}
                 />
               )}
@@ -592,8 +648,9 @@ const CreateSyntheticDataView = ({
         open={openDatasetCreateOptions}
         onClose={() => setOpenDatasetCreateOptions(false)}
         onAction={handleDatasetCreateOptionAction}
-        isLoading={isPending || isUpdating}
+        isLoading={isPending || isUpdating || isAppending}
         onStop={handleStopGeneration}
+        rowCount={rowNumber}
       />
     </>
   );

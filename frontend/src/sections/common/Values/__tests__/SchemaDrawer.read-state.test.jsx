@@ -264,39 +264,84 @@ describe("SchemaDrawer read states", () => {
   });
 });
 
+// services/dataset_schema.py refuses what does not match on added rows, file
+// imports and cell edits once `enforce` is stored as "reject".
 describe("SchemaDrawer mismatch choices", () => {
-  const NOTE = /set to reject rows that don't match, but file imports/;
+  const REJECT = "Reject edits and imports that don't match";
   const choices = async () =>
     within(
       await screen.findByRole("group", { name: "Schema enforcement" }),
     ).getAllByRole("button");
 
-  it("offers Off and Preview mismatches, and no rejection the server does not make", async () => {
+  it("offers Off, Preview mismatches and Reject", async () => {
     readDataset.mockResolvedValue(STORED);
     openDrawer();
     expect((await choices()).map((choice) => choice.textContent)).toEqual([
       "Off",
       "Preview mismatches",
+      REJECT,
     ]);
     expect(screen.getByRole("button", { name: "Off" })).toHaveAttribute(
       "aria-pressed",
       "true",
     );
-    expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
   });
 
-  it("opens a dataset stored as reject, says what is not checked and writes only on a choice", async () => {
+  it("stores Reject only after saying how many rows do not match", async () => {
+    readDataset.mockResolvedValue(MISMATCHED);
+    openDrawer();
+    await choices();
+    fireEvent.click(screen.getByRole("button", { name: REJECT }));
+    expect(screen.getByTestId("schema-reject-check")).toHaveTextContent(
+      "Checked 1 rows · 1 don't match (Row 1)",
+    );
+    expect(putSchema).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Reject from now on" }));
+    await waitFor(() =>
+      expect(putSchema).toHaveBeenCalledExactlyOnceWith(
+        `/model-hub/datasets/${DATASET_ID}/schema/`,
+        { ...STORED.dataset_config.schema, enforce: "reject" },
+      ),
+    );
+  });
+
+  it("judges no row by a column a run fills, as the server does", async () => {
+    readDataset.mockResolvedValue({
+      ...STORED,
+      column_config: [
+        ...STORED.column_config,
+        {
+          id: "answer",
+          name: "answer",
+          data_type: "text",
+          origin_type: "run_prompt",
+          role: null,
+        },
+      ],
+      dataset_config: {
+        schema: {
+          declared: { ...DEFINITION, required: ["question", "answer"] },
+          enforce: "check",
+          preset: "inferred",
+        },
+      },
+    });
+    openDrawer();
+    expect(
+      await screen.findByText("Every sampled row passes the schema"),
+    ).toBeVisible();
+  });
+
+  it("opens a dataset stored as reject with that choice and turns it off", async () => {
     const stored = { ...STORED.dataset_config.schema, enforce: "reject" };
     readDataset.mockResolvedValue({
       ...STORED,
       dataset_config: { schema: stored },
     });
     openDrawer();
-    const buttons = await choices();
-    expect(buttons).toHaveLength(2);
-    for (const button of buttons)
-      expect(button).toHaveAttribute("aria-pressed", "false");
-    expect(screen.getByText(NOTE)).toBeVisible();
+    expect(
+      (await choices()).map((button) => button.getAttribute("aria-pressed")),
+    ).toEqual(["false", "false", "true"]);
     expect(putSchema).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Off" }));
     await waitFor(() =>

@@ -40,6 +40,7 @@ import { format } from "date-fns";
 import { StatusTypes } from "src/sections/common/DevelopCellRenderer/CellRenderers/cellRendererHelper";
 import { enqueueSnackbar } from "notistack";
 import { cellIndex, useChangeSetStore } from "./Versions/changeSetStore";
+import { refusalSentence, replacesPendingCell } from "./Versions/classicWrites";
 import {
   MEDIA_TYPES,
   numberCellEdit,
@@ -52,7 +53,7 @@ import {
   ROLE_LABEL,
   USER_ROLES,
 } from "./DataGrid/dataGridView";
-import { COLUMN_ROLES_SAVED, saveColumnRole } from "./DataGrid/columnRole";
+import { saveColumnRole } from "./DataGrid/columnRole";
 import { datatypeColumnMenuItems } from "src/sections/common/Values/columnMenuItems";
 import EmptyColumnHeader from "./DataGrid/EmptyColumnHeader";
 import { cellWriteDisplay } from "./cellWriteDisplay";
@@ -738,12 +739,9 @@ export const columnActionMenuItems = (
         icon: menuIcons["Edit Column Type"],
       });
     }
-    // A data column's role, on every dataset grid, once the server stores it.
-    if (
-      roleContext.datasetId &&
-      column?.originType === "OTHERS" &&
-      COLUMN_ROLES_SAVED
-    ) {
+    // A data column's role is stored by edit_dataset_behavior and read back
+    // from get-dataset-table; the server refuses one on a generated column.
+    if (roleContext.datasetId && column?.originType === "OTHERS") {
       const current = column?.role ?? null;
       const choose = (role) => () =>
         saveColumnRole({
@@ -853,10 +851,12 @@ export const onCellValueChangedWrapper = (queryClient, dataset) => (params) => {
   const handlerOnSuccess = params?.onSuccess;
 
   const updateCellValue = async (payload, onSuccess, onError) => {
+    const stored = replacesPendingCell(dataset, rowId, columnId);
     try {
       await queueCellWrite(dataset, rowId, columnId, () =>
         axios.post(endpoints.develop.updateCellValue(dataset), payload),
       );
+      stored();
       onSuccess?.();
       if (typeof handlerOnSuccess === "function") {
         handlerOnSuccess();
@@ -870,8 +870,11 @@ export const onCellValueChangedWrapper = (queryClient, dataset) => (params) => {
     } catch (e) {
       logger.error("Failed to update cell:", e);
       onError?.();
+      // A dataset set to reject answers which row and column broke its schema.
+      const reason =
+        e?.code === "schema_mismatch" ? refusalSentence(e, "") : "";
       enqueueSnackbar(
-        "Failed to update cell value. Reverting to previous value.",
+        `${reason || "Failed to update cell value."} Reverting to previous value.`,
         {
           variant: "error",
         },

@@ -6,11 +6,13 @@
 // counts. useDatasetsList
 // stays as it is for its other callers.
 //
-// L1 (the capability contract): on the real backend there is no datasets/query/.
-// The list reads dev's `GET develops/get-datasets/` with only the fields its
-// strict DatasetListQuerySerializer takes (page, page_size <= 100,
-// search_text, sort) and only sort fields it orders by; filters, Group by,
-// folders, stars, facets and the running poll are off (realBackendCaps).
+// The real backend serves the same query, and every read of this page uses it,
+// filtered or not: its rows carry the star, folder, owner, metadata and agents
+// that this page shows and edits, and get-datasets' rows do not. The values the
+// filter menu offers are read from every dataset, so a read asks for them only
+// when it needs them (`includeFacets`). Without the query surface the list
+// falls back to `GET develops/get-datasets/`, with only the fields that route
+// takes.
 import { useQuery } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { RUNNING_POLL_MS, normalizeDatasetRow } from "./useDatasetsList";
@@ -86,6 +88,7 @@ export function datasetQueryParams({
   filters = "",
   groupBy = "",
   starredFirst = true,
+  includeFacets = true,
 } = {}) {
   const params = { page, page_size: pageSize };
   if (search) params.search_text = search;
@@ -99,6 +102,7 @@ export function datasetQueryParams({
   if (filters) params.filters = filters;
   if (groupBy) params.group_by = groupBy;
   if (!starredFirst) params.starred_first = "false";
+  if (!includeFacets) params.include_facets = "false";
   return params;
 }
 
@@ -143,20 +147,14 @@ export const queryErrorSentence = (error) => {
   return typeof sentence === "string" && sentence ? sentence : null;
 };
 
-/**
- * True when `filters` carries at least one structured filter condition
- * (a non-empty JSON array of condition objects). Plain strings or empty
- * arrays return false so unfiltered real-backend reads stay on get-datasets.
- */
-export function hasStructuredFilters(filters) {
-  if (typeof filters !== "string" || !filters.trim()) return false;
+/** An agent condition holds ids: only the facets carry the agents' names. */
+const filtersByAgent = (filters) => {
   try {
-    const parsed = JSON.parse(filters);
-    return Array.isArray(parsed) && parsed.length > 0;
+    return JSON.parse(filters || "[]").some((c) => c?.column_id === "agent");
   } catch {
     return false;
   }
-}
+};
 
 /**
  * Merge optional rail-level `starred` / `folderPath` shortcuts into the
@@ -211,15 +209,8 @@ export function datasetListQueryConfig(
   listQuery = datasetCaps(real).listQuery,
 ) {
   const caps = datasetCaps(real);
-  const needsServerQuery =
-    hasStructuredFilters(args.filters) ||
-    (typeof args.groupBy === "string" && args.groupBy.trim().length > 0) ||
-    (caps.listStars && args.starred === true) ||
-    (caps.listFolders && typeof args.folderPath === "string");
   const w9QueryUrl = endpoints?.develop?.w9?.datasetsQuery;
-  const useW9Query =
-    Boolean(w9QueryUrl) &&
-    (!real || (listQuery === "w9-query" && needsServerQuery));
+  const useW9Query = Boolean(w9QueryUrl) && (!real || listQuery === "w9-query");
 
   if (!useW9Query) {
     const params = realDatasetListParams({
@@ -259,11 +250,15 @@ export function datasetListQueryConfig(
           starred: caps.listStars && args.starred === true,
           folderPath: caps.listFolders ? args.folderPath : undefined,
         }),
+        includeFacets: args.includeFacets ?? filtersByAgent(args.filters),
       }
     : args;
   const params = datasetQueryParams(queryArgs);
   return {
-    queryKey: ["datasets", "query", params],
+    // Every write that changes a dataset refreshes ["datasets", "list"].
+    queryKey: real
+      ? ["datasets", "list", "query", params]
+      : ["datasets", "query", params],
     queryFn: async () => {
       const { data } = await axios.get(w9QueryUrl, {
         params,

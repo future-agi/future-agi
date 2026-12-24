@@ -208,7 +208,7 @@ def test_sync_run_reads_ground_truth_from_the_request_organization(
     assert run.call_args.args[0].inputs["ground_truth_blocks"] == blocks
 
 
-def test_standalone_eval_emits_credits_without_count_unit_drift(
+def test_standalone_eval_is_billed_as_one_run_whatever_it_cost(
     user,
     request_org,
     eval_template,
@@ -252,12 +252,12 @@ def test_standalone_eval_emits_credits_without_count_unit_drift(
 
     assert len(emitted) == 1
     standalone_event = emitted[0]
-    assert standalone_event.amount == pytest.approx(50.0)
-    assert "unit" not in standalone_event.properties
-    assert "count_is_runs" not in standalone_event.properties
+    assert standalone_event.amount == 1
+    assert standalone_event.properties["unit"] == "run"
+    assert standalone_event.properties["count_is_runs"] is True
 
 
-def test_protect_eval_emits_credits_without_count_unit_drift(
+def test_protect_eval_is_billed_as_one_check_whatever_it_cost(
     user,
     request_org,
     eval_template,
@@ -307,6 +307,6 @@ def test_protect_eval_emits_credits_without_count_unit_drift(
 
     assert len(emitted) == 1
     protect_event = emitted[0]
-    assert protect_event.amount == pytest.approx(50.0)
-    assert "unit" not in protect_event.properties
-    assert "count_is_runs" not in protect_event.properties
+    assert protect_event.amount == 1
+    assert protect_event.properties["unit"] == "check"
+    assert protect_event.properties["count_is_runs"] is True

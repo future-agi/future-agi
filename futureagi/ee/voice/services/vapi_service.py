@@ -2603,22 +2603,14 @@ class VapiService(VoiceServiceBlueprint):
             ) or str(vapi_customer(raw_log).get("number") or "")
             our_phone_norm = self._normalize_phone_number(our_phone_number)
             our_cust_norm = self._normalize_phone_number(our_customer_number)
-            # A LiveKit simulator calls the agent through a SIP trunk, so its
-            # own number is not known here, and its payload has no transcript
-            # to score. The agent's number must still match, and the call must
-            # be the only one in the time window.
-            caller_unknown = (
-                not our_phone_number
-                and not raw_log
-                and isinstance(raw_log_container, dict)
-                and bool(raw_log_container.get(ProviderChoices.LIVEKIT.value))
-            )
-            if not our_cust_norm or not (our_phone_norm or caller_unknown):
-                logger.warning(
-                    "customer_call_match_refused_incomplete_numbers",
-                    has_system_number=bool(our_phone_norm),
-                    has_customer_number=bool(our_cust_norm),
+            if our_cust_norm:
+                # A stored national number is dialled in E.164 form, and that
+                # is the form the customer's account shows.
+                our_cust_norm = self._normalize_phone_number(
+                    self._format_phone_number_e164(our_customer_number)
                 )
+            if not our_cust_norm and not our_phone_norm:
+                logger.warning("customer_call_match_refused_no_numbers")
                 return None
 
             if not our_end_time_str:
@@ -2707,12 +2699,10 @@ class VapiService(VoiceServiceBlueprint):
                 logger.warning("No matching calls found within time window")
                 return None
 
-            if caller_unknown and len(matching_calls) > 1:
-                logger.warning(
-                    "customer_call_match_refused_unknown_caller",
-                    candidates=len(matching_calls),
-                )
-                return None
+            # The only call to this assistant in the time window needs one
+            # matching number and no score: a number can be forwarded, withheld
+            # or unknown on our side, and a transcript can be missing.
+            lone_candidate = len(matching_calls) == 1
 
             excluded_ids: set[str] = set()
             for cid in excluded_call_ids or ():
@@ -2730,7 +2720,7 @@ class VapiService(VoiceServiceBlueprint):
             # Validate and score every candidate, including a single candidate.
             best_match: dict[str, Any] | None = None
             best_match_id: str | None = None
-            best_match_score = 0.0
+            best_match_score = -1.0  # below every score, a lone call may have 0
             tied_best = False
 
             our_transcript = self._build_vapi_transcript(raw_log)
@@ -2747,18 +2737,22 @@ class VapiService(VoiceServiceBlueprint):
                     )
                     continue
 
-                # 1. Phone number pair validation (mandatory: both sides must
-                # match, or the agent's side when our own number is unknown)
+                # 1. Phone number validation (mandatory): both sides must match,
+                # or one side of a lone call. A call from another caller's
+                # number is never ours.
                 call_phone_norm = self._normalize_phone_number(
                     self._extract_vapi_phone_number(call)
                 )
                 call_cust_norm = self._normalize_phone_number(
                     vapi_customer(call).get("number", "")
                 )
-                if not call_phone_norm or our_cust_norm != call_phone_norm:
+                agent_matches = bool(our_cust_norm) and our_cust_norm == call_phone_norm
+                caller_known = bool(our_phone_norm and call_cust_norm)
+                caller_matches = caller_known and our_phone_norm == call_cust_norm
+                if caller_known and not caller_matches:
                     continue
-                if not caller_unknown and (
-                    not call_cust_norm or our_phone_norm != call_cust_norm
+                if not (agent_matches and caller_matches) and not (
+                    lone_candidate and (agent_matches or caller_matches)
                 ):
                     continue
 
@@ -2849,7 +2843,7 @@ class VapiService(VoiceServiceBlueprint):
                 )
                 return None
 
-            if not caller_unknown and best_match_score < min_match_score_threshold:
+            if not lone_candidate and best_match_score < min_match_score_threshold:
                 our_call_id = raw_log.get("id", "unknown")
                 alert_message = (
                     f"*Low Confidence Call Match Alert*\n\n"

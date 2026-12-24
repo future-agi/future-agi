@@ -534,6 +534,8 @@ def test_an_eval_only_rerun_leaves_a_call_whose_result_cannot_be_verified(
 
     assert response.status_code == 200, response.content
     data = response.json()
+    assert "initiated successfully" not in data["message"]
+    assert "1 not rerun: The call result could not be verified." in data["message"]
     assert data["successful_reruns"] == [str(verified.id)]
     assert data["failed_reruns"] == [
         {
@@ -550,6 +552,44 @@ def test_an_eval_only_rerun_leaves_a_call_whose_result_cannot_be_verified(
     assert not CallExecutionSnapshot.objects.filter(call_execution=unverified).exists()
     verified.refresh_from_db()
     assert verified.eval_outputs == {}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("whole_run", [False, True])
+def test_an_eval_only_rerun_that_starts_nothing_does_not_say_it_started(
+    auth_client, run_test, eval_template, whole_run
+):
+    _config(run_test, eval_template, name="Politeness")
+    execution = _run(run_test, TestExecution.ExecutionStatus.COMPLETED)
+    call = _call(
+        execution,
+        metadata=dict(CLOSED),
+        service_provider_call_id="vapi-1",
+        customer_call_id="vapi-1",
+        provider_call_data={"vapi": {"id": "vapi-2"}},
+    )
+    if whole_run:
+        url = f"/simulate/run-tests/{run_test.id}/rerun-test-executions/"
+        body = {"test_execution_ids": [str(execution.id)]}
+    else:
+        url = f"/simulate/test-executions/{execution.id}/rerun-calls/"
+        body = {"call_execution_ids": [str(call.id)]}
+
+    with patch("simulate.temporal.client.rerun_call_executions") as dispatched:
+        response = auth_client.post(
+            url, {"rerun_type": "eval_only", **body}, format="json"
+        )
+
+    assert response.status_code == 200, response.content
+    data = response.json()
+    assert data["message"] == (
+        "Nothing was rerun (eval_only): The call result could not be verified."
+    )
+    assert data["overall_success_count" if whole_run else "success_count"] == 0
+    assert data["overall_failure_count" if whole_run else "failure_count"] == 1
+    dispatched.assert_not_called()
+    execution.refresh_from_db()
+    assert execution.status == TestExecution.ExecutionStatus.COMPLETED
 
 
 @pytest.mark.django_db

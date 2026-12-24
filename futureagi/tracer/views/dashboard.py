@@ -7217,7 +7217,19 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
                     # Only the snapshot worker fails on an errored URL lookup,
                     # so a transient failure is retried, not cached complete.
                     degrade_on_lookup_error=_exact_worker,
+                    analytics=trace_analytics,
                 )
+                if (
+                    not _exact_worker
+                    and any(
+                        metric_info.get("breakdown_lookup_over_budget")
+                        for metric_info, _rows in gated_trace_results
+                    )
+                    and exact_refresh_workers_ready(namespace)
+                ):
+                    # The worker has the time to check the labels this request
+                    # had to leave out.
+                    return _schedule_heavy_dashboard_read()
                 for idx, gated_result in zip(
                     present_trace_indices, gated_trace_results, strict=True
                 ):

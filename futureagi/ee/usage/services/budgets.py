@@ -59,6 +59,9 @@ def pause_budget_refusal(
     limit = float(min(thresholds)) * dim_config.native_to_display_divisor
     usage_key = f"usage:{org_id}:{dimension}:{_get_current_period()}"
     current = float(get_redis().get(usage_key) or 0)
+    # An organization counted under the Pricing V2 names keeps this meter for its
+    # budgets alone (budget_enforcement.kept_meter_usage_key).
+    current += float(get_redis().get(f"budget_{usage_key}") or 0)
     # Budget enforcement pauses once usage is past the budget, not at it.
     if current + amount <= limit + 1e-9:
         return None

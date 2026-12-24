@@ -23,12 +23,10 @@ from tracer.services.bulk_export import (
     expire_queued_export,
     fail_export,
 )
-from tracer.services.export_destination import (
-    ExportConfigurationError,
-    get_export_destination,
-)
+from tracer.services.export_destination import ExportConfigurationError
 from tracer.services.export_storage import (
     EXPORT_STORAGE_UNAVAILABLE_CODE,
+    get_export_destination,
     private_export_storage_refusal,
 )
 from tracer.tasks.bulk_export import process_bulk_export

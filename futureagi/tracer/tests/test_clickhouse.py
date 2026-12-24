@@ -3632,9 +3632,34 @@ class TestSessionListQueryBuilder:
         )
         query, params = builder.build()
 
-        assert "HAVING" in query
-        assert "duration = %(having_" in query
+        # Whole seconds, as the session graph filters; the shown value keeps
+        # its fraction.
+        whole_seconds = "dateDiff('second', min(start_time), max(end_time))"
+        assert f"HAVING {whole_seconds} = %(having_" in query
+        assert (
+            "dateDiff('millisecond', min(start_time), max(end_time)) / 1000.0"
+            " AS duration" in query
+        )
         assert 60 in params.values()
+
+        count_query, _count_params = builder.build_count_query()
+        assert f"HAVING {whole_seconds} = %(having_" in count_query
+
+    def test_duration_sort_keeps_the_fraction(self):
+        """Only the duration filter reads whole seconds, never the order."""
+        from tracer.services.clickhouse.query_builders import SessionListQueryBuilder
+
+        builder = SessionListQueryBuilder(
+            project_id="test-project-id",
+            filters=[],
+            page_number=0,
+            page_size=10,
+            sort_params=[{"column_id": "duration", "direction": "desc"}],
+        )
+        query, _params = builder.build()
+
+        assert "ORDER BY duration DESC" in query
+        assert "dateDiff('second'" not in query
 
     def test_having_filter_unknown_operator_does_not_fall_back_to_equals(self):
         """Unsupported session aggregate operators should match no rows."""
@@ -3658,7 +3683,7 @@ class TestSessionListQueryBuilder:
 
         assert "HAVING" in query
         assert "0 = 1" in query
-        assert "duration = %(having_" not in query
+        assert "= %(having_" not in query
 
     def test_build_with_user_id(self):
         """User membership should select sessions without shrinking aggregates."""

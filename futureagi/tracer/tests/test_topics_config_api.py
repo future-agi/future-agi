@@ -571,6 +571,10 @@ def test_basic_mode_is_an_explicit_persistent_policy(auth_client, observe_projec
     assert TopicConfig.objects.get(project=observe_project).basic_only is True
     put(auth_client, observe_project, reading_mode="model")
     assert TopicConfig.objects.get(project=observe_project).basic_only is False
+    # Sessions read basic while no model answered leave the choice as it is.
+    TopicConfig.objects.filter(project=observe_project).update(reading_mode="basic")
+    read = get(auth_client, observe_project).json()["result"]
+    assert (read["reading_mode"], read["basic_only"]) == ("basic", False)
     put(auth_client, observe_project, reading_mode="basic")
     assert TopicConfig.objects.get(project=observe_project).basic_only is True
     bad = put(auth_client, observe_project, reading_mode="unknown")

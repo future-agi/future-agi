@@ -175,6 +175,40 @@ describe("Topics first visit", () => {
     ).toBeDisabled();
     expect(state.post).not.toHaveBeenCalled();
   });
+  // The server reads a preview's sample as the saved settings say: unsaved,
+  // a sample confirmed as AI-assisted was read without the model.
+  it("saves what is on screen before it asks for a sample", async () => {
+    const calls = [];
+    state.put.mockImplementation((url, body) => {
+      calls.push(["put", body.reading_mode, body.redact_pii]);
+      state.config = { ...state.config, ...body, project_id: "one" };
+      return ok(state.config);
+    });
+    state.post.mockImplementation((url) => {
+      calls.push(["post", url]);
+      return ok({ preview_id: "preview-1" });
+    });
+    setup();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Set up live Topics" }),
+    );
+    fireEvent.click(screen.getByRole("radio", { name: "AI-assisted" }));
+    fireEvent.click(
+      await screen.findByRole("checkbox", { name: /use AI credits/ }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Preview sample" }),
+      ).toBeEnabled(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Preview sample" }));
+    await waitFor(() =>
+      expect(calls).toEqual([
+        ["put", "model", true],
+        ["post", "/tracer/topics/setup/preview/"],
+      ]),
+    );
+  });
   it("does not enable when the backend ignores the requested mode", async () => {
     state.put.mockImplementation(() =>
       ok({ ...state.config, reading_mode: "model" }),
@@ -318,6 +352,33 @@ describe("Live Topics workspace", () => {
       throw new Error("Unexpected eager request " + path);
     });
   };
+  // The last batch was read without a model (none answered), while the saved
+  // choice is AI-assisted: saving another setting must not turn that off.
+  it("keeps the saved reading choice when the last sessions were read basic", async () => {
+    serveLive({ reading_mode: "basic", basic_only: false });
+    setup("/?settings=1");
+    expect(
+      await screen.findByRole("radio", { name: "AI-assisted" }),
+    ).toBeChecked();
+    fireEvent.change(screen.getByLabelText("Quiet time (minutes)"), {
+      target: { value: "5" },
+    });
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: /may charge for model calls/ }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Save settings" }),
+      ).toBeEnabled(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() =>
+      expect(state.put).toHaveBeenCalledWith(
+        "/tracer/topics/config/",
+        expect.objectContaining({ reading_mode: "model", readiness_s: 300 }),
+      ),
+    );
+  });
   const ready = () =>
     screen.findByRole(
       "button",

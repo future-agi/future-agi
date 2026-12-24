@@ -7,6 +7,7 @@ import json
 import math
 from collections.abc import Iterable, Mapping, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal, TypedDict
 from uuid import UUID
@@ -217,6 +218,20 @@ def _receipt(value: str) -> str:
     return value.strip()
 
 
+def _check_measures(**measures: float | None) -> None:
+    for name, value in measures.items():
+        try:
+            valid = value is None or (
+                not isinstance(value, bool)
+                and math.isfinite(float(value))
+                and value >= 0
+            )
+        except (TypeError, ValueError, OverflowError):
+            valid = False
+        if not valid:
+            raise RunWriteError(f"{name} must be finite and non-negative")
+
+
 def _metadata(value: Any) -> dict[str, Any]:
     if value is None:
         return {}
@@ -423,6 +438,29 @@ def pin_run_plan(
         return _save_run(run, ["metadata"])
 
 
+def _claimed_item(
+    run: ExperimentRun,
+    membership: DatasetVersionItem,
+    trial_number: int,
+    claim_receipt: dict[str, Any],
+) -> ExperimentRunItem:
+    """An unsaved, running item of one dataset-version member."""
+    metadata = _metadata(membership.metadata)
+    for key in RESERVED_METADATA_KEYS:
+        metadata.pop(key, None)
+    metadata = _envelope(metadata)
+    metadata[_RUN_KEY]["claim_receipt"] = claim_receipt
+    return ExperimentRunItem(
+        run=run,
+        example_id=membership.example_id,
+        trial_number=trial_number,
+        status="running",
+        input=membership.input,
+        expected=membership.expected,
+        metadata=metadata,
+    )
+
+
 def claim_run_item(
     *,
     run_id: UUID | str,
@@ -431,12 +469,12 @@ def claim_run_item(
     receipt_key: str,
     organization_id: UUID | str,
     workspace_id: UUID | str | None = None,
-    carried: bool = False,
+    planned: set[tuple[str, int]] | None = None,
 ) -> ExperimentRunItem:
     """Claim one pinned item and make it running; same receipt is idempotent.
 
-    carried=True is for results copied from an earlier run while the new run is
-    still being admitted: the item may be claimed before the run executes.
+    ``planned``: the run's plan, from a caller that read it under this run's lock
+    to write many items: reading it again for each one takes the square of them.
     """
     if type(trial_number) is not int or trial_number < 1:
         raise RunWriteError("trial_number must be a positive integer")
@@ -445,31 +483,20 @@ def claim_run_item(
         example_id = resolve_example_id(
             example_id, dataset_version_id=run.dataset_version_id
         )
-        if not carried:
-            from model_hub.services.experiment_spend_cap import SpendCapReached
-            from model_hub.services.experiment_submit import (
-                assert_run_within_spend_cap,
-            )
+        from model_hub.services.experiment_spend_cap import SpendCapReached
+        from model_hub.services.experiment_submit import assert_run_within_spend_cap
 
-            try:
-                assert_run_within_spend_cap(run)
-            except SpendCapReached as exc:
-                raise RunWriteError(
-                    exc.message,
-                    error_code=exc.code,
-                    run_ids=(run.id,),
-                ) from exc
-        open_states = (
-            {"draft", "queued", "running", "partial"}
-            if carried
-            else {
-                "running",
-                "partial",
-            }
-        )
-        if run.status not in open_states or run.completed_at is not None:
+        try:
+            assert_run_within_spend_cap(run)
+        except SpendCapReached as exc:
+            raise RunWriteError(
+                exc.message,
+                error_code=exc.code,
+                run_ids=(run.id,),
+            ) from exc
+        if run.status not in {"running", "partial"} or run.completed_at is not None:
             raise RunWriteError("run item can only be claimed while executing")
-        if (example_id, trial_number) not in _planned(run):
+        if (example_id, trial_number) not in (planned or _planned(run)):
             raise RunWriteError("item identity is not in the pinned run plan")
         membership = DatasetVersionItem.no_workspace_objects.filter(
             dataset_version_id=run.dataset_version_id,
@@ -499,19 +526,8 @@ def claim_run_item(
             and LocalRun.objects.filter(run_id=run.id, stopped=True).exists()
         ):
             raise RunWriteError("local run is stopped")
-        metadata = _metadata(membership.metadata)
-        for key in RESERVED_METADATA_KEYS:
-            metadata.pop(key, None)
-        metadata = _envelope(metadata)
-        metadata[_RUN_KEY]["claim_receipt"] = {"receipt_key": receipt_key}
-        item = ExperimentRunItem(
-            run=run,
-            example_id=example_id,
-            trial_number=trial_number,
-            status="running",
-            input=membership.input,
-            expected=membership.expected,
-            metadata=metadata,
+        item = _claimed_item(
+            run, membership, trial_number, {"receipt_key": receipt_key}
         )
         item.full_clean()
         item.save()
@@ -613,29 +629,18 @@ def record_run_item_result(
     workspace_id: UUID | str | None = None,
     prompt_evidence=None,
     graph_evidence=None,
-    carried: bool = False,
+    planned: set[tuple[str, int]] | None = None,
 ) -> ExperimentRunItem:
     """Write a terminal result; identical receipt and payload retries are no-ops.
 
-    carried=True accepts a result copied from an earlier run into a run that has
-    not started executing (draft or queued).
+    ``planned``: as in claim_run_item.
     """
     if not isinstance(status, str) or status not in _TERMINAL_ITEMS:
         raise RunWriteError("result status must be completed, failed, or skipped")
     if status == "completed" and error is not None:
         raise RunWriteError("completed result cannot contain an error")
     receipt_key = _receipt(receipt_key)
-    for name, value in (("latency_ms", latency_ms), ("cost", cost)):
-        try:
-            valid = value is None or (
-                not isinstance(value, bool)
-                and math.isfinite(float(value))
-                and value >= 0
-            )
-        except (TypeError, ValueError, OverflowError):
-            valid = False
-        if not valid:
-            raise RunWriteError(f"{name} must be finite and non-negative")
+    _check_measures(latency_ms=latency_ms, cost=cost)
     with force_primary(), transaction.atomic():
         try:
             run = (
@@ -653,7 +658,7 @@ def record_run_item_result(
             )
         except (ExperimentRun.DoesNotExist, ExperimentRunItem.DoesNotExist) as exc:
             raise RunWriteError("run item was not found in this tenant") from exc
-        if (str(item.example_id), item.trial_number) not in _planned(run):
+        if (str(item.example_id), item.trial_number) not in (planned or _planned(run)):
             raise RunWriteError("item identity is not in the pinned run plan")
         if not DatasetVersionItem.no_workspace_objects.filter(
             dataset_version_id=run.dataset_version_id, example_id=item.example_id
@@ -702,13 +707,8 @@ def record_run_item_result(
         # was sent before the stop, and paid for): they are saved and counted
         # even when they arrive after the run was ended. No new row can be
         # claimed on it (claim_run_item), and other ended runs stay closed.
-        writable = (
-            {"draft", "queued", "running", "partial"}
-            if carried
-            else {"running", "partial"}
-        )
         if run.status != "cancelled" and (
-            run.completed_at is not None or run.status not in writable
+            run.completed_at is not None or run.status not in {"running", "partial"}
         ):
             raise RunWriteError(
                 "cannot write a new result after the run is terminal or inactive"
@@ -753,11 +753,91 @@ def record_run_item_result(
                 "updated_at",
             ]
         )
-        if not carried and cost is not None:
+        if cost is not None:
             from model_hub.services.experiment_submit import enforce_run_spend_cap
 
             enforce_run_spend_cap(run)
         return item
+
+
+@dataclass(frozen=True)
+class CarriedResult:
+    """A completed result of an earlier run, for one row of a new one."""
+
+    example_id: str
+    receipt_key: str
+    output: Any
+    trace_id: str | None
+    root_span_id: str | None
+    latency_ms: float | None
+    token_usage: Any
+    cost: float | None
+    score_refs: Sequence[Mapping[str, Any]]
+    #: Kept beside the row's own metadata: where the result comes from.
+    metadata: Mapping[str, Any]
+
+
+def record_carried_results(
+    *,
+    run_id: UUID | str,
+    organization_id: UUID | str,
+    workspace_id: UUID | str | None = None,
+    results: Sequence[CarriedResult],
+) -> list[ExperimentRunItem]:
+    """Write earlier results into a run that is being admitted; all or nothing.
+
+    The rules of claim_run_item and record_run_item_result, for many rows at once:
+    a run can keep thousands, and one lock, one read of its plan and one of the
+    version's rows serve them all. Nothing here was paid for by this run, so its
+    spend cap is not asked.
+    """
+    with _run(run_id, organization_id, workspace_id) as run:
+        if run.completed_at is not None or run.status not in {"draft", "queued"}:
+            raise RunWriteError("results can only be carried before the run executes")
+        ids = [_uuid(result.example_id) for result in results]
+        if len(set(ids)) != len(ids) or {(value, 1) for value in ids} - _planned(run):
+            raise RunWriteError("item identity is not in the pinned run plan")
+        members = {
+            str(member.example_id): member
+            for member in DatasetVersionItem.no_workspace_objects.filter(
+                dataset_version_id=run.dataset_version_id,
+                example_id__in=ids,
+                deleted=False,
+            )
+        }
+        if len(members) != len(ids):
+            raise RunWriteError("example_id is not an active dataset-version member")
+        if ExperimentRunItem.no_workspace_objects.filter(
+            run=run, example_id__in=ids, trial_number=1
+        ).exists():
+            raise RunWriteError("run item is already claimed")
+        items = []
+        for example_id, result in zip(ids, results, strict=True):
+            receipt_key = _receipt(result.receipt_key)
+            _check_measures(latency_ms=result.latency_ms, cost=result.cost)
+            item = _claimed_item(
+                run,
+                members[example_id],
+                1,
+                {"receipt_key": receipt_key, "kind": "carried"},
+            )
+            item.status, item.output = "completed", result.output
+            item.trace_id, item.root_span_id = result.trace_id, result.root_span_id
+            item.latency_ms, item.cost = result.latency_ms, result.cost
+            item.token_usage = result.token_usage
+            item.score_refs = _score_refs(run, result.score_refs)
+            payload = {name: getattr(item, name) for name in _RESULT_FIELDS}
+            item.metadata[_RUN_KEY]["result_receipt"] = {
+                "receipt_key": receipt_key,
+                "payload_hash": _digest(payload),
+            }
+            item.metadata.update(result.metadata)
+            # The run and its unique rows were checked above, once for all.
+            item.full_clean(
+                exclude={"run"}, validate_unique=False, validate_constraints=False
+            )
+            items.append(item)
+        return ExperimentRunItem.no_workspace_objects.bulk_create(items, batch_size=500)
 
 
 def transition_run(

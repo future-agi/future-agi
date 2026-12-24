@@ -6,6 +6,7 @@ from model_hub.services.run_metadata_public import (
     public_run_metadata,
     reject_reserved_metadata_keys,
 )
+from model_hub.services.trial_reducers import MAX_TRIALS, REDUCER_KINDS
 
 
 class ExperimentSplitRunScopeSerializer(serializers.Serializer):
@@ -90,6 +91,30 @@ class ExperimentLimitsSerializer(serializers.Serializer):
         if "max_cost_usd" in result and not math.isfinite(result["max_cost_usd"]):
             raise serializers.ValidationError("Run spend cap must be finite.")
         return result
+
+
+class ExperimentTrialReducerSerializer(serializers.Serializer):
+    """How a row's trials become its one value; ``n`` belongs to at_least alone."""
+
+    kind = serializers.ChoiceField(choices=REDUCER_KINDS)
+    n = serializers.IntegerField(
+        min_value=1,
+        max_value=MAX_TRIALS,
+        required=False,
+        help_text="With at_least: how many of the row's trials must pass.",
+    )
+
+    def to_internal_value(self, data):
+        if isinstance(data, dict) and set(data) - {"kind", "n"}:
+            raise serializers.ValidationError("Unknown trial reducer setting.")
+        return super().to_internal_value(data)
+
+    def validate(self, attrs):
+        if ("n" in attrs) != (attrs["kind"] == "at_least"):
+            raise serializers.ValidationError(
+                {"n": "Give n with at_least, and with no other choice."}
+            )
+        return dict(attrs)
 
 
 class RunMetadataField(serializers.DictField):

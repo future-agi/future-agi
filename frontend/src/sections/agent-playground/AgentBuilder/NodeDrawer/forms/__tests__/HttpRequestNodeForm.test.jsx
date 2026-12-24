@@ -230,6 +230,76 @@ describe("HttpRequestNodeForm Save", () => {
     expect(mockUpdateNode).not.toHaveBeenCalled();
   });
 
+  describe("with a new name", () => {
+    const condition = (left) => ({
+      branches: [
+        { id: "ok", conditions: [{ left, operator: "is_not_empty" }] },
+      ],
+    });
+    // An If/Else step set up through the API that reads the answer.
+    const addNextStep = () =>
+      useAgentPlaygroundStore.setState((state) => ({
+        nodes: [
+          ...state.nodes,
+          {
+            id: "check-1",
+            type: NODE_TYPES.API_STEP,
+            position: { x: 0, y: 0 },
+            data: {
+              label: "Check",
+              node_template_id: "tpl-if",
+              node_template_name: "conditional",
+              config: condition("{{create_user.response_1.body}}"),
+              ports: [],
+            },
+          },
+        ],
+        edges: [{ id: "e1", source: "http-1", target: "check-1" }],
+      }));
+    const nextConfig = () =>
+      useAgentPlaygroundStore.getState().nodes[1].data.config;
+
+    it("takes the next step along", async () => {
+      mockCreateVersion.mockImplementation(({ payload }, { onSuccess }) =>
+        onSuccess(versionAnswer(payload)),
+      );
+      openStep({ isDraft: false });
+      addNextStep();
+      type(screen.getByLabelText(/^Node Name/), "sign_up");
+      pressSave();
+
+      await waitFor(() =>
+        expect(enqueueSnackbar).toHaveBeenCalledWith(...SAVED_MESSAGE),
+      );
+      const [{ payload }] = mockCreateVersion.mock.calls[0];
+      expect(payload.nodes.map(({ name }) => name)).toEqual([
+        "sign_up",
+        "Check",
+      ]);
+      expect(payload.nodes[1].config).toEqual(
+        condition("{{sign_up.response_1.body}}"),
+      );
+    });
+
+    it("leaves the next step as it was when the save is refused", async () => {
+      mockUpdateNode.mockRejectedValue(refusedAnswer);
+      openStep({ isDraft: true });
+      addNextStep();
+      type(screen.getByLabelText(/^Node Name/), "sign_up");
+      pressSave();
+
+      await waitFor(() =>
+        expect(enqueueSnackbar).toHaveBeenCalledWith(REFUSAL, {
+          variant: "error",
+        }),
+      );
+      expect(storedNode().data.label).toBe("create_user");
+      expect(nextConfig()).toEqual(
+        condition("{{create_user.response_1.body}}"),
+      );
+    });
+  });
+
   it("updates the step in place when the agent is a draft", async () => {
     mockUpdateNode.mockImplementation(async ({ nodeId, data }) =>
       nodeAnswer({ id: nodeId, ...data }),

@@ -122,6 +122,39 @@ def test_warm_scope_rechecks_2fa(
     authenticate(path="/accounts/2fa/setup/")
 
 
+@pytest.mark.parametrize(
+    "waitlist_enabled,region,gated",
+    [(True, "US", False), (False, "US", True), (True, "", True)],
+    ids=["admitted", "switched_off", "self_hosted"],
+)
+def test_waitlist_adds_no_read_to_a_warm_request(
+    session,
+    organization,
+    settings,
+    monkeypatch,
+    django_assert_num_queries,
+    waitlist_enabled,
+    region,
+    gated,
+):
+    """The waitlist costs a read only for an organization that is waiting on it."""
+    settings.LAUNCH_WAITLIST_ENABLED = waitlist_enabled
+    settings.CLOUD_DEPLOYMENT = region
+    # Plan limits have their own cache; only the sign-in reads are counted here.
+    monkeypatch.setattr(
+        "accounts.authentication._enforce_org_api_rate_limit", lambda *args: None
+    )
+    Organization.objects.filter(pk=organization.pk).update(waitlist_gated=gated)
+    _, authenticate = session
+    authenticate()
+    with (
+        patch("accounts.waitlist.gate.WaitlistSettings.load") as load,
+        django_assert_num_queries(1),
+    ):
+        assert authenticate().organization == organization
+    load.assert_not_called()
+
+
 def test_warm_scope_preserves_rate_limit_response(session):
     _, authenticate = session
     authenticate()

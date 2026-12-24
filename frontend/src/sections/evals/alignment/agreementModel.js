@@ -189,17 +189,36 @@ export function binRows(bins, from, to) {
   return (bins ?? []).slice(lo, hi + 1).flatMap((b) => b.row_ids ?? []);
 }
 
+const rowsText = (n, kind) => `${n} ${kind} ${n === 1 ? "row" : "rows"}`;
+
 /**
- * The compare confirm: both judges re-scored on the labelled rows, each
- * call priced by the one estimator (custom models at their own prices).
+ * The confirm before another judge scores rows: only its own calls (the
+ * current judge keeps its stored scores), priced by the one estimator, and
+ * where the scores go.
  */
-export function compareConfirm(n, currentModel, otherModel, customPrices) {
-  const cost = judgeCallsCost(n, [currentModel, otherModel], customPrices);
-  return {
-    calls: cost.calls,
-    usd: cost.usd,
-    text: `Score ${n} labelled rows with ${otherModel} and again with ${currentModel ?? "the current judge"} · ${cost.calls} judge calls · ${costClause(cost)}`,
-  };
+export function scoreJudgeConfirm(
+  n,
+  model,
+  { kind = "labelled", datasetName, customPrices } = {},
+) {
+  const cost = judgeCallsCost(n, [model], customPrices);
+  return `Score ${rowsText(n, kind)} with ${model} · ${cost.calls} judge ${cost.calls === 1 ? "call" : "calls"} · ${costClause(cost)}. The scores are saved as an evaluation on ${datasetName || "the dataset"} and charged like any evaluation run.`;
+}
+
+/**
+ * How many of the rows another judge has a stored score for, in words:
+ * `gpt-4o has a stored score for 3 of 4 labelled rows · 1 failed`.
+ */
+export function coverageLine(coverage, model, kind = "labelled") {
+  if (!coverage) return "";
+  const { total, scored, running, failed } = coverage;
+  return [
+    `${model} has a stored score for ${scored} of ${rowsText(total, kind)}`,
+    running ? `${running} being scored` : null,
+    failed ? `${failed} failed` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 /** Improve step 1: both inputs typed and valid, else the disabled reason. */

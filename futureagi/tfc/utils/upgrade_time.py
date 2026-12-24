@@ -13,6 +13,19 @@ from django.db.migrations.recorder import MigrationRecorder
 _applied: dict[tuple[str, str, str], datetime] = {}
 
 
+def migration_applied_at(app, name, using=DEFAULT_DB_ALIAS) -> datetime | None:
+    """When this install applied ``app.name``, or None without a record of it."""
+    key = (using, app, name)
+    applied = _applied.get(key)
+    if applied is None:
+        recorder = MigrationRecorder(connections[using])
+        record = recorder.applied_migrations().get((app, name))
+        if record is None:
+            return None
+        applied = _applied[key] = record.applied
+    return applied
+
+
 def created_before_migration(created_at, app, name, using=DEFAULT_DB_ALIAS) -> bool:
     """True when ``created_at`` is before this install applied ``app.name``.
 
@@ -21,12 +34,5 @@ def created_before_migration(created_at, app, name, using=DEFAULT_DB_ALIAS) -> b
     """
     if not isinstance(created_at, datetime):
         return False
-    key = (using, app, name)
-    applied = _applied.get(key)
-    if applied is None:
-        recorder = MigrationRecorder(connections[using])
-        record = recorder.applied_migrations().get((app, name))
-        if record is None:
-            return False
-        applied = _applied[key] = record.applied
-    return created_at < applied
+    applied = migration_applied_at(app, name, using)
+    return applied is not None and created_at < applied

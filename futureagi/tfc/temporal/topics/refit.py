@@ -43,6 +43,10 @@ PLAN_TIMEOUT = timedelta(minutes=2)
 LENS_TIMEOUT = timedelta(minutes=30)
 HEARTBEAT_TIMEOUT = timedelta(minutes=2)
 FINISH_TIMEOUT = timedelta(minutes=2)
+# How often one step plans a lens whose topics change while it plans. Another
+# lens refitted tonight can move the project to a new embedding model, and
+# until this one has centroids in it too, no new unit is placed in it.
+REFIT_TRIES = 3
 PLAN_RETRY = RetryPolicy(maximum_attempts=3)
 LENS_RETRY = RetryPolicy(
     initial_interval=timedelta(seconds=30),
@@ -214,10 +218,17 @@ def recheck(project_id) -> tuple[str | None, str | None]:
 
 
 def run_refit_lens(project_id, lens: str) -> dict:
-    _, skip = recheck(project_id)
-    if skip:
-        return {"skipped": skip}
-    refitted: dict = _ee("refit").refit(project_id, lens)
+    """Refits the lens, and again from its topics as they are now when a
+    person's change to them left the refit out, at most ``REFIT_TRIES`` times
+    in all. After the last, the next night refits it."""
+    refitted: dict = {}
+    for _ in range(REFIT_TRIES):
+        _, skip = recheck(project_id)
+        if skip:
+            return {"skipped": skip}
+        refitted = _ee("refit").refit(project_id, lens)
+        if not refitted.get("skipped"):
+            break
     return refitted
 
 

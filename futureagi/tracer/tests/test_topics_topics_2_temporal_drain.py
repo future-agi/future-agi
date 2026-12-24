@@ -45,10 +45,13 @@ class Steps:
         watermark="2026-12-09T10:00:00+00:00",
         warm_due=True,
         warm_fails=False,
+        left=None,
     ):
         self.unit_ids = unit_ids
         self.paused_at = paused_at
         self.watermark = watermark
+        # What a batch adds to its answer, by its place, for units it left.
+        self.left = left or {}
         # Whether the candidates step asks for a warm (``warm`` is the stub).
         self.warm_due = warm_due
         self.warm_fails = warm_fails
@@ -83,6 +86,7 @@ class Steps:
             "failed": 0,
             "billed_credits": 0.0,
             "paused": paused,
+            **self.left.get(index, {}),
         }
 
     @activity.defn(name="topics_advance_watermark")
@@ -224,6 +228,33 @@ async def test_a_scan_cut_short_moves_no_watermark():
     steps = Steps(["s1"], watermark=None)
     await _drain(steps)
     assert [c[0] for c in steps.calls] == ["candidates", "batch", "warm"]
+
+
+EARLIER, LATER = "2026-12-09T09:58:00+00:00", "2026-12-09T10:00:00.500000+00:00"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("left", "watermark", "outcome"),
+    [
+        # Units still going: found again from where the first of them began,
+        # even when that batch was not the last.
+        ({0: {"waits_from": EARLIER}, 1: {"waits_from": LATER}}, EARLIER, "done"),
+        # One that began after this pass's window holds nothing back.
+        ({1: {"waits_from": LATER}}, "2026-12-09T10:00:00+00:00", "done"),
+        # A unit that got no answer holds back only what came after it.
+        ({0: {"failed": 1, "waits_from": EARLIER}}, EARLIER, "retry"),
+        # From where is not known, or a worker from before said nothing.
+        ({0: {"failed": 1, "waits_from": None}}, None, "retry"),
+        ({0: {"failed": 1}, 1: {"waits_from": EARLIER}}, None, "retry"),
+    ],
+)
+async def test_the_watermark_moves_up_to_the_first_unit_left(left, watermark, outcome):
+    steps = Steps([f"s{i}" for i in range(60)], left=left)
+    result = await _drain(steps)
+    assert result["status"] == outcome
+    moved = [c[1] for c in steps.calls if c[0] == "advance"]
+    assert moved == ([watermark] if watermark else [])
 
 
 @pytest.mark.asyncio

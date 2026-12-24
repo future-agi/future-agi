@@ -38,6 +38,22 @@ class ExperimentRerunStartResponseSerializer(serializers.Serializer):
     result = ExperimentRerunStartResultSerializer()
 
 
+class ExperimentCarryOverVariantSerializer(serializers.Serializer):
+    variant_id = serializers.UUIDField()
+    order = serializers.IntegerField(
+        help_text="The variant's place in the request's prompt_config, from 0."
+    )
+    carried = serializers.IntegerField()
+    to_run = serializers.IntegerField()
+    reason = serializers.CharField(allow_null=True)
+
+
+class ExperimentCarryOverSerializer(serializers.Serializer):
+    carried = serializers.IntegerField()
+    to_run = serializers.IntegerField()
+    variants = ExperimentCarryOverVariantSerializer(many=True)
+
+
 class ExperimentCreateV2ResultSerializer(serializers.Serializer):
     id = serializers.UUIDField()
     experiment_id = serializers.UUIDField()
@@ -53,24 +69,18 @@ class ExperimentCreateV2ResultSerializer(serializers.Serializer):
         required=False, allow_null=True, allow_blank=True
     )
     message = serializers.CharField()
+    carry_over = ExperimentCarryOverSerializer(
+        required=False,
+        help_text=(
+            "Only when carry_over_from_experiment_id was sent: how many results "
+            "each variant kept and how many rows it runs."
+        ),
+    )
 
 
 class ExperimentCreateV2ResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField()
     result = ExperimentCreateV2ResultSerializer()
-
-
-class ExperimentCarryOverVariantSerializer(serializers.Serializer):
-    variant_id = serializers.UUIDField()
-    carried = serializers.IntegerField()
-    to_run = serializers.IntegerField()
-    reason = serializers.CharField(allow_null=True)
-
-
-class ExperimentCarryOverSerializer(serializers.Serializer):
-    carried = serializers.IntegerField()
-    to_run = serializers.IntegerField()
-    variants = ExperimentCarryOverVariantSerializer(many=True)
 
 
 class ExperimentCarryOverPreviewResultSerializer(serializers.Serializer):

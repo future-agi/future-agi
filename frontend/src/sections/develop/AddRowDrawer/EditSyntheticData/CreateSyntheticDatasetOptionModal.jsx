@@ -25,7 +25,11 @@ export default function CreateSyntheticDatasetOptionModal({
   isLoading,
   editMode,
   onStop,
+  rowCount,
 }) {
+  // The form's number is how many rows are generated, so an append adds that
+  // many whatever the dataset holds now.
+  const rowsText = Number(rowCount) > 0 ? `${rowCount} new rows` : "new rows";
   const [optionState, setOptionState] = useState({
     option: "replace_dataset",
     datasetName: "",
@@ -170,8 +174,37 @@ export default function CreateSyntheticDatasetOptionModal({
               />
             </Box>
           </ShowComponent>
-          {/* No "add to this dataset" choice: update-synthetic-config/ reads the
-              form as the whole wanted dataset and deletes what is not in it. */}
+          <FormControlLabel
+            value="add_to_existing_dataset"
+            sx={{ padding: 0, alignItems: "flex-start" }}
+            control={
+              <Radio
+                sx={{
+                  padding: 0,
+                  paddingLeft: "10px",
+                  paddingTop: "4px",
+                }}
+              />
+            }
+            label={
+              <Stack sx={{ pl: "12px" }} direction="column" gap="2px">
+                <Typography
+                  variant="s1"
+                  color="text.primary"
+                  fontWeight="fontWeightMedium"
+                >
+                  Add it to existing dataset
+                </Typography>
+                <Typography
+                  variant="s2"
+                  fontWeight="fontWeightRegular"
+                  color="text.secondary"
+                >
+                  {`Generates ${rowsText} and adds them below the rows this dataset has. Existing rows and columns stay as they are.`}
+                </Typography>
+              </Stack>
+            }
+          />
         </RadioGroup>
         {/* <ShowComponent condition={optionState.option === "new_dataset"}>
           <Divider
@@ -242,9 +275,11 @@ export default function CreateSyntheticDatasetOptionModal({
             color="primary"
             variant="contained"
           >
-            {editMode && optionState.option === "replace_dataset"
-              ? "Delete and replace"
-              : "Create Dataset"}
+            {optionState.option === "add_to_existing_dataset"
+              ? "Add rows"
+              : editMode && optionState.option === "replace_dataset"
+                ? "Delete and replace"
+                : "Create Dataset"}
           </LoadingButton>
         </Stack>
       </DialogActions>
@@ -259,4 +294,5 @@ CreateSyntheticDatasetOptionModal.propTypes = {
   isLoading: PropTypes.bool,
   editMode: PropTypes.bool,
   onStop: PropTypes.func,
+  rowCount: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
 };

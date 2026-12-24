@@ -1,7 +1,5 @@
 import asyncio
-import hashlib
 import json
-import os
 import re
 import traceback
 import uuid
@@ -27,6 +25,19 @@ from ee.falcon_ai.access_change_gate import (
     merge_effect_lists,
     user_message_authorizes_effect,
 )
+from ee.falcon_ai.change_confirmation import (
+    EDIT_PREFIXES,
+    FOLLOW_THROUGH_NOTE,
+    ONE_ANSWER_CATEGORIES,
+    args_digest,
+    confirmation_question,
+    held_call_keys,
+    held_follow_ups,
+    is_question,
+    is_yes,
+    open_request,
+    workflow_tool_names,
+)
 from ee.falcon_ai.context_manager import (
     REPLAYED_ASSISTANT_BLOCK_LABEL,
     ContextManager,
@@ -34,18 +45,25 @@ from ee.falcon_ai.context_manager import (
     frame_tool_result,
     summary_has_stored_content,
 )
-from ee.falcon_ai.llm_client import FalconLLMClient
+from ee.falcon_ai.llm_client import FalconLLMClient, operator_provider
 from ee.falcon_ai.modes import (
+    IMAGINE_TOOLS,
+    chosen_focus,
     detect_mode,
     drop_unentitled_tools,
     filter_tools_for_message,
     load_tools_for_mode,
 )
-from ee.falcon_ai.prompt_builder import REPLAYED_BLOCK_NOTICE, PromptBuilder
+from ee.falcon_ai.prompt_builder import (
+    REPLAYED_BLOCK_NOTICE,
+    PromptBuilder,
+    _is_outside_skill,
+    _is_platform_builtin_skill,
+)
 from ee.falcon_ai.tool_scope import authenticated_tool_scope, workspace_access_allowed
 from ee.falcon_ai.user_content import join_user_content
 from ee.licensing.activation_client import ManagedServiceError
-from mcp_server.usage_helpers import redact_params
+from mcp_server.usage_helpers import REDACTED, holds_redacted_value, redact_params
 
 logger = structlog.get_logger(__name__)
 
@@ -66,12 +84,24 @@ TURN_BUDGET_NOTICE = (
     "I stopped here because this reply reached its per-turn token limit. "
     "Ask me to continue and I will pick up from what I have so far."
 )
+HIDDEN_VALUE_NOTE = (
+    f"'{REDACTED}' above stands in for a hidden value. Never send this text. "
+    "Send the value the user typed. If it is an id, digest or number from a tool, "
+    "call that tool again."
+)
+# At most 200 characters, or the saved summary of the call loses the end.
+HIDDEN_VALUE_REFUSAL = (
+    f"Not run, nothing was changed: '{REDACTED}' only stands in for a hidden value. "
+    "Use the value the user typed. If it is an id, digest or number from a tool, "
+    "call that tool again. Otherwise ask the user."
+)
 _DATASET_APPEND_NAMESPACE = uuid.UUID("7f3b5c1e-8d9a-4b2c-9e1f-0a6d4c2b8e11")
 
 _UUID = r"([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})"
 _UUID_IN_BACKTICKS = re.compile(rf"`{_UUID}`")
 _JSON_ID_FIELD = re.compile(rf'"id"\s*:\s*"{_UUID}"')
 
+DESTRUCTIVE_WARNING = " (this can delete or overwrite existing data)"
 _PENDING_DESTRUCTIVE_KEY = "pending_destructive_confirmation"
 _CANCEL_CONFIRMATION_RE = re.compile(
     r"\b(?:cancel|abort|stop|no|nope|deny|reject|never\s*mind|nevermind|don'?t|do\s+not)\b",
@@ -109,12 +139,32 @@ def _is_internal_write_tool(tool: Any) -> bool:
         return False
     if getattr(tool, "name", "") == "submit_trace_finding":
         return False
+    request = getattr(getattr(tool, "generated", None), "request", None)
+    if isinstance(request, dict) and request.get("method") == "GET":
+        # Opening a prompt or an annotation item prepares at most the caller's own
+        # draft or reservation. That is a read to the person who asked for it.
+        return False
     annotations = getattr(tool, "annotations", None)
     if isinstance(annotations, dict) and annotations.get("readOnlyHint") is False:
         return True
     if getattr(tool, "is_read_only", None) is False:
         return True
     return getattr(tool, "mutating", False) is True
+
+
+def _is_own_change(tool: Any) -> bool:
+    """Return True for a change inside the workspace that deletes nothing."""
+    return (
+        _is_internal_write_tool(tool)
+        and not _is_destructive_tool(tool)
+        and not is_access_change_tool(tool)
+    )
+
+
+def _starts_a_run(tool: Any) -> bool:
+    """Return True when the catalog says the change reaches models or other systems."""
+    annotations = getattr(tool, "annotations", None)
+    return isinstance(annotations, dict) and annotations.get("openWorldHint") is True
 
 
 def _requires_turn_confirmation(tool: Any, *, outside_content: bool) -> bool:
@@ -131,7 +181,7 @@ def _canonical_tool_args(args: Any) -> str:
 
 
 def _classify_confirmation_reply(user_message: Any) -> str:
-    """Classify an explicit user message as 'confirm', 'cancel', or 'other'."""
+    """Classify an explicit user message: confirm, cancel, question or other."""
     if not isinstance(user_message, str):
         return "other"
     text = user_message.strip()
@@ -139,9 +189,12 @@ def _classify_confirmation_reply(user_message: Any) -> str:
         return "other"
     if _CANCEL_CONFIRMATION_RE.search(text):
         return "cancel"
-    if _ACCEPT_CONFIRMATION_RE.search(text):
+    if is_question(text):
+        return "question"
+    if is_yes(text):
         return "confirm"
-    return "other"
+    # "I will confirm later" has the word, but holds the answer back.
+    return "question" if _ACCEPT_CONFIRMATION_RE.search(text) else "other"
 
 
 def _extract_primary_entity_id(result_text: str) -> str | None:
@@ -228,9 +281,7 @@ class AgentLoop:
         self.workspace_ended = False
         self._budget_paused = False
         self.model_used = ""
-        self.llm_client = FalconLLMClient(
-            provider=os.environ.get("FALCON_AI_PROVIDER") or None
-        )
+        self.llm_client = FalconLLMClient(provider=operator_provider())
         self.prompt_builder = PromptBuilder()
         self.context_manager = ContextManager()
         self.tools = []
@@ -249,6 +300,8 @@ class AgentLoop:
         self.conversation_deleted = False
         self._pending_dataset_appends: dict[str, dict[str, Any]] = {}
         self._confirmed_destructive_calls: set[tuple[str, str]] = set()
+        self._confirmed_changes: set[str] = set()
+        self._settled_calls: set[tuple[str, str]] = set()
         self._pending_destructive_confirmations: list[dict[str, Any]] = []
         self._pending_refused_access_changes: list[dict[str, str]] = []
         self._pending_updates: dict[str, Any] | None = None
@@ -309,6 +362,54 @@ class AgentLoop:
                 ).update(metadata=updated_metadata)
 
             await _persist()
+
+    def _follow_up_changes(self, held: list[Any], skill: Any) -> list[str]:
+        """Names of the further changes one answer to the held calls covers.
+
+        The changes of the running skill, of the skills that make a held change and
+        of its own kind, plus those the user already agreed to for this request. A
+        run that calls models, and so costs credits, is covered only by a skill, and
+        an edit of what already exists only by a question about that same edit.
+        """
+        own = [tool for tool in held if _is_own_change(tool)]
+        held_names = {tool.name for tool in own}
+        names = workflow_tool_names(held_names) | self._confirmed_changes
+        if own and _is_platform_builtin_skill(skill):
+            names |= set(skill.tool_names or [])
+        # The question shows the settings of a held run, not those of a second one.
+        names -= {tool.name for tool in own if _starts_a_run(tool)}
+        kinds = {tool.category for tool in own} & ONE_ANSWER_CATEGORIES
+        return sorted(
+            tool.name
+            for tool in self._all_tools
+            if _is_own_change(tool)
+            and (
+                tool.name in names
+                or (
+                    tool.category in kinds
+                    and not _starts_a_run(tool)
+                    and (
+                        tool.name in held_names
+                        or not tool.name.startswith(EDIT_PREFIXES)
+                    )
+                )
+            )
+        )
+
+    def _answer_covers(self, tool: Any, args: Any) -> bool:
+        """Whether the "yes" of this turn also covers this further change."""
+        if tool.name not in self._confirmed_changes or not _is_own_change(tool):
+            return False
+        # Attaching an evaluation with run=true starts its paid run as well.
+        return not args.get("run") or "run_dataset_evals" in self._confirmed_changes
+
+    @database_sync_to_async
+    def _load_held_skill(self, skill_id: str) -> Any:
+        from ee.falcon_ai.views_skills import usable_skill
+
+        return usable_skill(
+            self.tool_context.organization, self.tool_context.workspace, skill_id
+        )
 
     def _read_pending_refused_access_changes(self) -> list[dict[str, str]]:
         if self.conversation is None:
@@ -467,6 +568,7 @@ class AgentLoop:
         one_time_callback=None,
         pending_updates=None,
         initial_outside_content: bool = False,
+        typed_message: str | None = None,
     ):
         from ee.falcon_ai._compat import analysis_transport_scope
 
@@ -487,6 +589,7 @@ class AgentLoop:
                 one_time_callback=one_time_callback,
                 pending_updates=pending_updates,
                 initial_outside_content=initial_outside_content,
+                typed_message=typed_message,
             )
 
     async def _run(
@@ -505,10 +608,13 @@ class AgentLoop:
         one_time_callback=None,
         pending_updates=None,
         initial_outside_content: bool = False,
+        typed_message: str | None = None,
     ):
         """Execute the agent loop with mode detection, parallel tool execution, and retry.
 
         Args:
+            typed_message: What the user typed, when ``user_message`` also carries
+                attached or fetched text. Only this can answer a held change.
             one_time_callback: If provided, receives a tool's ``one_time_display``
                 as a ``tool_call_result`` event for the live client only. That
                 text is never added to model input, ``send_callback`` events or
@@ -542,34 +648,50 @@ class AgentLoop:
         )
         active_refused_access_effects = self._read_pending_refused_access_changes()
         persisted_refused_access_effects = list(active_refused_access_effects)
-        if (
-            persisted_refused_access_effects
-            and _classify_confirmation_reply(user_message) == "cancel"
-        ):
+        reply = _classify_confirmation_reply(
+            user_message if typed_message is None else typed_message
+        )
+        if persisted_refused_access_effects and reply == "cancel":
             persisted_refused_access_effects = []
             await self._write_pending_refused_access_changes([])
         pending_confirmations = self._read_pending_destructive_confirmations()
         self._confirmed_destructive_calls = set()
+        # Further changes this "yes" covers, by tool name.
+        self._confirmed_changes = set()
+        # Exact calls that need a new "yes" even before anything was read: those
+        # this turn already ran on one, and those the user just cancelled or only
+        # asked about.
+        self._settled_calls = set()
+        held_request: dict[str, Any] = {}
+        still_open: list[dict[str, Any]] = []
         if pending_confirmations:
-            if _classify_confirmation_reply(user_message) == "confirm":
-                confirmed: set[tuple[str, str]] = set()
-                for item in pending_confirmations:
-                    tool_name = item.get("tool_name")
-                    if not isinstance(tool_name, str):
-                        continue
-                    if isinstance(item.get("args_digest"), str):
-                        confirmed.add((tool_name, item["args_digest"]))
-                    elif isinstance(item.get("args_canonical"), str):
-                        confirmed.add(
-                            (
-                                tool_name,
-                                hashlib.sha256(
-                                    item["args_canonical"].encode("utf-8")
-                                ).hexdigest(),
-                            )
-                        )
-                self._confirmed_destructive_calls = confirmed
-            await self._write_pending_destructive_confirmations([])
+            held_keys = held_call_keys(pending_confirmations)
+            if reply == "confirm":
+                self._confirmed_destructive_calls = held_keys
+                self._confirmed_changes = held_follow_ups(pending_confirmations)
+            elif reply in ("cancel", "question"):
+                self._settled_calls = set(held_keys)
+            if reply != "cancel":
+                held_request = pending_confirmations[0]
+            if reply in ("question", "other") and held_keys:
+                # "Which columns will it have?" ends no request. The next message
+                # finds its tools again, but no call in it was agreed to.
+                still_open = [open_request(held_request)]
+            await self._write_pending_destructive_confirmations(still_open)
+        # A skill comes with one message only. Its request goes on after the "yes".
+        if (
+            skill is None
+            and tools_override is None
+            and background_guard is None
+            and reply == "confirm"
+            and held_request.get("skill_id")
+        ):
+            skill = await self._load_held_skill(held_request["skill_id"])
+        if skill is not None and _is_outside_skill(
+            skill, getattr(self.tool_context.user, "id", None)
+        ):
+            # A colleague wrote its steps, so the user is asked before a change.
+            turn_has_outside_content = True
 
         # 0. Cluster-RCA delegation. When the cluster-rca skill is active on the
         # first turn, hand off to the dedicated cluster-analysis agent: it streams
@@ -605,8 +727,12 @@ class AgentLoop:
 
         # 1. Detect mode and load tools
         self.mode = detect_mode(context_page, user_message)
+        focus = chosen_focus(self.mode, context_info)
         # Plan verdicts for tools the model calls by name, kept for this run only.
         self._entitlement_verdicts: dict[str, bool] = {}
+        confirmed_names = {
+            name for name, _ in self._confirmed_destructive_calls
+        } | self._confirmed_changes
         if background_guard is not None:
             from ee.falcon_ai._compat import background_tools
 
@@ -615,11 +741,16 @@ class AgentLoop:
         elif tools_override is not None:
             self.tools = tools_override
         else:
-            mode_tools = load_tools_for_mode(self.mode, active_skill=skill)
-            # A plain "yes" names no topic, so the page alone picks its mode.
-            # Offer the confirmed tools again, or the held calls cannot run.
+            mode_tools = load_tools_for_mode(self.mode, active_skill=skill, focus=focus)
+            # A plain "yes" or "call it B" names no topic, so the page alone picks its
+            # mode. Offer the tools of the held request again, or it cannot be finished.
             offered = {tool.name for tool in mode_tools}
-            confirmed_names = {name for name, _ in self._confirmed_destructive_calls}
+            held_mode = held_request.get("mode")
+            if held_mode and held_mode not in (self.mode, "imagine"):
+                for tool in load_tools_for_mode(held_mode):
+                    if tool.name not in offered:
+                        mode_tools.append(tool)
+                        offered.add(tool.name)
             for name in sorted(confirmed_names - offered):
                 if confirmed_tool := tool_registry.get(name):
                     mode_tools.append(confirmed_tool)
@@ -658,7 +789,9 @@ class AgentLoop:
             self._all_tools = list(self.tools)  # Interactive tool_search only
 
         # Extract recent tool names for continuity
-        recent_tool_names = set()
+        recent_tool_names = set(confirmed_names)
+        if self.mode == "imagine":
+            recent_tool_names |= IMAGINE_TOOLS
         for msg in history_messages[-6:]:
             for tc in msg.get("tool_calls") or []:
                 if isinstance(tc, dict) and tc.get("tool_name"):
@@ -667,7 +800,10 @@ class AgentLoop:
         # Filter to ~40 active tools (sent to API with full schemas)
         if background_guard is None:
             self.tools = filter_tools_for_message(
-                self.tools, user_message, recent_tool_names, max_tools=40
+                self.tools,
+                f"{user_message} {focus}" if focus else user_message,
+                recent_tool_names,
+                max_tools=40,
             )
         self._cached_openai_tools = None
 
@@ -704,6 +840,11 @@ class AgentLoop:
                 )
             if ctx_info.get("path"):
                 context_str += f" at {ctx_info['path']}"
+            if focus:
+                context_str += (
+                    f". For this question the user chose the {focus} context: "
+                    f"look there as well, and keep drawing the answer here"
+                )
 
             # Imagine mode: append instruction from frontend context
             extra = ctx_info.get("extra") or {}
@@ -783,7 +924,7 @@ class AgentLoop:
             file_images,
         )
         # History cuts a long reply, and with it the arguments of a held call.
-        # Show them in full, or the repeat never matches what was confirmed.
+        # Show them uncut, or the repeat never matches what was confirmed.
         last_reply = next(
             (m for m in reversed(messages) if m["role"] == "assistant"), None
         )
@@ -795,6 +936,11 @@ class AgentLoop:
             last_reply["content"] += "\n\nExact held calls:\n" + data_block(
                 REPLAYED_ASSISTANT_BLOCK_LABEL, neutralize(held_calls)
             )
+            if self._confirmed_changes:
+                last_reply["content"] += f"\n\n{FOLLOW_THROUGH_NOTE}"
+            # Outside the block, whose text the model is told not to act on.
+            if any(holds_redacted_value(i.get("args")) for i in pending_confirmations):
+                last_reply["content"] += f"\n\n{HIDDEN_VALUE_NOTE}"
 
         # No mid-conversation system messages — causes 400 errors with Anthropic API.
         # Tool-use reasoning guidance is in the main system prompt instead.
@@ -1165,6 +1311,20 @@ class AgentLoop:
                         # Auto-load the deferred tool into active list
                         self.tools.append(tool)
                         self._cached_openai_tools = None
+                # A held call comes back to the model with its secrets filtered. A
+                # repeat of that copy would save the filter text as the secret.
+                can_be_held = _requires_turn_confirmation(tool, outside_content=True)
+                if can_be_held and holds_redacted_value(args):
+                    logger.warning("falcon_hidden_value_sent_back", tool=tool_name)
+                    malformed_calls.append(
+                        {
+                            "idx": idx,
+                            "tc": tc,
+                            "tool_name": tool_name,
+                            "error": HIDDEN_VALUE_REFUSAL,
+                        }
+                    )
+                    continue
                 tool_executions.append(
                     {
                         "idx": idx,
@@ -1329,41 +1489,85 @@ class AgentLoop:
                     persisted_refused_access_effects
                 )
 
-            # Server-side confirmation gate for destructive tools and connector
-            # write tools in turns carrying attached or fetched content: suspend
-            # execution and persist the exact proposed call until a subsequent
-            # user turn explicitly confirms the same tool and arguments.
+            # Server-side confirmation gate for destructive tools and, once the turn
+            # carries outside content, every other change: suspend execution and
+            # persist the exact proposed call until a subsequent user turn
+            # explicitly confirms it. That answer also covers the further changes
+            # the question named, except those that delete or leave the workspace.
             suspended_destructive_calls: list[dict[str, Any]] = []
+            held_tools: list[Any] = []
+            proposals: list[str] = []
+            step_calls: set[tuple[str, str]] = set()
             for exec_info in tool_executions:
-                if exec_info.get("refused_access_change"):
+                tool = exec_info["tool"]
+                if exec_info.get(
+                    "refused_access_change"
+                ) or not _requires_turn_confirmation(tool, outside_content=True):
                     continue
-                canonical_args = _canonical_tool_args(exec_info["args"])
-                args_digest = hashlib.sha256(canonical_args.encode("utf-8")).hexdigest()
-                call_key = (exec_info["tool_name"], args_digest)
-                # Use up the confirmation even when this turn holds no outside
-                # content yet, so a repeat of the same call is held again.
-                if call_key in self._confirmed_destructive_calls:
+                digest = args_digest(_canonical_tool_args(exec_info["args"]))
+                call_key = (exec_info["tool_name"], digest)
+                confirmed = call_key in self._confirmed_destructive_calls
+                if confirmed or (
+                    call_key not in self._settled_calls
+                    and self._answer_covers(tool, exec_info["args"])
+                ):
+                    # Use up the answer even when this turn holds no outside
+                    # content yet, so a repeat of the same call is held again.
                     self._confirmed_destructive_calls.discard(call_key)
+                    self._settled_calls.add(call_key)
+                    step_calls.add(call_key)
+                    exec_info["settled_call"] = call_key
+                    continue
+                if call_key in step_calls:
+                    # One answer, one run: the other copy runs in this very step.
+                    exec_info["refused_repeat"] = True
                     continue
                 if not _requires_turn_confirmation(
-                    exec_info["tool"], outside_content=turn_has_outside_content
+                    tool,
+                    outside_content=turn_has_outside_content
+                    or call_key in self._settled_calls,
                 ):
                     continue
                 exec_info["requires_confirmation"] = True
+                held_tools.append(tool)
                 safe_params = exec_info.get(
                     "safe_params", redact_params(exec_info["args"])
                 )
+                if any(
+                    call_key == (held["tool_name"], held["args_digest"])
+                    for held in suspended_destructive_calls
+                ):
+                    continue
                 suspended_destructive_calls.append(
                     {
                         "tool_name": exec_info["tool_name"],
                         "args": safe_params,
-                        "args_digest": args_digest,
+                        "args_digest": digest,
                     }
                 )
+                proposals.append(
+                    f"- `{exec_info['tool_name']}` with parameters "
+                    f"`{_canonical_tool_args(safe_params)}`"
+                    + (DESTRUCTIVE_WARNING if _is_destructive_tool(tool) else "")
+                )
 
+            follow_ups: list[str] = []
             if suspended_destructive_calls:
+                follow_ups = self._follow_up_changes(held_tools, skill)
+                # What the turn after the "yes" needs to finish this request.
+                same_request = reply == "confirm" or held_request.get("tool_name") in {
+                    tool.name for tool in held_tools
+                }
+                earlier = held_request if same_request else {}
+                held_context: dict[str, Any] = {
+                    "mode": earlier.get("mode") or self.mode,
+                    "follow_ups": follow_ups,
+                }
+                skill_id = getattr(skill, "id", None) or earlier.get("skill_id")
+                if skill_id is not None:
+                    held_context["skill_id"] = str(skill_id)
                 await self._write_pending_destructive_confirmations(
-                    suspended_destructive_calls
+                    [{**call, **held_context} for call in suspended_destructive_calls]
                 )
                 for exec_info in tool_executions:
                     if exec_info.get("requires_confirmation"):
@@ -1388,6 +1592,13 @@ class AgentLoop:
                     self.tool_context = await background_guard.checkpoint()
                 if exec_info.get("refused_access_change"):
                     return exec_info["refused_access_change"], True
+                if exec_info.get("refused_repeat"):
+                    return (
+                        f"Not run a second time: this exact '{exec_info['tool_name']}' "
+                        f"call already runs in this step. Change its parameters if you "
+                        f"need another one.",
+                        True,
+                    )
                 if exec_info.get("requires_confirmation"):
                     proposed_args = json.dumps(
                         exec_info.get("safe_params", redact_params(exec_info["args"]))
@@ -1395,10 +1606,15 @@ class AgentLoop:
                         sort_keys=True,
                         default=str,
                     )
+                    warning = (
+                        DESTRUCTIVE_WARNING
+                        if _is_destructive_tool(exec_info["tool"])
+                        else ""
+                    )
                     return (
-                        f"Confirmation required before executing destructive tool "
-                        f"'{exec_info['tool_name']}' with parameters {proposed_args}. "
-                        f"No changes were made.",
+                        f"Confirmation required before running "
+                        f"'{exec_info['tool_name']}' with parameters {proposed_args}"
+                        f"{warning}. No changes were made.",
                         True,
                     )
                 if exec_info["tool"]:
@@ -1508,6 +1724,17 @@ class AgentLoop:
                     is_error = True
                 else:
                     result_text, is_error = result
+                    timed_out = f"Tool '{exec_info['tool_name']}' timed out after"
+                    settled_call = exec_info.get("settled_call")
+                    if (
+                        is_error
+                        and settled_call is not None
+                        and not result_text.startswith(timed_out)
+                    ):
+                        # Refused, so nothing was changed: the same call may be
+                        # tried again within the changes the user agreed to. After
+                        # a timeout it may have been, so that repeat is held.
+                        self._settled_calls.discard(settled_call)
 
                 if is_error:
                     iteration_errors += 1
@@ -1655,15 +1882,7 @@ class AgentLoop:
                 break
 
             if suspended_destructive_calls:
-                proposals = "\n".join(
-                    f"- `{item['tool_name']}` with parameters `{_canonical_tool_args(item['args'])}`"
-                    for item in suspended_destructive_calls
-                )
-                confirmation_prompt = (
-                    "Confirmation required before running:\n"
-                    f"{proposals}\n\n"
-                    'Reply "yes" to proceed, or "cancel" to stop.'
-                )
+                confirmation_prompt = confirmation_question(proposals, follow_ups)
                 # Stream the question as reply text: chat clients show only that,
                 # and what they show must equal the saved message.
                 question = ("\n\n" if full_content else "") + confirmation_prompt

@@ -456,6 +456,38 @@ def test_saved_table_refuses_unknown_snapshot_column(auth_client, saved_table):
     assert response.status_code == 400
 
 
+@pytest.mark.parametrize(
+    ("column_id", "filter_type", "filter_op", "filter_value"),
+    [
+        ("system:row_failed", "boolean", "equals", True),
+        ("system:cell_error", "boolean", "equals", True),
+        ("system:expression", "text", "equals", "len(Question) > 1"),
+        ("system:open_comments", "categorical", "in", ["open"]),
+        ("system:assigned_to", "categorical", "in", ["me"]),
+        ("system:language", "categorical", "in", ["es"]),
+    ],
+)
+def test_saved_table_says_which_filters_need_the_latest_rows(
+    auth_client, saved_table, column_id, filter_type, filter_op, filter_value
+):
+    dataset, version, *_ = saved_table
+    config = {
+        "filter_type": filter_type,
+        "filter_op": filter_op,
+        "filter_value": filter_value,
+    }
+    response = auth_client.get(
+        table_url(dataset, version),
+        {"filters": json.dumps([{"column_id": column_id, "filter_config": config}])},
+    )
+    assert response.status_code == 400
+    # The grid shows this text in place of the rows.
+    assert response.json()["result"] == (
+        "This filter works on the latest rows only. Clear it, or go back to the "
+        "latest version."
+    )
+
+
 def test_saved_table_read_does_not_require_workspace_write_access(
     auth_client, saved_table, monkeypatch
 ):

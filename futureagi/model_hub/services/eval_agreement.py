@@ -3,23 +3,30 @@
 import json
 import math
 import random
-from collections import defaultdict
+from collections import Counter, defaultdict
+from datetime import timedelta
 from typing import Any
 
 from django.db.models import F, Q
 from django.db.models.functions import Coalesce
+from django.utils import timezone
 from rest_framework.exceptions import APIException, NotFound, ValidationError
 
-from model_hub.models.choices import OwnerChoices
+from model_hub.models.choices import CellStatus, OwnerChoices
 from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.models.develop_dataset import Cell, Column, Dataset
-from model_hub.models.evals_metric import EvalTemplate, UserEvalMetric
+from model_hub.models.evals_metric import (
+    EvalTemplate,
+    EvalTemplateVersion,
+    UserEvalMetric,
+)
 from model_hub.models.score import Score
 from model_hub.services.eval_agreement_stats import (
     consensus,
     statistics,
     stored_verdict,
 )
+from model_hub.utils.workspace_scope import workspace_filter
 
 
 class AgreementTooLarge(APIException):
@@ -34,37 +41,64 @@ def bounded(query, limit):
     return result
 
 
+def _on_dataset(workspace, field_name="workspace"):
+    """Scores and labels that count on a dataset ``workspace`` shows: its own, and
+    those stored without a workspace, never another workspace's."""
+    return workspace_filter(workspace, field_name) | Q(
+        **{f"{field_name}__isnull": True}
+    )
+
+
 def agreement_report(
-    organization, workspace, template_id, params, *, include_pairs=False
+    organization,
+    workspace,
+    template_id,
+    params,
+    *,
+    include_pairs=False,
+    datasets=None,
+    authorize=None,
 ):
+    """One label source's report.
+
+    ``datasets`` limits the sources to datasets the caller may read, and
+    ``authorize(dataset_id, permission)`` refuses the export of their content.
+    """
     if organization is None or workspace is None:
         raise NotFound("Evaluation not found.")
-    scope = {"organization": organization, "workspace": workspace, "deleted": False}
+    scope = {"organization": organization, "deleted": False}
+    own = workspace_filter(workspace)
     template = EvalTemplate.no_workspace_objects.filter(
-        Q(**scope)
+        Q(own, **scope)
         | Q(organization__isnull=True, owner=OwnerChoices.SYSTEM.value, deleted=False),
         id=template_id,
     ).first()
     if template is None:
         raise NotFound("Evaluation not found.")
-    for field, model in (("dataset_id", Dataset), ("label_id", AnnotationsLabels)):
+    for field, model, visible in (
+        ("dataset_id", Dataset, own),
+        ("label_id", AnnotationsLabels, _on_dataset(workspace)),
+    ):
         if (
             params.get(field)
             and not model.no_workspace_objects.filter(
-                id=params[field], **scope
+                visible, id=params[field], **scope
             ).exists()
         ):
             raise NotFound("Label source not found.")
     bindings_query = UserEvalMetric.no_workspace_objects.filter(
+        own,
+        workspace_filter(workspace, "dataset__workspace"),
         template=template,
         dataset__organization=organization,
-        dataset__workspace=workspace,
         dataset__deleted=False,
         column_deleted=False,
         **scope,
     ).select_related("dataset")
     if params.get("dataset_id"):
         bindings_query = bindings_query.filter(dataset_id=params["dataset_id"])
+    if datasets is not None:
+        bindings_query = bindings_query.filter(dataset__in=datasets)
     bindings = {str(b.id): b for b in bounded(bindings_query.order_by("id"), 100)}
     columns = bounded(
         Column.no_workspace_objects.filter(
@@ -82,6 +116,9 @@ def agreement_report(
             columns_by_binding.setdefault(column.source_id, column)
     bindings = {key: b for key, b in bindings.items() if key in columns_by_binding}
     scores_query = Score.no_workspace_objects.filter(
+        _on_dataset(workspace),
+        _on_dataset(workspace, "label__workspace"),
+        workspace_filter(workspace, "dataset_row__dataset__workspace"),
         **scope,
         source_type="dataset_row",
         score_source="human",
@@ -89,11 +126,9 @@ def agreement_report(
         dataset_row__deleted=False,
         dataset_row__dataset_id__in=[b.dataset_id for b in bindings.values()],
         dataset_row__dataset__organization=organization,
-        dataset_row__dataset__workspace=workspace,
         dataset_row__dataset__deleted=False,
         label__deleted=False,
         label__organization=organization,
-        label__workspace=workspace,
     )
     if params.get("label_id"):
         scores_query = scores_query.filter(label_id=params["label_id"])
@@ -137,7 +172,10 @@ def agreement_report(
     if selected is None:
         return {"sources": metadata, "report": None}
     column = columns_by_binding[selected["binding_id"]]
+    binding = bindings[selected["binding_id"]]
     include_mode = params.get("include")
+    if include_mode == "training" and authorize is not None:
+        authorize(selected["dataset_id"], "download")
     compare_model = (params.get("compare_judge_model") or "").strip() or None
     need_pairs = bool(
         include_pairs
@@ -163,134 +201,290 @@ def agreement_report(
         return out
     raw_pairs = report.pop("pairs", None) if not include_pairs else report.get("pairs")
     notes = report.pop("notes", None) if not include_pairs else report.get("notes")
+    report["judge_model"] = judge_model_of(binding, template)
+    report["editable"] = template.owner == OwnerChoices.USER.value
+    report["instructions_current"] = judged_instructions(
+        binding, template
+    ) == _instructions_of(template.config, template.criteria)
     if include_mode == "pairs" and raw_pairs is not None:
         out["pairs"] = raw_pairs
         report["labelled_rows"] = [p["row_id"] for p in raw_pairs]
-    if include_mode == "training" and raw_pairs is not None:
-        tpl_cfg = template.config if isinstance(template.config, dict) else {}
-        instructions = str(
-            tpl_cfg.get("prompt")
-            or tpl_cfg.get("instructions")
-            or getattr(template, "description", "")
-            or ""
+    training = None
+    if raw_pairs is not None and (include_mode == "training" or params.get("split")):
+        training = _training(
+            template, binding, column, report, raw_pairs, notes, params
         )
-        out["training"] = build_training_split(
-            eval_name=template.name,
-            instructions=instructions,
-            version_number=getattr(template, "version_number", None),
-            report=report,
-            pairs=raw_pairs,
-            train_share=params.get("train_share"),
-            validation_share=params.get("validation_share"),
-            test_share=params.get("test_share"),
-            seed=params.get("seed"),
-            notes=notes,
-        )
+    if include_mode == "training":
+        out["training"] = training
     if compare_model and raw_pairs is not None and not report.get("numeric"):
-        binding = bindings.get(selected["binding_id"])
-        current_model = _binding_judge_model(binding, template)
-        candidate_verdicts = _stored_verdicts_for_model(
-            organization,
-            workspace,
-            template,
-            selected["dataset_id"],
-            selected["label_type"],
-            compare_model,
-            [p["row_id"] for p in raw_pairs],
-        )
+        if report["judge_model"] is None:
+            raise ValidationError("This evaluation reads no judge model to compare.")
+        if compare_model == report["judge_model"]:
+            raise ValidationError(
+                "Choose another model than the one this evaluation judges with."
+            )
+        if params.get("split"):
+            kept = split_rows(training, params["split"], params.get("leave_out_leaked"))
+            raw_pairs = [p for p in raw_pairs if p["row_id"] in kept]
+        if include_pairs:
+            report["compared_pairs"] = raw_pairs
+        sibling = find_judge_binding(binding, template, compare_model)
         report["compare"] = build_compare_report(
             pairs=raw_pairs,
-            current_judge_model=current_model,
+            current_judge_model=report["judge_model"],
             compare_judge_model=compare_model,
-            candidate_verdicts=candidate_verdicts,
+            sibling=sibling,
+            states=stored_verdicts(sibling, selected["label_type"], raw_pairs),
         )
     return out
 
 
-def _binding_judge_model(binding, template):
-    for container in (
-        getattr(binding, "config", None),
-        getattr(template, "config", None),
+# The evaluators that send each row to one judge model. The others compute their
+# verdict, or take the model from the evaluator itself.
+_JUDGE_EVALUATORS = {"CustomPromptEvaluator", "AgentEvaluator"}
+# A cell still running after this long has lost its worker: a scoring task may
+# run for one hour.
+STALE_RUNNING = timedelta(hours=2)
+
+
+def judge_model_of(binding, template):
+    """The model a dataset evaluation judges with, in the order the runner reads
+    it, or None when the evaluator reads no judge model."""
+    config = template.config if isinstance(template.config, dict) else {}
+    if (
+        template.template_type != "single"
+        or config.get("eval_type_id") not in _JUDGE_EVALUATORS
     ):
-        if isinstance(container, dict):
-            run_cfg = container.get("run_config")
-            if isinstance(run_cfg, dict) and run_cfg.get("model"):
-                return str(run_cfg["model"])
-            if container.get("model"):
-                return str(container["model"])
+        return None
+    own = binding.config if isinstance(binding.config, dict) else {}
+    run_config = own.get("run_config")
+    for model in (
+        run_config.get("model") if isinstance(run_config, dict) else None,
+        own.get("model"),
+        binding.model,
+        config.get("model"),
+        template.model,
+    ):
+        if model:
+            return str(model)
     return None
 
 
-def _stored_verdicts_for_model(
-    organization, workspace, template, dataset_id, label_type, model_name, row_ids
-):
-    """Read stored verdicts for a sibling binding configured with ``model_name``."""
-    scope = {"organization": organization, "workspace": workspace, "deleted": False}
-    siblings = UserEvalMetric.no_workspace_objects.filter(
-        template=template,
-        dataset_id=dataset_id,
-        column_deleted=False,
-        **scope,
+def _definition_of(binding):
+    """What a dataset evaluation judges by, without the model."""
+    config = binding.config if isinstance(binding.config, dict) else {}
+    run_config = config.get("run_config")
+    run_config = run_config if isinstance(run_config, dict) else {}
+    return (
+        config.get("mapping") or {},
+        config.get("config") or {},
+        {k: v for k, v in run_config.items() if k != "model" and v is not None},
+        binding.pinned_version_id,
+        binding.kb_id,
     )
-    target_binding = None
-    for candidate in siblings:
-        if _binding_judge_model(candidate, template) == model_name:
-            target_binding = candidate
-            break
-    if target_binding is None:
-        return {}
-    column = (
+
+
+def find_judge_binding(binding, template, model):
+    """The dataset's evaluation that differs from ``binding`` only by its model."""
+    wanted = _definition_of(binding)
+    # Not by workspace: the evaluation made to compare with one stored without a
+    # workspace gets the caller's, and must be found again instead of made twice.
+    siblings = (
+        UserEvalMetric.no_workspace_objects.filter(
+            template=template,
+            dataset_id=binding.dataset_id,
+            organization_id=binding.organization_id,
+            column_deleted=False,
+            deleted=False,
+        )
+        .exclude(pk=binding.pk)
+        .order_by("-created_at", "-id")
+    )
+    return next(
+        (
+            sibling
+            for sibling in siblings
+            if judge_model_of(sibling, template) == model
+            and _definition_of(sibling) == wanted
+        ),
+        None,
+    )
+
+
+def result_column(binding):
+    return (
         Column.no_workspace_objects.filter(
             source="evaluation",
-            source_id=str(target_binding.id),
-            dataset_id=dataset_id,
+            source_id=str(binding.id),
+            dataset_id=binding.dataset_id,
             deleted=False,
         )
         .order_by("-updated_at", "-id")
         .first()
     )
+
+
+def stored_verdicts(binding, label_type, pairs):
+    """``{row_id: {"state", "verdict"}}`` of the rows ``binding`` has a cell for.
+
+    ``state`` is scored, running or failed; a row without a cell is absent.
+    """
+    column = result_column(binding) if binding is not None else None
     if column is None:
         return {}
     numeric = label_type in {"numeric", "star"}
-    cells = (
-        Cell.no_workspace_objects.filter(
-            column=column,
-            row_id__in=row_ids,
-            dataset_id=dataset_id,
-            deleted=False,
-        )
-        .order_by("-updated_at", "-id")
-        .only("row_id", "value", "status")
+    stale = timezone.now() - STALE_RUNNING
+    states: dict[str, dict[str, Any]] = {}
+    row_ids = [pair["row_id"] for pair in pairs]
+    for start in range(0, len(row_ids), 1000):
+        for cell in (
+            Cell.no_workspace_objects.filter(
+                column=column,
+                row_id__in=row_ids[start : start + 1000],
+                dataset_id=binding.dataset_id,
+                deleted=False,
+            )
+            .order_by("-updated_at", "-id")
+            .only("row_id", "value", "status", "updated_at")
+        ):
+            verdict = None
+            if cell.status == CellStatus.PASS.value:
+                verdict = stored_verdict(cell.value, numeric, None)
+                state = "failed" if verdict is None else "scored"
+            elif (
+                cell.status == CellStatus.RUNNING.value
+                and cell.updated_at is not None
+                and cell.updated_at > stale
+            ):
+                state = "running"
+            else:
+                state = "failed"
+            states.setdefault(str(cell.row_id), {"state": state, "verdict": verdict})
+    return states
+
+
+def _instructions_of(config, criteria):
+    config = config if isinstance(config, dict) else {}
+    return str(config.get("rule_prompt") or criteria or "").strip()
+
+
+def judged_instructions(binding, template):
+    """The instructions a dataset evaluation judges by: the copy it was added with,
+    which a run reads before the evaluator's own."""
+    own = binding.config if isinstance(binding.config, dict) else {}
+    return _instructions_of(own.get("config"), None) or _instructions_of(
+        template.config, template.criteria
     )
-    verdicts = {}
-    for cell in cells:
-        rid = str(cell.row_id)
-        if rid in verdicts or cell.status != "pass":
-            continue
-        verdict = stored_verdict(cell.value, numeric, None)
-        if verdict is not None:
-            verdicts[rid] = verdict
-    return verdicts
 
 
-def build_training_split(
-    *,
-    eval_name,
-    instructions,
-    version_number,
-    report,
-    pairs,
-    train_share,
-    validation_share,
-    test_share,
-    seed,
-    notes=None,
-):
-    """Build a deterministic, stratified train/validation/test export payload."""
+def _judge_answer(template, human):
+    """The reviewer's verdict as this judge writes it, or None for a verdict it
+    can never return."""
+    config = template.config if isinstance(template.config, dict) else {}
+    output = config.get("output")
+    if output == "Pass/Fail" or (output is None and not template.choices):
+        return {
+            "pass": "Pass",
+            "passed": "Pass",
+            "up": "Pass",
+            "fail": "Fail",
+            "failed": "Fail",
+            "down": "Fail",
+        }.get(str(human).strip().lower())
+    if output == "choices":
+        choices = template.choices or list(template.choice_scores or {})
+        return human if human in choices else None
+    return human
+
+
+def _reasons_of(column, row_ids):
+    """The judge's own stored reason per row."""
+    reasons: dict[str, str] = {}
+    for start in range(0, len(row_ids), 1000):
+        for row_id, infos in (
+            Cell.no_workspace_objects.filter(
+                column=column, row_id__in=row_ids[start : start + 1000], deleted=False
+            )
+            .order_by("-updated_at", "-id")
+            .values_list("row_id", "value_infos")
+        ):
+            if isinstance(infos, str):
+                try:
+                    infos = json.loads(infos)
+                except ValueError:
+                    infos = None
+            reason = infos.get("reason") if isinstance(infos, dict) else None
+            reasons.setdefault(str(row_id), reason if isinstance(reason, str) else "")
+    return reasons
+
+
+def _inputs_text(inputs):
+    """One judge call's inputs, each named, whole."""
+    parts = []
+    for key, value in inputs.items():
+        text = value if isinstance(value, str) else json.dumps(value, default=str)
+        parts.append(f"<{key}>{text}</{key}>")
+    return "\n".join(parts)
+
+
+def _training(template, binding, column, report, pairs, notes, params):
+    from model_hub.services.eval_improve import labelled_inputs
+
+    # Refuses wrong shares before any input is read.
+    shares = training_shares(params)
+    prompt = judged_instructions(binding, template)
+    version = EvalTemplateVersion.objects.resolve_for_metric(binding)
+    if version and prompt != _instructions_of(
+        version.config_snapshot, version.criteria
+    ):
+        version = None  # These verdicts are not known to be a saved version's.
+    row_ids = [pair["row_id"] for pair in pairs]
+    return build_training_split(
+        eval_name=template.name,
+        instructions=prompt or template.description or "",
+        instructions_from="prompt" if prompt else "description",
+        version_number=version.version_number if version else None,
+        report=report,
+        pairs=pairs,
+        shares=shares,
+        notes=notes,
+        inputs={
+            row_id: _inputs_text(values)
+            for row_id, values in labelled_inputs(binding, row_ids).items()
+        },
+        reasons=_reasons_of(column, row_ids),
+        answer=lambda human: _judge_answer(template, human),
+    )
+
+
+def _compared_input(text):
+    return " ".join(str(text).split()).lower()
+
+
+def split_rows(training, split, leave_out_leaked=False):
+    """Row ids of one training file: usable rows, without those whose input a
+    train row has when they are left out of the file."""
+    usable = [row for row in training["rows"] if row["user"] and row["assistant"]]
+    train = {_compared_input(r["user"]) for r in usable if r["split"] == "train"}
+    return {
+        row["row_id"]
+        for row in usable
+        if row["split"] == split
+        and not (
+            leave_out_leaked
+            and split != "train"
+            and _compared_input(row["user"]) in train
+        )
+    }
+
+
+def training_shares(params):
+    """``(train, validation, test, seed)`` of a split, or ValidationError."""
+    seed = params.get("seed")
     try:
-        t_share = int(train_share)
-        v_share = int(validation_share)
-        s_share = int(test_share)
+        t_share = int(params.get("train_share"))
+        v_share = int(params.get("validation_share"))
+        s_share = int(params.get("test_share"))
     except (TypeError, ValueError) as exc:
         raise ValidationError(
             "Train, validation and test shares must be integers summing to 100."
@@ -306,6 +500,31 @@ def build_training_split(
         raise ValidationError(
             "Choose train, validation and test shares summing to 100 with non-empty train/test and a seed."
         )
+    return t_share, v_share, s_share, seed_text
+
+
+def build_training_split(
+    *,
+    eval_name,
+    instructions,
+    instructions_from,
+    version_number,
+    report,
+    pairs,
+    shares,
+    inputs,
+    reasons,
+    answer,
+    notes=None,
+):
+    """A deterministic, stratified train/validation/test export payload.
+
+    ``user`` holds the judge's own inputs and ``assistant`` the reply the judge is
+    asked for: the reviewers' verdict and why. A row without its inputs, or with a
+    verdict this judge never returns, keeps an empty text and is left out of the
+    files by their writer.
+    """
+    t_share, v_share, s_share, seed_text = shares
     notes_map = notes if isinstance(notes, dict) else {}
     by_label = defaultdict(list)
     for pair in sorted(pairs, key=lambda item: str(item["row_id"])):
@@ -341,19 +560,26 @@ def build_training_split(
             row_no += 1
             rid = str(item["row_id"])
             split_ids[split_name].append(rid)
-            row_notes = notes_map.get(rid) or []
-            verdict_text = str(item["human"])
-            if row_notes:
-                verdict_text = (
-                    f"{verdict_text} ({'; '.join(str(n) for n in row_notes)})"
-                )
+            rationale = "; ".join(str(note) for note in notes_map.get(rid) or [])
+            if not rationale and item["judge"] == item["human"]:
+                # The judge's own reason explains the verdict the reviewers share.
+                rationale = reasons.get(rid) or ""
+            result = answer(item["human"])
             rows.append(
                 {
                     "row_id": rid,
                     "row_no": row_no,
                     "split": split_name,
-                    "user": f"Row {rid}",
-                    "assistant": verdict_text,
+                    "user": inputs.get(rid) or "",
+                    "assistant": (
+                        json.dumps(
+                            {"explanation": rationale, "result": result},
+                            ensure_ascii=False,
+                        )
+                        if result is not None
+                        else ""
+                    ),
+                    "rationale": rationale,
                     "human": item["human"],
                     "judge": item["judge"],
                 }
@@ -363,6 +589,7 @@ def build_training_split(
         "dataset_name": (report or {}).get("dataset_name") or "",
         "version_number": version_number,
         "instructions": instructions or "",
+        "instructions_from": instructions_from,
         "seed": seed_text,
         "shares": {
             "train": t_share,
@@ -379,27 +606,52 @@ def build_compare_report(
     pairs,
     current_judge_model,
     compare_judge_model,
-    candidate_verdicts,
-    scored_usd=None,
+    sibling,
+    states,
 ):
-    """Compare a candidate judge's verdicts against both reviewers and the current judge."""
-    verdict_map = candidate_verdicts or {}
-    current_stats = statistics(pairs, numeric=False)
+    """Another judge's stored verdicts against the reviewers and the current judge.
+
+    Both judges are measured on the same rows: those both have a stored score for.
+    Nothing is scored here; ``coverage`` says which rows are still missing one.
+    """
+    scored = [p for p in pairs if states.get(p["row_id"], {}).get("state") == "scored"]
     other_pairs = [
-        {"row_id": p["row_id"], "human": p["human"], "judge": verdict_map[p["row_id"]]}
-        for p in pairs
-        if p["row_id"] in verdict_map and verdict_map[p["row_id"]] is not None
+        {
+            "row_id": p["row_id"],
+            "human": p["human"],
+            "judge": states[p["row_id"]]["verdict"],
+        }
+        for p in scored
     ]
-    other_stats = statistics(other_pairs, numeric=False)
     jvj_pairs = [
-        {"row_id": p["row_id"], "human": p["judge"], "judge": verdict_map[p["row_id"]]}
-        for p in pairs
-        if p["row_id"] in verdict_map and verdict_map[p["row_id"]] is not None
+        {
+            "row_id": p["row_id"],
+            "human": p["judge"],
+            "judge": states[p["row_id"]]["verdict"],
+        }
+        for p in scored
     ]
-    jvj_stats = statistics(jvj_pairs, numeric=False)
+    try:
+        current_stats = statistics(scored, numeric=False)
+        other_stats = statistics(other_pairs, numeric=False)
+        jvj_stats = statistics(jvj_pairs, numeric=False)
+    except ValueError as exc:
+        raise AgreementTooLarge(str(exc)) from exc
     differ_rows = [p["row_id"] for p in jvj_pairs if p["human"] != p["judge"]]
+    found = Counter(
+        states[p["row_id"]]["state"] for p in pairs if p["row_id"] in states
+    )
     return {
         "judge_model": compare_judge_model,
+        "binding_id": str(sibling.id) if sibling is not None else None,
+        "evaluation_name": sibling.name if sibling is not None else None,
+        "coverage": {
+            "total": len(pairs),
+            "scored": found["scored"],
+            "running": found["running"],
+            "failed": found["failed"],
+            "missing": len(pairs) - sum(found.values()),
+        },
         **other_stats,
         "current": {
             "judge_model": current_judge_model,
@@ -411,8 +663,6 @@ def build_compare_report(
             "differ_rows": differ_rows,
             "n": jvj_stats["n"],
         },
-        "judge_calls": len(pairs) + len(other_pairs),
-        "scored_usd": scored_usd or {"current": 0.0, "other": 0.0},
     }
 
 
@@ -481,13 +731,16 @@ def build_confidence_histogram(
     }
 
 
-def confidence_report(organization, workspace, template_id, *, run_id=None):
+def confidence_report(
+    organization, workspace, template_id, *, run_id=None, datasets=None
+):
     """Read stored decision-confidence histograms across tenant-scoped bindings."""
     if organization is None or workspace is None:
         raise NotFound("Evaluation not found.")
-    scope = {"organization": organization, "workspace": workspace, "deleted": False}
+    scope = {"organization": organization, "deleted": False}
+    own = workspace_filter(workspace)
     template = EvalTemplate.no_workspace_objects.filter(
-        Q(**scope)
+        Q(own, **scope)
         | Q(organization__isnull=True, owner=OwnerChoices.SYSTEM.value, deleted=False),
         id=template_id,
     ).first()
@@ -495,11 +748,13 @@ def confidence_report(organization, workspace, template_id, *, run_id=None):
         raise NotFound("Evaluation not found.")
     bindings = list(
         UserEvalMetric.no_workspace_objects.filter(
+            own,
+            workspace_filter(workspace, "dataset__workspace"),
             template=template,
             dataset__organization=organization,
-            dataset__workspace=workspace,
             dataset__deleted=False,
             column_deleted=False,
+            **({"dataset__in": datasets} if datasets is not None else {}),
             **scope,
         )
         .select_related("dataset")
@@ -593,10 +848,10 @@ def selected_report(
         rows[score.dataset_row_id].append(score)
     cells = bounded(
         Cell.no_workspace_objects.filter(
+            workspace_filter(workspace, "dataset__workspace"),
             column=column,
             row_id__in=rows,
             dataset__organization=organization,
-            dataset__workspace=workspace,
             dataset__deleted=False,
             dataset_id=F("column__dataset_id"),
             row__dataset_id=F("dataset_id"),
@@ -616,9 +871,9 @@ def selected_report(
     if selected["label_type"] == "categorical":
         settings = (
             AnnotationsLabels.no_workspace_objects.filter(
+                _on_dataset(workspace),
                 id=selected["label_id"],
                 organization=organization,
-                workspace=workspace,
                 deleted=False,
             )
             .values_list("settings", flat=True)

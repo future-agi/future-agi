@@ -91,9 +91,22 @@ def update_task_configuration(task: EvalTask, changes: dict) -> EvalTask:
                         if current.last_run is None
                         else min(current.last_run, floor)
                     )
+        # A continuous task without a limit is never searched for rows its limit
+        # held back (the reconciler), so the edit that removes it asks once.
+        unlimited = (
+            run_type == current.run_type == RunType.CONTINUOUS
+            and current.weekly_spend_limit_usd is not None
+            and "weekly_spend_limit_usd" in updates
+            and updates["weekly_spend_limit_usd"] is None
+        )
         for field, value in updates.items():
             setattr(current, field, value)
         current.save(using=using)
         if evals is not None:
             current.evals.set(evals)
+        if unlimited:
+            from tracer.selectors.eval_tasks.progress import rows_held_by_spend_limit
+            from tracer.services.eval_tasks.entries import requeue_skipped
+
+            requeue_skipped(rows_held_by_spend_limit(current))
         return current

@@ -899,7 +899,7 @@ def overview(
     other_units = int((now.get(None) or {}).get("n") or 0)
     no_problem = None
     if lens == "short":
-        clean = facts.filter(lens_readings__short__answer="").count()
+        clean = facts.filter(measures.no_problem_q()).count()
         no_problem = {"sessions": clean, "share": _ratio(clean, matched) or 0.0}
     feelings = None
     if lens == "feel":

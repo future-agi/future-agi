@@ -21,8 +21,8 @@ config:
         raw = kwargs.get("output", output)
         try:
             matrix = json.loads(str(raw)) if isinstance(raw, str) else raw
-        except Exception as e:
-            raise ValueError(f"Cannot parse matrix: {e}") from e
+        except Exception:
+            return {"score": 0.0, "reason": "Cannot parse matrix"}
         if not isinstance(matrix, list) or not matrix:
             return {"score": 0.0, "reason": "Invalid matrix"}
         if not all(isinstance(row, list) for row in matrix):

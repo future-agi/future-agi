@@ -1109,7 +1109,8 @@ things:
    run `docker compose up -d`. Once `FI_UI_BIND` exposes the UI, the installer
    prints the exact line for your LAN address. The API accepts any origin by
    default until `FRONTEND_URL` or `APP_URL` names a public host; from then on
-   it accepts only the UI's origins and those in `CORS_ALLOWED_ORIGINS`.
+   it accepts only the UI's origins and those in `EXTRA_CSRF_ORIGINS`, or
+   exactly those in `CORS_ALLOWED_ORIGINS` when it is set.
 3. **A route to object storage.** Object storage (9005) listens on `127.0.0.1`
    only, in both Compose setups (`./bin/dev --distributed` excepted), because
    its API accepts the root credentials. Every link to a stored file (dataset
@@ -1654,6 +1655,46 @@ When you upgrade from an earlier release, note these changes:
     `ufw`. Restrict the ports to your proxy (cloud firewall, security group or
     the `DOCKER-USER` chain) and keep them off the internet, or leave the
     variables unset and put the proxy on the host.
+- **The API accepts browsers only from your own addresses.** Releases up to
+  v1.68 accepted every web page while `CORS_ALLOWED_ORIGINS` was empty. Once
+  `FRONTEND_URL` or `APP_URL` names a public host, this one accepts only those
+  two addresses, `EXTRA_CSRF_ORIGINS` and the API's own; any other page gets
+  403 `Invalid origin`, and the browser reports a CORS error. Before you
+  upgrade, write `FRONTEND_URL` and `APP_URL` as full URLs
+  (`https://app.example.com`), exactly as people open the UI, and list any
+  second UI address in `EXTRA_CSRF_ORIGINS`. If other web pages call the API,
+  set `CORS_ALLOWED_ORIGINS` to their origins and the UI's own: that list
+  replaces the default. SDKs and servers are not affected.
+- **The Distributed UI image no longer runs as root.** `futureagi/frontend`
+  runs as uid 101 and listens on 8080 and 8443, not on 80 and 443. The shipped
+  Compose files are updated; an override of your own is not. `./bin/install`
+  and `./bin/update` stop before they restart anything when the override
+  publishes a port the UI no longer listens on, or when uid 101 visibly cannot
+  read the TLS key. A plain `docker compose up -d` does not check.
+  - With your own certificate (`docker-compose.native-tls.yml`), run
+    `sudo chown 101:101 certs/dashboard/tls.key`, set `FRONTEND_HTTP_PORT` to
+    `"8080"` and `FRONTEND_TLS_PORT` to `"8443"`, and publish `443:8443`. See
+    [Native HTTPS](deploy/README.md#native-https-for-the-gateway-and-dashboard-compose).
+  - A proxy on the Compose network must call `frontend:8080`, not
+    `frontend:80`.
+  - A `config.js` mounted from the host (read-only root filesystem) must belong
+    to uid 101 too, or the browser gets none of the `VITE_*` settings.
+- **Code evals run only in `code-executor`.** `CODE_EXECUTOR_LOCAL_FALLBACK`
+  has no effect any more: up to v1.68 it let Distributed run code evals inside
+  the backend and workers when `code-executor` could not be reached. If `.env`
+  turns it on, make sure `code-executor` runs before you upgrade. Without it,
+  every code eval fails with `Code executor unavailable`, built-in ones such as
+  Is JSON, Equals and Regex included, and so do Python-code dataset columns.
+  On Helm, `codeExecutor.localFallback=true` with the sandbox off is refused;
+  see the chart's
+  [UPGRADING.md](deploy/helm/futureagi/UPGRADING.md#code-executor-confinement-codeexecutorenabledtrue).
+- **Collector metrics need a token.** fi-collector's `/metrics`, and the
+  counters in its `/healthz` (port 9464), now require
+  `Authorization: Bearer <FI_COLLECTOR_ADMIN_TOKEN>`; without it `/metrics`
+  answers 401. `./bin/install` writes the token to `.env`, and Helm generates
+  it in `<release>-secrets`; with `./bin/update`, or your own Secret on Helm,
+  add it yourself. Give it to your Prometheus scrape job when you upgrade, or
+  its graphs and alerts go silent.
 - **Service provider error rate alerts measure providers with errors.** The
   metric is now the share of providers that had at least one error, as the
   alert pages describe it; v1.68 and earlier measured the share that had none.

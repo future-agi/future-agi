@@ -91,6 +91,11 @@ from simulate.utils.processing_outcomes import (
     is_silent_agent_skip,
     set_processing_skip_metadata,
 )
+from simulate.utils.template_rows import (
+    SCENARIO_ROW_ATTRIBUTION,
+    UNKNOWN_PERSONA,
+    names_own_scenario,
+)
 from simulate.utils.test_execution_utils import (
     generate_simulator_agent_prompt,
     is_fix_check_run,
@@ -2832,9 +2837,8 @@ def _reconcile_template_row_attribution(
         if payload.get("persona") not in (None, "")
         else incoming_meta.get("persona") or incoming_meta.get("persona_name")
     )
-    # Do not treat a lone chat-engine ``call_metadata.scenario_name`` as
-    # submitted row identity: it names the target scenario, not the case, so an
-    # SDK result on a template row is stored below as an unknown case.
+    # A lone chat-engine ``call_metadata.scenario_name`` names the target
+    # scenario, not another case: it is compared with the call's own below.
     submitted_scenario = (
         payload.get("scenario")
         or incoming_meta.get("scenario")
@@ -2898,14 +2902,14 @@ def _reconcile_template_row_attribution(
         if submitted_persona not in (None, ""):
             replaced["persona"] = submitted_persona
         else:
-            replaced["persona"] = "Unknown persona"
+            replaced["persona"] = UNKNOWN_PERSONA
         if submitted_scenario:
             replaced["situation"] = str(submitted_scenario).strip()
         if submitted_outcome:
             replaced["outcome"] = str(submitted_outcome).strip()
             replaced["ideal_outcome"] = str(submitted_outcome).strip()
         merged["row_data"] = replaced
-        merged["persona_name"] = submitted_name or "Unknown persona"
+        merged["persona_name"] = submitted_name or UNKNOWN_PERSONA
         merged["persona_attribution"] = "mapped"
         existing_row_id = getattr(call_execution, "row_id", None) or merged.get(
             "row_id"
@@ -2920,7 +2924,13 @@ def _reconcile_template_row_attribution(
 
     if sdk_caller and is_template_row:
         # The public SDK's chat results carry only the scenario name and have no
-        # way to opt in, so the name alone is enough to be stored as unknown.
+        # way to opt in. This call was created for one row of that scenario and
+        # nothing says another case ran: it keeps its row and is graded with it.
+        if names_own_scenario(incoming_meta.get("scenario_name"), call_execution):
+            merged["persona_attribution"] = SCENARIO_ROW_ATTRIBUTION
+            call_execution.call_metadata = merged
+            return
+        # Another scenario's name is enough to be stored, but as unknown.
         if not (allow_positional or incoming_meta.get("scenario_name")):
             raise ALKSimulateIngestionError(
                 "Target run test uses template scenario rows whose persona, "
@@ -2932,8 +2942,8 @@ def _reconcile_template_row_attribution(
             )
         if "template_row_data_replaced" not in merged and row_data:
             merged["template_row_data_replaced"] = dict(row_data)
-        merged["row_data"] = {"persona": "Unknown persona"}
-        merged["persona_name"] = "Unknown persona"
+        merged["row_data"] = {"persona": UNKNOWN_PERSONA}
+        merged["persona_name"] = UNKNOWN_PERSONA
         merged["persona_attribution"] = "unknown"
         existing_row_id = getattr(call_execution, "row_id", None) or merged.get(
             "row_id"

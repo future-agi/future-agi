@@ -879,6 +879,28 @@ class TestWorkspaceUpdateAPI:
             status.HTTP_403_FORBIDDEN,
         )
 
+    @pytest.mark.parametrize("stored_level", [Level.WORKSPACE_ADMIN, None])
+    @pytest.mark.parametrize("stored_role", ["workspace_admin", "Workspace Admin"])
+    def test_update_workspace_as_its_workspace_admin(
+        self, member_client, member_user, second_workspace, stored_role, stored_level
+    ):
+        """The settings page offers the rename to a seat stored either way."""
+        seat = WorkspaceMembership.no_workspace_objects.create(
+            workspace=second_workspace, user=member_user, role=stored_role
+        )
+        # Seats from before levels existed hold none.
+        WorkspaceMembership.no_workspace_objects.filter(pk=seat.pk).update(
+            level=stored_level
+        )
+        response = member_client.put(
+            f"/accounts/workspaces/{second_workspace.id}/",
+            {"display_name": "Renamed by its admin"},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK, response.json()
+        second_workspace.refresh_from_db()
+        assert second_workspace.display_name == "Renamed by its admin"
+
     def test_update_workspace_unauthenticated(self, api_client, second_workspace):
         """Unauthenticated request fails."""
         response = api_client.put(

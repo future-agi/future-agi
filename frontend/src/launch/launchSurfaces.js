@@ -336,10 +336,7 @@ export const LAUNCH_SURFACES = Object.freeze([
     id: "list.organize.star",
     label: "Star datasets",
     ships: "shown",
-    // Stars wait for features.dataset_stars, which /api/capabilities/ never
-    // sends, and get-datasets returns no `starred`.
-    requiresClaim: true,
-    gate: "develop/realBackendCaps.js listStars; organize/datasetListView.js (the Starred filter)",
+    gate: "develop/realBackendCaps.js listStars; live features.dataset_stars.allowed === true",
     options: ["org:star"],
     madeRealBy: "ORG",
   },
@@ -368,9 +365,6 @@ export const LAUNCH_SURFACES = Object.freeze([
     id: "list.organize.metadata",
     label: "Dataset metadata editor and bulk changes",
     ships: "shown",
-    // Saves wait for features.dataset_metadata, which /api/capabilities/
-    // never sends.
-    requiresClaim: true,
     gate: "organize/organizeItems.js and MetadataDialog.jsx; live features.dataset_metadata.allowed === true",
     options: [],
     madeRealBy: "ORG",
@@ -379,10 +373,7 @@ export const LAUNCH_SURFACES = Object.freeze([
     id: "list.organize.agents",
     label: "Attach and detach datasets to agent graphs",
     ships: "shown",
-    // edit_dataset_behavior takes no agent ids: it ignores them and answers
-    // success, so a save would say it attached agents and keep nothing.
-    requiresClaim: true,
-    gate: "organize/organizeItems.js (Agents… door); organize/datasetListView.js (the Agent filter)",
+    gate: "organize/organizeItems.js (Agents… door)",
     options: [],
     madeRealBy: "ORG",
   },
@@ -505,8 +496,6 @@ export const LAUNCH_SURFACES = Object.freeze([
     label: "Dataset splits and training-set export",
     madeRealBy: "GRID",
     ships: "shown",
-    // get-dataset-table neither filters by split nor returns a row's splits.
-    requiresClaim: true,
     gate: "L1 DataTab; L6 S key on the Row view; L6 DataStep.jsx split chips; Splits/ManageSplitsDialog.jsx (TrainingSetButton)",
     options: [
       "splits:*",
@@ -556,9 +545,6 @@ export const LAUNCH_SURFACES = Object.freeze([
     id: "dataset.filtersSystem.pills",
     label: "Failed-only filters and system pills",
     ships: "shown",
-    // get-dataset-table ignores every `system:*` filter: all rows would show
-    // under an active pill.
-    requiresClaim: true,
     gate: "DevelopBarRightSection/DevelopBarLeftSection.jsx FailedOnlyChip; DataGrid/useDataGridView.js (no hidden filter in the view); CollabFooterLinks.jsx; collabFilterFields.js; launchSearch query rules",
     options: ["grid:failed-only", "grid:system-pills"],
     entries: {
@@ -579,8 +565,6 @@ export const LAUNCH_SURFACES = Object.freeze([
     id: "dataset.filtersSystem.expressions",
     label: "Expression filters and custom columns",
     ships: "shown",
-    // get-dataset-table ignores `system:expression` too.
-    requiresClaim: true,
     gate: "DataTab/DevelopFilters/DevelopFilterBox.jsx Expression tab; launchSearch expr rule",
     // Plan F51 groups md:reason with the expression filters.
     options: ["grid:filter-expression", "expr:*", "col:*", "md:reason"],
@@ -846,10 +830,9 @@ export const LAUNCH_SURFACES = Object.freeze([
     label: "Add production failures (?add=production)",
     madeRealBy: "IN",
     ships: "shown",
-    // Every door to common/AddData/AddDataSheet.jsx, which no layout mounts:
-    // opening it shows nothing.
-    requiresClaim: true,
-    gate: "L6 DataTab/dataAccessGate.js + DatasetHeaderBar.jsx; develop/importOptions.js; ADD_ROWS_TILE_SURFACE; TaskSuite/NewTaskSuiteDialog.jsx; TaskCompareWorkspace.jsx; ChatDetailsBar.jsx",
+    // The doors open common/AddData/AddDataSheet.jsx, which the dashboard
+    // layout mounts (AddDataSheetHost).
+    gate: "L6 DataTab/dataAccessGate.js + DatasetHeaderBar.jsx; develop/importOptions.js; ADD_ROWS_TILE_SURFACE",
     options: ["create:from-production"],
     entries: {
       search: [{ key: "add", values: ["production"], on: ON_DATASET_PAGE }],
@@ -1288,9 +1271,6 @@ export const LAUNCH_SURFACES = Object.freeze([
     id: "exp.new.splitScope",
     label: "Run experiments on dataset splits",
     ships: "shown",
-    // The wizard previews a split through the same table read, so its sample
-    // and warnings would come from rows outside the split.
-    requiresClaim: true,
     madeRealBy: "XP",
     gate: "DataStep.jsx, CostEstimateLine.jsx, RunExperiment.jsx, RunOnRowsButton.jsx",
     options: [
@@ -1685,8 +1665,8 @@ export const LAUNCH_SURFACES = Object.freeze([
   },
   {
     id: "evals.agreementTools",
-    label: "Improve judge instructions against human labels",
-    why: "This capability serves improvement only; it does not claim compare, training or confidence reports.",
+    label: "Improve, compare and train a judge against human labels",
+    why: "Compare reads stored scores and scores missing rows as a charged evaluation; training files hold the judge's inputs and the reviewers' verdicts.",
     madeRealBy: "EVAL",
     ships: "shown",
     claimRequired: true,
@@ -1812,13 +1792,22 @@ export const ADD_ROWS_TILE_SURFACE = Object.freeze({
   "empty-row": "dataset.addRows",
 });
 
-/** Keymap sheet sections a launch build lists (others are hidden pages). */
+/**
+ * Keymap sections whose keys work in a launch build (utils/launchVisibility.js
+ * reads this list too). Not `summary` and `experiments`: no screen binds them.
+ */
 export const LAUNCH_KEYMAP_SURFACES = Object.freeze([
   "global",
   "list",
   "grid",
   "row",
+  "results",
+  "drawer",
+  "matrix",
+  "taskCompare",
+  "leaderboard",
   "review",
+  "paths",
 ]);
 
 const globRe = (glob) =>

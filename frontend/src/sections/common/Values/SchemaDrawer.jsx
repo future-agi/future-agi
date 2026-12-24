@@ -62,12 +62,25 @@ const JSON_TYPES = new Set([
 const NUMBER_TYPES = new Set(["float", "integer"]);
 const SKIP_ORIGINS = new Set(["evaluation", "evaluation_reason"]);
 // W3-2: a schema covers the user's data only (the same columns the server
-// checks): generated outputs, evals and human labels are left out.
+// checks, services/dataset_schema.py enforced_schema): generated outputs,
+// evals and human labels are left out.
 const USER_ROLES = new Set(["input", "expected", "metadata"]);
+const GENERATED_ORIGINS = new Set([
+  "run_prompt",
+  "annotation_label",
+  "extracted_json",
+  "classification",
+  "extracted_entities",
+  "api_call",
+  "python_code",
+  "vector_db",
+  "conditional",
+]);
 const isUserColumn = (c) =>
   c?.role
-    ? USER_ROLES.has(String(c.role).toLowerCase())
-    : !SKIP_ORIGINS.has(c?.origin_type);
+    ? USER_ROLES.has(String(c.role).toLowerCase()) || c.role === "id"
+    : !SKIP_ORIGINS.has(c?.origin_type) &&
+      !GENERATED_ORIGINS.has(c?.origin_type);
 const KIND_ORDER = ["string", "number", "boolean", "object", "array", "null"];
 const KIND_COLOR = {
   string: "info.main",
@@ -331,6 +344,16 @@ const SchemaDrawerBody = ({ onClose, datasetId }) => {
 
   const results = useMemo(() => {
     if (!declared) return [];
+    // A generated column may be named as required, but no row is judged by it.
+    const generated = new Set(
+      (data?.column_config ?? [])
+        .filter((c) => !isUserColumn(c))
+        .map((c) => c.name),
+    );
+    const checked = {
+      ...declared,
+      required: (declared.required ?? []).filter((n) => !generated.has(n)),
+    };
     const cols = columns.map((c) => ({
       name: c.name,
       json: JSON_TYPES.has(c.data_type),
@@ -343,10 +366,10 @@ const SchemaDrawerBody = ({ onClose, datasetId }) => {
       );
       return {
         rowId: r.row_id,
-        ...validateRow(byName, declared, { columns: cols }),
+        ...validateRow(byName, checked, { columns: cols }),
       };
     });
-  }, [declared, rows, columns]);
+  }, [declared, rows, columns, data]);
   const failing = results.filter((r) => !r.ok);
   const groups = useMemo(() => groupIssues(failing), [failing]);
   const mode = enforceModeOf(schema);
@@ -732,7 +755,10 @@ const SchemaDrawerBody = ({ onClose, datasetId }) => {
                 variant="text"
                 color="inherit"
                 startIcon={
-                  <Iconify icon="solar:download-minimalistic-linear" width={14} />
+                  <Iconify
+                    icon="solar:download-minimalistic-linear"
+                    width={14}
+                  />
                 }
                 onClick={() =>
                   downloadJson(`${name}-schema.json`, {
@@ -773,8 +799,6 @@ const SchemaDrawerBody = ({ onClose, datasetId }) => {
               <Typography typography="s2" fontWeight="fontWeightMedium">
                 When a row doesn&apos;t match
               </Typography>
-              {/* Reject is not a choice here: the server's row adds, file
-                  imports and cell edits do not check the schema yet. */}
               <ToggleButtonGroup
                 exclusive
                 size="small"
@@ -790,14 +814,10 @@ const SchemaDrawerBody = ({ onClose, datasetId }) => {
                 <ToggleButton value="check" sx={{ typography: "s3" }}>
                   Preview mismatches
                 </ToggleButton>
+                <ToggleButton value="reject" sx={{ typography: "s3" }}>
+                  Reject edits and imports that don&apos;t match
+                </ToggleButton>
               </ToggleButtonGroup>
-              {mode === "reject" && (
-                <Typography typography="s3" color="text.secondary">
-                  This dataset is set to reject rows that don&apos;t match, but
-                  file imports and cell edits aren&apos;t checked in this
-                  release. Choose Off or Preview mismatches.
-                </Typography>
-              )}
             </Stack>
             {mode !== "off" && (
               <Box

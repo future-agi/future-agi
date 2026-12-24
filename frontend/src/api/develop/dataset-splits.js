@@ -60,15 +60,37 @@ function useInvalidateSplits(datasetId) {
   return () => invalidateDatasetSplits(queryClient, datasetId);
 }
 
-/** Apply membership changes atomically to existing rows. */
+/** Rows one membership request may name (DatasetSplitMembershipSerializer). */
+export const SPLIT_ASSIGN_MAX_ROWS = 1000;
+
+/**
+ * Add or remove splits on existing rows, any number of them: each request
+ * takes at most SPLIT_ASSIGN_MAX_ROWS and is saved as a whole. A failure
+ * after the first one says how many rows were saved; assigning again is safe,
+ * as a row that already has the split keeps it.
+ */
 export function useAssignSplits(datasetId) {
   const invalidate = useInvalidateSplits(datasetId);
   return useMutation({
-    mutationFn: (body) =>
-      axios
-        .post(`${endpoints.develop.splits.list(datasetId)}membership/`, body)
-        .then((res) => res.data?.result),
-    onSuccess: invalidate,
+    mutationFn: async ({ row_ids: rowIds, ...change }) => {
+      const url = `${endpoints.develop.splits.list(datasetId)}membership/`;
+      let updated = 0;
+      for (let at = 0; at < rowIds.length; at += SPLIT_ASSIGN_MAX_ROWS) {
+        const batch = rowIds.slice(at, at + SPLIT_ASSIGN_MAX_ROWS);
+        try {
+          // eslint-disable-next-line no-await-in-loop -- each request locks the dataset
+          const res = await axios.post(url, { row_ids: batch, ...change });
+          updated += res.data?.result?.updated ?? batch.length;
+        } catch (error) {
+          if (!updated) throw error;
+          throw new Error(
+            `Only ${updated.toLocaleString("en-US")} of ${rowIds.length.toLocaleString("en-US")} rows were saved. Try again to save the rest.`,
+          );
+        }
+      }
+      return { updated };
+    },
+    onSettled: invalidate,
     onError: (error) =>
       enqueueSnackbar(errorText(error, "Couldn't save split membership."), {
         variant: "error",

@@ -6488,6 +6488,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                         "observation_span",
                         observation_span,
                         success_labels,
+                        organization=_get_request_organization(request),
                         score_project_id=observation_span.project_id,
                     )
                 except Exception:

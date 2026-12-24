@@ -33,8 +33,7 @@ vi.mock("src/launch/launchSwitch", async (importOriginal) => ({
       ? flags.kinds
       : id === "exp.new.runningSources"
         ? flags.running
-        : // A launch build never shows the prototype-only cards (Agent harness).
-          id !== "shell.protoOnly"),
+        : id !== "shell.protoOnly"),
 }));
 vi.mock("src/sections/common/RunSources/useRunSourceAvailability", () => ({
   useRunSourceAvailability: (options) => {
@@ -147,9 +146,11 @@ describe("New experiment never advertises hidden running sources", () => {
         screen.getByTestId("new-experiment-kind-agent"),
       ).toBeInTheDocument();
       expect(screen.queryByTestId("new-experiment-kind-running")).toBeNull();
-      // Nothing on the server starts a harness: a launch build has no card.
-      expect(screen.queryByTestId("new-experiment-kind-harness")).toBeNull();
-      expect(screen.getAllByRole("menuitem")).toHaveLength(2);
+      // Agent harness is offered whether or not Already running shows.
+      expect(
+        screen.getByTestId("new-experiment-kind-harness"),
+      ).toBeInTheDocument();
+      expect(screen.getAllByRole("menuitem")).toHaveLength(3);
     },
   );
 
@@ -233,10 +234,9 @@ describe("New experiment kinds follow the server's report", () => {
         /endpoint|A2A|MCP|already running/i,
       );
       openKinds();
-      // Prompt, Agent graph, Already running, then the Voice agent and Your
-      // code (newExperimentButton.everyWay.test.jsx lists Agent harness too,
-      // which a launch build leaves out).
-      expect(screen.getAllByRole("menuitem")).toHaveLength(5);
+      // Prompt, Agent graph, Already running, Agent harness, then the Voice
+      // agent and Your code (newExperimentButton.everyWay.test.jsx).
+      expect(screen.getAllByRole("menuitem")).toHaveLength(6);
       const running = screen.getByTestId("new-experiment-kind-running");
       expect(
         within(running).getByText("Not available in this deployment"),

@@ -61,7 +61,10 @@ logger = structlog.get_logger(__name__)
 #     raise ValueError on unparseable inputs so the runner reports Error.
 # 50: detect_hallucination treats both context and input as grounding sources
 #     so outputs faithfully reflecting an inaccurate input premise are not flagged.
-SYSTEM_EVALS_VERSION = 50
+# 51: latency_check, fleiss_kappa and code_complexity score 0 again when the
+#     graded text cannot be parsed: an error stops an SDK batch and drops the
+#     row from an average. Only audio_signal_metrics still raises (its settings).
+SYSTEM_EVALS_VERSION = 51
 
 # Postgres advisory-lock key. Serialises concurrent seed_evals() calls
 # across pods so the bulk_create path can't race on new eval_ids. Any

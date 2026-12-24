@@ -120,8 +120,8 @@ export function addParamAction({
   loading = false,
 } = {}) {
   if (addParam !== "production" || !datasetId) return null;
-  // L6 launch switch: production failures in is absent on dev; the link
-  // does nothing in a launch build (the route guard also drops the key).
+  // L6 launch switch: where the import is not offered the link does nothing
+  // (the route guard also drops the key).
   if (!isSurfaceShown("dataset.fromProduction")) return null;
   if (loading) return { kind: "wait" };
   if (gridViewOnly({ roleViewer, can })) return { kind: "refuse" };

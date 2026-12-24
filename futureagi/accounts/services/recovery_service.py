@@ -54,6 +54,8 @@ def verify_recovery_code(user, code):
     claims the matching row with a conditional update so concurrent requests
     cannot consume the same code twice.
     """
+    # Codes are lower case; a phone keyboard starts one with a capital.
+    code = str(code).strip().lower()
     with transaction.atomic():
         unused_codes = list(
             RecoveryCode.objects.select_for_update().filter(user=user, is_used=False)

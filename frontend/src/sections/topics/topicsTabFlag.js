@@ -26,11 +26,14 @@ export function createTopicsFlag(
   function read() {
     if (override !== null) return override;
     try {
-      const runtime = globalThis.window?.__FUTURE_AGI_CONFIG__?.[envName];
-      const setting =
-        String(runtime ?? "").trim() || String(buildValue() ?? "").trim();
+      const runtime = String(
+        globalThis.window?.__FUTURE_AGI_CONFIG__?.[envName] ?? "",
+      ).trim();
+      const setting = runtime || String(buildValue() ?? "").trim();
       if (ON_VALUES.has(setting.toLowerCase())) return true;
-      if ((explicitOff && setting) || !posthog?.__loaded) return false;
+      // Only the running container's own "off" is a switch: the image is
+      // built with "off" as its default, which rules nothing out.
+      if ((explicitOff && runtime) || !posthog?.__loaded) return false;
       // During a switch the SDK replays the previous organization's flags.
       if (organizationFlagsPending() || !currentOrganizationGroup())
         return null;

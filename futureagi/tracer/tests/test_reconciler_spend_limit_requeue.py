@@ -9,9 +9,11 @@ import pytest
 from django.utils import timezone
 
 import tracer.services.eval_tasks.reconciler as reconciler_module
-from tracer.models.eval_task import EvalTask, EvalTaskCost
+from tracer.models.eval_task import EvalTask, EvalTaskCost, RunType
 from tracer.models.observation_span import EvalEntryStatus, EvalLogger
+from tracer.selectors.eval_tasks import progress
 from tracer.selectors.eval_tasks.row_resolver import ResolvedRowSet
+from tracer.services.eval_tasks.configuration import update_task_configuration
 from tracer.services.eval_tasks.gates import SPEND_REASON, SPEND_UNKNOWN_REASON
 from tracer.services.eval_tasks.reconciler import reconcile
 from tracer.tests.eval_task_factories import make_fresh_span, make_row, make_task
@@ -56,7 +58,8 @@ def capped(monkeypatch, observation_span, custom_eval_config):
 
 
 def _set_limit(task, limit):
-    EvalTask.objects.filter(id=task.id).update(weekly_spend_limit_usd=limit)
+    """As every edit of a task stores it (None removes the limit)."""
+    update_task_configuration(task, {"weekly_spend_limit_usd": limit})
 
 
 @pytest.mark.django_db
@@ -73,6 +76,25 @@ class TestSpendLimitRequeue:
         reconcile(capped)
         assert _live(capped, status=EvalEntryStatus.PENDING).count() == 4
 
+    def test_a_continuous_task_without_a_limit_is_never_searched(
+        self, capped, monkeypatch
+    ):
+        """It passes every 30 seconds, and the search reads all it ever skipped."""
+        searched = []
+        search = progress.rows_skipped_for
+        monkeypatch.setattr(
+            progress,
+            "rows_skipped_for",
+            lambda task, reasons: searched.append(reasons) or search(task, reasons),
+        )
+        EvalTask.objects.filter(id=capped.id).update(weekly_spend_limit_usd=None)
+        reconcile(capped)
+        assert searched == []
+        # A historical task passes once a run, and asks then.
+        EvalTask.objects.filter(id=capped.id).update(run_type=RunType.HISTORICAL)
+        assert reconcile(capped).requeued == 4
+        assert len(searched) == 1
+
     def test_removed_limit_requeues_entries_skipped_for_unknown_spend(self, capped):
         EvalTaskCost.objects.filter(task_id=capped.id).update(cost=None)
         _live(capped).update(skipped_reason=SPEND_UNKNOWN_REASON)
@@ -81,7 +103,7 @@ class TestSpendLimitRequeue:
         assert reconcile(capped).requeued == 0
         assert _live(capped, skipped_reason=SPEND_UNKNOWN_REASON).count() == 4
         _set_limit(capped, None)
-        assert reconcile(capped).requeued == 4
+        reconcile(capped)
         assert _live(capped, status=EvalEntryStatus.PENDING).count() == 4
 
     def test_a_new_week_requeues_cap_skipped_entries(self, capped):
@@ -100,7 +122,7 @@ class TestSpendLimitRequeue:
             "resolve_desired_rows",
             lambda _task, *, ceiling: ResolvedRowSet((), ids[:3], True),
         )
-        _set_limit(capped, None)
+        _set_limit(capped, Decimal("5.00"))
         assert reconcile(capped).requeued == 3
         pending = _live(capped, status=EvalEntryStatus.PENDING)
         assert sorted(e.observation_span_id for e in pending) == sorted(ids[:3])
@@ -111,7 +133,8 @@ class TestSpendLimitRequeue:
             status=EvalEntryStatus.COMPLETED, skipped_reason=None
         )
         _set_limit(capped, None)
-        assert reconcile(capped).requeued == 3
+        reconcile(capped)
+        assert _live(capped, status=EvalEntryStatus.PENDING).count() == 3
         paid.refresh_from_db()
         assert paid.status == EvalEntryStatus.COMPLETED
 

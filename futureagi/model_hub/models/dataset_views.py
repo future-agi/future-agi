@@ -1,4 +1,7 @@
-"""Persisted personal or workspace-shared grid configurations."""
+"""Persisted personal or workspace-shared grid configurations and row layouts.
+
+Read them through ``services/dataset_view_surfaces.py``, which tells the two apart.
+"""
 
 import uuid
 

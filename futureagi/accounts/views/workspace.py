@@ -40,6 +40,7 @@ from accounts.services.member_role_service import (
     lock_member_role_rows,
     locked_org_level,
 )
+from accounts.services.offboarding import holds_workspace_admin_seat
 from accounts.services.workspace_members import seats_still_in_organization
 from accounts.services.workspace_membership import (
     ORGANIZATION_ROLE_VALUES,
@@ -871,17 +872,11 @@ class WorkspaceManagementView(APIView):
             OrganizationRoles.ADMIN,
         ]
 
-        has_workspace_permission = False
-        if not has_org_permission:
-            try:
-                workspace_membership = WorkspaceMembership.no_workspace_objects.get(
-                    workspace=workspace, user=user, is_active=True
-                )
-                has_workspace_permission = (
-                    workspace_membership.role == OrganizationRoles.WORKSPACE_ADMIN
-                )
-            except WorkspaceMembership.DoesNotExist:
-                pass
+        # The rule the settings page shows its Save by: an older seat stores the
+        # label "Workspace Admin" where a newer one stores the role value.
+        has_workspace_permission = not has_org_permission and (
+            holds_workspace_admin_seat(user, workspace)
+        )
 
         if not (has_org_permission or has_workspace_permission):
             return self._gm.forbidden_response(get_error_message("UNAUTHORIZED_ACCESS"))

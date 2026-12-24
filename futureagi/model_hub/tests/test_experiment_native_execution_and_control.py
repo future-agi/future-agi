@@ -232,6 +232,32 @@ class TestExperimentSerializersSplit:
         ):
             assert cls is not None
 
+    def test_each_mcp_argument_keeps_its_own_key_path(self):
+        from model_hub.serializers.experiments import _normalize_mcp_arguments
+
+        column, other = str(uuid.uuid4()), str(uuid.uuid4())
+
+        # The object form alone, as an edit sends a saved argument back.
+        normalized, mapping = _normalize_mcp_arguments(
+            {"user": {"kind": "column", "column": column, "path": "user.name"}}
+        )
+        assert normalized["user"]["path"] == "user.name"
+        assert mapping == {"user": f"{column}::user.name"}
+
+        # Beside an argument sent as text, whose path is a different one.
+        _, mapping = _normalize_mcp_arguments(
+            {
+                "first": f"{other}::order.id",
+                "user": {"kind": "column", "column": column, "path": "user.name"},
+                "whole": {"kind": "column", "column": column},
+            }
+        )
+        assert mapping == {
+            "first": f"{other}::order.id",
+            "user": f"{column}::user.name",
+            "whole": column,
+        }
+
     def test_detail_update_append_and_full_results_serializers(self):
         from model_hub.serializers.experiments import (
             ExperimentDetailV2Serializer,

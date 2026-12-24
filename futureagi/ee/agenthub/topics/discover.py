@@ -52,6 +52,7 @@ from ee.agenthub.topics import summarise
 from tracer.services import instant_eval_rows as rows
 from tracer.services.analysis_retention import source_time
 from tracer.services.topics import session_source
+from tracer.utils.pii_scrubber import PIIScrubError
 
 logger = structlog.get_logger(__name__)
 
@@ -105,13 +106,10 @@ def resolve_unit(project_id, unit: str | None) -> str:
 
 
 def load_units(project_id: str, unit: str, unit_ids, *, redact_pii: bool = False):
-    """{unit id: UnitText} for sessions or traces. Session text to be
-    redacted is cut clear of the values redaction replaces."""
-    if unit == TRACES:
-        return units.load_traces(str(project_id), list(unit_ids))
-    return units.load_sessions(
-        str(project_id), list(unit_ids), clear_cuts=bool(redact_pii)
-    )
+    """{unit id: UnitText} for sessions or traces. Text to be redacted is cut
+    clear of the values redaction replaces."""
+    load = units.load_traces if unit == TRACES else units.load_sessions
+    return load(str(project_id), list(unit_ids), clear_cuts=bool(redact_pii))
 
 
 def _serving_vectors(texts: list[str]):
@@ -295,10 +293,7 @@ def _summarise_all(
             return unit.unit_id, None, False, MODEL
         try:
             if basic_only:
-                from ee.agenthub.topics.basic import local_reading
-
-                reading = local_reading(unit.content, lenses, redact_pii=redact_pii)
-                mode = "basic"
+                reading, mode = None, "basic"
             elif read_unit is not None:
                 reading, mode = read_unit(
                     unit.content,
@@ -320,10 +315,18 @@ def _summarise_all(
                     ),
                     MODEL,
                 )
+            if mode == "basic":
+                # Also when no model could be used: as in the drain, redacted
+                # first and never a whole message as the summary.
+                from ee.agenthub.topics.basic import local_reading
+
+                reading = local_reading(unit.content, lenses, redact_pii=redact_pii)
         except InsightModelSetupError as exc:
             stopped.append(exc)
             return unit.unit_id, None, False, MODEL
-        except InsightModelError:
+        except (InsightModelError, PIIScrubError):
+            # A text that can't be redacted is never read, and never a reason
+            # to lose the others.
             return unit.unit_id, None, True, MODEL
         return unit.unit_id, reading, False, mode
 

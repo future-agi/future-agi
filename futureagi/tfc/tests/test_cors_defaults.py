@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 
 import pytest
 from corsheaders.middleware import CorsMiddleware
@@ -16,6 +17,7 @@ from tfc.utils.cors_defaults import (
     is_public_origin,
     normalize_cors_origin,
     resolve_cors_policy,
+    wildcard_origin_regexes,
 )
 
 
@@ -134,6 +136,61 @@ class TestResolveCorsPolicy:
         # BASE_URL names the API, not the UI: requests from the API's own
         # origin pass the same-origin check anyway.
         assert _policy(base_url="https://api.example.com") == (True, [])
+
+    def test_trusted_origins_join_a_derived_list_without_wildcards(self):
+        assert _policy(
+            app_base_url="http://app.example.com",
+            base_url="https://api.example.com",
+            trusted_origins=[
+                "https://app.example.com",
+                "http://app.example.com",
+                "https://second.example.com/",
+                "https://*.preview.example.com",
+            ],
+        ) == (
+            False,
+            [
+                "http://app.example.com",
+                "https://app.example.com",
+                "https://second.example.com",
+                "https://api.example.com",
+            ],
+        )
+
+    @pytest.mark.parametrize(
+        "overrides, expected",
+        [
+            (
+                {"explicit_origins": ["https://ui.example.com"]},
+                (False, ["https://ui.example.com"]),
+            ),
+            ({"origin_regexes": [r"^https://ui\.example\.com$"]}, (False, [])),
+            # A second trusted address does not name the UI's own.
+            ({"app_base_url": "http://localhost:3000"}, (True, [])),
+        ],
+    )
+    def test_trusted_origins_change_no_other_policy(self, overrides, expected):
+        assert (
+            _policy(trusted_origins=["https://second.example.com"], **overrides)
+            == expected
+        )
+
+    def test_wildcard_origins_become_regexes(self):
+        regexes = wildcard_origin_regexes(
+            ["https://*.example.com", "https://app.example.com", "https://*", ""]
+        )
+        assert len(regexes) == 1
+        for origin, matches in (
+            ("https://a.example.com", True),
+            ("https://a.b.example.com", True),
+            ("https://example.com", False),
+            ("http://a.example.com", False),
+            ("https://a.example.com:8443", False),
+            ("https://a.example.com.evil.test", False),
+            ("https://aXexample.com", False),
+            ("https://evil.test/.example.com", False),
+        ):
+            assert bool(re.match(regexes[0], origin)) is matches, origin
 
 
 def _ok_view(_request):

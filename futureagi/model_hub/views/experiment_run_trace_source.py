@@ -36,6 +36,8 @@ def _iso(value):
 class TraceRunCreateView(APIView):
     permission_classes = [IsAuthenticated]
     parser_classes = [BoundedJSONParser]
+    # As for creating and scoring an uploaded run: it makes paid evaluator calls.
+    dataset_permissions = {"post": "run"}
 
     @validated_request(
         request_serializer=TraceRunCreateRequestSerializer,
@@ -53,8 +55,12 @@ class TraceRunCreateView(APIView):
             "to a row of the dataset version by match_key (a span attribute whose value "
             "is a row's example id or its stored external id; default example_id). "
             "Matched spans are recorded as the row's output (latency, token usage, trace "
-            "and root span ids kept) in a new external-kind run and scored with the "
-            "evaluators exactly as recorded external runs are scored. Unmatched spans are "
+            "and root span ids kept) in a new external-kind run; each evaluator scores "
+            "them in a run of its own, named in scoring with its run_id. An evaluator "
+            "input named output, or mapped to an output or generated column, reads the "
+            "trace's output; every other input reads the row. An evaluator that can't "
+            "score stored outputs is listed in scoring with its error, also by a preview, "
+            "and is never charged. Unmatched spans are "
             "counted and the first 50 ids listed, never guessed; two spans for one row "
             "become trials 1..n ordered by start time. More than 5000 matching root "
             "spans is a 400. preview=true reads and matches only and creates nothing."
@@ -134,6 +140,10 @@ class TraceRunCreateView(APIView):
             )
         payload = match.counts()
         if data["preview"]:
+            if match.matched:
+                payload["scoring"] = trace_run_source.scoring_plan(
+                    metrics, version, match
+                ).refusals()
             return _gm.success_response(TraceRunResultSerializer(payload).data)
         if not match.matched:
             return _gm.bad_request(

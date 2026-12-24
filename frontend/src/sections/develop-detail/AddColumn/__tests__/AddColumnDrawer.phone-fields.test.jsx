@@ -47,8 +47,14 @@ async function renderTextColumnDialog() {
 }
 
 describe("Text column fields on a phone", () => {
-  it("stacks the fields and gives the name field the full phone width", async () => {
+  it("stacks the name and role fields at the full phone width", async () => {
     await renderTextColumnDialog();
+
+    const roleControl = screen
+      .getByRole("combobox", { name: "Role" })
+      .closest(".MuiFormControl-root");
+    expect(rulesOf(roleControl).base.width).toBe("100%");
+    expect(rulesOf(roleControl)["@media(min-width:600px)"].width).toBe("200px");
 
     const nameControl = screen
       .getByRole("textbox", { name: "Column name" })
@@ -62,31 +68,40 @@ describe("Text column fields on a phone", () => {
   });
 });
 
-// AddStaticColumnView (futureagi/model_hub/views/develop_dataset.py) reads
-// new_column_name, column_type and source: a role would be lost.
+// AddStaticColumnView (futureagi/model_hub/views/develop_dataset.py) stores the
+// role with the column: input, expected, metadata, or "none".
 describe("Text column role", () => {
-  it("offers no Role and sends none", async () => {
+  const addNamed = async (name, role) => {
     http.post.mockResolvedValue({
       data: { status: true, result: "Column added successfully" },
     });
     await renderTextColumnDialog();
-    expect(
-      screen.queryByRole("combobox", { name: "Role" }),
-    ).not.toBeInTheDocument();
-
     const user = userEvent.setup();
-    await user.type(
-      screen.getByRole("textbox", { name: "Column name" }),
-      "expected_reply",
-    );
+    await user.type(screen.getByRole("textbox", { name: "Column name" }), name);
+    if (role) {
+      await user.click(screen.getByRole("combobox", { name: "Role" }));
+      await user.click(screen.getByRole("option", { name: role }));
+    }
     await user.click(screen.getByRole("button", { name: "Add Column" }));
-
     await waitFor(() => expect(http.post).toHaveBeenCalledTimes(1));
-    const [url, body] = http.post.mock.calls[0];
+    return http.post.mock.calls[0];
+  };
+
+  it("sends the role shown for the column's name", async () => {
+    const [url, body] = await addNamed("expected_reply");
     expect(url).toBe(`/model-hub/develops/${DATASET}/add_static_column/`);
     expect(body).toEqual({
       new_column_name: "expected_reply",
       column_type: "text",
+      role: "expected",
     });
+  });
+
+  it.each([
+    ["Metadata", "metadata"],
+    ["No role", "none"],
+  ])("sends the picked role %s", async (label, role) => {
+    const [, body] = await addNamed("expected_reply", label);
+    expect(body.role).toBe(role);
   });
 });

@@ -384,6 +384,7 @@ class ScenarioCreateRequestSerializer(serializers.Serializer):
         if kind == Scenarios.ScenarioTypes.DATASET and data.get("dataset_id"):
             request = self.context.get("request")
             from model_hub.models.develop_dataset import Column, Dataset, Row
+            from model_hub.services.dataset_row_state import shown_rows
 
             try:
                 source_dataset = Dataset.objects.get(
@@ -397,8 +398,9 @@ class ScenarioCreateRequestSerializer(serializers.Serializer):
                 return data
 
             min_rows = ScenarioCreateRequestSerializer._no_of_rows_min()
-            row_count = Row.objects.filter(
-                dataset=source_dataset, deleted=False
+            # The scenario copies these rows: archived ones are left out.
+            row_count = shown_rows(
+                Row.objects.filter(dataset=source_dataset, deleted=False)
             ).count()
             if row_count < min_rows:
                 raise serializers.ValidationError(

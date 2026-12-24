@@ -137,9 +137,9 @@ describe("surfaces without a proven walk are not claimed", () => {
       for (const path of paths) expect(absent, path).toContain(path);
   });
 
-  it("offers neither corrections nor the dataset access read in a launch build", () => {
+  it("offers corrections, which ship shown, but not the dataset access read", () => {
     setLaunchOverrideForTest({ launch: true, showUnreleased: false });
-    expect(correctionsEnabled()).toBe(false);
+    expect(correctionsEnabled()).toBe(true);
     expect(datasetAccessOffered()).toBe(false);
   });
 });

@@ -119,8 +119,9 @@ def own_storage_key_in_scope(
 # A rehosted call recording is kept at exactly five segments,
 # ``call-recordings/<project>/<provider>/<call>/<kind>.<ext>``, with
 # ``unknown-project`` when the call had no project
-# (``simulate.temporal.utils.async_storage``). A recording kept under its call
-# has three, ``call-recordings/<call>/<file>`` (the LiveKit and Vapi writers).
+# (``simulate.temporal.utils.async_storage``). The LiveKit and Vapi writers keep
+# ``call-recordings/<organization>/<call>/<file>``, or
+# ``call-recordings/<call>/<file>`` when they know no organization.
 _PROJECT_RECORDING_SEGMENTS: int = 5
 _NO_PROJECT_SEGMENT: str = "unknown-project"
 
@@ -305,24 +306,45 @@ def own_storage_audio_refused(object_key: str, organization_id: object) -> bool:
     return own_storage_key_organization(object_key) != organization
 
 
+def _ownerless_upload_key(object_key: str) -> bool:
+    """Whether a key is ``tempcust/<uuid>.<ext>``: generated speech and older
+    uploads, which name no organization and are served to anyone by their
+    link."""
+    parts: list[str] = str(object_key or "").split("/")
+    return (
+        len(parts) == 2
+        and parts[0] == UPLOAD_KEY_PREFIX
+        and _canonical_uuid(parts[1].split(".", 1)[0]) is not None
+    )
+
+
 def own_storage_key_organization(object_key: str) -> str | None:
     """The organization that owns a platform-storage key in a media
     namespace, or None when no owner resolves.
 
     The owner is the segment after the namespace: an organization, or a
     project, call or dataset looked up to its organization. A recording kept
-    as ``call-recordings/<id>/...`` belongs to the project with that id or,
-    when no project has it, to the simulated call with that id (the LiveKit
-    and Vapi writers keep recordings under the call). None for a key in no
-    media namespace, a key that names no owner (``tempcust/<uuid>.<ext>``,
-    ``call-recordings/unknown-project/...``), and an owner that does not
-    exist. Unlike ``own_storage_key_of_other_org``, a key whose owner does
-    not resolve is never counted as the reader's."""
+    as ``call-recordings/<id>/...`` belongs to the project with that id, else
+    to the simulated call with that id, else ``id`` is the organization itself
+    (the LiveKit and Vapi writers file a recording under it). One rehosted
+    without a project (``call-recordings/unknown-project/<provider>/<call>/...``)
+    belongs to the simulated call it names. None for a key in no media
+    namespace, a key that names no owner (``tempcust/<uuid>.<ext>``), and a
+    project, call or dataset that does not exist. An organization's id is
+    returned as the key names it, so callers must compare the result with the
+    reader's own organization. Unlike ``own_storage_key_of_other_org``, a key
+    whose owner does not resolve is never counted as the reader's."""
     parts: list[str] = str(object_key or "").split("/")
     namespace: tuple[tuple[str, ...], str] | None = _media_namespace(parts)
     if namespace is None:
         return None
     prefix, owner_kind = namespace
+    if (
+        prefix == ("call-recordings",)
+        and len(parts) == _PROJECT_RECORDING_SEGMENTS
+        and parts[1] == _NO_PROJECT_SEGMENT
+    ):
+        return _canonical_uuid(_organization_of_call(_canonical_uuid(parts[3])))
     rest: list[str] = parts[len(prefix) :]
     owner: str | None = _canonical_uuid(rest[0]) if len(rest) > 1 else None
     if owner is None:
@@ -332,6 +354,8 @@ def own_storage_key_organization(object_key: str) -> str | None:
         found = _organization_of_project(owner)
         if found is None:
             found = _organization_of_call(owner)
+        if found is None:
+            found = owner
     else:
         found = _organization_of_owner(owner_kind, owner)
     return _canonical_uuid(found)
@@ -1125,9 +1149,11 @@ def upload_audio_to_s3_duration(
                 if not duration_seconds:
                     if is_valid_url(audio_base64_str):
                         # A key that parses is read with the storage client,
-                        # after the organization check the audio readers use.
-                        # Any other URL on our host is downloaded, and no hop
-                        # connects to a storage endpoint's address.
+                        # after the organization check the audio readers use; an
+                        # upload that names no organization is measured for any
+                        # reader, since its link already serves it. Any other
+                        # URL on our host is downloaded, and no hop connects to
+                        # a storage endpoint's address.
                         own_key = extract_object_key(audio_base64_str, bucket_name)
                         if not own_key:
                             if not on_own_storage_host(audio_base64_str, bucket_name):
@@ -1138,15 +1164,15 @@ def upload_audio_to_s3_duration(
                                 )
                             else:
                                 audio_bytes = download_audio_from_url(audio_base64_str)
-                        elif own_storage_audio_refused(own_key, org_id):
+                        elif not _ownerless_upload_key(
+                            own_key
+                        ) and own_storage_audio_refused(own_key, org_id):
                             raise OwnStorageAudioRefused(
                                 "Audio file is not available to this organization"
                             )
                         else:
                             audio_bytes = _read_own_storage_object(
-                                audio_base64_str,
-                                bucket_name,
-                                organization_id=org_id,
+                                audio_base64_str, bucket_name
                             )
 
                     # Get duration using the new utility function

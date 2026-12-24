@@ -16,6 +16,9 @@ EXEMPT_2FA_PATHS = (
     "/accounts/passkey/",
     "/accounts/passkeys/",
     "/accounts/user-info/",
+    # The Profile page, where the second factor is set up, reads the caller's
+    # own name, address and password state.
+    "/accounts/get-user-profile-details/",
     "/accounts/logout/",
     "/accounts/token/",
     "/accounts/organizations/",

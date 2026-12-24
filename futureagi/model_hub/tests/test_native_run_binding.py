@@ -10,7 +10,7 @@ from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace
-from model_hub.models.choices import SourceChoices
+from model_hub.models.choices import SourceChoices, StatusType
 from model_hub.models.dataset_versions import DatasetVersionItem
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.models.experiments import (
@@ -275,6 +275,84 @@ def test_rerun_with_changes_is_created_by_the_person_who_asks(
     assert response.status_code == 200, response.data
     binding = NativeRunBinding.objects.get(snapshot__experiment=experiment)
     assert recorded_creator(binding.run) == str(user.id)
+
+
+def rerun_with_model(client, world, model):
+    config = world["config"]
+    with patch(
+        "tfc.temporal.experiments.start_experiment_v2_workflow",
+        return_value="wf-test",
+    ):
+        return client.put(
+            f"/model-hub/experiments/v2/{world['experiment'].id}/",
+            {
+                "append_only": True,
+                "prompt_config": [
+                    {
+                        "prompt_id": str(config.prompt_template_id),
+                        "prompt_version": str(config.prompt_version_id),
+                        "model": model,
+                    }
+                ],
+            },
+            format="json",
+        )
+
+
+def stop_with_nothing_running(client, experiment):
+    with patch(
+        "tfc.temporal.experiments.cancel_all_experiment_workflows",
+        return_value={
+            "main_cancelled": False,
+            "rerun_cancelled": 0,
+            "main_confirmed": True,
+            "reruns_confirmed": True,
+        },
+    ):
+        return client.post(
+            f"/model-hub/experiments/v2/{experiment.id}/stop/", {}, format="json"
+        )
+
+
+def test_stop_ends_a_run_an_old_worker_left_queued(native_world, auth_client):
+    """During a rolling upgrade a v1.68 worker can finish an experiment without
+    ending its recorded run, which then refuses every rerun."""
+    experiment = native_world["experiment"]
+    assert rerun_with_model(auth_client, native_world, "model-b").status_code == 200
+    ExperimentsTable.no_workspace_objects.filter(pk=experiment.pk).update(
+        status=StatusType.COMPLETED.value
+    )
+    run = NativeRunBinding.objects.get(snapshot__experiment=experiment).run
+    assert (run.status, run.completed_at) == ("queued", None)
+    assert rerun_with_model(auth_client, native_world, "model-c").status_code != 200
+
+    response = stop_with_nothing_running(auth_client, experiment)
+
+    assert response.status_code == 200, response.data
+    run.refresh_from_db()
+    assert run.status == "cancelled"
+    assert run.completed_at is not None
+    rerun = rerun_with_model(auth_client, native_world, "model-c")
+    assert rerun.status_code == 200, rerun.data
+
+
+@pytest.mark.parametrize("completed_at", [None, timezone.now()])
+def test_stop_leaves_a_finished_experiment_alone(
+    native_world, auth_client, completed_at
+):
+    """An imported run can be over without a completion time."""
+    experiment = native_world["experiment"]
+    run = bind(native_world)
+    ExperimentRun.no_workspace_objects.filter(pk=run.pk).update(
+        status=ExperimentRun.Status.COMPLETED, completed_at=completed_at
+    )
+    experiments = ExperimentsTable.no_workspace_objects.filter(pk=experiment.pk)
+    experiments.update(status=StatusType.COMPLETED.value)
+
+    response = stop_with_nothing_running(auth_client, experiment)
+
+    assert response.status_code == 400
+    assert experiments.get().status == StatusType.COMPLETED.value
 
 
 def test_iteration_is_created_by_the_person_who_asks(

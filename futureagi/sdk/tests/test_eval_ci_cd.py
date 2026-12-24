@@ -1940,6 +1940,62 @@ class TestCICDEvaluationsWorkspaceScope:
             project=cicd_workspaces["red_project"]
         ).exists()
 
+    @staticmethod
+    def _read_runs(key, project_name, versions):
+        from accounts.tests.legacy_org_helpers import key_headers
+        from tfc.middleware.workspace_context import clear_workspace_context
+
+        clear_workspace_context()
+        try:
+            return APIClient().get(
+                CICD_PIPELINE_URL,
+                {"project_name": project_name, "versions": versions},
+                **key_headers(key),
+            )
+        finally:
+            clear_workspace_context()
+
+    @pytest.mark.parametrize("own_project_too", [False, True])
+    def test_run_on_a_project_without_a_workspace_can_be_read_back(
+        self, own_project_too, cicd_workspaces
+    ):
+        """A run the default workspace may start, it may also read; its own
+        project of the same name is the one both use."""
+        from tracer.models.eval_ci_cd import EvaluationRun
+
+        org = cicd_workspaces["org"]
+        older = _create_observe_project("older-observe", org, None)
+        assert older.workspace_id is None
+        own = (
+            _create_observe_project("older-observe", org, cicd_workspaces["ws_default"])
+            if own_project_too
+            else None
+        )
+        template = _create_cicd_template(
+            "older-global", None, None, eval_id=991020, owner="system"
+        )
+
+        posted = _post_cicd_pipeline(
+            cicd_workspaces["default_key"],
+            project_name="older-observe",
+            version="v1",
+            eval_template=template.name,
+            inputs={"text": ["sample"]},
+        )
+        assert posted.status_code == status.HTTP_200_OK, posted.content
+        run = EvaluationRun.no_workspace_objects.get(version="v1", organization=org)
+        assert run.project_id == (own or older).pk
+
+        read = self._read_runs(cicd_workspaces["default_key"], "older-observe", "v1")
+        assert read.status_code == status.HTTP_200_OK, read.content
+        # Its evaluations have not answered yet; the run itself is found.
+        assert read.json()["result"]["status"] == "processing"
+
+        unknown = self._read_runs(cicd_workspaces["default_key"], "older-observe", "v2")
+        assert unknown.status_code == status.HTTP_404_NOT_FOUND
+        other = self._read_runs(cicd_workspaces["red_key"], "older-observe", "v1")
+        assert other.status_code == status.HTTP_404_NOT_FOUND
+
     def test_creation_uses_validated_template_without_second_name_lookup(
         self, cicd_workspaces
     ):

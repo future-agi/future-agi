@@ -3,7 +3,6 @@
 import { fmtCount } from "src/sections/common/format/fmt";
 import { isSurfaceShown } from "src/launch/launchSwitch";
 import { isEmptyValue } from "../DatapointDrawerV2/rowModel";
-import { COLUMN_ROLES_SAVED } from "./columnRole";
 
 const has = (cols, role) =>
   (cols ?? []).some((c) => c?.role === role && c?.is_visible !== false);
@@ -133,12 +132,10 @@ export function dataHelpText({
     parts.push("an expected result");
   if (suite) parts.push("a start state");
   const marked = has(columns, "input") || has(columns, "expected");
-  // L6 launch switch: no run hint while New experiment or the column role
-  // controls it points at are hidden.
-  const runHint =
-    COLUMN_ROLES_SAVED && isSurfaceShown("exp.new")
-      ? "Mark an input and an expected column to run experiments"
-      : null;
+  // L6 launch switch: no run hint while New experiment is hidden.
+  const runHint = isSurfaceShown("exp.new")
+    ? "Mark an input and an expected column to run experiments"
+    : null;
   const eachText = parts.length
     ? `Each has ${parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : parts[0]}`
     : marked

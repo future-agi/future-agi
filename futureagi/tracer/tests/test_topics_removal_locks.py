@@ -30,6 +30,7 @@ from rest_framework import status
 from accounts.models.audit_log import AuditLog
 from mcp_server.api_executor import load_urlconf_outside_workspace
 from tfc.temporal.topics import resort
+from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import Project
 from tracer.models.project_version import ProjectVersion
 from tracer.models.topics import (
@@ -399,6 +400,142 @@ def test_a_refit_takes_the_next_version_after_a_change_that_holds_the_project(
     assert (centroid.taxonomy_version, centroid.topic_id) == (3, refunds.pk)
 
 
+@pytest.mark.parametrize("version", [1, 2], ids=["same-version", "next-version"])
+def test_a_refit_leaves_a_topic_sorted_since_it_was_planned_to_the_next_one(
+    observe_project, monkeypatch, version
+):
+    """A person's topic is added and sorted while the refit works its new
+    centroids out: the refit's version, without it, would take it away from
+    new units. So it writes none, and keeps the lens on the model it has."""
+    from tracer.views.topics._common import next_version
+
+    refit = pytest.importorskip("ee.agenthub.topics.refit")
+    refunds = _sortable(observe_project, monkeypatch)
+    monkeypatch.setattr(
+        refit.embed, "embed_texts", lambda texts, **_: ([VECTOR for _ in texts], "m2")
+    )
+
+    def active():
+        latest, rows = store.active_centroids(observe_project, LENS)
+        config = TopicConfig.objects.get(project=observe_project)
+        return latest, {row.topic_id for row in rows}, config.embed_model
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with first(lambda: _hold_project(observe_project)):
+            refitted, pid = second(pool, lambda: refit.refit(observe_project.pk, LENS))
+            assert _table(Project) in blocked_query(pid)
+            added = topic(observe_project, "Late refunds", origin="user")
+            if version == 2:
+                assert next_version(observe_project, LENS) == version
+            rows = [{"topic_id": t.pk, "vector": VECTOR} for t in (refunds, added)]
+            store.write_centroids(observe_project, LENS, version, rows, "m1")
+        done = refitted.result(timeout=10)
+
+    assert (done["version"], done["skipped"]) == (version, "changed")
+    assert active() == (version, {refunds.pk, added.pk}, "m1")
+    again = refit.refit(observe_project.pk, LENS)
+    assert again == {"version": version + 1, "drifted": True, "topics": 2}
+    assert active() == (version + 1, {refunds.pk, added.pk}, "m2")
+
+
+@pytest.mark.parametrize(
+    ("model", "passes"),
+    [("m1", 1), ("m2", 1), ("m1", 3)],
+    ids=["last-pass", "last-pass-new-model", "first-pass"],
+)
+def test_a_topic_being_sorted_is_not_lost_to_a_refit_that_lands_first(
+    observe_project, monkeypatch, model, passes
+):
+    """The re-sort has read the lens and not written its centroids yet, so
+    the refit can't know of the topic it sorts. New units go by the refit's
+    version: the topic is in it when the re-sort is done, on its last pass
+    too, and what the refit wrote is left alone."""
+    refit = pytest.importorskip("ee.agenthub.topics.refit")
+    refunds = _sortable(observe_project, monkeypatch)
+    for unit_id in ("s1", "s2"):
+        _place(observe_project, _read(observe_project, unit_id))
+    seed = {"vector": VECTOR, "embed_model": "m1"}
+    added = topic(
+        observe_project,
+        "Late refunds",
+        origin="user",
+        origin_ref={"seed": seed},
+        sort_progress={"started_at": timezone.now().isoformat(), "finished_at": None},
+    )
+    moved_to = [0.6, 0.8]
+    monkeypatch.setattr(
+        refit.embed,
+        "embed_texts",
+        lambda texts, **_: ([moved_to for _ in texts], model),
+    )
+    if model == "m1":
+        # The topic drifted: its members' vectors are elsewhere by now.
+        monkeypatch.setattr(
+            refit, "_refreshed_vector", lambda *_: (refit._unit(moved_to), 9)
+        )
+    monkeypatch.setattr(resort, "MAX_PASSES", passes)
+    project_id = str(observe_project.id)
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with first(lambda: refit.refit(observe_project.pk, LENS)) as refitted:
+            sorted_in, pid = second(
+                pool,
+                lambda: resort.run_resort(project_id, LENS, topic_ids=[str(added.id)]),
+            )
+            assert _table(Project) in blocked_query(pid)
+        assert sorted_in.result(timeout=10) == {"moved": 2}
+
+    assert refitted["version"] == 2
+    # A pass that is not the last writes nothing into the version it read once
+    # that one is no longer the lens's.
+    late = TopicCentroid.objects.filter(topic=added, taxonomy_version=1)
+    assert late.exists() is (passes == 1)
+    version, rows = store.active_centroids(observe_project, LENS)
+    active = {row.topic_id: (row.embed_model, row.vector) for row in rows}
+    assert version == 2 and set(active) == {refunds.pk, added.pk}
+    kept, where = active[refunds.pk]
+    assert kept == model and where == pytest.approx(moved_to)
+    added.refresh_from_db()
+    assert added.sort_progress["finished_at"] and "error" not in added.sort_progress
+    if model == "m2":
+        # Its centroid is of the old model until the next refit, which now
+        # finds the topic in the lens.
+        assert refit.refit(observe_project.pk, LENS)["topics"] == 2
+        _, rows = store.active_centroids(observe_project, LENS)
+        assert {row.embed_model for row in rows} == {"m2"}
+
+
+def test_a_re_sort_writes_its_centroids_at_once_and_replaces_its_own(
+    observe_project, monkeypatch
+):
+    """Every writer waits for the project meanwhile. A pass over the same
+    version again keeps each topic's one row, with what it works out now."""
+    _sortable(observe_project, monkeypatch)
+    for name in ("Late refunds", "Returns"):
+        seed = {"seed": {"vector": VECTOR, "embed_model": "m1"}}
+        topic(observe_project, name, origin="user", origin_ref=seed)
+    of_lens = TopicCentroid.objects.filter(project=observe_project, lens=LENS)
+
+    def written():
+        with CaptureQueriesContext(connection) as asked:
+            resort.run_resort(str(observe_project.id), LENS, topic_ids=[])
+        return [
+            query["sql"]
+            for query in asked
+            if query["sql"].startswith(f'INSERT INTO "{_table(TopicCentroid)}"')
+        ]
+
+    assert len(written()) == 1
+    first_rows = set(of_lens.values_list("pk", flat=True))
+    assert len(first_rows) == 3
+    of_lens.update(vector=[0.0, 2.0])
+    assert len(written()) == 1
+    assert set(of_lens.values_list("pk", flat=True)) == first_rows
+    assert {tuple(vector) for vector in of_lens.values_list("vector", flat=True)} == {
+        (0.0, 1.0)
+    }
+
+
 def _absorb(project, refunds):
     """The nightly run moves the units near a merged suggestion into the topic
     it was merged into."""
@@ -672,6 +809,70 @@ def test_a_refused_public_delete_changes_nothing(
     failed = [entry.metadata["trace_ids"] for entry in recorded]
     unavailable = refusal is trace_delete.DeleteUnavailable
     assert failed == ([trace_ids] if unavailable else [])
+
+
+def _spans(trace, count):
+    for _ in range(count):
+        ObservationSpan.objects.create(
+            id=uuid.uuid4().hex[:16],
+            project=trace.project,
+            trace=trace,
+            name="reply",
+            observation_type="llm",
+            start_time=timezone.now(),
+        )
+
+
+def test_a_public_delete_of_too_many_spans_never_waits_for_the_project(
+    observe_project, settings
+):
+    """Counting them can be slow, and it is refused: nobody waits for it."""
+    trace = Trace.objects.create(project=observe_project)
+    _spans(trace, 3)
+    settings.PUBLIC_TRACE_DELETE_MAX_SPANS = 2
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with first(lambda: _hold_project(observe_project)):
+            refused, _ = second(
+                pool, lambda: _public_delete(observe_project, [str(trace.pk)])
+            )
+            with pytest.raises(trace_delete.DeleteTooLarge):
+                refused.result(timeout=5)
+
+    trace.refresh_from_db()
+    assert not trace.deleted
+
+
+def test_spans_that_arrive_while_a_public_delete_waits_are_counted_too(
+    observe_project, settings
+):
+    """The count made while the project is held is the one that decides. Like
+    the first, it stops one span over the most a request may delete."""
+    trace = Trace.objects.create(project=observe_project)
+    _spans(trace, 2)
+    settings.PUBLIC_TRACE_DELETE_MAX_SPANS = 2
+    counts = []
+
+    def looking(execute, sql, params, many, context):
+        if "COUNT(" in sql and _table(ObservationSpan) in sql:
+            stops = "LIMIT 3" in sql and "ORDER BY" not in sql
+            counts.append((connection.in_atomic_block, stops))
+        return execute(sql, params, many, context)
+
+    def deleting():
+        with connection.execute_wrapper(looking):
+            return _public_delete(observe_project, [str(trace.pk)])
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with first(lambda: _hold_project(observe_project)):
+            refused, pid = second(pool, deleting)
+            assert _table(Project) in blocked_query(pid)
+            _spans(trace, 4)
+        with pytest.raises(trace_delete.DeleteTooLarge):
+            refused.result(timeout=10)
+
+    trace.refresh_from_db()
+    assert not trace.deleted
+    assert counts == [(False, True), (True, True)]
 
 
 @pytest.mark.parametrize("stored", ["none", "live", "off"])

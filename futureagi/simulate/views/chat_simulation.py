@@ -613,6 +613,8 @@ class TestExecutionChatBatchView(APIView):
                         # No dataset - create single CallExecution for scenario (if not already processed)
                         if scenario_id not in processed_scenario_ids:
                             if len(batched_call_executions) >= BATCH_SIZE:
+                                # This scenario still waits for the next page.
+                                has_more = True
                                 break
 
                             call_execution = CallExecution(
@@ -662,6 +664,25 @@ class TestExecutionChatBatchView(APIView):
             )
 
             call_execution_ids = [str(ce.id) for ce in bulk_call_executions_created]
+
+            # An SDK pages its chats, so an earlier page may already have
+            # settled the run, or failed it with every chat on that page. These
+            # chats could then not start: back in transport, they can, and the
+            # roll-up counts them too. Its earlier end and the reason for it go,
+            # or the finished run would still show them. A stopped run stays
+            # stopped.
+            TestExecution.objects.filter(
+                id=test_execution.id,
+                status__in=[
+                    TestExecution.ExecutionStatus.EVALUATING,
+                    TestExecution.ExecutionStatus.COMPLETED,
+                    TestExecution.ExecutionStatus.FAILED,
+                ],
+            ).update(
+                status=TestExecution.ExecutionStatus.RUNNING,
+                completed_at=None,
+                error_reason=None,
+            )
 
             logger.info(
                 f"Bulk created {len(bulk_call_executions_created)} call executions for chat. "

@@ -22,9 +22,16 @@ from rest_framework.exceptions import (
 )
 
 from accounts.omega_rate_window import Window, take, window_key
+from model_hub.models.choices import CellStatus, SourceChoices
 from model_hub.models.dataset_imports import DatasetImportJob, DatasetImportSource
 from model_hub.models.dataset_versions import DatasetVersion
 from model_hub.models.develop_dataset import Cell, Row
+from model_hub.services.dataset_schema import (
+    SchemaMismatch,
+    check_added_rows,
+    check_edited_cells,
+)
+from model_hub.services.dataset_share import require_saved_edit
 from model_hub.services.row_generation import (
     encode_value,
     for_dataset,
@@ -239,9 +246,10 @@ def copied_rows(source_dataset, source):
     ids = list(rows.values_list("id", flat=True)[:101])
     if len(ids) > 100:
         raise ValidationError("Select at most 100 rows per import batch.")
+    # A failed cell holds an error, not data: its copy stays empty.
     cells = Cell.no_workspace_objects.filter(
         dataset=source_dataset, row_id__in=ids, column__in=columns, deleted=False
-    )
+    ).exclude(status=CellStatus.ERROR.value)
     values = {}
     size = 0
     for row_id, column_id, value in cells.values_list(
@@ -444,6 +452,38 @@ def _session_export(project, ids):
     return rows
 
 
+TASK_TITLE_CHARS = 80
+
+
+def _opening_text(value):
+    """The first message a person sent, as plain text; None when there is none."""
+    from tracer.services.dataset_bulk import unwrap_single_key_text_envelope
+
+    value = unwrap_single_key_text_envelope(value)
+    if isinstance(value, str):
+        return value.strip() or None
+    messages = value.get("messages") if isinstance(value, dict) else value
+    for message in messages if isinstance(messages, list) else []:
+        if (
+            isinstance(message, dict)
+            and message.get("role") in ("user", "human", "customer")
+            and isinstance(message.get("content"), str)
+        ):
+            return message["content"].strip() or None
+    return None
+
+
+def _task_value(name, opening):
+    """``title`` and ``instruction`` of a task row, both from its opening input."""
+    text = _opening_text(opening)
+    if name == "instruction":
+        return text or opening
+    title = " ".join((text or "").split())
+    if len(title) > TASK_TITLE_CHARS:
+        title = title[: TASK_TITLE_CHARS - 1].rstrip() + "…"
+    return title or None
+
+
 def _session_value(values, column, expected):
     name = column.name.lower()
     turns = values.get("turns") or []
@@ -451,6 +491,8 @@ def _session_value(values, column, expected):
         if expected == "production_output" and turns:
             return turns[-1].get("output")
         return None
+    if name in ("title", "instruction"):
+        return _task_value(name, turns[0].get("input")) if turns else None
     if name in ("question", "prompt", "input"):
         return turns[0].get("input") if turns else None
     if name in ("response", "output"):
@@ -521,6 +563,10 @@ def skip_duplicates(dataset, items, dedupe):
     return kept, skipped
 
 
+# Every other source is a prompt, an evaluation or a step that fills its column.
+PLAIN_COLUMN = SourceChoices.OTHERS.value
+
+
 def map_rows(rows, columns, data):
     mapping = {item["target"]: item["from"] for item in data.get("mapping", [])}
     if len(mapping) != len(data.get("mapping", [])) or set(mapping) - {
@@ -538,6 +584,12 @@ def map_rows(rows, columns, data):
                 if rule["field"] not in values:
                     raise ValidationError("Mapping source field not found.")
                 value = values[rule["field"]]
+            elif (
+                data["source"]["kind"] in ("traces", "sessions")
+                and getattr(column, "source", PLAIN_COLUMN) != PLAIN_COLUMN
+            ):
+                # A production value here would pass for the column's own result.
+                value = None
             elif data["source"]["kind"] == "traces":
                 field = {
                     "question": "input",
@@ -553,6 +605,8 @@ def map_rows(rows, columns, data):
                         "output" if data["expected"] == "production_output" else None
                     )
                 value = values.get(field)
+                if column.name.lower() in ("title", "instruction"):
+                    value = _task_value(column.name.lower(), values.get("input"))
             elif data["source"]["kind"] == "sessions":
                 value = _session_value(values, column, data["expected"])
             else:
@@ -1334,6 +1388,8 @@ def prepare_preview(request, data, *, source_record=None):
     if "new" in data["target"]:
         return prepare_new_target_preview(request, data)
     dataset = dataset_for(request, data["target"]["dataset_id"])
+    # The worker checks this again; here the person is told at once.
+    require_saved_edit(request, dataset)
     source = data["source"]
     origin = authorize_source(request, dataset, source)
     if data.get("shape") == "match_rows":
@@ -1440,6 +1496,7 @@ def commit_preview(request, data, *, dispatch_now=True):
         return commit_new_target(request, data)
     with transaction.atomic():
         dataset = dataset_for(request, data["target"]["dataset_id"], lock=True)
+        require_saved_edit(request, dataset)
         authorize_source(request, dataset, data["source"])
         # The worker writes as the person who made the preview, so only that
         # person may commit it (as commit_new_target binds the caller too).
@@ -1467,6 +1524,10 @@ def commit_preview(request, data, *, dispatch_now=True):
         if job.state != "preview":
             if job.fingerprint != fingerprint:
                 raise ImportConflict()
+            if job.state == "failed":
+                # It runs again, so a reader must not see the old failure.
+                job.state, job.error = "queued", None
+                job.save(update_fields=["state", "error"])
         else:
             preview_data = {
                 k: v
@@ -1509,6 +1570,7 @@ def commit_preview(request, data, *, dispatch_now=True):
                 raise ValidationError(
                     "Grounded previews cannot be edited before import."
                 )
+            check_schema(dataset, items, columns, data)
             job.items, job.total = items, len(items)
             job.idempotency_key, job.fingerprint, job.state = (
                 data["idempotency_key"],
@@ -1519,6 +1581,43 @@ def commit_preview(request, data, *, dispatch_now=True):
     if dispatch_now:
         dispatch(job)
     return describe_job(job)
+
+
+def check_schema(dataset, items, columns, data):
+    """Refuse the rows or matched cells the dataset's schema rejects.
+
+    Generated rows are a model's output, which a schema does not judge.
+    """
+    if data["source"]["kind"] == "generate":
+        return
+    types = {column.name: column.data_type for column in columns}
+
+    def stored(name, value):
+        return None if value is None else encode_value(value, types[name])
+
+    if data.get("shape") != "match_rows":
+        check_added_rows(
+            dataset,
+            (
+                {name: stored(name, value) for name, value in item["cells"].items()}
+                for item in items
+            ),
+        )
+        return
+    orders = {
+        str(row_id): order
+        for row_id, order in Row.no_workspace_objects.filter(
+            dataset=dataset, id__in=[item["row_id"] for item in items]
+        ).values_list("id", "order")
+    }
+    check_edited_cells(
+        dataset,
+        (
+            (orders.get(item["row_id"], 0) + 1, name, stored(name, value))
+            for item in items
+            for name, value in item["cells"].items()
+        ),
+    )
 
 
 @transaction.atomic
@@ -1599,6 +1698,8 @@ def execute_import_job(job_id):
             columns = writable_columns(dataset)
             if plain(schema_snapshot(columns)) != job.snapshot:
                 raise ImportConflict()
+            # Rejecting may have been switched on since the person committed.
+            check_schema(dataset, job.items, columns, job.config)
             if job.config.get("shape") == "match_rows":
                 updated = write_matches(request, dataset, job.items, columns)
                 job.result = {
@@ -1624,13 +1725,15 @@ def execute_import_job(job_id):
             job.state, job.done, job.error = "done", job.total, None
             job.save(update_fields=["state", "done", "result", "error"])
             return job.result
-    except Exception:
+    except Exception as failure:
         DatasetImportJob.objects.filter(id=job_id).exclude(
             state__in=["done", "preview"]
         ).update(
             state="failed",
             done=0,
-            error="Import failed. Retry with the same request key.",
+            error=str(failure.detail[0])
+            if isinstance(failure, SchemaMismatch)
+            else "Import failed. Retry with the same request key.",
         )
         raise
     finally:

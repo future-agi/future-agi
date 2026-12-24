@@ -14,12 +14,13 @@ from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
 import structlog
 from django.db import transaction
+from django.db.models import F, Q
 from django.utils import timezone
 
 from tracer.models.eval_task import RowType
@@ -31,7 +32,10 @@ from tracer.selectors.eval_tasks.row_resolver import (
     iter_desired_rows,
 )
 from tracer.services.clickhouse.v2 import get_reader
-from tracer.services.eval_tasks.config_hash import resolved_config_hash
+from tracer.services.eval_tasks.config_hash import (
+    kept_result_hashes,
+    resolved_config_hash,
+)
 from tracer.services.eval_tasks.selection_failure import SelectionFailure
 
 if TYPE_CHECKING:
@@ -119,6 +123,14 @@ _RESULT_SKIP = {
     "status",
     "config_hash",
     "attempts",
+}
+
+# The typed columns of a result, empty: a run fills those of its output type.
+_EMPTY_TYPED_RESULT: dict[str, Any] = {
+    "output_bool": None,
+    "output_float": None,
+    "output_str": None,
+    "output_str_list": [],
 }
 
 
@@ -295,6 +307,11 @@ def persist_eval_result(logger_kwargs: dict[str, Any]) -> EvalLogger | None:
     fields = {
         k: v for k, v in logger_kwargs.items() if k in valid and k not in _RESULT_SKIP
     }
+    if any(name in fields for name in _EMPTY_TYPED_RESULT):
+        # A rerun writes onto the row of the earlier result, which another
+        # version may have given in another output type: that answer must not
+        # stay beside this one, or conditions and webhooks read it.
+        fields = {**deepcopy(_EMPTY_TYPED_RESULT), **fields}
     selection = _engine_task_selection.get()
     if selection is not None and "output_metadata" in fields:
         result_metadata = fields.get("output_metadata")
@@ -459,6 +476,7 @@ def _refresh_waiting_trace_witnesses(
     """
 
     updates: list[EvalLogger] = []
+    kept_hashes = kept_result_hashes(task, config_hashes)
     # Primary: an earlier pass may have just rewritten these witnesses, and a
     # stale replica copy that already equals the new metadata skips the update.
     entries = (
@@ -478,7 +496,7 @@ def _refresh_waiting_trace_witnesses(
         )
     )
     for entry in entries:
-        expected_hash = config_hashes.get(entry.custom_eval_config_id)
+        expected_hashes = kept_hashes.get(entry.custom_eval_config_id)
         retryable = entry.status in {
             EvalEntryStatus.PENDING,
             EvalEntryStatus.ERRORED,
@@ -487,8 +505,8 @@ def _refresh_waiting_trace_witnesses(
         stale_completed = (
             entry.status == EvalEntryStatus.COMPLETED
             and bool(entry.config_hash)
-            and expected_hash is not None
-            and entry.config_hash != expected_hash
+            and expected_hashes is not None
+            and entry.config_hash not in expected_hashes
         )
         trace_witnesses = witnesses_by_trace.get(str(entry.trace_id), [])
         if not trace_witnesses or not (retryable or stale_completed):
@@ -586,24 +604,87 @@ def claim_pending_batch(task: EvalTask, n: int) -> list[EvalLogger]:
     claim's epoch -- ``run_entry`` compare-and-sets it when a run starts, so a
     run that is superseded while it works cannot land its result -- and, until
     the run re-stamps it, how long the entry has been waiting for one.
+
+    An entry waiting for the task its run condition reads is not claimed before
+    its ``next_attempt_at`` (``hand_back_to_wait``).
     """
     now = timezone.now()
     with transaction.atomic():
         entries = list(
             EvalLogger.objects.filter(
-                eval_task_id=str(task.id), status=EvalEntryStatus.PENDING
+                Q(next_attempt_at__isnull=True) | Q(next_attempt_at__lte=now),
+                eval_task_id=str(task.id),
+                status=EvalEntryStatus.PENDING,
             )
             .select_for_update(skip_locked=True)
-            .order_by("created_at", "id")[:n]
+            # The order of ``eval_log_pending_due_idx``.
+            .order_by(F("next_attempt_at").asc(nulls_first=True), "created_at", "id")[
+                :n
+            ]
         )
         if entries:
             EvalLogger.objects.filter(id__in=[e.id for e in entries]).update(
-                status=EvalEntryStatus.RUNNING, updated_at=now
+                status=EvalEntryStatus.RUNNING, updated_at=now, next_attempt_at=None
             )
     for entry in entries:
         entry.status = EvalEntryStatus.RUNNING
         entry.updated_at = now
+        entry.next_attempt_at = None
     return entries
+
+
+def requeue_skipped(entries: QuerySet[EvalLogger]) -> int:
+    """Put the skipped ones among ``entries`` back to pending, as new: nothing
+    was evaluated for them. Returns how many."""
+    return entries.filter(status=EvalEntryStatus.SKIPPED).update(
+        status=EvalEntryStatus.PENDING,
+        next_attempt_at=None,
+        upstream_wait=None,
+        error=False,
+        error_message=None,
+        skipped_reason=None,
+    )
+
+
+def hand_back_to_wait(entry: EvalLogger, *, after: timedelta, wait: dict) -> bool:
+    """Give a claimed entry back to pending, to be claimed again ``after``.
+
+    Fenced on the claim like every write of a run: returns False when the entry
+    left this run's claim meanwhile. ``wait`` is kept on the entry, so the next
+    run knows how long it has waited.
+    """
+    now = timezone.now()
+    return bool(
+        EvalLogger.objects.filter(
+            id=entry.id,
+            status=EvalEntryStatus.RUNNING,
+            updated_at=entry.updated_at,
+        ).update(
+            status=EvalEntryStatus.PENDING,
+            next_attempt_at=now + after,
+            upstream_wait=wait,
+            updated_at=now,
+        )
+    )
+
+
+def seconds_until_due(task: EvalTask) -> float | None:
+    """Seconds until the task's next waiting entry may be claimed (0 when one
+    already may), or None when no pending entry is waiting."""
+    due = (
+        EvalLogger.objects.using("default")
+        .filter(
+            eval_task_id=str(task.id),
+            status=EvalEntryStatus.PENDING,
+            next_attempt_at__isnull=False,
+        )
+        .order_by("next_attempt_at")
+        .values_list("next_attempt_at", flat=True)
+        .first()
+    )
+    if due is None:
+        return None
+    return max((due - timezone.now()).total_seconds(), 0.0)
 
 
 def mark_terminal(

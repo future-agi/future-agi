@@ -2,12 +2,10 @@ import { useMemo } from "react";
 import { endpoints } from "src/utils/axios";
 import { isDevelopEndpointOffered } from "src/sections/develop-detail/DataTab/dataAccessGate";
 import { useCarryOverPreview } from "src/api/develop/experiment-create";
-import { carryOverPreviewBody } from "./experimentBody";
-import {
-  CARRY_OVER_OFFERED,
-  carryMoved,
-  savedVersionIdOf,
-} from "./costEstimateModel";
+import { useRunExperimentStoreShallow } from "../states";
+import { EXPERIMENT_STEP } from "./constants";
+import { carryOverPreviewBody } from "./serverBody";
+import { carryMoved, savedVersionIdOf } from "./costEstimateModel";
 
 /** The dataset version number the form runs on (the latest when none is picked). */
 export const versionNumberOf = (values, versions) => {
@@ -18,44 +16,48 @@ export const versionNumberOf = (values, versions) => {
   );
 };
 
+const NOT_COUNTED = Object.freeze({
+  preview: null,
+  failed: false,
+  reason: null,
+  pending: false,
+});
+
 /**
- * The server's count of rows a Start from carries over (read-only). Asks only
- * when a source ran on an older dataset version (also with the toggle off,
- * so turning it back on has its counts); the same request everywhere it is read, so the answer is shared.
- * @returns {{preview: object|null, failed: boolean}}
+ * The server's count of rows a Start from carries over (creates nothing). Asked
+ * on Review only, where the form is complete and Run waits for it: the server
+ * counts by copying the dataset. Every reader sends the same request, so the
+ * answer is shared.
+ * @returns {{preview: object|null, failed: boolean, reason: string|null,
+ *   pending: boolean}}  pending: asked and not answered yet
  */
 export function useCarryPreview({
   values,
   versions,
   savedVersions,
+  runsCurrentRows = false,
+  columns,
   datasetId,
 }) {
-  const sf = values?.startFrom;
-  const moved = carryMoved({
-    source: sf,
-    versionNumber: versionNumberOf(values, versions),
-    versionId: savedVersionIdOf(values, savedVersions),
-  });
-  // Not asked while carry over is not offered: with no count, every estimate
-  // prices all the rows, which is what runs.
-  const on = CARRY_OVER_OFFERED && moved;
-  const runsKey = JSON.stringify(values?.promptConfig ?? null);
-  const evalsKey = JSON.stringify(values?.userEvalMetrics ?? null);
-  const body = useMemo(
-    () => (on ? carryOverPreviewBody(values, { datasetId }) : null),
-    // The preview depends on the source, the version, the runs and evaluators.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [
-      on,
-      datasetId,
-      sf?.experimentId,
-      values?.datasetVersionId,
-      runsKey,
-      evalsKey,
-    ],
+  const onReview = useRunExperimentStoreShallow(
+    (state) => state.currentStep === EXPERIMENT_STEP.REVIEW,
   );
-  const { preview, failed } = useCarryOverPreview(body, {
-    enabled: on && isDevelopEndpointOffered(endpoints?.develop?.experiment?.carryOverPreview),
-  });
-  return { preview, failed };
+  const offered = isDevelopEndpointOffered(
+    endpoints?.develop?.experiment?.carryOverPreview,
+  );
+  const on =
+    onReview &&
+    offered &&
+    carryMoved({
+      source: values?.startFrom,
+      versionNumber: versionNumberOf(values, versions),
+      versionId: savedVersionIdOf(values, savedVersions),
+      currentRows: runsCurrentRows,
+    });
+  const body = useMemo(
+    () => (on ? carryOverPreviewBody(values, { datasetId, columns }) : null),
+    [on, values, datasetId, columns],
+  );
+  const count = useCarryOverPreview(body, { enabled: on });
+  return on ? count : NOT_COUNTED;
 }

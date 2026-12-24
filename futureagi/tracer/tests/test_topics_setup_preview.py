@@ -168,6 +168,34 @@ def test_a_preview_starts_with_the_projects_scope_and_reads_as_running(
     assert config.status == TopicConfigStatus.OFF and config.enabled is False
 
 
+@pytest.mark.requires_ee
+def test_a_preview_reads_as_the_saved_settings_say(
+    auth_client, observe_project, started
+):
+    """The setup page saves how to read, then asks for a sample: one read
+    without a model before that is not shown for it."""
+    from tfc.temporal.topics.activities import run_preview
+
+    basic = start(auth_client, observe_project).json()["result"]["preview_id"]
+    config = TopicConfig.objects.create(
+        project=observe_project, basic_only=False, reading_model="thorough"
+    )
+    by_model = start(auth_client, observe_project).json()["result"]["preview_id"]
+    assert by_model != basic
+    # The same settings share one preview; others make another.
+    again = start(auth_client, observe_project).json()["result"]["preview_id"]
+    assert again == by_model
+    library = discovering(FOUND)
+    run_preview(started[1], library)
+    ((_, asked),) = library.asked
+    assert asked["basic_only"] is False
+    assert asked["reading_model"] == "thorough"
+    config.redact_pii = not config.redact_pii
+    config.save(update_fields=["redact_pii"])
+    other = start(auth_client, observe_project).json()["result"]["preview_id"]
+    assert other not in (basic, by_model)
+
+
 def test_a_preview_reads_the_scope_it_is_given(auth_client, observe_project, started):
     response = start(
         auth_client, observe_project, scope_filters=[ERRORED], sample_size=50
@@ -397,12 +425,11 @@ def test_previews_past_the_hourly_bound_are_refused(
     assert len(started) == 1
 
 
-@pytest.mark.requires_ee
-def test_a_preview_over_the_credit_cap_is_refused(
-    auth_client, observe_project, started, monkeypatch
-):
+def on_cloud(monkeypatch, **verdict):
+    """Cloud, with fixed model prices, whose usage check answers ``verdict``."""
     from decimal import Decimal
 
+    from ee.agenthub.insights import billing
     from ee.usage.deployment import DeploymentMode
     from ee.usage.schemas.billing_config import BillingConfigSchema
     from ee.usage.schemas.events import CheckResult
@@ -425,13 +452,26 @@ def test_a_preview_over_the_credit_cap_is_refused(
     monkeypatch.setattr(BillingConfig, "get", staticmethod(lambda: config))
     monkeypatch.setattr(
         "ee.usage.services.metering.check_usage",
-        lambda org_id, event_type, amount=1: CheckResult(
-            allowed=False,
-            error_code="FREE_TIER_LIMIT",
-            reason="refused",
-            current_usage=100,
-            limit=100,
-        ),
+        lambda org_id, event_type, amount=1: CheckResult(**verdict),
+    )
+    monkeypatch.setattr(
+        billing,
+        "price",
+        lambda tier, tokens, models=None: tokens[0] * 1e-6 + tokens[1] * 4e-6,
+    )
+
+
+@pytest.mark.requires_ee
+def test_a_preview_over_the_credit_cap_is_refused(
+    auth_client, observe_project, started, monkeypatch
+):
+    on_cloud(
+        monkeypatch,
+        allowed=False,
+        error_code="FREE_TIER_LIMIT",
+        reason="refused",
+        current_usage=100,
+        limit=100,
     )
 
     response = start(auth_client, observe_project)
@@ -439,6 +479,80 @@ def test_a_preview_over_the_credit_cap_is_refused(
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
     assert response.json()["code"] == "insights_credits"
     assert started == []
+
+
+@pytest.mark.requires_ee
+def test_a_sample_the_credits_left_do_not_cover_is_refused(
+    auth_client, observe_project, started, monkeypatch
+):
+    """At the fixed prices 50 reads are about 42 credits, 500 about 420."""
+    on_cloud(monkeypatch, allowed=True)
+    config = TopicConfig.objects.create(
+        project=observe_project, basic_only=False, credit_cap=100.0
+    )
+
+    refused = start(auth_client, observe_project)
+    assert refused.status_code == status.HTTP_402_PAYMENT_REQUIRED, refused.content
+    assert refused.json()["code"] == "credits_exhausted"
+    assert started == []
+
+    smaller = start(auth_client, observe_project, sample_size=50)
+    assert smaller.status_code == status.HTTP_200_OK, smaller.content
+    # Read without a model, the sample costs nothing.
+    config.basic_only = True
+    config.save(update_fields=["basic_only"])
+    assert start(auth_client, observe_project).status_code == status.HTTP_200_OK
+    assert [asked.sample_size for asked in started] == [50, 500]
+
+
+@pytest.mark.requires_ee
+def test_a_sample_read_with_the_model_is_charged_once(
+    auth_client, observe_project, started, monkeypatch
+):
+    from ee.agenthub.topics import billing
+    from tfc.temporal.topics import activities
+
+    events = []
+    monkeypatch.setattr("ee.usage.services.emitter.emit", events.append)
+    monkeypatch.setattr(activities, "require_license", lambda organization_id: None)
+    on_cloud(monkeypatch, allowed=True)
+    library = discovering(FOUND)
+    found = library.discover
+
+    def discover(project_id, **kwargs):
+        if not kwargs["basic_only"]:
+            kwargs["spend"].cost_usd = 0.05
+        return found(project_id, **kwargs)
+
+    library.discover = discover
+
+    start(auth_client, observe_project)
+    activities.run_preview(started[0], library)
+    assert events == []
+
+    TopicConfig.objects.create(project=observe_project, basic_only=False)
+    preview_id = start(auth_client, observe_project).json()["result"]["preview_id"]
+    finish = setup_preview.finish
+
+    def lost(*args, **kwargs):
+        raise ConnectionError("The cache is down.")
+
+    # The step is run again when its result could not be kept, and once more
+    # after it was.
+    monkeypatch.setattr(setup_preview, "finish", lost)
+    with pytest.raises(ConnectionError):
+        activities.run_preview(started[1], library)
+    monkeypatch.setattr(setup_preview, "finish", finish)
+    for _ in range(2):
+        assert activities.run_preview(started[1], library)["status"] == "done"
+
+    [event] = events
+    assert event.properties["source"] == "topics"
+    assert event.properties["source_id"] == f"preview:{preview_id}"
+    assert event.properties["project_id"] == str(observe_project.id)
+    assert event.properties["units"] == FOUND["summarised"]
+    # It counts toward the project's own cap.
+    assert billing.month_to_date(observe_project) > 0
 
 
 def test_a_viewer_cannot_start_a_preview(

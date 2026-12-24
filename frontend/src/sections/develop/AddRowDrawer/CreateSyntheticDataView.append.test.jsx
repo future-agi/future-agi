@@ -14,6 +14,7 @@ const h = vi.hoisted(() => ({ put: vi.fn(), post: vi.fn() }));
 const DATASET = "11111111-1111-4111-8111-111111111111";
 const UPDATE = `/model-hub/develops/${DATASET}/update-synthetic-config/`;
 const CREATE = "/model-hub/develops/create-synthetic-dataset/";
+const APPEND = `/model-hub/develops/${DATASET}/add_synthetic_data/`;
 const clients = [];
 
 vi.mock("src/utils/axios", () => ({
@@ -22,6 +23,7 @@ vi.mock("src/utils/axios", () => ({
     develop: {
       updateSyntheticDataset: (id) => `/model-hub/develops/${id}/update-synthetic-config/`,
       createSyntheticDataset: "/model-hub/develops/create-synthetic-dataset/",
+      addSyntheticDataset: (id) => `/model-hub/develops/${id}/add_synthetic_data/`,
     },
   },
 }));
@@ -116,13 +118,70 @@ const ALLOWED_SYNTHETIC_CONFIG_FIELDS = new Set([
 ]);
 
 describe("Edit Synthetic Data choices", () => {
-  // UpdateSyntheticDatasetConfigView has no append mode: an update without
-  // `regenerate` deletes the columns and rows the form does not cover.
-  it("does not offer to add to the existing dataset", async () => {
+  const chooseAppend = () => {
+    fireEvent.click(screen.getByRole("radio", { name: /Add it to existing dataset/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Add rows" }));
+  };
+
+  // The append route answers a bare sentence (AddSyntheticData). It is the only
+  // one that may be asked: update-synthetic-config/ deletes what the form does
+  // not cover.
+  it("adds rows through the append route and never through an update", async () => {
+    h.post.mockResolvedValue({
+      data: { status: true, result: "Data Generation Started" },
+    });
+    mount(20);
+    await openOptions();
+    const choice = screen.getByRole("radio", { name: /Add it to existing dataset/ });
+    expect(choice).not.toBeChecked();
+    expect(choice).toHaveAccessibleName(/Generates 10 new rows/);
+    expect(choice).toHaveAccessibleName(/Existing rows and columns stay as they are/);
+    chooseAppend();
+
+    await waitFor(() => expect(h.post).toHaveBeenCalledTimes(1));
+    const [url, body] = h.post.mock.calls[0];
+    expect(url).toBe(APPEND);
+    expect(body).toEqual({
+      dataset: {
+        name: "Saved synthetic data",
+        description: "Support questions",
+        objective: "Support",
+        patterns: "Short",
+      },
+      num_rows: 10,
+      columns: [{ name: "question", data_type: "text", description: "A question", property: {} }],
+    });
+    await waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "Generating 10 new rows. They fill in below the existing rows.",
+        { variant: "success" },
+      ),
+    );
+    expect(h.put).not.toHaveBeenCalled();
+  });
+
+  it("shows why the server refused to add rows, and says nothing was started", async () => {
+    // GeneralMethods.bad_request, as the axios interceptor rejects it.
+    h.post.mockRejectedValue({
+      statusCode: 400,
+      status: false,
+      result:
+        "Rows can only be added in the dataset's own columns. Not in this dataset: topic.",
+    });
     mount();
     await openOptions();
-    expect(screen.getAllByRole("radio")).toHaveLength(2);
-    expect(screen.queryByText(/Add it to existing dataset/)).toBeNull();
+    chooseAppend();
+    await waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "Rows can only be added in the dataset's own columns. Not in this dataset: topic.",
+        { variant: "error" },
+      ),
+    );
+    expect(enqueueSnackbar).not.toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ variant: "success" }),
+    );
+    expect(h.put).not.toHaveBeenCalled();
   });
 
   it("says what a replacement deletes before it is sent", async () => {

@@ -735,6 +735,17 @@ class TestCreateScenarioView:
         assert data["scenario"]["name"] == "New Dataset Scenario"
         mock_workflow.assert_called_once()
 
+        # An archived row is not copied, so it does not count for the minimum.
+        Row.objects.filter(dataset=dataset_min_rows, order=0).update(
+            metadata={"status": "archived"}
+        )
+        response = auth_client.post(
+            "/simulate/scenarios/create/", {**payload, "name": "Next"}, format="json"
+        )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "found 9" in str(response.json())
+        mock_workflow.assert_called_once()
+
     @patch("simulate.views.scenarios.start_create_script_scenario_workflow_sync")
     def test_create_scenario_script_success(
         self, mock_workflow, auth_client, agent_definition

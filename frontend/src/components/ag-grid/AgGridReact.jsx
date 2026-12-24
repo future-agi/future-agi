@@ -201,6 +201,22 @@ function CommunitySelectAllHeader({ api }) {
 
 CommunitySelectAllHeader.propTypes = { api: PropTypes.object };
 
+// Enterprise draws its select-all checkbox beside a header that the grid
+// brings for the selection column, so a blank one still has the checkbox.
+function CommunitySelectionHeader({ ownHeader: OwnHeader, ...props }) {
+  return (
+    <>
+      <CommunitySelectAllHeader api={props.api} />
+      <OwnHeader {...props} />
+    </>
+  );
+}
+
+CommunitySelectionHeader.propTypes = {
+  api: PropTypes.object,
+  ownHeader: PropTypes.elementType.isRequired,
+};
+
 const BUILT_IN_MENU_ITEMS = {
   sortAscending: (api, column) => ({
     name: "Sort Ascending",
@@ -496,7 +512,7 @@ const CommunityAgGridReact = forwardRef(
       [autoGroupColumnDef, toColDef],
     );
     // The infinite row model has no header checkbox; a server-side grid that
-    // had one gets the select-all header instead, unless it brings its own.
+    // had one gets the select-all header instead, beside any header of its own.
     const selectAllHeader =
       isServerSide &&
       rowSelection !== null &&
@@ -508,10 +524,21 @@ const CommunityAgGridReact = forwardRef(
         selectionColumnDef === undefined
           ? undefined
           : toColDef(selectionColumnDef);
-      if (!selectAllHeader || translated?.headerComponent) return translated;
+      const ownHeader = translated?.headerComponent;
+      // A registered header is known to AG Grid by its name only.
+      if (!selectAllHeader || typeof ownHeader === "string") return translated;
+      if (!ownHeader)
+        return {
+          ...(translated ?? {}),
+          headerComponent: CommunitySelectAllHeader,
+        };
       return {
-        ...(translated ?? {}),
-        headerComponent: CommunitySelectAllHeader,
+        ...translated,
+        headerComponent: CommunitySelectionHeader,
+        headerComponentParams: {
+          ...translated.headerComponentParams,
+          ownHeader,
+        },
       };
     }, [selectionColumnDef, toColDef, selectAllHeader]);
     const translatedRowSelection = useMemo(

@@ -16,7 +16,9 @@ hourly bound.
 Every view needs the topics entitlement and answers 404 while Topics is off
 for the caller's organization. Starting a preview calls models, so it needs
 the model gate, a place in the organization's hourly bound (shared with the
-grouping preview) and the credit check, and write access to the workspace.
+grouping preview) and the credit check, and write access to the workspace. A
+sample read with the model, as the saved settings say, is charged like any
+session Topics reads, so the credits left must cover all of it.
 """
 
 from typing import cast
@@ -44,6 +46,7 @@ from tracer.views.topics._common import (
     model_gate,
     rate_limited,
     request_organization,
+    sample_refused,
     scoped_project,
     within_hourly_bound,
 )
@@ -90,16 +93,20 @@ class TopicSetupPreviewView(TopicsLicenseRequired, APIView):
         project = scoped_project(request, data["project_id"])
         if project is None:
             return self._gm.not_found("Project not found")
+        config = TopicConfig.objects.filter(project=project).first()
         if "scope_filters" in data:
             scope = data["scope_filters"]
         else:
-            config = TopicConfig.objects.filter(project=project).first()
             scope = list(config.scope_filters or []) if config else []
         # The workflow reads without a request, so "my annotations" filters
         # are bound to the asking user now.
         scope = bind_request_my_annotations_principal(request, scope)
         unit = setup_preview.unit_for(project)
-        key = setup_preview.scope_key(scope, unit)
+        # A sample read another way (another model, or redacted) is another
+        # preview; without a model every setting reads the same.
+        by_model = config is not None and not config.basic_only
+        reading = [config.reading_model, config.redact_pii] if by_model else None
+        key = setup_preview.scope_key(scope, unit, reading)
         reused = setup_preview.recent(project.id, key)
         if reused:
             return self._gm.success_response({"preview_id": reused})
@@ -111,6 +118,11 @@ class TopicSetupPreviewView(TopicsLicenseRequired, APIView):
                 self._gm, "Too many previews this hour. Try again later."
             )
         refused = credits_refused(self._gm, organization, project)
+        if not refused and by_model:
+            # The whole sample is charged (``run_preview``), not a few sessions.
+            refused = sample_refused(
+                self._gm, organization, project, data["sample_size"]
+            )
         if refused:
             return refused
         try:

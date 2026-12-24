@@ -67,6 +67,8 @@ PROJECT_AVERAGE = "Project average"
 THIS_TOPIC = "This topic"
 NO_PROBLEM = "No problem found"
 OTHER = "Other"
+# The row key of the shortfalls that fit no topic yet.
+UNSORTED = "__other__"
 # A day's start step when the compare window has no label of its own: the
 # same day a week (30 days) before, as analytics.compare_window names it.
 DAY_BEFORE = {"prev7": "Same day last week", "prev30": "Same day, 30 days before"}
@@ -248,10 +250,10 @@ def project_value(project, config, window, unit_ids, measure_id) -> float | None
 
 
 def _row(key, n, value, info, *, row_lens: str, sub: bool) -> dict:
-    if key is None:
-        no_problem = row_lens == SHORT and not sub
+    if key in (None, UNSORTED):
+        no_problem = key is None and row_lens == SHORT and not sub
         return {
-            "key": None,
+            "key": key,
             "topic_id": None,
             "name": NO_PROBLEM if no_problem else OTHER,
             "n": n,
@@ -332,18 +334,35 @@ def gather_rows(
         group["n"] += n
     facts = store.facts(project, unit=unit, window=window)
     rows = []
+    parts = []
     for key, group in groups.items():
-        if key is None:
-            members = asg.filter(**{f"{field}__isnull": True})
-        else:
+        if key is not None:
             members = asg.filter(**{f"{field}__in": group["raw"]})
+            parts.append((key, group["n"], members))
+            continue
+        members = asg.filter(**{f"{field}__isnull": True})
+        n = group["n"]
+        if row_lens == SHORT and not topic_id:
+            # A shortfall that fits no topic yet is a problem all the same:
+            # it is never counted as "No problem found".
+            broken = members.filter(
+                fact__lens_readings__short__answer__isnull=False
+            ).exclude(measures.no_problem_q("fact__"))
+            unsorted = broken.count()
+            if unsorted:
+                parts.append((UNSORTED, unsorted, broken))
+                members = members.exclude(id__in=broken.values("id"))
+                n -= unsorted
+        if n > 0:
+            parts.append((None, n, members))
+    for key, n, members in parts:
         value = measures.value(
             measure_id, facts.filter(id__in=members.values("fact_id"))
         )
         rows.append(
             _row(
                 key,
-                group["n"],
+                n,
                 None if value is None else float(value),
                 info.get(key),
                 row_lens=row_lens,

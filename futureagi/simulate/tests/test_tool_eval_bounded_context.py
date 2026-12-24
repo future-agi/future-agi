@@ -6,6 +6,8 @@ import uuid
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from simulate.models import AgentDefinition, CallExecution
 from simulate.services.test_executor import (
     MAX_TOOL_CALLS_PER_EVALUATION,
@@ -85,8 +87,13 @@ def _make_tool_eval_fixtures(num_calls: int, context_len: int = 30_000):
     return tool_calls, call_data, test_execution, call_execution
 
 
-def test_run_tool_evaluation_caps_tool_calls_and_passes_bounded_context() -> None:
-    total_calls = MAX_TOOL_CALLS_PER_EVALUATION + 5
+@pytest.mark.parametrize(
+    ("total_calls", "skipped"), [(40, 0), (MAX_TOOL_CALLS_PER_EVALUATION + 5, 5)]
+)
+def test_run_tool_evaluation_caps_tool_calls_and_passes_bounded_context(
+    total_calls: int, skipped: int
+) -> None:
+    checked = total_calls - skipped
     tool_calls, call_data, test_execution, call_execution = _make_tool_eval_fixtures(
         total_calls
     )
@@ -124,13 +131,19 @@ def test_run_tool_evaluation_caps_tool_calls_and_passes_bounded_context() -> Non
     ):
         executor._run_tool_evaluation(call_execution, test_execution)
 
-    assert len(seen_contexts) == MAX_TOOL_CALLS_PER_EVALUATION
+    assert len(seen_contexts) == checked
     assert all(len(c) <= MAX_TOOL_EVAL_CONTEXT_CHARS for c in seen_contexts)
     assert all(n <= MAX_TOOL_EVAL_NEIGHBOR_CALLS for n in seen_all_tool_calls_lens)
     statuses = [v["status"] for v in call_execution.tool_outputs.values()]
-    assert statuses.count("completed") == MAX_TOOL_CALLS_PER_EVALUATION
-    assert statuses.count("skipped") == 5
+    assert statuses.count("completed") == checked
+    assert statuses.count("skipped") == skipped
     assert "running" not in statuses
+    # A call that was not checked carries no verdict and says why.
+    assert all(
+        v["value"] == "Skipped" and v["reason"]
+        for v in call_execution.tool_outputs.values()
+        if v["status"] == "skipped"
+    )
 
 
 def test_run_tool_evaluation_persists_tool_outputs_incrementally_per_call() -> None:

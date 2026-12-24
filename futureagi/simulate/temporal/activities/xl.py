@@ -82,6 +82,7 @@ from simulate.utils.processing_outcomes import (
 )
 from simulate.utils.recording_sources import RECORDING_KEYS, RECORDING_URL_FIELDS
 from simulate.utils.stored_transcript_roles import call_actor_label
+from simulate.utils.template_rows import is_detached_from_template_row
 from simulate.utils.test_execution_utils import (
     accrue_run_eval_cost,
     eval_source,
@@ -217,6 +218,30 @@ def _enter_analyzing_locked(
         return True, prior_status
 
 
+def _skip_refused_evaluations(
+    call_execution_id: str, reason: str, child_rerun_id: str | None
+) -> None:
+    """Say on every evaluation of a refused call why it has no score.
+
+    The call workflow only logs the refusal and completes the call, which
+    would leave the scores empty with nothing to explain it.
+    """
+    from simulate.temporal.activities.small import (
+        _persist_processing_skip_state_locked,
+    )
+    from simulate.temporal.types.activities import PersistProcessingSkipStateInput
+
+    _persist_processing_skip_state_locked(
+        PersistProcessingSkipStateInput(
+            call_id=str(call_execution_id),
+            processing_skipped=True,
+            processing_skip_reason=reason,
+            mark_eval_outputs_skipped=True,
+        ),
+        child_rerun_id,
+    )
+
+
 def _leave_analyzing_on_abort_locked(
     call_id,
     child_rerun_id: str | None,
@@ -332,6 +357,9 @@ async def run_simulate_evaluations(
                     "Refusing evaluations for unverified call %s: %s",
                     input.call_execution_id,
                     unverified_reason,
+                )
+                await sync_to_async(_skip_refused_evaluations)(
+                    input.call_execution_id, unverified_reason, child_rerun_id
                 )
                 return RunSimulateEvaluationsOutput(
                     success=False,
@@ -513,18 +541,20 @@ def sealed_tool_call_lines(provider_call_data) -> list[str]:
     return lines
 
 
-def _bound_eval_transcript(text: str, *, max_chars: int | None = None) -> str:
+# What the judges read of one field (``_MAX_CONTEXT_CHARS`` of the evaluators). A
+# lower limit here would hide part of a conversation the judge can still read.
+MAX_EVAL_TRANSCRIPT_CHARS = 200_000
+
+
+def _bound_eval_transcript(
+    text: str, *, max_chars: int = MAX_EVAL_TRANSCRIPT_CHARS
+) -> str:
     """Bound an evaluation transcript to ``max_chars`` while keeping opening and end.
 
-    Defaults to ``harness_call_context.MAX_TRANSCRIPT_CHARS`` (40,000 chars) so
-    long conversations stay within the per-eval cost hold and judge context window.
+    The text starts with the agent's and the simulator's prompts, so they count too.
     """
     if not text:
         return text
-    if max_chars is None:
-        from simulate.services.harness_call_context import MAX_TRANSCRIPT_CHARS
-
-        max_chars = MAX_TRANSCRIPT_CHARS
     if max_chars <= 0 or len(text) <= max_chars:
         return text
     marker = "\n... [transcript truncated to fit evaluation budget] ...\n"
@@ -1336,13 +1366,9 @@ def _run_single_evaluation(
         # Batch-fetch cells for scenario columns
         cells_by_column = {}
         metadata = call_execution.call_metadata or {}
-        detached_template = metadata.get("persona_attribution") in (
-            "mapped",
-            "unknown",
-        )
         row_id = (
             None
-            if detached_template
+            if is_detached_from_template_row(metadata, call_execution)
             else (getattr(call_execution, "row_id", None) or metadata.get("row_id"))
         )
         if row_id and cell_column_ids:

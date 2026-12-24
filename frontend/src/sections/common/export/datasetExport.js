@@ -5,6 +5,7 @@
 // The model below is pure; `fetchDatasetRows` is the only network call.
 import axios, { endpoints } from "src/utils/axios";
 import { tableRequestFor } from "src/sections/develop-detail/DataTab/Versions/versionedSource";
+import { pickedRowsFilters } from "src/sections/develop-detail/DataTab/DataGrid/dataGridView";
 import { splitsFilter } from "src/api/develop/experiment-create";
 import {
   EXPORT_FORMATS,
@@ -356,19 +357,19 @@ export function datasetFile({
 }
 
 /**
- * A selection's `system:row_ids` filter, taken out of the request: the latest
- * table read has no such filter (it would answer every row), so the caller
- * keeps these rows from the pages itself. `ids` is null with no selection.
+ * A selection's `system:row_ids` filter as the request can carry it: a big
+ * selection is too long for the URL, so the caller also keeps only these rows
+ * from the pages itself. `ids` is null with no selection.
  */
 function splitRowIds(filters) {
   const isRowIds = (f) => f?.column_id === "system:row_ids";
   const picked = (filters ?? []).filter(isRowIds);
-  return {
-    sent: (filters ?? []).filter((f) => !isRowIds(f)),
-    ids: picked.length
-      ? new Set(picked.flatMap((f) => f.filter_config?.filter_value ?? []))
-      : null,
-  };
+  const rest = (filters ?? []).filter((f) => !isRowIds(f));
+  if (!picked.length) return { sent: rest, ids: null };
+  const ids = new Set(
+    picked.flatMap((f) => f.filter_config?.filter_value ?? []),
+  );
+  return { sent: [...rest, ...pickedRowsFilters([...ids])], ids };
 }
 
 /**

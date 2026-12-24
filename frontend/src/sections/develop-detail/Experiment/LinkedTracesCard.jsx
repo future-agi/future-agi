@@ -1,10 +1,11 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import {
   Box,
   Button,
   Chip,
   CircularProgress,
+  MenuItem,
   Stack,
   TextField,
   Typography,
@@ -14,9 +15,14 @@ import { useWatch } from "react-hook-form";
 import axios, { endpoints } from "src/utils/axios";
 import Iconify from "src/components/iconify";
 import { FormSearchSelectFieldState } from "src/components/FromSearchSelectField";
+import { getRequestErrorMessage } from "src/utils/errorUtils";
+import { useDatasetEvalsForExperiment } from "src/api/develop/experiment-create";
+import { newRunUuid } from "src/api/develop/external-runs";
 import { postTraceRun } from "src/api/develop/trace-runs";
+import OpenRunLink from "./OpenRunLink";
 import RunCardShell from "./RunCardShell";
 import { useExperimentForm } from "./ExperimentFormContext";
+import { earlierVersionText, fullestVersion } from "./datasetVersionChoice";
 import { DEFAULT_TRACES } from "./experimentFormValues";
 import { InfoTip } from "./RunFromCodeParts";
 import {
@@ -106,12 +112,24 @@ const LinkedTracesCard = ({
   showErrors = false,
   error,
 }) => {
-  const { datasetId } = useExperimentForm();
+  const { datasetId, savedVersions = [], versions = [] } = useExperimentForm();
   const traces =
     useWatch({ control, name: `${fieldPrefix}.traces` }) ?? DEFAULT_TRACES;
-  const datasetVersionId = useWatch({ control, name: "datasetVersionId" });
+  const pickedVersionId = useWatch({ control, name: "datasetVersionId" });
+  // Rows are matched on a saved version: the picked one, else the one that holds
+  // the most rows.
+  const listed = savedVersions.length ? savedVersions : versions;
+  const matchedOn = pickedVersionId
+    ? listed.find((v) => v.id === pickedVersionId) ?? { id: pickedVersionId }
+    : fullestVersion(listed);
+  const datasetVersionId = matchedOn?.id ?? null;
   const evals = useWatch({ control, name: "userEvalMetrics" });
-  const evaluatorMetricIds = (evals ?? []).map((m) => m?.id).filter(Boolean);
+  // Only the dataset's own evaluations can score a run of the dataset. The
+  // ones this experiment preselected are the start; the card can change them.
+  const { data: datasetEvals = [] } = useDatasetEvalsForExperiment(datasetId);
+  const evaluatorMetricIds =
+    traces.evaluator_metric_ids ??
+    (evals ?? []).map((m) => m?.datasetEvalId).filter(Boolean);
   const set = (key, value) =>
     setValue?.(`${fieldPrefix}.traces.${key}`, value, { shouldDirty: true });
 
@@ -160,9 +178,7 @@ const LinkedTracesCard = ({
         onError: (e) => {
           setResult(null);
           setPreviewError(
-            e?.response?.data?.result ??
-              e?.response?.data?.message ??
-              "Could not read the traces.",
+            getRequestErrorMessage(e, "Could not read the traces."),
           );
         },
       });
@@ -172,13 +188,54 @@ const LinkedTracesCard = ({
   }, [requestKey]);
   const line = traceRunLine(result);
 
+  // The card keeps its run (steps unmount it), and Run leaves the card out.
+  const started =
+    useWatch({ control, name: `${fieldPrefix}.startedRun` }) ?? null;
+  // One choice is one run: pressed again after a lost answer, the same request
+  // goes on with that run, so no evaluation is paid for twice.
+  const attempt = useRef(null);
   const startRun = useMutation({
-    mutationFn: (body) => postTraceRun(datasetId, body),
+    mutationFn: () => {
+      if (attempt.current?.key !== requestKey) {
+        const body = traceRunBody({
+          traces,
+          datasetVersionId,
+          evaluatorMetricIds,
+          runId: newRunUuid(),
+          preview: false,
+        });
+        attempt.current = {
+          key: requestKey,
+          body: {
+            ...body,
+            window: { ...body.window, end: new Date().toISOString() },
+          },
+        };
+      }
+      return postTraceRun(datasetId, attempt.current.body);
+    },
+    onSuccess: (res) =>
+      res?.run &&
+      setValue?.(
+        `${fieldPrefix}.startedRun`,
+        {
+          id: res.run.id,
+          label: res.run.label ?? null,
+          scoring: res.scoring ?? [],
+        },
+        { shouldDirty: true },
+      ),
   });
-  const started = startRun.data?.run ?? null;
+  // Evaluations that can't score a trace: the preview's answer, then the run's.
+  const scoring = started?.scoring ?? result?.scoring ?? [];
+  const evalName = (id) =>
+    datasetEvals.find((item) => item.id === id)?.name ?? "This evaluation";
+  const refused = scoring.filter(
+    (s) => s?.error && !s.run_id && evaluatorMetricIds.includes(s.metric_id),
+  );
   const canStart =
     Boolean(previewBody) &&
-    evaluatorMetricIds.length > 0 &&
+    evaluatorMetricIds.length > refused.length &&
     (line?.matched ?? 0) > 0 &&
     !startRun.isPending &&
     !started;
@@ -350,17 +407,60 @@ const LinkedTracesCard = ({
                 {line.unmatchedHead}
                 {" · "}
                 {line.tail}
+                {matchedOn?.created_at
+                  ? ` · rows of ${earlierVersionText(matchedOn)}`
+                  : ""}
               </Typography>
             ) : (
               <Typography typography="s2" color="text.secondary">
                 {previewError ??
                   (previewBody
                     ? "Matching…"
-                    : "Choose the dataset version to match traces to rows.")}
+                    : "Save a version of this dataset on its Data tab first: traces are matched to a version's rows.")}
               </Typography>
             )}
           </Stack>
         ) : null}
+        {project && datasetEvals.length ? (
+          <Row
+            label="Score with"
+            tip="The dataset's own evaluations. Each one you pick scores every matched trace: its output input reads the trace's output, its other inputs read the row's columns."
+          >
+            <TextField
+              select
+              size="small"
+              label="Evaluations"
+              value={evaluatorMetricIds}
+              onChange={(e) =>
+                set("evaluator_metric_ids", [].concat(e.target.value))
+              }
+              SelectProps={{ multiple: true }}
+              inputProps={{ "data-testid": "linked-evals" }}
+              disabled={Boolean(started)}
+              sx={{ width: 300, bgcolor: "background.paper" }}
+            >
+              {datasetEvals.map((item) => (
+                <MenuItem key={item.id} value={item.id}>
+                  {item.name}
+                </MenuItem>
+              ))}
+            </TextField>
+          </Row>
+        ) : null}
+        {project
+          ? scoring
+              .filter((s) => s?.error && (s.run_id || refused.includes(s)))
+              .map((s) => (
+                <Typography
+                  key={s.metric_id}
+                  typography="s2"
+                  color="text.secondary"
+                  data-testid="linked-not-scored"
+                >
+                  {`${evalName(s.metric_id)}: ${s.error}`}
+                </Typography>
+              ))
+          : null}
         {project ? (
           <Stack direction="row" alignItems="center" gap={1}>
             <Button
@@ -368,30 +468,44 @@ const LinkedTracesCard = ({
               variant="contained"
               data-testid="linked-start"
               disabled={!canStart}
-              onClick={() =>
-                startRun.mutate(
-                  traceRunBody({
-                    traces,
-                    datasetVersionId,
-                    evaluatorMetricIds,
-                    preview: false,
-                  }),
-                )
-              }
+              onClick={() => startRun.mutate()}
             >
               Score these traces
             </Button>
             {started ? (
               <Typography typography="s2" data-testid="linked-started">
-                Run started. Open it from the experiment runs.
+                {`The answers are saved as run ${started.label ?? ""}`.trim()}
+                {" ("}
+                <OpenRunLink datasetId={datasetId} runId={started.id}>
+                  Open run
+                </OpenRunLink>
+                {"). "}
+                {scoring.some((s) => s?.run_id)
+                  ? "Each evaluation scores them in a run of its own: "
+                  : "No evaluation scores them."}
+                {scoring
+                  .filter((s) => s?.run_id)
+                  .map((s, i) => (
+                    <React.Fragment key={s.run_id}>
+                      {i ? ", " : ""}
+                      <OpenRunLink datasetId={datasetId} runId={s.run_id}>
+                        {evalName(s.metric_id)}
+                      </OpenRunLink>
+                    </React.Fragment>
+                  ))}
               </Typography>
             ) : startRun.isError ? (
               <Typography typography="s2" color="error.main">
-                Could not start the run.
+                {getRequestErrorMessage(
+                  startRun.error,
+                  "Could not start the run.",
+                )}
               </Typography>
             ) : !evaluatorMetricIds.length ? (
               <Typography typography="s2" color="text.secondary">
-                Add an evaluation to score the traces.
+                {datasetEvals.length
+                  ? "Pick an evaluation to score the traces with."
+                  : "Add an evaluation to the dataset first: the traces are scored with it."}
               </Typography>
             ) : null}
           </Stack>

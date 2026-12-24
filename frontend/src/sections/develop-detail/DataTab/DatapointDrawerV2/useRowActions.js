@@ -12,6 +12,8 @@ import { usePendingChangesGate } from "../Versions/PendingChangesGate";
 import { writeExperimentRows } from "../Versions/experimentRowsUrl";
 import { findAddRowOp } from "../Versions/pendingRows";
 import { usesClassicDatasetWrites } from "../dataAccessGate";
+import { DynamicColumnOriginTypes } from "../common";
+import { startOnRows } from "../RunEvals/runOnRows";
 import { cellOf, isUserColumn, rowAsJson, rowNumberOf } from "./rowModel";
 import { gridWritesClassic } from "src/sections/develop/realBackendCaps";
 import {
@@ -269,8 +271,17 @@ export default function useRowActions({
 
   const { mutate: rerun } = useMutation({
     meta: { errorHandled: true },
-    mutationFn: (column) => {
+    mutationFn: async (column) => {
       setRerunningId(column.id);
+      const originType = column.origin_type ?? column.originType;
+      if (DynamicColumnOriginTypes.includes(originType)) {
+        const { started, refused } = await startOnRows(
+          [{ content: column.name, field: column.id, originType }],
+          [rowId],
+        );
+        if (refused.length) throw refused[0].error;
+        return { data: { result: started[0]?.result } };
+      }
       const runPromptId = column.source_id ?? column.sourceId ?? column.id;
       return axios.post(endpoints.develop.evaluateRunRows(), {
         run_prompt_ids: [runPromptId],
@@ -292,11 +303,12 @@ export default function useRowActions({
       startPoll(ids);
       refreshGrid?.();
     },
-    onError: () => {
+    onError: (error) => {
       setRerunningId(null);
-      enqueueSnackbar("Couldn't start the re-run. Try again.", {
-        variant: "error",
-      });
+      enqueueSnackbar(
+        refusalSentence(error, "Couldn't start the re-run. Try again."),
+        { variant: "error" },
+      );
     },
   });
 

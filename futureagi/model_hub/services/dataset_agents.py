@@ -11,6 +11,10 @@ AGENTS_MAX = 20
 STORED_AGENTS_MAX = 200
 
 
+class DatasetAgentsError(ValueError):
+    """An agent change cannot be saved; its message is the dialog's sentence."""
+
+
 def available_graphs(request):
     """Never fall back to an organization-wide graph query without a workspace."""
     workspace = request_workspace(request)
@@ -104,6 +108,33 @@ def merged_agent_ids(dataset, attach, detach):
         if identity not in merged:
             merged.append(identity)
     return merged
+
+
+def change_agents(request, dataset, attach, detach):
+    """The locked row's ``dataset_config`` after attaching and detaching agents.
+
+    Only graphs of the request's workspace can be attached or detached; an id of
+    another workspace gets the same answer as one that does not exist.
+    """
+    attach = list(dict.fromkeys(str(identity) for identity in attach))
+    detach = {str(identity) for identity in detach}
+    graphs = available_graphs(request)
+    known = {
+        str(identity)
+        for identity in graphs.filter(id__in={*attach, *detach}).values_list(
+            "id", flat=True
+        )
+    }
+    missing = next((identity for identity in attach if identity not in known), None)
+    if missing is not None:
+        raise DatasetAgentsError(f"Agent {missing} doesn't exist in this workspace.")
+    merged = merged_agent_ids(dataset, attach, detach & known)
+    if attach and graphs.filter(id__in=merged).count() > AGENTS_MAX:
+        raise DatasetAgentsError(
+            f"A dataset can be attached to up to {AGENTS_MAX} agents."
+        )
+    config = dataset.dataset_config
+    return {**(config if isinstance(config, dict) else {}), "agent_ids": merged}
 
 
 def scoped_dataset_config(request, dataset, config):

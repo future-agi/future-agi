@@ -7,7 +7,7 @@ import re
 import time
 import traceback
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import timedelta
@@ -8939,6 +8939,21 @@ def _dispatch_eval_only_rerun_for_execution(
     )
 
 
+def _rerun_message(
+    what: str, rerun_type: str, *, started: int, refusals: Sequence[str]
+) -> str:
+    """What a dispatched bulk rerun did; it only started what it really started."""
+    if not started:
+        reason = refusals[0] if refusals else "no call can be rerun."
+        return f"Nothing was rerun ({rerun_type}): {reason}"
+    if refusals:
+        return (
+            f"Bulk {what} rerun started ({rerun_type}); "
+            f"{len(refusals)} not rerun: {refusals[0]}"
+        )
+    return f"Bulk {what} rerun prepared and initiated successfully ({rerun_type})"
+
+
 def _skipped_execution_result(test_execution_id: Any, reason: str) -> dict[str, Any]:
     return {
         "test_execution_id": str(test_execution_id),
@@ -9137,7 +9152,12 @@ class CallExecutionRerunView(APIView):
                     "message": (
                         f"Bulk call execution rerun prepared; async dispatch failed and can be retried ({rerun_type})"
                         if summary.dispatch_error
-                        else f"Bulk call execution rerun prepared and initiated successfully ({rerun_type})"
+                        else _rerun_message(
+                            "call execution",
+                            rerun_type,
+                            started=len(summary.successful_reruns),
+                            refusals=[f["error"] for f in summary.failed_reruns],
+                        )
                     ),
                     "test_execution_id": str(test_execution_id),
                     "rerun_type": rerun_type,
@@ -9482,7 +9502,12 @@ class CallExecutionRerunView(APIView):
                 "message": (
                     f"Bulk call execution rerun prepared; async dispatch failed and can be retried ({rerun_type})"
                     if dispatch_error_message
-                    else f"Bulk call execution rerun prepared and initiated successfully ({rerun_type})"
+                    else _rerun_message(
+                        "call execution",
+                        rerun_type,
+                        started=len(response_successful_reruns),
+                        refusals=[f["error"] for f in response_failed_reruns],
+                    )
                 ),
                 "test_execution_id": str(test_execution_id),
                 "rerun_type": rerun_type,
@@ -10109,7 +10134,23 @@ class TestExecutionRerunView(APIView):
                     "message": (
                         f"Bulk test execution rerun prepared; {dispatch_error_count} async dispatches failed and can be retried ({rerun_type})"
                         if dispatch_error_count
-                        else f"Bulk test execution rerun prepared and initiated successfully ({rerun_type})"
+                        else _rerun_message(
+                            "test execution",
+                            rerun_type,
+                            started=overall_success_count,
+                            refusals=[
+                                *(
+                                    failed["error"]
+                                    for result in results
+                                    for failed in result["failed_reruns"]
+                                ),
+                                *(
+                                    result["reason"]
+                                    for result in results
+                                    if result.get("skipped")
+                                ),
+                            ],
+                        )
                     ),
                     "run_test_id": str(run_test_id),
                     "rerun_type": rerun_type,

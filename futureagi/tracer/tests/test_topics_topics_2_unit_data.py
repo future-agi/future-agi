@@ -199,6 +199,10 @@ def test_no_unit_is_read_from_a_deleted_trace_clickhouse_still_holds(
     of_traces = (project_id, "traces", [of.left, of.gone, of.last], WINDOW)
     assert set(unit_data.metrics_for_units(*of_traces)) == {of.left}
     assert set(unit_data.attrs_for_units(*of_traces)) == {of.left}
+    asked.clear()
+    unit_data.evals_for_units(*of_traces)
+    assert of.left in asked
+    assert of.gone not in asked
 
 
 @pytest.mark.django_db
@@ -297,9 +301,19 @@ def test_metrics_of_a_session(reader):
     assert metrics["traces"] == 2 and metrics["turns"] == 2
     assert metrics["duration_ms"] == pytest.approx((10 * 60 + 30) * 1000)
     assert metrics["started_at"] == T0.isoformat()
+    assert metrics["last_started_at"] == (T0 + timedelta(minutes=10)).isoformat()
     assert (
         metrics["last_seen_at"] == (T0 + timedelta(minutes=10, seconds=30)).isoformat()
     )
+
+
+def test_a_units_times_carry_their_zone(reader):
+    """The spans' reader gives UTC times without a zone."""
+    start = T0.replace(tzinfo=None)
+    reader([span("t1", "s1", start_time=start, end_time=start + timedelta(minutes=2))])
+    metrics = unit_data.metrics_for_units("p1", "sessions", ["s1"], WINDOW)["s1"]
+    assert metrics["started_at"] == metrics["last_started_at"] == T0.isoformat()
+    assert metrics["last_seen_at"] == (T0 + timedelta(minutes=2)).isoformat()
 
 
 def test_metrics_of_a_trace_count_one_turn(reader):

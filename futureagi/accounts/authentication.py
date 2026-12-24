@@ -127,7 +127,7 @@ ANNOTATION_QUEUE_ROLE_SCOPED_WRITE_PATHS = (
     ),
     re.compile(
         r"/model-hub/annotation-queues/[^/]+/items/[^/]+/"
-        r"(?:annotations/submit|complete|skip|release|review)/?$"
+        r"(?:annotations/submit|pairwise/submit|complete|skip|release|review)/?$"
     ),
     re.compile(r"/model-hub/annotation-queues/[^/]+/items/[^/]+/" r"discussion/?$"),
     re.compile(
@@ -685,6 +685,9 @@ class APIKeyAuthentication(BaseAuthentication):
                 enforce_org_2fa_for_request(
                     user, organization, request=request, has_2fa=saved["has_2fa"]
                 )
+                # The saved scope may come from a route that is open to a
+                # waitlisted organization, so every request checks its own route.
+                enforce_waitlist_gate(request, organization)
         else:
             organization = self._resolve_organization(request, user)
             org_revision = None

@@ -52,6 +52,7 @@ CENTROID_ASSIGNED = "centroid"
 REFIT_ASSIGNED = "refit"
 HUMAN_ASSIGNED = "human"
 ESCALATED = "escalated"
+CHANGED = "changed"
 HANDOFF = re.compile(
     r"\b(human|person|someone|representative|operator|staff|live chat|"
     r"transfer\w*|hand[\s-]?(over|off)|escalat\w*|call[\s-]?back)\b",
@@ -149,6 +150,10 @@ def _refreshed_vector(
     return _unit(np.mean(vectors, axis=0)), len(vectors)
 
 
+def _vectors(centroids) -> dict:
+    return {row.topic_id: row.vector for row in centroids}
+
+
 def _next_version(project, lens: str, now, count: int) -> int:
     """Records the lens's next taxonomy version as a refit; one retry when a
     person's edit took the number first."""
@@ -177,7 +182,8 @@ def _next_version(project, lens: str, now, count: int) -> int:
 
 
 def refit(project_id, lens: str) -> dict:
-    """C5 for one lens: ``{"version", "drifted", "topics"}``."""
+    """C5 for one lens: ``{"version", "drifted", "topics"}``, and ``"skipped"``
+    when its topics changed meanwhile and no version was written."""
     from tracer.models.topics import TopicCentroid, TopicConfig
 
     project = _project(project_id)
@@ -220,13 +226,22 @@ def refit(project_id, lens: str) -> dict:
     drift = float(np.mean(drifts)) if drifts else 0.0
     drifted = bool(planned) and (rebuilt or drift > DRIFT_THRESHOLD)
 
+    changed = False
     if drifted:
         kept = [(t, v, n) for t, v, n in planned if v is not None]
         with transaction.atomic():
             # As a person's change takes it before the version it makes: the
             # two take the next number in turn, never the same one.
             store.lock_project(project)
-            version = _next_version(project, lens, now, len(kept))
+            # Topics added or sorted again since they were read are not in the
+            # plan, and its version would hide them: the next refit starts
+            # from what is there now.
+            active, current = store.active_centroids(project, lens)
+            changed = (active, _vectors(current)) != (version, _vectors(centroids))
+            if changed:
+                version, kept = active, []
+            else:
+                version = _next_version(project, lens, now, len(kept))
             TopicCentroid.objects.bulk_create(
                 [
                     TopicCentroid(
@@ -244,7 +259,11 @@ def refit(project_id, lens: str) -> dict:
             )
     absorbed = absorb_merged(project, lens, now, model)
     handoffs = mark_handoffs(project, lens, now)
-    if config is not None and (rebuilt or not (config.embed_model or "")):
+    if (
+        config is not None
+        and not changed
+        and (rebuilt or not (config.embed_model or ""))
+    ):
         TopicConfig.no_workspace_objects.filter(id=config.id).update(embed_model=model)
     logger.info(
         "topics_refit",
@@ -252,12 +271,14 @@ def refit(project_id, lens: str) -> dict:
         lens=lens,
         version=version,
         drifted=drifted,
+        changed=changed,
         rebuilt=rebuilt,
         drift=round(drift, 4),
         absorbed=absorbed,
         handoffs=handoffs,
     )
-    return {"version": version, "drifted": drifted, "topics": len(planned)}
+    done = {"version": version, "drifted": drifted, "topics": len(planned)}
+    return {**done, "skipped": CHANGED} if changed else done
 
 
 def _merge_edit(project, lens: str, item_id):

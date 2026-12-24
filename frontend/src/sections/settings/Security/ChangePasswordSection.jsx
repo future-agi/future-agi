@@ -59,7 +59,8 @@ const ChangePasswordSection = () => {
       setConfirmPassword("");
       setErrorMessage("");
       enqueueSnackbar(
-        result.message || "Password changed successfully. Other sessions have been signed out.",
+        result.message ||
+          "Password changed successfully. Other sessions have been signed out.",
         { variant: "success" },
       );
     },
@@ -83,7 +84,9 @@ const ChangePasswordSection = () => {
       return;
     }
     if (newPassword === currentPassword) {
-      setErrorMessage("New password must be different from your current password.");
+      setErrorMessage(
+        "New password must be different from your current password.",
+      );
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -94,7 +97,7 @@ const ChangePasswordSection = () => {
     submitChangePassword({
       current_password: currentPassword,
       new_password: newPassword,
-      confirm_password: confirmPassword,
+      repeat_password: confirmPassword,
     });
   };
 

@@ -20,6 +20,15 @@ import Iconify from "src/components/iconify";
 import TaskPanels from "./components/task_panels";
 import TaskLogsView from "src/sections/common/EvalsTasks/TaskLogsView";
 import { useGetTaskData } from "src/sections/common/EvalsTasks/common";
+import {
+  executionPayload,
+  withoutFieldName,
+} from "src/sections/common/EvalsTasks/task_execution";
+import {
+  settleWebhookAfterSave,
+  webhookPayload,
+} from "src/sections/common/EvalsTasks/task_webhook";
+import { SpendNotice } from "src/sections/common/EvalsTasks/TaskExecutionFields";
 import { isResumableTaskStatus } from "src/sections/common/EvalsTasks/task_status";
 import { useResumeEvalTask } from "src/sections/common/EvalsTasks/useResumeEvalTask";
 import { useAuthContext } from "src/auth/hooks";
@@ -41,6 +50,7 @@ import {
 } from "./schema";
 import TaskConfirmDialog from "src/sections/common/EvalsTasks/EditTaskDrawer/TaskConfirmBox";
 import DuplicateTaskDialog from "./components/DuplicateTaskDialog";
+import { getTaskConfigSignature } from "./taskConfigSignature";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import ContentSkeleton from "src/components/content-skeleton";
@@ -134,7 +144,11 @@ const TaskDetailPage = () => {
   const project = useWatch({ control, name: "project" });
   const formValues = useWatch({ control });
 
-  // Populate form once task is loaded
+  // Populate the form when the task's settings arrive or change. A poll that
+  // brings only a new status must not empty what someone is typing.
+  const taskConfigSignature = taskDetails
+    ? getTaskConfigSignature(taskDetails)
+    : null;
   useEffect(() => {
     if (taskDetails) {
       reset({
@@ -142,7 +156,8 @@ const TaskDetailPage = () => {
         samplingTaskId: taskId,
       });
     }
-  }, [taskDetails, taskId, reset]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [taskConfigSignature, taskId, reset]);
 
   // ── Mutations ──
   const { mutate: updateTask, isPending: isUpdating } = useMutation({
@@ -155,7 +170,10 @@ const TaskDetailPage = () => {
           ? { sampling_policy: samplingPolicyForApi(payload.sampling_policy) }
           : {}),
       }),
-    onSuccess: (_data, { mode, payload: { eval_task_id: updatedId } }) => {
+    onSuccess: (_data, { mode, payload }) => {
+      const updatedId = payload.eval_task_id;
+      // The typed webhook address is write-only again, as after a reload.
+      settleWebhookAfterSave(setValue, payload);
       // A fresh run archives/replaces the cohort. Do not leave its old audit
       // visible while the current cohort is being fetched or has not frozen.
       queryClient.resetQueries({ queryKey: ["samplingAudit", updatedId] });
@@ -169,11 +187,13 @@ const TaskDetailPage = () => {
     },
     onError: (err, { mode }) => {
       enqueueSnackbar(
-        getSafeActionErrorMessage(
-          err,
-          mode === "rerun"
-            ? "Failed to start the re-run"
-            : "Task could not be updated. Review the filters and try again.",
+        withoutFieldName(
+          getSafeActionErrorMessage(
+            err,
+            mode === "rerun"
+              ? "Failed to start the re-run"
+              : "Task could not be updated. Review the filters and try again.",
+          ),
         ),
         { variant: "error" },
       );
@@ -347,6 +367,10 @@ const TaskDetailPage = () => {
         ...wireFilters,
         ...(attributeFilters?.length > 0 ? { filters: attributeFilters } : {}),
       },
+      ...executionPayload(src),
+      // The saved webhook address cannot be read, so a copy has none (the
+      // dialog says so) unless one is typed here.
+      ...webhookPayload(src, { copy: true }),
     };
     duplicateTask(payload, {
       onSuccess: () => {
@@ -387,6 +411,8 @@ const TaskDetailPage = () => {
           ? { sampling_policy: data.samplingPolicy ?? null }
           : {}),
         spans_limit: data.spansLimit ? Number(data.spansLimit) : undefined,
+        ...executionPayload(data),
+        ...webhookPayload(data),
         edit_type: editType,
       };
       updateTask({ payload: transformedData, mode: confirmMode });
@@ -615,6 +641,8 @@ const TaskDetailPage = () => {
           </Alert>
         )}
 
+        <SpendNotice task={taskDetails} sx={{ mx: 2, mt: 1, flexShrink: 0 }} />
+
         {/* Segmented-pill tabs — matches EvalDetailPage style */}
         <Box
           sx={{
@@ -755,6 +783,12 @@ const TaskDetailPage = () => {
             defaultName={`${formValues?.name || taskDetails?.name || "Task"}-duplicate`}
             onSubmit={handleConfirmDuplicate}
             isSubmitting={isDuplicating}
+            note={
+              taskDetails?.webhook_configured &&
+              !formValues?.webhook_url?.trim()
+                ? "The saved webhook URL is not copied. Add it on the new task to send results."
+                : undefined
+            }
           />
         )}
       </Box>

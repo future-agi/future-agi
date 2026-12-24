@@ -48,6 +48,7 @@ import { ShowComponent } from "../../components/show";
 import { useFeatureAllowed } from "src/hooks/useCapabilities";
 import LegacyParamScrub from "src/sections/common/ux/oneview/LegacyParamScrub";
 import OneViewStyles from "src/sections/common/ux/oneview/OneViewStyles";
+import AddDataSheetHost from "src/sections/common/AddData/AddDataSheetHost";
 import RerunWithChangesHost, {
   routeIdsOf,
 } from "src/sections/common/RunSources/RerunWithChangesHost";
@@ -350,6 +351,7 @@ export default function DashboardLayout({ children }) {
           </Suspense>
         </PaletteBoundary>
         <RerunHostMount />
+        <AddDataSheetHost />
       </GatewayNavigationFocus>
     </LocalizationProvider>
   );

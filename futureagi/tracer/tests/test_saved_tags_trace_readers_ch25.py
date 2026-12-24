@@ -19,6 +19,7 @@ from uuid import uuid4
 import pytest
 
 from tracer.models.project import Project
+from tracer.models.trace import Trace
 from tracer.services import trace_tags
 from tracer.services.clickhouse.v2 import (
     collector_tombstones,
@@ -433,15 +434,15 @@ def _patch_withheld_run(stack):
 
 
 class _DetailAnalytics(_FakeAnalytics):
-    """Serves the span reads from the fake and the saved-tags reads from the
-    private database."""
+    """Serves the span reads from the fake and the tag reads (saved tags, and
+    the tags of a ``traces`` row) from the private database."""
 
     def __init__(self, client, **kwargs):
         super().__init__(**kwargs)
         self.client = client
 
     def execute_ch_query(self, query, params=None, timeout_ms=None, **kwargs):
-        if "saved_entity_type" in (params or {}):
+        if {"saved_entity_type", "tag_trace_id"} & set(params or {}):
             result = self.client.query(query, parameters=params)
             return _FakeResult(list(result.named_results()))
         return super().execute_ch_query(query, params, timeout_ms, **kwargs)
@@ -512,6 +513,92 @@ def test_detail_postgres_backed_trace(saved_ch, saved, expected):
     detail = _detail(saved_ch, project_id, trace_id, pg_tags=["pg"])
 
     assert detail["trace"]["tags"] == expected
+
+
+# --------------------------------------------------------------------------- #
+# The Observe tag edit of a collector trace while saved tags are off, as on a
+# ClickHouse without the ``saved_tags`` table
+# --------------------------------------------------------------------------- #
+def _tag(client, trace_id, tags):
+    return client.patch(
+        f"/tracer/trace/{trace_id}/tags/", {"tags": tags}, format="json"
+    )
+
+
+@pytest.fixture
+def no_saved_tags(settings):
+    settings.FI_SAVED_TAGS_ENABLED = False
+
+
+def test_a_collector_trace_can_be_tagged_while_saved_tags_are_off(
+    public_ch, no_saved_tags, auth_client, observe_project
+):
+    project_id = str(observe_project.id)
+    trace_id = _seed_trace(public_ch, project_id)
+    other = _seed_trace(public_ch, project_id, ingested=["old"])
+
+    # What the tag dialog sends: names with a colour.
+    response = _tag(
+        auth_client, trace_id, [{"name": "vip", "color": "#7857FC"}, "beta"]
+    )
+
+    assert response.status_code == 200, response.json()
+    assert response.json()["result"] == {"id": trace_id, "tags": ["vip", "beta"]}
+    # The list, the tag filter and the drawer all show the edit.
+    assert _list_tags(public_ch, project_id, [trace_id, other]) == {
+        trace_id: ["vip", "beta"],
+        other: ["old"],
+    }
+    assert _filter_matches(public_ch, project_id, "contains", ["vip"]) == {trace_id}
+    detail = _detail(public_ch, project_id, trace_id)
+    assert detail["trace"]["tags"] == ["vip", "beta"]
+    # Only the tags changed: the row is still the collector's.
+    [(name, is_deleted)] = public_ch.native.execute(
+        "SELECT argMax(name, _version), argMax(is_deleted, _version) FROM traces"
+        " WHERE id = %(id)s",
+        {"id": trace_id},
+    )
+    assert (name, is_deleted) == ("collector trace", 0)
+
+    assert _tag(auth_client, trace_id, []).status_code == 200
+    assert _list_tags(public_ch, project_id, [trace_id]) == {trace_id: []}
+
+
+def test_the_drawer_keeps_the_ingested_tags_of_a_trace_nobody_tagged(
+    public_ch, no_saved_tags
+):
+    project_id = str(uuid4())
+    trace_id = _seed_trace(public_ch, project_id)
+    assert _detail(public_ch, project_id, trace_id)["trace"]["tags"] == ["ingested"]
+
+
+def test_a_collector_trace_out_of_reach_is_not_found(
+    public_ch, no_saved_tags, auth_client, observe_project
+):
+    foreign_project = str(uuid4())
+    foreign = _seed_trace(public_ch, foreign_project, ingested=["old"])
+    # Deleted here, while its ClickHouse copy still reads as live.
+    deleted = Trace.objects.create(project=observe_project, name="gone")
+    Trace.objects.filter(pk=deleted.pk).update(deleted=True)
+
+    for trace_id in (foreign, str(deleted.id), str(uuid4())):
+        response = _tag(auth_client, trace_id, ["vip"])
+        assert response.status_code == 400
+        assert "Trace not found" in str(response.json())
+    assert _list_tags(public_ch, foreign_project, [foreign]) == {foreign: ["old"]}
+
+
+def test_a_tag_that_was_not_stored_is_an_error(
+    public_ch, no_saved_tags, auth_client, observe_project, monkeypatch
+):
+    trace_id = _seed_trace(public_ch, str(observe_project.id))
+
+    class Refusing:
+        def insert(self, *args, **kwargs):
+            raise RuntimeError("ClickHouse is read-only")
+
+    monkeypatch.setattr(trace_writer, "_get_client", lambda: Refusing())
+    assert _tag(auth_client, trace_id, ["vip"]).status_code == 500
 
 
 REC_URL = "https://recordings.example.com/call-1/audio.wav"

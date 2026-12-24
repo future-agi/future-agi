@@ -48,6 +48,7 @@ from simulate.models.test_execution import (
     TestExecution as SimTestExecution,
 )
 from tracer.models.custom_eval_config import CustomEvalConfig
+from tracer.models.observability_provider import ObservabilityProvider, ProviderChoices
 from tracer.models.observation_span import EvalLogger, ObservationSpan
 from tracer.models.project import Project
 from tracer.models.span_notes import SpanNotes
@@ -876,6 +877,74 @@ class TestVoiceAnnotationRegressionE2E:
         assert queue_entry["existing_label_notes"][str(star_label.id)] == (
             "old observe toolbar note"
         )
+
+    def test_span_add_annotations_fills_the_linked_agents_default_queue(
+        self,
+        auth_client,
+        organization,
+        workspace,
+        user,
+        observe_project,
+        root_conversation_span,
+        star_label,
+        simulation_agent_definition,
+    ):
+        """A span of a voice agent's project enters the agent's own default
+        queue, together with older scores that belong to no queue."""
+        simulation_agent_definition.observability_provider = (
+            ObservabilityProvider.objects.create(
+                project=observe_project,
+                provider=ProviderChoices.VAPI.value,
+                organization=organization,
+                workspace=workspace,
+            )
+        )
+        simulation_agent_definition.save(update_fields=["observability_provider"])
+        agent_queue = _queue(
+            "default agent queue",
+            organization,
+            workspace,
+            user,
+            agent_definition=simulation_agent_definition,
+            is_default=True,
+        )
+        AnnotationQueueLabel.objects.create(queue=agent_queue, label=star_label)
+        older_score = Score.no_workspace_objects.create(
+            source_type=QueueItemSourceType.OBSERVATION_SPAN.value,
+            observation_span_id=root_conversation_span.id,
+            label=star_label,
+            value={"rating": 2.0},
+            score_source="human",
+            annotator=User.objects.create_user(
+                email=f"older-{uuid.uuid4().hex[:8]}@futureagi.com",
+                password="testpassword123",
+                name="Older annotator",
+                organization=organization,
+            ),
+            organization=organization,
+            workspace=workspace,
+        )
+
+        resp = auth_client.post(
+            "/tracer/observation-span/add_annotations/",
+            {
+                "observation_span_id": root_conversation_span.id,
+                "annotation_values": {str(star_label.id): 4},
+            },
+            format="json",
+        )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        assert resp.data["result"]["success_labels"] == [str(star_label.id)]
+        item = QueueItem.objects.get(
+            queue=agent_queue,
+            source_type=QueueItemSourceType.OBSERVATION_SPAN.value,
+            observation_span=root_conversation_span,
+            deleted=False,
+        )
+        assert item.organization_id == organization.id
+        older_score.refresh_from_db()
+        assert older_score.queue_item_id == item.id
 
     def test_th4759_simulation_call_detail_returns_scenario_columns(
         self,

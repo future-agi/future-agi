@@ -554,7 +554,7 @@ def test_webhook_summaries_are_read_in_batches(monkeypatch, source_type):
 
 @pytest.mark.django_db
 class TestDatasetRuleTraceRoots:
-    def _run(self, reader):
+    def _run(self, reader, left_out=0):
         """Run a trace rule that selected ``_MANY_IDS``; returns the result and
         the spies of the row write and the receipts."""
         org, ws, user, project = _setup_tenant()
@@ -584,13 +584,24 @@ class TestDatasetRuleTraceRoots:
             patch.object(
                 automation_destinations, "select_unreceipted", return_value=selection
             ),
-            patch.object(automation_destinations, "write_dataset_spans") as write,
+            patch.object(
+                automation_destinations,
+                "write_dataset_spans",
+                return_value={"left_out": left_out},
+            ) as write,
             patch.object(automation_destinations, "record_receipts") as receipts,
             patch("model_hub.utils.annotation_queue_helpers._update_rule_stats"),
             patch("tracer.services.clickhouse.v2.get_reader", return_value=reader),
         ):
             result = automation_destinations.evaluate_dataset_rule(rule, user)
         return result, write, receipts
+
+    def test_rows_the_dataset_schema_refuses_are_not_counted_as_added(self):
+        result, _, receipts = self._run(_BatchReader(), left_out=2)
+
+        assert result["added"] == len(_MANY_IDS) - 2
+        # They are settled: the next run does not offer them again.
+        assert receipts.call_args.args[1] == _MANY_IDS
 
     def test_roots_are_read_in_batches_and_all_written(self):
         reader = _BatchReader()

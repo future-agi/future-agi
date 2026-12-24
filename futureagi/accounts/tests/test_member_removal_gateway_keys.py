@@ -419,3 +419,154 @@ class TestMemberRemovalGatewayKeys:
         assert member_key.status == AgentccAPIKey.REVOKED
         assert owner_key.status == AgentccAPIKey.ACTIVE
         mock_gw_revoke.assert_called_once_with("gw-deact-member")
+
+
+def _revocation_entries(organization):
+    from accounts.models.audit_log import AuditAction, AuditLog
+
+    return list(
+        AuditLog.no_workspace_objects.filter(
+            organization=organization, action=AuditAction.GATEWAY_KEY_REVOKED
+        ).order_by("created_at")
+    )
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestMemberRemovalAuditsEachGatewayKey:
+    @pytest.fixture(autouse=True)
+    def _no_gateway(self):
+        with patch(
+            "agentcc.services.auth_bridge.revoke_gateway_key_best_effort",
+            return_value=True,
+        ):
+            yield
+
+    def test_removal_writes_one_entry_per_revoked_key(
+        self, auth_client, member_user, organization, user
+    ):
+        keys = [
+            _create_gateway_key(
+                organization=organization,
+                creator=member_user,
+                name=f"Member Key {index}",
+                gateway_key_id=f"gw-audit-{index}",
+                key_prefix=f"gw_audit_{index}",
+            )
+            for index in range(3)
+        ]
+        _create_gateway_key(
+            organization=organization,
+            creator=member_user,
+            name="Already Revoked",
+            gateway_key_id="gw-audit-revoked",
+            status_value=AgentccAPIKey.REVOKED,
+        )
+        _create_gateway_key(
+            organization=organization,
+            creator=user,
+            name="Owner Key",
+            gateway_key_id="gw-audit-owner",
+        )
+
+        for _ in range(2):  # A repeated removal revokes nothing, so adds nothing.
+            resp = auth_client.delete(
+                "/accounts/organization/members/remove/",
+                {"user_id": str(member_user.id)},
+                format="json",
+            )
+            assert resp.status_code == status.HTTP_200_OK, resp.json()
+
+        entries = _revocation_entries(organization)
+        assert {entry.target_id for entry in entries} == {key.id for key in keys}
+        assert len(entries) == len(keys)
+        assert {entry.changes["name"] for entry in entries} == {
+            "Member Key 0",
+            "Member Key 1",
+            "Member Key 2",
+        }
+        for entry in entries:
+            assert entry.actor_id == user.id
+            assert entry.changes["status"] == AgentccAPIKey.REVOKED
+            stored = json.dumps([entry.changes, entry.metadata])
+            for key_material in ("deadbeefcafebabe", "gw_audit_", "gw-audit-"):
+                assert key_material not in stored
+
+    def test_the_audit_log_page_lists_the_revoked_key(
+        self, auth_client, member_user, organization, user
+    ):
+        key = _create_gateway_key(
+            organization=organization,
+            creator=member_user,
+            name="Listed Key",
+            gateway_key_id="gw-audit-listed",
+        )
+        resp = auth_client.delete(
+            "/accounts/organization/members/remove/",
+            {"user_id": str(member_user.id)},
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_200_OK, resp.json()
+
+        with patch("accounts.views.audit_log_views.check_ee_feature"):
+            page = auth_client.get(
+                "/accounts/organization/audit-logs/",
+                {"action": "gateway_api_key.revoked"},
+            )
+
+        assert page.status_code == status.HTTP_200_OK, page.json()
+        [row] = page.json()["result"]["results"]
+        assert row["target_id"] == str(key.id)
+        assert row["actor_email"] == user.email
+        assert row["changes"]["name"] == "Listed Key"
+
+    def test_a_key_of_another_organization_is_audited_there_without_the_actor(
+        self, auth_client, member_user, organization, user
+    ):
+        here = _create_gateway_key(
+            organization=organization,
+            creator=member_user,
+            name="Here",
+            gateway_key_id="gw-audit-here",
+        )
+        other_org = Organization.objects.create(name="Audited Elsewhere")
+        elsewhere = _create_gateway_key(
+            organization=other_org,
+            creator=member_user,
+            name="Elsewhere",
+            gateway_key_id="gw-audit-elsewhere",
+        )
+
+        # The member belongs to no other organization, so the account goes off
+        # and every key it created goes with it.
+        resp = auth_client.post(
+            "/accounts/user/deactivate/",
+            {"user_id": str(member_user.id)},
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_200_OK, resp.json()
+
+        [entry_here] = _revocation_entries(organization)
+        [entry_elsewhere] = _revocation_entries(other_org)
+        assert (entry_here.target_id, entry_here.actor_id) == (here.id, user.id)
+        assert (entry_elsewhere.target_id, entry_elsewhere.actor_id) == (
+            elsewhere.id,
+            None,
+        )
+
+    def test_offboarding_by_organization_id_names_the_given_actor(
+        self, member_user, organization, user
+    ):
+        from accounts.services.offboarding import offboard_organization_member
+
+        key = _create_gateway_key(
+            organization=organization,
+            creator=member_user,
+            name="Offboarded Key",
+            gateway_key_id="gw-audit-offboard",
+        )
+
+        offboard_organization_member(member_user, organization, actor=user)
+
+        [entry] = _revocation_entries(organization)
+        assert (entry.target_id, entry.actor_id) == (key.id, user.id)

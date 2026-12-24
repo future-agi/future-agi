@@ -7,7 +7,9 @@ import { yupResolver } from "@hookform/resolvers/yup";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Card from "@mui/material/Card";
+import Link from "@mui/material/Link";
 import Stack from "@mui/material/Stack";
+import Typography from "@mui/material/Typography";
 import IconButton from "@mui/material/IconButton";
 import LoadingButton from "@mui/lab/LoadingButton";
 import InputAdornment from "@mui/material/InputAdornment";
@@ -28,9 +30,17 @@ import logger from "src/utils/logger";
 export default function AccountChangePassword({
   onSuccess,
   embedded = false,
+  hasPassword,
+  signsInWithSso,
+  onRequestLink,
+  requestingLink = false,
 } = {}) {
   const auth = useContext(AuthContext);
-  const isSsoUser = Boolean(auth?.user?.signs_in_with_sso);
+  // Both come from the profile the server sends; unknown means a normal
+  // password account, and the server still decides.
+  const isSsoUser = Boolean(signsInWithSso ?? auth?.user?.signs_in_with_sso);
+  const passwordMissing =
+    !isSsoUser && (hasPassword ?? auth?.user?.has_password) === false;
   const { enqueueSnackbar } = useSnackbar();
 
   const password = useBoolean();
@@ -110,6 +120,29 @@ export default function AccountChangePassword({
     ? { component: Box, spacing: 2.5, sx: { pt: 1 } }
     : { component: Card, spacing: 3, sx: { p: 3 } };
 
+  // Signed up with Google, GitHub, Microsoft or a marketplace: there is no
+  // current password to ask for, so the emailed link sets the first one.
+  if (passwordMissing) {
+    return (
+      <Stack {...containerProps}>
+        <Alert severity="info">
+          Your account has no password yet, because you sign in with another
+          provider. We can email you a link to set one.
+        </Alert>
+        {onRequestLink && (
+          <LoadingButton
+            variant="contained"
+            loading={requestingLink}
+            onClick={onRequestLink}
+            sx={{ ml: "auto" }}
+          >
+            Email me a link
+          </LoadingButton>
+        )}
+      </Stack>
+    );
+  }
+
   return (
     <FormProvider methods={methods} onSubmit={onSubmit}>
       <Stack {...containerProps}>
@@ -136,7 +169,9 @@ export default function AccountChangePassword({
                 >
                   <Iconify
                     icon={
-                      password.value ? "solar:eye-bold" : "solar:eye-closed-bold"
+                      password.value
+                        ? "solar:eye-bold"
+                        : "solar:eye-closed-bold"
                     }
                   />
                 </IconButton>
@@ -161,7 +196,9 @@ export default function AccountChangePassword({
                 >
                   <Iconify
                     icon={
-                      password.value ? "solar:eye-bold" : "solar:eye-closed-bold"
+                      password.value
+                        ? "solar:eye-bold"
+                        : "solar:eye-closed-bold"
                     }
                   />
                 </IconButton>
@@ -170,12 +207,8 @@ export default function AccountChangePassword({
           }}
           helperText={
             <Stack component="span" direction="row" alignItems="center">
-              <Iconify
-                icon="eva:info-fill"
-                width={14}
-                sx={{ mr: 0.5 }}
-              />{" "}
-              At least 8 characters with a letter and a number or symbol
+              <Iconify icon="eva:info-fill" width={14} sx={{ mr: 0.5 }} /> At
+              least 8 characters with a letter and a number or symbol
             </Stack>
           }
         />
@@ -207,6 +240,23 @@ export default function AccountChangePassword({
           }}
         />
 
+        {/* Older provider sign-ups were mailed a generated password that few
+            people kept, so the form always offers the link as well. */}
+        {onRequestLink && !isSsoUser && (
+          <Typography variant="s2" color="text.secondary">
+            Don&apos;t know your current password?{" "}
+            <Link
+              component="button"
+              type="button"
+              variant="s2"
+              onClick={onRequestLink}
+              disabled={requestingLink}
+            >
+              Email me a link
+            </Link>
+          </Typography>
+        )}
+
         <LoadingButton
           type="submit"
           variant="contained"
@@ -224,4 +274,8 @@ export default function AccountChangePassword({
 AccountChangePassword.propTypes = {
   onSuccess: PropTypes.func,
   embedded: PropTypes.bool,
+  hasPassword: PropTypes.bool,
+  signsInWithSso: PropTypes.bool,
+  onRequestLink: PropTypes.func,
+  requestingLink: PropTypes.bool,
 };

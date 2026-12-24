@@ -355,6 +355,7 @@ def _config_item(
         "naming_language": config.naming_language,
         "reading_model": getattr(config, "reading_model", "") or "fast",
         "reading_mode": getattr(config, "reading_mode", "") or "model",
+        "basic_only": bool(config.basic_only),
         "coverage": _coverage(project),
         "backfill": _backfill(config),
         "taxonomy_versions": _taxonomy_versions(config.project_id),

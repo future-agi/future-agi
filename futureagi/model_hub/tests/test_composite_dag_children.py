@@ -5,12 +5,15 @@ from unittest.mock import patch
 import pytest
 
 from model_hub.models.choices import OwnerChoices
+from model_hub.models.eval_groups import EvalGroup
 from model_hub.models.evals_metric import CompositeEvalChild, EvalTemplate
 
 CREATE = "/model-hub/eval-templates/create-composite/"
 DAG_CREATE = "/model-hub/eval-templates/create-dag/"
 DAG_EXECUTE = "/model-hub/eval-templates/dag/execute-adhoc/"
 ERROR = "DAG evaluations cannot be used as composite children. Run them separately."
+GROUPS = "/model-hub/eval-groups/"
+GROUP_ERROR = "Decision trees cannot join an eval group. Run them from their own page."
 
 pytestmark = pytest.mark.django_db
 
@@ -199,6 +202,38 @@ def test_picker_list_excludes_dag_before_pagination_only_when_requested(
     result = composite.data["result"]
     assert result["total"] == 1
     assert [item["id"] for item in result["items"]] == [str(child.id)]
+
+
+def test_eval_group_refuses_a_dag_and_keeps_its_members(
+    auth_client, organization, workspace, dag_child
+):
+    """A group is applied to datasets and tasks, which have no tree evaluator."""
+    child = ordinary_child(organization, workspace, dag_child.output_type_normalized)
+    refused = auth_client.post(
+        GROUPS,
+        {"name": "with-tree", "eval_template_ids": [str(child.id), str(dag_child.id)]},
+        format="json",
+    )
+    assert refused.status_code == 400, refused.data
+    assert GROUP_ERROR in str(refused.data)
+    assert not EvalGroup.objects.filter(name="with-tree").exists()
+
+    created = auth_client.post(
+        GROUPS,
+        {"name": "ordinary", "description": "", "eval_template_ids": [str(child.id)]},
+        format="json",
+    )
+    assert created.status_code == 200, created.data
+    group_id = created.json()["result"]["id"]
+    refused = auth_client.post(
+        f"{GROUPS}edit-eval-list/",
+        {"eval_group_id": group_id, "added_template_ids": [str(dag_child.id)]},
+        format="json",
+    )
+    assert refused.status_code == 400, refused.data
+    assert GROUP_ERROR in str(refused.data)
+    members = EvalGroup.objects.get(id=group_id).eval_templates
+    assert list(members.values_list("id", flat=True)) == [child.id]
 
 
 def test_standalone_dag_still_executes(auth_client, dag_child):

@@ -20,7 +20,9 @@ import {
 } from "./agreementModel";
 import SourceReport from "./SourceReport";
 import DisagreementsTable from "./DisagreementsTable";
+import ComparePanel from "./ComparePanel";
 import ImproveJudgePanel from "./ImproveJudgePanel";
+import TrainJudgePanel from "./TrainJudgePanel";
 import ConfidencePanel from "./ConfidencePanel";
 import CheckedVersions from "./CheckedVersions";
 import StoredAgreement from "./StoredAgreement";
@@ -29,11 +31,9 @@ import StoredAgreement from "./StoredAgreement";
  * Evals › <eval> › Agreement (W7-6, W7-1): every label source this eval's
  * verdicts can be checked against (dataset labels, judge reviews, run
  * feedback), one source's agreement report (Cohen's kappa, exact agreement,
- * confusion matrix), disagreements with reviewers' notes, instruction
- * improvement, and decision confidence.
- *
- * ComparePanel and TrainJudgePanel stay out: the server scores nothing for a
- * comparison, and its training rows do not carry the judge's inputs.
+ * confusion matrix), disagreements with reviewers' notes, judge comparison,
+ * instruction improvement, training files with the tuned judge's check, and
+ * decision confidence.
  */
 const AdvancedAgreementTab = ({ templateId, evalData }) => {
   const [searchParams] = useSearchParams();
@@ -121,6 +121,11 @@ const AdvancedAgreementTab = ({ templateId, evalData }) => {
                 source={report.source}
                 items={report.disagreements}
               />
+              <ComparePanel
+                key={`compare-${report.source_key}`}
+                templateId={templateId}
+                report={report}
+              />
               <ImproveJudgePanel
                 key={report.source_key}
                 templateId={templateId}
@@ -128,6 +133,12 @@ const AdvancedAgreementTab = ({ templateId, evalData }) => {
                 mode={data?.improvement?.mode ?? data?.improve_mode ?? null}
                 editableCopy={data?.editable_copy ?? null}
                 report={panelReport}
+              />
+              <TrainJudgePanel
+                key={`train-${report.source_key}`}
+                templateId={templateId}
+                templateName={name}
+                report={report}
               />
               <ConfidencePanel templateId={templateId} />
             </>

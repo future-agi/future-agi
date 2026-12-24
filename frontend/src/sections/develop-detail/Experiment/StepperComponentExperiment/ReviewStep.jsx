@@ -35,6 +35,7 @@ import { CONCURRENCY_RANGE, EXPERIMENT_STEP, TRIALS_RANGE } from "../constants";
 import { flattenRuns } from "../runPlan";
 import { useRunExperimentStoreShallow } from "../../states";
 import {
+  allCarriedLine,
   carryOf,
   costLine,
   historyFromRuns,
@@ -117,24 +118,25 @@ function R4ReviewBlock({ values, runs, setValue }) {
     values,
     versions: ctx.versions,
     savedVersions: ctx.savedVersions,
+    runsCurrentRows: ctx.runsCurrentRows,
+    columns: ctx.mappingColumns,
     datasetId: ctx.datasetId,
   });
   // options-truth L3 G3: carry-over on prices only the new rows (the same
   // number the carry line and the footer show).
-  const carry = values.rowIds?.length
-    ? null
-    : carryOf({
-        values,
-        versions: ctx.versions,
-        savedVersions: ctx.savedVersions,
-        history,
-        preview: carryPreview,
-      });
-  const rows = values.rowIds?.length
-    ? values.rowIds.length
-    : carry
-      ? carry.toRun
-      : Number(ctx.exampleCount) || 0;
+  const carry = carryOf({
+    values,
+    versions: ctx.versions,
+    savedVersions: ctx.savedVersions,
+    currentRows: ctx.runsCurrentRows,
+    history,
+    preview: carryPreview,
+  });
+  const rows = carry
+    ? carry.rows
+    : values.rowIds?.length || Number(ctx.exampleCount) || 0;
+  // The rows of one run, where a line speaks of a single number.
+  const mostRows = carry ? carry.toRun : rows;
   // S5: each run's at a time never passes the experiment's "At most".
   const maxConcurrency = Number(values.maxConcurrency) || null;
   const replay = replayOf(values);
@@ -160,7 +162,7 @@ function R4ReviewBlock({ values, runs, setValue }) {
   });
   const line = reviewLine({
     runs: runs.length,
-    rows,
+    rows: mostRows,
     tries,
     costUsd: cost?.total,
     timeText: cost?.timeText ?? null,
@@ -197,7 +199,7 @@ function R4ReviewBlock({ values, runs, setValue }) {
           environment: dataset?.environment,
           safety: c.r4.safety,
           tries: runTriesOf(c, tries),
-          rows,
+          rows: mostRows,
           rowNoun,
         }).reviewWarning,
     )
@@ -291,7 +293,11 @@ function R4ReviewBlock({ values, runs, setValue }) {
         fontWeight="fontWeightSemiBold"
         data-testid="review-line"
       >
-        {perRun ? perRun.headline : line}
+        {carry && !carry.toRun
+          ? allCarriedLine(values, rowNoun)
+          : perRun
+            ? perRun.headline
+            : line}
       </Typography>
       {isSurfaceShown("exp.new.runSettings") && perRun?.worstMath ? (
         <Typography
@@ -383,7 +389,7 @@ function R4ReviewBlock({ values, runs, setValue }) {
                     : capText(r.capPerTry, {
                         perRun: r.capIsRun,
                         tries:
-                          (Number(rows) || 0) *
+                          (Number(mostRows) || 0) *
                           runTriesOf(cards[r.configIndex], tries),
                       }) ?? "—"}
                 </td>

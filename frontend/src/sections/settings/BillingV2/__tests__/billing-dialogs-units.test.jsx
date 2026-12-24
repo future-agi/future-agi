@@ -444,6 +444,24 @@ describe("Usage budgets on the current plans offer only meters that count", () =
     ]);
   });
 
+  it("goes on offering the older meters on the free plan from before, where they still count", async () => {
+    mount(<BudgetManager isPricingV2 keepsOldFreePlan />);
+    await screen.findByText("Monthly AI credits cap");
+    expect(screen.queryByText(RETIRED_LINE)).toBeNull();
+
+    const { chosen, options } = await offeredScopes();
+    expect(chosen).toBe("AI Credits");
+    expect(options).toEqual([
+      "AI Credits",
+      "Storage",
+      "Gateway Requests",
+      "Cache Hits",
+      "Text Sim Tokens",
+      "Voice Sim Minutes",
+      "Tracing Events",
+    ]);
+  });
+
   it("keeps every meter for an organization on an older plan", async () => {
     mount(<BudgetManager />);
     await screen.findByText("Monthly AI credits cap");

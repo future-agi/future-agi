@@ -2551,6 +2551,8 @@ class DeactivateUserAPIView(APIView):
                     revoke_member_gateway_keys_in_atomic(
                         organization if has_other_orgs else None,
                         target_user.id,
+                        report_organization=organization,
+                        actor=request.user,
                     )
                     if not has_other_orgs:
                         # Recorded as this organization's, so only it can
@@ -3637,7 +3639,9 @@ class ManageTeamView(APIView):
                                 transaction.on_commit(
                                     partial(publish_key_revocation, api_key, secret_key)
                                 )
-                        revoke_member_gateway_keys_in_atomic(organization, member.id)
+                        revoke_member_gateway_keys_in_atomic(
+                            organization, member.id, actor=request.user
+                        )
                         revoke_member_mcp_oauth_grants(
                             member.id, organization_id=organization.id
                         )

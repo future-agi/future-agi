@@ -1,8 +1,11 @@
 """PG16 tests for POST /model-hub/experiments/v2/carry-over-preview/."""
 
 import uuid
+from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import patch
 
 import pytest
+from django.db import connections, transaction
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework import status
@@ -30,6 +33,7 @@ from model_hub.models.native_experiment_runs import (
     NativeRunBinding,
 )
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
+from model_hub.services import experiment_carry_over
 from model_hub.services.dataset_snapshot import create_dataset_snapshot
 from model_hub.services.dataset_version_save import save_version
 from model_hub.services.native_run_binding import _digest, native_config_hash
@@ -283,12 +287,87 @@ def test_carry_over_preview_counts_unchanged_rows_without_writing():
     assert Dataset.no_workspace_objects.count() == before_datasets
     assert ExperimentDatasetTable.no_workspace_objects.count() == before_edts
 
+    # The current rows hold what v2 holds: two rows are as the source ran them.
+    current = {k: v for k, v in payload.items() if k != "dataset_version_id"}
+    current_resp = client.post(url, current, format="json")
+    assert current_resp.status_code == status.HTTP_200_OK, current_resp.content
+    carry = current_resp.json()["result"]["carry_over"]
+    assert (carry["carried"], carry["to_run"]) == (2, 1)
+
     # Previewing against the same version as source refuses with 400 and writes nothing.
     same_version_resp = client.post(
         url, {**payload, "dataset_version_id": str(v1.id)}, format="json"
     )
     assert same_version_resp.status_code == status.HTTP_400_BAD_REQUEST
     assert ExperimentsTable.no_workspace_objects.count() == before_experiments
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("scope", ["current rows", "saved version", "picked rows"])
+def test_carry_over_preview_holds_nobody_else_up(scope):
+    """The count takes seconds on a large dataset. Until it is rolled back,
+    everyone else can still lock and change what it reads."""
+    org, workspace, user = _make_tenant("CarryLocks")
+    client = _auth_client(user, workspace)
+    dataset, _, v2, template, prompt_version, source_exp = _setup_carry_over_fixture(
+        org, workspace, user
+    )
+    row_ids = list(Row.objects.filter(dataset=dataset).values_list("id", flat=True))
+    payload = {
+        "dataset_id": str(dataset.id),
+        "carry_over_from_experiment_id": str(source_exp.id),
+        "prompt_config": [
+            {
+                "name": "Prompt A",
+                "prompt_id": str(template.id),
+                "prompt_version": str(prompt_version.id),
+                "model": "gpt-4o-mini",
+            }
+        ],
+        "user_eval_metrics": [],
+        **{
+            "current rows": {},
+            "saved version": {"dataset_version_id": str(v2.id)},
+            "picked rows": {"row_ids": [str(row_id) for row_id in row_ids]},
+        }[scope],
+    }
+
+    def lock_as_another_request():
+        try:
+            with transaction.atomic():
+                return [
+                    len(list(found.select_for_update(nowait=True)))
+                    for found in (
+                        Dataset.no_workspace_objects.filter(id=dataset.id),
+                        Row.no_workspace_objects.filter(dataset=dataset),
+                        Column.no_workspace_objects.filter(dataset=dataset),
+                        ExperimentRun.no_workspace_objects.filter(
+                            experiment=source_exp
+                        ),
+                    )
+                ]
+        finally:
+            connections.close_all()
+
+    locked = []
+    plan = experiment_carry_over.plan
+
+    def plan_then_lock(*args, **kwargs):
+        counted = plan(*args, **kwargs)
+        # Everything is copied and counted, and nothing is rolled back yet.
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            locked.append(worker.submit(lock_as_another_request).result(timeout=20))
+        return counted
+
+    with patch.object(experiment_carry_over, "plan", plan_then_lock):
+        response = client.post(
+            reverse("experiments-v2-carry-over-preview"), payload, format="json"
+        )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    carry = response.json()["result"]["carry_over"]
+    assert (carry["carried"], carry["to_run"]) == (2, 1)
+    assert locked == [[1, len(row_ids), 1, 1]]
 
 
 @pytest.mark.django_db

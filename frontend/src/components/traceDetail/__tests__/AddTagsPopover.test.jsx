@@ -158,6 +158,62 @@ describe("AddTagsPopover with a one-row selection", () => {
       [traceTagsUrl("trace-1")]: ["vip", "reviewed"],
       [traceTagsUrl("trace-2")]: ["reviewed"],
     });
+    await waitFor(() =>
+      expect(mocks.snackbarCalls).toContainEqual([
+        "Tags applied to 2 items",
+        { variant: "success" },
+      ]),
+    );
+  });
+
+  it("says how many rows were tagged when the server refuses some", async () => {
+    patch.mockImplementation((url) =>
+      url === traceTagsUrl("trace-2")
+        ? Promise.reject({ statusCode: 400, result: "Trace not found" })
+        : Promise.resolve({ data: {} }),
+    );
+    const onSuccess = vi.fn();
+    renderPopover({
+      onSuccess,
+      bulkItems: [
+        { id: "trace-1", type: "trace", currentTags: [] },
+        { id: "trace-2", type: "trace", currentTags: [] },
+        { id: "trace-3", type: "trace", currentTags: [] },
+      ],
+    });
+
+    await addTag("reviewed");
+
+    await waitFor(() =>
+      expect(mocks.snackbarCalls).toEqual([
+        [
+          "Tags applied to 2 of 3 items. 1 could not be tagged.",
+          { variant: "warning" },
+        ],
+      ]),
+    );
+    expect(onSuccess).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports a failure when no selected row could be tagged", async () => {
+    patch.mockRejectedValue({ statusCode: 400, result: "Trace not found" });
+    const onSuccess = vi.fn();
+    renderPopover({
+      onSuccess,
+      bulkItems: [
+        { id: "trace-1", type: "trace", currentTags: [] },
+        { id: "trace-2", type: "trace", currentTags: [] },
+      ],
+    });
+
+    await addTag("reviewed");
+
+    await waitFor(() =>
+      expect(mocks.snackbarCalls).toEqual([
+        ["Failed to update tags", { variant: "error" }],
+      ]),
+    );
+    expect(onSuccess).not.toHaveBeenCalled();
   });
 });
 

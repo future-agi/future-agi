@@ -11,6 +11,7 @@ from agentic_eval.core_evals.fi_utils.custom_code_pause import (
     PAUSED_MESSAGE,
     custom_code_paused,
 )
+from model_hub.services.experiment_run_sources import experiment_run_sources
 from model_hub.services.huggingface_capability import (
     HUGGINGFACE_IMPORT_UNAVAILABLE,
     huggingface_import_available,
@@ -29,6 +30,7 @@ from tfc.licensing.types import (
     derive_display_mode,
 )
 from tfc.utils.base_viewset import has_no_workspace_access
+from tfc.utils.default_on import on_unless_turned_off
 from tracer.services.collector_ingest import collector_grants_enabled
 from tracer.services.derived_metrics.feature_flag import metrics_enabled
 from tracer.services.export_storage import private_export_storage_refusal
@@ -130,6 +132,27 @@ class CapabilitiesView(APIView):
             **({} if export_refusal is None else {"reason": export_refusal}),
         }
 
+        # Stars follow the switch their own route reads. Metadata saves with the
+        # dataset's settings on every install.
+        for feature_id, display_name, available in (
+            (
+                "dataset_stars",
+                "Star datasets",
+                on_unless_turned_off("DSX_DATASET_STARS_ENABLED"),
+            ),
+            ("dataset_metadata", "Dataset metadata", True),
+        ):
+            features[feature_id] = {
+                "kind": FEATURE_KIND_SERVICE,
+                "display_name": display_name,
+                "allowed": available,
+                "reason_code": None
+                if available
+                else DenialReason.SERVICE_UNAVAILABLE.value,
+                "requires_network": False,
+                "oss_baseline": True,
+            }
+
         response_data: dict[str, object] = {
             "deployment_flavor": flavor.value,
             "display_mode": display_mode.value,
@@ -143,6 +166,7 @@ class CapabilitiesView(APIView):
                 settings.AGENT_FIX_OUTSIDE_ATTEMPTS_ENABLED
             ),
             "voice_provider_import_enabled": collector_grants_enabled(),
+            "experiment_run_sources": experiment_run_sources(workspace_id),
         }
 
         # A caller marked ``no_workspace_access`` (a member below organization

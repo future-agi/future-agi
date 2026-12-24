@@ -171,13 +171,30 @@ describe("CreateQueueDrawer status update", () => {
 describe("CreateQueueDrawer pairwise mode", () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it("does not offer the pairwise mode for a new queue", () => {
+  it("creates a pairwise queue without asking for labels", async () => {
+    const user = userEvent.setup();
     render(<CreateQueueDrawer open onClose={vi.fn()} />);
-
-    expect(screen.getByLabelText(/queue name/i)).toBeInTheDocument();
-    expect(screen.queryByRole("combobox", { name: /queue mode/i })).toBeNull();
-    expect(screen.queryByText(/pairwise/i)).toBeNull();
+    const modeField = screen.getByRole("combobox", { name: /queue mode/i });
+    expect(modeField).toHaveTextContent("Standard");
     expect(screen.getByText("Annotation Labels")).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText(/queue name/i), "Compare answers");
+    await user.click(modeField);
+    await user.click(screen.getByRole("option", { name: "Pairwise" }));
+
+    expect(screen.queryByText("Annotation Labels")).toBeNull();
+    expect(screen.getByText(/vote A, B or tie/i)).toBeInTheDocument();
+    await user.click(
+      screen.getByRole("button", { name: /create annotation queue/i }),
+    );
+
+    await waitFor(() => expect(mockCreateQueue).toHaveBeenCalledOnce());
+    expect(mockCreateQueue.mock.calls[0][0]).toMatchObject({
+      name: "Compare answers",
+      mode: "pairwise",
+    });
+    // The server refuses labels for such a queue.
+    expect(mockCreateQueue.mock.calls[0][0]).not.toHaveProperty("label_ids");
   });
 
   it("creates a standard queue from a copy of a standard one", async () => {
@@ -189,7 +206,10 @@ describe("CreateQueueDrawer pairwise mode", () => {
         editQueue={duplicateOf(ACTIVE_QUEUE)}
       />,
     );
-    expect(screen.queryByRole("combobox", { name: /queue mode/i })).toBeNull();
+    // The copied items are single items, so the copy keeps the mode.
+    const modeField = screen.getByRole("combobox", { name: /queue mode/i });
+    expect(modeField).toHaveTextContent("Standard");
+    expect(modeField).toHaveAttribute("aria-disabled", "true");
 
     await user.click(
       screen.getByRole("button", { name: /create annotation queue/i }),
@@ -265,6 +285,42 @@ describe("CreateQueueDrawer label requirement", () => {
     expect(mockCreateQueue).not.toHaveBeenCalled();
   });
 });
+
+describe("CreateQueueDrawer automatic assignment", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("keeps the queue's strategy, and refuses more than one submission per item with it", async () => {
+    const user = userEvent.setup();
+    render(
+      <CreateQueueDrawer
+        open
+        onClose={vi.fn()}
+        editQueue={{ ...ACTIVE_QUEUE, assignment_strategy: "round_robin" }}
+      />,
+    );
+    await user.click(screen.getByText("Advanced settings"));
+    expect(screen.getByRole("radio", { name: "Round Robin" })).toBeChecked();
+    expect(screen.queryByRole("radio", { name: "Load Balanced" })).toBeNull();
+
+    const count = screen.getByLabelText("Submissions per item");
+    await user.clear(count);
+    await user.type(count, "2");
+    await user.click(screen.getByRole("button", { name: /save changes/i }));
+    expect(
+      await screen.findByText(/Set this to 1, or choose the Manual strategy/),
+    ).toBeInTheDocument();
+    expect(mockUpdateQueue).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("radio", { name: "Manual" }));
+    await user.click(screen.getByRole("button", { name: /save changes/i }));
+    await waitFor(() => expect(mockUpdateQueue).toHaveBeenCalledOnce());
+    expect(mockUpdateQueue.mock.calls[0][0]).toMatchObject({
+      assignment_strategy: "manual",
+      annotations_required: 2,
+    });
+  });
+});
+
 describe("CreateQueueDrawer header close button", () => {
   beforeEach(() => {
     vi.clearAllMocks();

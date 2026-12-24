@@ -367,6 +367,7 @@ def record_attempt(
         deterministic_recorded_trace_ids,
         is_otel_enabled,
         record_item_recorded_trace,
+        store_trace_id,
     )
 
     otel_enabled = is_otel_enabled()
@@ -375,11 +376,20 @@ def record_attempt(
     )
     effective_trace_id = trace_id
     effective_root_span_id = root_span_id
-    if should_record_fallback and not effective_trace_id:
-        effective_trace_id, det_span_id = deterministic_recorded_trace_ids(
+    if should_record_fallback:
+        # The receipt is sealed over the ids the item keeps. The recorded trace
+        # below stores them in this form: sealed in another, the item no longer
+        # matches its own receipt, and its stored output can never be scored.
+        recorded = recorded_trace if isinstance(recorded_trace, dict) else {}
+        det_trace_id, det_span_id = deterministic_recorded_trace_ids(
             run.id, item.example_id, trial_number
         )
-        effective_root_span_id = effective_root_span_id or det_span_id
+        effective_trace_id = store_trace_id(
+            recorded.get("trace_id") or trace_id or det_trace_id
+        )
+        effective_root_span_id = str(
+            recorded.get("root_span_id") or root_span_id or det_span_id
+        ).strip()
 
     recorded_item = record_run_item_result(
         item_id=item.id,

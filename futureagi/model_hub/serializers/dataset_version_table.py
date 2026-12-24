@@ -1,9 +1,11 @@
 from rest_framework import serializers
 
-from model_hub.serializers.contracts import DatasetSortListQueryParamField
+from model_hub.serializers.contracts import (
+    DatasetGridFilterListQueryParamField,
+    DatasetSortListQueryParamField,
+)
 from tracer.serializers.filters import (
     StrictInputSerializer,
-    filter_list_query_param_field,
     json_object_query_param_field,
 )
 
@@ -14,7 +16,7 @@ class DatasetVersionTableQuerySerializer(StrictInputSerializer):
         default=0, min_value=0, max_value=2147483647
     )
     row_ids = serializers.CharField(required=False, allow_blank=True, default="")
-    filters = filter_list_query_param_field(required=False, default=list)
+    filters = DatasetGridFilterListQueryParamField(required=False, default=list)
     sort = DatasetSortListQueryParamField(required=False, default=list)
     search = json_object_query_param_field(required=False, default=dict)
     compare = serializers.ChoiceField(choices=["since", "in", "none"], default="since")

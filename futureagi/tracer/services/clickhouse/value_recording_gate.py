@@ -23,10 +23,12 @@ complete: an unverified URL value is left out of the picker, detail snapshot,
 or breakdown, while every other value is still served, instead of failing the
 whole read with a 503, a 400, or an unpublishable snapshot.
 
-A lookup or evidence read that failed or ran out of time (not a read-only lane,
-which is a standing setting) also sets ``errored`` on the verdicts. Exact
-snapshot producers mark their payload degraded on ``errored`` so a transient
-failure is retried instead of being cached as a complete snapshot.
+A lookup or evidence read that failed (not a read-only lane, which is a
+standing setting) also sets ``errored`` on the verdicts. Exact snapshot
+producers mark their payload degraded on ``errored`` so a transient failure is
+retried instead of being cached as a complete snapshot. A read stopped at its
+own read or time limit sets ``over_budget`` instead: the same read would be
+stopped again, so the snapshot is published without the values left unchecked.
 """
 
 from __future__ import annotations
@@ -37,8 +39,13 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 import structlog
+from clickhouse_driver.errors import ErrorCodes
 
-from tracer.services.clickhouse.read_budget import ReadDeadline
+from tracer.services.clickhouse.read_budget import (
+    ReadDeadline,
+    clickhouse_error_code,
+    is_read_budget_error,
+)
 
 if TYPE_CHECKING:
     from tracer.services.simulation_recordings import (
@@ -54,6 +61,9 @@ logger = structlog.get_logger(__name__)
 DEFAULT_URL_SOURCE_TRACES: int = 16
 # Fallback wall budget when a caller does not supply a ReadDeadline.
 DEFAULT_URL_VERDICT_WALL_MS: int = 5_000
+# The first and the smallest slice of a window one statement cannot read whole.
+# ``spans`` is sorted by the clock hour, so a shorter slice would read no less.
+_SLICE = timedelta(hours=1)
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 # Source trace lookup for scalar/expression span values. ``{value}`` and
@@ -104,15 +114,47 @@ class UrlValueVerdicts:
     served: frozenset[str]
     withheld: frozenset[str]
     omitted: frozenset[str]
-    # True when a lookup or evidence read failed or ran out of time, so some
-    # ``omitted`` values were never checked (a retry may serve them). A value
-    # with no source trace, or a read-only lane refusal, leaves it False.
+    # True when a lookup or evidence read failed, so some ``omitted`` values
+    # were never checked (a retry may serve them). A value with no source
+    # trace, or a read-only lane refusal, leaves it False.
     errored: bool = False
+    # True when a read was stopped at its own read or time limit, so some
+    # ``omitted`` values were never checked and a retry would stop there again.
+    over_budget: bool = False
 
     @property
     def complete(self) -> bool:
         """True when every requested value reached a recording verdict."""
         return not self.omitted
+
+    def joined(self, other: UrlValueVerdicts) -> UrlValueVerdicts:
+        """The verdicts of both, for two sets of values with none in common."""
+        return UrlValueVerdicts(
+            self.served | other.served,
+            self.withheld | other.withheld,
+            self.omitted | other.omitted,
+            errored=self.errored or other.errored,
+            over_budget=self.over_budget or other.over_budget,
+        )
+
+
+def is_over_budget(exc: BaseException) -> bool:
+    """Whether ``exc``, or an error it was raised from, is a read or time limit."""
+    cause: BaseException | None = exc
+    while cause is not None:
+        if isinstance(cause, Exception) and is_read_budget_error(cause):
+            return True
+        cause = cause.__cause__
+    return False
+
+
+def _shorter_may_fit(exc: Exception) -> bool:
+    """Whether the statement hit a cap of its own that a shorter window may keep."""
+    from tracer.services.simulation_recordings import is_cap_overrun
+
+    return (
+        is_cap_overrun(exc) or clickhouse_error_code(exc) == ErrorCodes.TIMEOUT_EXCEEDED
+    )
 
 
 def value_holds_a_url(value: Any) -> bool:
@@ -138,9 +180,12 @@ def value_holds_a_url(value: Any) -> bool:
     return False
 
 
+def _aware(moment: datetime) -> datetime:
+    return moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
+
+
 def _micros(moment: datetime) -> int:
-    aware = moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
-    return (aware - _EPOCH) // timedelta(microseconds=1)
+    return (_aware(moment) - _EPOCH) // timedelta(microseconds=1)
 
 
 def _source_batches(
@@ -176,6 +221,7 @@ def _source_traces(
     limit: int,
     execute: EvidenceExecute,
     deadline: ReadDeadline,
+    half_the_time: bool = False,
 ) -> tuple[dict[str, list[TraceKey]], set[TraceKey]]:
     from tracer.services import simulation_recordings as recordings
 
@@ -229,7 +275,9 @@ def _source_traces(
             statement,
             params,
             recordings.evidence_statement_settings(limit * len(batch)),
-            int(deadline.remaining_ms()),
+            # A statement that may be asked again for a shorter window leaves
+            # half of the time for that.
+            deadline.remaining_ms() // (2 if half_the_time else 1),
         )
         for row in rows:
             value = row.get("sv_value")
@@ -316,6 +364,7 @@ def decide_url_values(
     memo: dict[Any, Any] | None = None,
     source_trace_limit: int = DEFAULT_URL_SOURCE_TRACES,
     value_to_attribute: Mapping[str, Any] | None = None,
+    slice_over_budget: bool = False,
 ) -> UrlValueVerdicts:
     """Decide which URL-bearing ``values`` have a keeping source trace.
 
@@ -326,9 +375,17 @@ def decide_url_values(
     - ``omitted`` values had no source trace found or could not be verified
       (``complete == False``); callers drop them like withheld values.
 
-    ``errored`` is True when a lookup or evidence read failed or ran out of
-    time; a read-only lane refusal (``TraceEvidenceLaneDeclined``) is a
-    standing setting and leaves it False.
+    ``errored`` is True when a lookup or evidence read failed; a read-only
+    lane refusal (``TraceEvidenceLaneDeclined``) is a standing setting and
+    leaves it False. ``over_budget`` is True when one was stopped at a read or
+    time limit.
+
+    With ``slice_over_budget``, a window one statement cannot read whole is
+    read again in slices, newest first: from the last hour, each slice twice
+    as long as the one before while the limits hold. A value is decided by the
+    same ``source_trace_limit`` most recent traces as from one statement, and
+    leaves the older slices as soon as it is decided. When the time is up, or
+    one hour alone is over the limit, the open values are ``omitted``.
     """
     from tracer.services import simulation_recordings as recordings
 
@@ -356,68 +413,116 @@ def decide_url_values(
     withheld_values: set[str] = set()
     omitted: set[str] = set()
     errored = False
+    over_budget = False
     todo: list[str] = list(unique_values)
+    # The withheld traces of each open value, over the slices of one pass.
+    seen: dict[str, list[TraceKey]] = {}
 
-    for pass_index, (pass_start, pass_end) in enumerate(passes):
+    def decide(
+        wanted: list[str], start: datetime | None, end: datetime | None, may_slice: bool
+    ) -> list[str]:
+        """Decide ``wanted`` by their traces in one window, on top of those
+        ``seen`` in newer slices. Returns the values still open."""
+        sources, resource_marked = _source_traces(
+            wanted,
+            projects=projects,
+            value_sql=value_sql,
+            held_sql=held_sql,
+            attribute_key=attribute_key,
+            window_start=start,
+            window_end=end,
+            use_tag_array=use_tag_array,
+            limit=limit,
+            execute=execute,
+            deadline=active_deadline,
+            half_the_time=may_slice,
+        )
+        # Never more than the ``limit`` most recent traces of a value, however
+        # many slices they come from.
+        new = {
+            value: [key for key in keys if key not in seen.get(value, ())][
+                : limit - len(seen.get(value, ()))
+            ]
+            for value, keys in sources.items()
+        }
+        withheld = _withheld_traces(
+            new,
+            attribute_key=attribute_key,
+            value_to_attribute=value_to_attribute,
+            organization=organization,
+            execute=execute,
+            deadline=active_deadline,
+            memo=active_memo,
+            resource_marked=resource_marked,
+        )
+        still_open: list[str] = []
+        for value in wanted:
+            keys = new.get(value, [])
+            if any(key not in withheld for key in keys):
+                served.add(value)
+                continue
+            held = seen.setdefault(value, [])
+            held.extend(keys)
+            if len(held) >= limit:
+                withheld_values.add(value)
+            else:
+                still_open.append(value)
+        return still_open
+
+    for pass_start, pass_end in passes:
         if not todo:
             break
-        is_last_pass = pass_index == len(passes) - 1
+        seen.clear()
+        may_slice = (
+            slice_over_budget and pass_start is not None and pass_end is not None
+        )
         try:
-            sources, resource_marked = _source_traces(
-                todo,
-                projects=projects,
-                value_sql=value_sql,
-                held_sql=held_sql,
-                attribute_key=attribute_key,
-                window_start=pass_start,
-                window_end=pass_end,
-                use_tag_array=use_tag_array,
-                limit=limit,
-                execute=execute,
-                deadline=active_deadline,
-            )
-            withheld = _withheld_traces(
-                sources,
-                attribute_key=attribute_key,
-                value_to_attribute=value_to_attribute,
-                organization=organization,
-                execute=execute,
-                deadline=active_deadline,
-                memo=active_memo,
-                resource_marked=resource_marked,
-            )
+            try:
+                todo = decide(todo, pass_start, pass_end, may_slice)
+            except Exception as exc:  # noqa: BLE001 - only a cap is asked in slices
+                if not may_slice or not _shorter_may_fit(exc):
+                    raise
+                bottom, top = _aware(pass_start), _aware(pass_end)
+                if top - bottom <= _SLICE:
+                    raise
+                width, widest = _SLICE, (top - bottom) / 2
+                while todo and top > bottom:
+                    start = max(
+                        bottom,
+                        (top - width).replace(minute=0, second=0, microsecond=0),
+                    )
+                    try:
+                        todo = decide(todo, start, top, True)
+                    except Exception as slice_exc:  # noqa: BLE001 - as above
+                        if width <= _SLICE or not _shorter_may_fit(slice_exc):
+                            raise
+                        width = widest = max(_SLICE, width / 2)
+                        continue
+                    top = start
+                    width = max(_SLICE, min(width * 2, widest))
         except Exception as exc:  # noqa: BLE001 - no verdict: values omitted
+            over_budget = is_over_budget(exc)
             logger.warning(
                 "url_value_recording_verdict_unverified",
                 values=len(todo),
                 error_type=type(exc).__name__,
+                over_budget=over_budget,
             )
-            errored = not isinstance(exc, recordings.TraceEvidenceLaneDeclined)
+            errored = not over_budget and not isinstance(
+                exc, recordings.TraceEvidenceLaneDeclined
+            )
             omitted.update(todo)
             todo = []
             break
 
-        undecided: list[str] = []
-        for value in todo:
-            keys = sources.get(value, [])
-            if any(key not in withheld for key in keys):
-                served.add(value)
-            elif is_last_pass or len(keys) >= limit:
-                if keys:
-                    withheld_values.add(value)
-                else:
-                    omitted.add(value)
-            else:
-                undecided.append(value)
-        todo = undecided
-
-    if todo:
-        omitted.update(todo)
+    for value in todo:
+        (withheld_values if seen.get(value) else omitted).add(value)
     return UrlValueVerdicts(
         frozenset(served),
         frozenset(withheld_values),
         frozenset(omitted),
         errored=errored,
+        over_budget=over_budget,
     )
 
 

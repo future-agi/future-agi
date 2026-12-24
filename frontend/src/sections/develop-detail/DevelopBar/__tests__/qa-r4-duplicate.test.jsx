@@ -19,6 +19,9 @@ const mocks = vi.hoisted(() => ({
   role: "owner",
   // Shipped, the workspace copy-and-move capability is on.
   duplicateMove: true,
+  // The first page of the workspace's datasets, and this dataset's own details.
+  listed: [],
+  details: undefined,
 }));
 vi.mock("src/sections/develop/realBackendCaps", async (importOriginal) => {
   const actual = await importOriginal();
@@ -58,11 +61,10 @@ vi.mock("src/api/develop/develop-detail", () => ({
   getDatasetQueryOptions: () => ({}),
 }));
 vi.mock("src/sections/develop/hooks/useDatasetsList", () => ({
-  useDatasetsList: () => ({
-    data: {
-      items: [{ id: "source-id", name: "Source", numberOfDatapoints: 1 }],
-    },
-  }),
+  useDatasetsList: () => ({ data: { items: mocks.listed } }),
+}));
+vi.mock("src/sections/develop/organize/useDatasetDetails", () => ({
+  useDatasetDetails: () => ({ data: mocks.details }),
 }));
 vi.mock("src/sections/common/Access/useDatasetAccess", () => ({
   default: () => ({}),
@@ -108,7 +110,11 @@ vi.mock("src/sections/common/ux/oneview/MenuItems", () => ({
     ) : null,
 }));
 vi.mock("src/sections/develop/DuplicateDataset/DuplicateDataset", () => ({
-  default: () => <div role="dialog">Prototype history and transfer</div>,
+  default: ({ selected }) => (
+    <div role="dialog" data-dataset={`${selected.id}:${selected.name}`}>
+      Prototype history and transfer
+    </div>
+  ),
 }));
 vi.mock("../../DatasetSelectDropDown", () => ({ default: () => null }));
 vi.mock("../../CompareDatasetDrawer", () => ({ default: () => null }));
@@ -138,6 +144,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.role = "owner";
   mocks.duplicateMove = true;
+  mocks.listed = [{ id: "source-id", name: "Source", numberOfDatapoints: 1 }];
+  mocks.details = undefined;
   mocks.clone.mockResolvedValue({
     data: { result: { dataset_name: "Copy of Source" } },
   });
@@ -220,6 +228,37 @@ describe("LC-03 real header duplicates without prototype history or transfer", (
     await mocks.commands.find((c) => c.id === "dataset.duplicate").run();
     await waitFor(() => expect(screen.getByRole("dialog")).toBeTruthy());
     expect(mocks.clone).not.toHaveBeenCalled();
+  });
+  it.each([true, false])(
+    "duplicates a dataset that is not on the list's first page (dialog: %s)",
+    async (dialog) => {
+      mocks.duplicateMove = dialog;
+      mocks.listed = [{ id: "another-id", name: "Another" }];
+      mocks.details = { id: "source-id", name: "Far down the list" };
+      openMenu();
+      const door = screen.getByRole("button", { name: "Duplicate" });
+      expect(door).not.toBeDisabled();
+      fireEvent.click(door);
+      if (dialog) {
+        expect(screen.getByRole("dialog")).toHaveAttribute(
+          "data-dataset",
+          "source-id:Far down the list",
+        );
+        return;
+      }
+      await waitFor(() =>
+        expect(mocks.clone).toHaveBeenCalledExactlyOnceWith("source-id"),
+      );
+      expect(mocks.notify).toHaveBeenCalledWith(
+        'Duplicated "Far down the list" as "Copy of Source"',
+        expect.objectContaining({ variant: "success" }),
+      );
+    },
+  );
+  it("waits for the dataset's name before it offers a copy", () => {
+    mocks.listed = [];
+    openMenu();
+    expect(screen.getByRole("button", { name: "Duplicate" })).toBeDisabled();
   });
   it("keeps viewers out of both duplicate entry points", () => {
     mocks.role = "viewer";

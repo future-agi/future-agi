@@ -61,6 +61,9 @@ export default function usePartialNodeUpdate() {
         apiPayload = buildPatchPayload(updateData, config);
       } else if (node?.type === NODE_TYPES.HTTP_REQUEST) {
         apiPayload = buildHttpRequestPatchPayload(updateData);
+      } else if (node?.type === NODE_TYPES.API_STEP) {
+        // Its settings are not edited here: sending any would replace them.
+        apiPayload = { name: updateData.label };
       } else {
         apiPayload = buildAgentPatchPayload(updateData);
       }

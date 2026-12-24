@@ -373,7 +373,14 @@ def test_update_cell_value_view_reads_own_bucket_audio_for_real_dataset_org(
     endpoint = f"/model-hub/develops/{env.active_ds.id}/update_cell_value/"
 
     try:
-        for own_key in (env.active_ds_key, env.active_rec_key):
+        for own_key in (
+            env.active_ds_key,
+            env.active_rec_key,
+            # A simulated call's recording kept under the organization, and
+            # generated speech, which names no organization.
+            f"call-recordings/{env.active_org.id}/{uuid.uuid4()}/1_recording.mp3",
+            f"tempcust/{uuid.uuid4()}.mp3",
+        ):
             env.storage_client.get_object.reset_mock()
             own_url = env.storage_url(own_key)
             resp = client.post(
@@ -428,7 +435,12 @@ def test_update_cell_value_view_reads_own_bucket_audio_for_real_dataset_org(
         assert unlinked_cell.value == upload_url
 
         # Keys owned by user.organization (home_org) are refused before get_object.
-        for home_key in (env.home_ds_key, env.home_rec_key, env.home_upload_key):
+        for home_key in (
+            env.home_ds_key,
+            env.home_rec_key,
+            env.home_upload_key,
+            f"call-recordings/{env.home_org.id}/{uuid.uuid4()}/1_recording.mp3",
+        ):
             env.storage_client.get_object.reset_mock()
             refused_resp = client.post(
                 endpoint,

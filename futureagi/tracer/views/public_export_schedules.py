@@ -12,8 +12,8 @@ unlike the app's ``PATCH``, writes no audit row.
 Resume re-checks the stored settings as the app's ``PATCH {"enabled": true}``
 does (the export query, the export fields and the warehouse format rule), on a
 running schedule too, and answers 400 with the app's message without enabling
-it. Pause checks nothing, so a schedule whose settings went stale can still be
-stopped; the app's ``PATCH`` refuses to pause such a schedule.
+it. Pause checks nothing, as the app's ``PATCH {"enabled": false}``, so a
+schedule whose settings went stale can still be stopped.
 
 Pause and resume spend their own budget
 (``TRACER_PUBLIC_EXPORT_SCHEDULE_WRITE_*_THROTTLE_RATE``), apart from the reads.
@@ -179,8 +179,7 @@ class _ScheduleSwitchView(_ScheduleView):
     A no-op switch answers 200 and writes no audit row, unlike the app's
     ``PATCH``, which writes one for every change it accepts. Resume runs the
     app's validation of the stored settings, on a running schedule too; pause
-    runs none, so a broken schedule can always be stopped (the app's ``PATCH``
-    refuses to pause it).
+    runs none, so a broken schedule can always be stopped.
     """
 
     permission_classes = [IsAuthenticated, PublicApiWriteScope]
@@ -259,8 +258,8 @@ class PublicExportScheduleResumeView(_ScheduleSwitchView):
         operation_id="tracer_public_v1_export_schedules_resume",
         operation_summary="Resume a scheduled export",
         operation_description=(
-            "Switches the schedule on; the next run is one interval after the "
-            "last run (or creation). The stored settings are checked as the "
+            "Switches the schedule on; `next_run_at` says when its next run is "
+            "due. The stored settings are checked as the "
             "app checks them; settings it would refuse answer 400 and the "
             "schedule stays as it was. Resuming a running schedule with valid "
             "settings answers 200 unchanged. Needs a full key whose user may "

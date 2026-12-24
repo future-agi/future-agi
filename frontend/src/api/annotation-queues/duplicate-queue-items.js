@@ -18,7 +18,8 @@ function extractPageItems(response) {
     : Array.isArray(result)
       ? result
       : [];
-  const count = typeof result.count === "number" ? result.count : results.length;
+  const count =
+    typeof result.count === "number" ? result.count : results.length;
   return { results, count };
 }
 
@@ -104,14 +105,23 @@ export async function copyAnnotationQueueItems({
 
   let totalCopied = 0;
   let failedBatches = 0;
-  for (let i = 0; i < entries.length; i += BATCH_SIZE) {
-    const batch = entries.slice(i, i + BATCH_SIZE);
+  const copyBatch = async (batch) => {
     try {
       await axios.post(endpoint, { [payloadKey]: batch });
       totalCopied += batch.length;
-    } catch {
+    } catch (error) {
+      const status = error?.statusCode ?? error?.response?.status;
+      // One source that is gone refuses a whole batch of pairs (400), so the
+      // other pairs of the batch are copied one by one.
+      if (isPairwise && status === 400 && batch.length > 1) {
+        for (const entry of batch) await copyBatch([entry]);
+        return;
+      }
       failedBatches += 1;
     }
+  };
+  for (let i = 0; i < entries.length; i += BATCH_SIZE) {
+    await copyBatch(entries.slice(i, i + BATCH_SIZE));
   }
 
   return { totalCopied, failedBatches, unmappedCount };

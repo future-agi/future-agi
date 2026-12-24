@@ -22,7 +22,7 @@ const externalExperimentRunResultsIngest = (...args) => {
   return generatedApi.externalExperimentRunResultsIngest(...args);
 };
 
-function newRunUuid() {
+export function newRunUuid() {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function")
     return crypto.randomUUID();
   return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
@@ -48,7 +48,9 @@ function unwrap(response, fallbackMessage) {
 
 /**
  * Create a pinned external run and ingest all uploaded results in <=100-item
- * batches through the contracted /model-hub/experiment-runs/ endpoints.
+ * batches through the contracted /model-hub/experiment-runs/ endpoints. The
+ * same `runId` and items sent again continue that run: both calls replay.
+ * @param {object} p  items: resolveUploadedRows' (upload-rows.js)
  */
 export async function createUploadedResultsRun({
   runId = newRunUuid(),

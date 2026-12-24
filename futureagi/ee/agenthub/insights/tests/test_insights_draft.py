@@ -4,9 +4,31 @@ from types import SimpleNamespace
 
 import pytest
 
-from ee.agenthub.insights import draft
+from ee.agenthub.insights import draft, units
 
 pytestmark = pytest.mark.unit
+
+
+def test_a_long_example_says_what_it_leaves_out(monkeypatch):
+    whole = "User: List them all.\nAssistant: " + "one more, " * 1000 + "done."
+    monkeypatch.setattr(
+        draft, "load_units", lambda *_args: {"s1": SimpleNamespace(content=whole)}
+    )
+    asked = []
+    monkeypatch.setattr(
+        draft, "chat_json", lambda _system, prompt, **_: asked.append(prompt) or {}
+    )
+    draft.draft_config(
+        project_id="p",
+        unit="sessions",
+        lens_key="failures",
+        goal="",
+        agent_description="",
+        sample_ids=["s1"],
+    )
+    (prompt,) = asked
+    assert len(units.CUT_NOTE.findall(prompt)) == 1
+    assert "Assistant: one more, " in prompt and "one more, done." in prompt
 
 
 def test_a_drafted_attribute_never_filters_the_report(monkeypatch):

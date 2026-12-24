@@ -10,23 +10,11 @@ import {
   valueLabel,
 } from "./datasetFields";
 import { META_COLUMN_PREFIX } from "../datasetList";
-import { isRealBackend } from "../realBackendCaps";
-import { isSurfaceShown } from "src/launch/launchSwitch";
 import {
   parseFilters,
   serializeFilters,
 } from "src/sections/common/ListFilter/listFilterModel";
 import { NOT_IN_RELEASE } from "src/components/NotInRelease/notInRelease";
-
-// A field no dataset can hold here would only empty the list: stars and
-// attached agents have their own surfaces, and the real datasets/query
-// reads no baseline or best run (dataset_query.py _entry_field_value).
-const canHold = {
-  starred: () => isSurfaceShown("list.organize.star"),
-  agent: () => isSurfaceShown("list.organize.agents"),
-  baseline: () => !isRealBackend(),
-  best: () => !isRealBackend(),
-};
 
 /**
  * The fields the toolbar offers: the answered ones + one per metadata key.
@@ -34,7 +22,7 @@ const canHold = {
  * dataset) keeps a key and its type while a search narrows the facets.
  */
 export const listFields = (facets, metadataTypes) => [
-  ...ANSWERED_DATASET_FIELDS.filter((f) => canHold[f.id]?.() ?? true),
+  ...ANSWERED_DATASET_FIELDS,
   ...metadataFields(facets?.metadata, metadataTypes),
 ];
 
@@ -114,6 +102,8 @@ export const savedListState = (view) => ({
   size: view?.size,
   f: view?.f ?? "",
   group: view?.group ?? "",
+  // The rail's Starred pick, when it is on.
+  ...(view?.starred ? { starred: true } : {}),
 });
 
 /** A saved view's state applied to the list: the page goes back to 0. */
@@ -123,6 +113,7 @@ export const applySavedListState = (state) => ({
   ...(state?.size ? { size: state.size } : {}),
   f: state?.f ?? "",
   group: state?.group ?? "",
+  ...(state?.starred ? { starred: true } : {}),
   page: 0,
 });
 

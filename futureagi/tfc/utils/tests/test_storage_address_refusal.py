@@ -508,6 +508,70 @@ def test_the_duration_probe_reads_our_own_object_by_key(network):
     network.open_pool.assert_not_called()
 
 
+CALL = "6a6a6a6a-6a6a-4a6a-8a6a-6a6a6a6a6a6a"
+OTHER_CALL = "6b6b6b6b-6b6b-4b6b-8b6b-6b6b6b6b6b6b"
+
+
+def _calls_and_no_projects():
+    """Owner lookups for CALL (ORG's) and OTHER_CALL (OTHER_ORG's)."""
+    calls: dict[str, str] = {CALL: ORG, OTHER_CALL: OTHER_ORG}
+    return (
+        patch("tfc.utils.storage._organization_of_project", return_value=None),
+        patch("tfc.utils.storage._organization_of_call", side_effect=calls.get),
+    )
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        # Generated speech, which names no organization.
+        f"tempcust/{UPLOAD}.mp3",
+        # A simulated call's recording in each form its writers give it.
+        f"call-recordings/{ORG}/{CALL}/20261224T080000_recording.mp3",
+        f"call-recordings/unknown-project/vapi/{CALL}/v1-recording.wav",
+        f"call-recordings/{CALL}/1700000000_recording.mp3",
+    ],
+)
+def test_our_own_audio_link_put_into_a_dataset_is_kept(network, key):
+    own: str = f"https://files.example.test/{BUCKET}/{key}"
+    network.client.get_object.return_value.read.side_effect = [AUDIO, b""]
+    projects, calls = _calls_and_no_projects()
+    with (
+        projects,
+        calls,
+        patch("tfc.utils.storage.get_audio_duration", return_value=2.5) as measure,
+    ):
+        assert storage.upload_audio_to_s3_duration(own, org_id=ORG) == (own, 2.5)
+    measure.assert_called_once_with(AUDIO)
+    network.client.get_object.assert_called_once_with(BUCKET, key)
+    network.open_pool.assert_not_called()
+    network.client.put_object.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        f"call-recordings/{OTHER_ORG}/{CALL}/20261224T080000_recording.mp3",
+        f"call-recordings/unknown-project/vapi/{OTHER_CALL}/v1-recording.wav",
+        f"call-recordings/{OTHER_CALL}/1700000000_recording.mp3",
+        # Not the ownerless upload form: a name no writer gives, a folder with
+        # another organization's id, audio cut for an evaluation.
+        "tempcust/notes.mp3",
+        f"tempcust/{UPLOAD}/{UPLOAD}.mp3",
+        f"tempaudio/{UPLOAD}",
+        f"harness-design-documents/{UPLOAD}.mp3",
+    ],
+)
+def test_an_audio_link_of_another_owner_is_not_measured(network, key):
+    projects, calls = _calls_and_no_projects()
+    with projects, calls, pytest.raises(OwnStorageAudioRefused):
+        storage.upload_audio_to_s3_duration(
+            f"https://files.example.test/{BUCKET}/{key}", org_id=ORG
+        )
+    network.client.get_object.assert_not_called()
+    network.open_pool.assert_not_called()
+
+
 def test_the_duration_probe_downloads_other_urls_without_the_opt_out(network):
     # Our bucket on our host, but no key parses: a query string, on the port
     # the endpoint listens on (refused), and another port (downloaded).

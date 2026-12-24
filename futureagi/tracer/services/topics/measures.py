@@ -98,6 +98,8 @@ BUCKET_OF = {
     "unclear": "unclear",
 }
 FEELINGS = ("satisfied", "neutral", "confused", "frustrated")
+# What the reader is told to answer where the agent fell short of nothing.
+NO_PROBLEM_ANSWER = "none"
 SIGNALS = ("reasked", "corrected", "left_mid", "asked_human")
 # Attributes every fact carries for Split by, not for measuring.
 SYSTEM_DIMS = frozenset(
@@ -510,6 +512,15 @@ def _error_q(prefix: str) -> Q:
     return Q(**{f"{count}__gt": 0}) | (
         missing & Q(**{_f(prefix, "failure_present"): True})
     )
+
+
+def no_problem_q(prefix: str = "") -> Q:
+    """The reading found nothing the agent did wrong: Where it falls short is
+    answered with nothing, or with the word the reader is told to say then
+    ('None.' and "'none'" too), whichever a stored reading kept."""
+    answer = f"{prefix}lens_readings__short__answer"
+    word = rf"^\W*{NO_PROBLEM_ANSWER}\W*$"
+    return Q(**{answer: ""}) | Q(**{f"{answer}__iregex": word})
 
 
 # Shared with analytics' grouped reads.

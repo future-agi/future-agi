@@ -5,10 +5,25 @@ import React from "react";
 import PropTypes from "prop-types";
 import { TYPED_EDITORS, hasTypedEditor } from "./typedViews";
 
-export default function TypedEvalEditor({ evalType, name, onSave, saving }) {
+export default function TypedEvalEditor({
+  evalType,
+  name,
+  onSave,
+  saving,
+  draft,
+  onDraftChange,
+}) {
   const Editor = TYPED_EDITORS[evalType];
   if (!hasTypedEditor(evalType)) return null;
-  return <Editor name={name} onSave={onSave} saving={saving} />;
+  return (
+    <Editor
+      name={name}
+      onSave={onSave}
+      saving={saving}
+      draft={draft}
+      onDraftChange={onDraftChange}
+    />
+  );
 }
 
 TypedEvalEditor.propTypes = {
@@ -16,4 +31,6 @@ TypedEvalEditor.propTypes = {
   name: PropTypes.string,
   onSave: PropTypes.func,
   saving: PropTypes.bool,
+  draft: PropTypes.object,
+  onDraftChange: PropTypes.func,
 };

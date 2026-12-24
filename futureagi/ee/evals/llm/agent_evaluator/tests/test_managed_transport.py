@@ -147,6 +147,9 @@ _OPERATOR_ENV = {
     "ANTHROPIC_API_KEY": "operator-env-anthropic-key",
     "FALCON_AI_API_KEY": "operator-env-falcon-key",
     "FALCON_AI_LLM_URL": "https://internal.operator.example",
+    # The names alone, as the settings template ships them.
+    "FALCON_AI_PROVIDER": "bedrock",
+    "FALCON_AI_MODEL": "your-model-id",
     "AGENTCC_GATEWAY_URL": "http://operator-gateway:8080",
     "AGENTCC_INTERNAL_URL": "http://operator-internal:8080",
     "AGENTCC_INTERNAL_API_KEY": "operator-internal-key",

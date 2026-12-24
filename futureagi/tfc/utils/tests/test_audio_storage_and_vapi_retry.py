@@ -247,6 +247,8 @@ def test_update_cell_value_view_passes_verified_dataset_org_for_null_dataset_cel
             "model_hub.services.dataset_validators.validate_column_is_editable",
             return_value=(True, None),
         ),
+        # This dataset declares no schema that could refuse the edit.
+        patch("model_hub.views.develop_dataset.cell_edit_refusal", return_value=None),
         patch(
             "model_hub.views.develop_dataset.upload_audio_to_s3_duration",
             return_value=(audio_url, 4.2),

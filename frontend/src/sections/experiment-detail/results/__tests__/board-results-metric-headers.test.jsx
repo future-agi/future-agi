@@ -145,6 +145,8 @@ it("shows the same named run mean as the leaderboard drawer", () => {
     within(container).queryByText(drawerLatency.textContent),
   ).toBeInTheDocument();
   expect(within(container).getByText("Run mean")).toBeInTheDocument();
+  // The run's own rule ("max") did not make this number, so it is not named.
+  expect(within(container).queryByText("Best")).toBeNull();
 });
 
 it("uses the results mean when the board is unavailable and the run reducer is empty", () => {

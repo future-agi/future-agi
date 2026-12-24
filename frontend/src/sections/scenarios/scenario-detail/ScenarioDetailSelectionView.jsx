@@ -9,16 +9,28 @@ import { useRefreshScenarioGrid } from "./useRefreshScenarioGrid";
 import { useDevelopSelectedRowsStoreShallow } from "src/sections/develop-detail/states";
 import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
-import axios, { endpoints } from "src/utils/axios";
 import { Events, PropertyName } from "src/utils/Mixpanel";
 import { enqueueSnackbar } from "src/components/snackbar";
 import CustomDialog from "src/sections/develop-detail/Common/CustomDialog/CustomDialog";
 import DeleteRowAction from "src/sections/develop-detail/DataTab/Delete/DeleteRowAction";
-import { useMemo } from "react";
+import {
+  SelectionUnresolved,
+  deleteSelectedRows,
+  selectedCount as countSelected,
+  selectionProblem,
+  takeSelection,
+} from "src/sections/develop-detail/DataTab/DataGrid/selectionRows";
+import {
+  isConflict,
+  refusalSentence,
+  rowsWord,
+} from "src/sections/develop-detail/DataTab/Versions/classicWrites";
 import PropTypes from "prop-types";
 
 const ScenarioDetailSelectionView = ({ dataset }) => {
-  const [isDelete, setIsDelete] = useState(false);
+  // The selection the open confirm names (takeSelection), or null. Exactly
+  // that one is deleted, whatever filter or search the grid had on.
+  const [confirmed, setConfirmed] = useState(null);
 
   const { scenarioId } = useParams();
   const refreshGrid = useRefreshScenarioGrid(scenarioId);
@@ -33,43 +45,70 @@ const ScenarioDetailSelectionView = ({ dataset }) => {
 
   const { gridApi } = useDevelopDetailContext();
 
-  const { mutate: onDeleteDatasetRow, isPending: isDeleting } = useMutation({
-    mutationFn: () => {
-      const selectedIds = toggledNodes;
+  const unCheckedHandler = () => {
+    resetSelectedRows();
+    gridApi.current?.deselectAll();
+  };
 
-      return axios.delete(endpoints.develop.deleteDatasetRow(dataset), {
-        data: { row_ids: selectedIds, selected_all_rows: selectAll },
-      });
-    },
-    onSuccess: () => {
-      const selectedIds = toggledNodes;
+  const { mutate: onDeleteDatasetRow, isPending: isDeleting } = useMutation({
+    // Reported here, so the app's own error toast stays quiet.
+    meta: { errorHandled: true },
+    mutationFn: deleteSelectedRows,
+    onSuccess: (deleted, taken) => {
       trackEvent(Events.deleteRowSuccessful, {
-        [PropertyName.deleteRow]: {
-          selectedRow: selectedIds,
-        },
+        [PropertyName.deleteRow]: taken.selectAll
+          ? { selectedAllExcept: taken.toggledNodes }
+          : { selectedRow: taken.toggledNodes },
       });
-      setIsDelete(false);
+      setConfirmed(null);
       unCheckedHandler();
       refreshGrid();
-      enqueueSnackbar("Rows deleted successfully", {
-        variant: "success",
+      enqueueSnackbar(
+        deleted == null
+          ? "Rows deleted successfully"
+          : `${rowsWord(deleted)} deleted`,
+        { variant: "success" },
+      );
+    },
+    onError: (error) => {
+      setConfirmed(null);
+      enqueueSnackbar(refusalSentence(error, "Couldn't delete the rows."), {
+        variant: "error",
       });
+      // The page and the server count other rows: select again, on new ones.
+      if (isConflict(error) || error instanceof SelectionUnresolved) {
+        unCheckedHandler();
+        refreshGrid();
+      }
     },
   });
 
-  const unCheckedHandler = () => {
-    resetSelectedRows();
-    gridApi.current.deselectAll();
+  const askToDelete = () => {
+    trackEvent(Events.deleteRowClicked);
+    try {
+      setConfirmed(
+        takeSelection({
+          datasetId: dataset,
+          api: gridApi.current,
+          selectAll,
+          toggledNodes,
+          versioned: false,
+        }),
+      );
+    } catch (error) {
+      enqueueSnackbar(
+        selectionProblem(error, "Couldn't read the selected rows."),
+        { variant: "error" },
+      );
+      refreshGrid();
+    }
   };
 
-  const selectedCount = useMemo(() => {
-    const context = gridApi.current.getGridOption("context");
-    if (selectAll) {
-      return context.totalRowCount - toggledNodes.length;
-    } else {
-      return toggledNodes.length;
-    }
-  }, [toggledNodes, selectAll, gridApi]);
+  const selectedCount = countSelected({
+    selectAll,
+    toggledNodes,
+    total: gridApi.current?.getGridOption("context")?.totalRowCount,
+  });
 
   return (
     <>
@@ -81,26 +120,23 @@ const ScenarioDetailSelectionView = ({ dataset }) => {
             label: "Delete",
             icon: "solar:trash-bin-trash-linear",
             disabled: !RolePermission.DATASETS[PERMISSIONS.DELETE][role],
-            onClick: () => {
-              trackEvent(Events.deleteRowClicked);
-              setIsDelete(!isDelete);
-            },
+            onClick: askToDelete,
           },
         ]}
       />
 
-      {isDelete && (
+      {confirmed && (
         <CustomDialog
-          title={`Delete Row${selectedCount > 1 ? `s` : ""}`}
+          title={`Delete Row${confirmed.count > 1 ? `s` : ""}`}
           color="error"
           actionButton="Delete"
-          open={isDelete}
+          open
           preTitleIcon="solar:trash-bin-trash-bold"
-          onClose={() => setIsDelete((prev) => !prev)}
+          onClose={() => setConfirmed(null)}
           loading={isDeleting}
-          onClickAction={() => onDeleteDatasetRow()}
+          onClickAction={() => onDeleteDatasetRow(confirmed)}
         >
-          <DeleteRowAction selectedCount={selectedCount} />
+          <DeleteRowAction selectedCount={confirmed.count} />
         </CustomDialog>
       )}
     </>

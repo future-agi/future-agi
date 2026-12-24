@@ -86,9 +86,21 @@ function QueryReadStatus({
   hasSnapshot,
   retryUnavailable,
   pollingPaused,
+  omittedGroups = 0,
 }) {
   if (!unavailable || (hasSnapshot && !retryUnavailable && !pollingPaused)) {
-    return null;
+    if (!omittedGroups) return null;
+    return (
+      <Typography
+        variant="caption"
+        color="text.secondary"
+        sx={{ width: "100%", px: 1, pt: 0.5, textAlign: "center" }}
+      >
+        {omittedGroups === 1
+          ? "1 group with a link is not shown because it could not be checked for private recordings."
+          : `${omittedGroups} groups with links are not shown because they could not be checked for private recordings.`}
+      </Typography>
+    );
   }
 
   return (
@@ -112,6 +124,7 @@ QueryReadStatus.propTypes = {
   hasSnapshot: PropTypes.bool,
   retryUnavailable: PropTypes.bool,
   pollingPaused: PropTypes.bool,
+  omittedGroups: PropTypes.number,
 };
 
 const getDashboardSnapshot = (response, signature) => {
@@ -635,6 +648,12 @@ export default function WidgetChart({
     };
   }, [axisConfig?.leftY, renderableMetrics]);
 
+  // The metrics of a widget share its groups, so the largest count names them.
+  const omittedCounts = renderableMetrics.map(
+    ({ metric }) => metric?.breakdown_values_omitted || 0,
+  );
+  const omittedGroups = Math.max(0, ...omittedCounts);
+
   const isDark = theme.palette.mode === "dark";
   const makeFormatter =
     (cfg, fallbackDecimals = autoDecimals, includeUnit = true) =>
@@ -721,6 +740,7 @@ export default function WidgetChart({
           hasSnapshot={Boolean(renderableSnapshot)}
           retryUnavailable={retryUnavailable}
           pollingPaused={pollingPaused}
+          omittedGroups={omittedGroups}
         />
         {showHistogram && (
           <Box
@@ -763,6 +783,7 @@ export default function WidgetChart({
           hasSnapshot={Boolean(renderableSnapshot)}
           retryUnavailable={retryUnavailable}
           pollingPaused={pollingPaused}
+          omittedGroups={omittedGroups}
         />
         {!readUnavailable &&
           (emptyGuidance || (
@@ -794,6 +815,7 @@ export default function WidgetChart({
           hasSnapshot={Boolean(renderableSnapshot)}
           retryUnavailable={retryUnavailable}
           pollingPaused={pollingPaused}
+          omittedGroups={omittedGroups}
         />
         {!readUnavailable &&
           (emptyGuidance || (
@@ -827,6 +849,7 @@ export default function WidgetChart({
           hasSnapshot={Boolean(renderableSnapshot)}
           retryUnavailable={retryUnavailable}
           pollingPaused={pollingPaused}
+          omittedGroups={omittedGroups}
         />
         <Stack
           direction="row"
@@ -975,6 +998,7 @@ export default function WidgetChart({
           hasSnapshot={Boolean(renderableSnapshot)}
           retryUnavailable={retryUnavailable}
           pollingPaused={pollingPaused}
+          omittedGroups={omittedGroups}
         />
         <table
           style={{
@@ -1149,6 +1173,7 @@ export default function WidgetChart({
           hasSnapshot={Boolean(renderableSnapshot)}
           retryUnavailable={retryUnavailable}
           pollingPaused={pollingPaused}
+          omittedGroups={omittedGroups}
         />
         <WidgetPieCharts
           groups={pieGroups}
@@ -1183,6 +1208,7 @@ export default function WidgetChart({
           hasSnapshot={Boolean(renderableSnapshot)}
           retryUnavailable={retryUnavailable}
           pollingPaused={pollingPaused}
+          omittedGroups={omittedGroups}
         />
         {/* Legend */}
         <Stack
@@ -1382,6 +1408,7 @@ export default function WidgetChart({
           hasSnapshot={Boolean(renderableSnapshot)}
           retryUnavailable={retryUnavailable}
           pollingPaused={pollingPaused}
+          omittedGroups={omittedGroups}
         />
         <Alert severity="warning" sx={{ width: "100%" }}>
           {outOfRangeWarning}
@@ -1767,6 +1794,7 @@ export default function WidgetChart({
         hasSnapshot={Boolean(renderableSnapshot)}
         retryUnavailable={retryUnavailable}
         pollingPaused={pollingPaused}
+        omittedGroups={omittedGroups}
       />
       {legendNames.length > 1 && (
         <ChartLegend

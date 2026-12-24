@@ -45,6 +45,10 @@ from agentic_eval.core.utils.jinja_utils import (
     render_variables,
     replace_placeholders_literally,
 )
+from agentic_eval.core.utils.judged_examples import (
+    is_judged_example,
+    judged_example_text,
+)
 from agentic_eval.core.utils.llm_payloads import (
     choices_judge_instructions,
     compute_choices_failure,
@@ -393,6 +397,9 @@ def _format_static_few_shot_examples(
     for example in examples:
         if not isinstance(example, dict):
             continue
+        if is_judged_example(example):
+            blocks.append(judged_example_text(example, len(blocks) + 1))
+            continue
         inp = example.get("input")
         out = example.get("output")
         score = example.get("score")
@@ -630,8 +637,8 @@ def _build_openai_media_blocks(
                     header if header is not None else "application/octet-stream"
                 )
             else:
-                # A URL into the platform's own bucket is read by key for this
-                # organization; any other URL goes through the URL guard.
+                # Our own bucket's keys that name an owner are read for this
+                # organization only; read_media_url says how others are read.
                 body, content_type = read_media_url(
                     url,
                     organization_id,
@@ -1451,6 +1458,21 @@ class AgentEvaluator:
                 for k in truly_required
                 if k not in kwargs or kwargs.get(k) in (None, "", [], {})
             ]
+            call = kwargs.get("call_context")
+            if (
+                isinstance(call, dict)
+                and call.get("transcript")
+                and (
+                    self.data_injection.get("call_context")
+                    or self.data_injection.get("callContext")
+                )
+            ):
+                # The call came with what was said in it, so an input nobody
+                # mapped is read from it. An ordinary simulation hands over the
+                # call without its transcript: there the input must be mapped.
+                # A mapped input that came back empty (a recording that is not
+                # kept, say) still ends the run.
+                missing = [k for k in missing if k in kwargs]
             if missing:
                 # Name what the mapping did supply (keys only, never values),
                 # so a mapping saved against other variable names reads as a

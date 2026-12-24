@@ -28,10 +28,13 @@ import {
   useAddQueueItems,
 } from "src/api/annotation-queues/annotation-queues";
 import CreateQueueDrawer from "../create-queue-drawer";
-import { canViewerAddItemsToQueue } from "../constants";
+import { canViewerAddItemsToQueue, isPairwiseQueue } from "../constants";
 import { formatAddItemError } from "../items/add-items-results";
+import ConfirmPairDialog from "../items/confirm-pair-dialog";
+import { toPairSource } from "../items/pair-sources";
 
 const PAGE_SIZE = 8;
+const PAIR_NEEDS_TWO = "Pairwise. Select exactly two to add a pair.";
 
 AddToQueueDialog.propTypes = {
   anchorEl: PropTypes.any,
@@ -85,6 +88,13 @@ export default function AddToQueueDialog({
   const [page, setPage] = useState(0);
   const [createDrawerOpen, setCreateDrawerOpen] = useState(false);
   const [confirmation, setConfirmation] = useState(null);
+  const [pairQueue, setPairQueue] = useState(null);
+  // A pairwise queue takes the selection as one pair, so it must be two rows
+  // that were picked one by one.
+  const isPairSelection = selectionMode !== "filter" && sourceIds.length === 2;
+  // "Create new queue" takes the place of the list until this dialog closes.
+  const [isCreatePath, setIsCreatePath] = useState(false);
+  const hasCreatedRef = useRef(false);
   const searchRef = useRef(null);
   const titleId = `add-to-queue-title-${useId().replace(/:/g, "")}`;
 
@@ -114,6 +124,7 @@ export default function AddToQueueDialog({
       setSearchQuery("");
       setFocusIndex(0);
       setPage(0);
+      setIsCreatePath(false);
       setTimeout(() => searchRef.current?.focus(), 50);
     }
   }, [open]);
@@ -197,6 +208,11 @@ export default function AddToQueueDialog({
   const handleSelect = useCallback(
     (queue, confirmed = false) => {
       if (isPending) return;
+      if (isPairwiseQueue(queue)) {
+        // The pair dialog shows A and B, which also confirms the choice.
+        if (isPairSelection) setPairQueue(queue);
+        return;
+      }
       if (requireConfirmation && !confirmed) {
         setConfirmation(queue);
         return;
@@ -240,6 +256,7 @@ export default function AddToQueueDialog({
     },
     [
       isPending,
+      isPairSelection,
       requireConfirmation,
       maxItems,
       sourceIds,
@@ -298,7 +315,9 @@ export default function AddToQueueDialog({
         }
         closeDisabled={isPending}
         onClose={() => {
-          if (!isPending) setConfirmation(null);
+          if (isPending) return;
+          setConfirmation(null);
+          if (isCreatePath) onClose();
         }}
         action={
           <Button
@@ -310,8 +329,26 @@ export default function AddToQueueDialog({
           </Button>
         }
       />
+      {pairQueue && isPairSelection && (
+        <ConfirmPairDialog
+          queueId={pairQueue.id}
+          queueName={pairQueue.name}
+          sources={sourceIds.map((sourceId) =>
+            toPairSource({ sourceType, sourceId, projectId }),
+          )}
+          onAdded={() => {
+            setPairQueue(null);
+            onSuccess?.();
+            onClose();
+          }}
+          onClose={() => {
+            setPairQueue(null);
+            if (isCreatePath) onClose();
+          }}
+        />
+      )}
       <Popover
-        open={open && !confirmation}
+        open={open && !confirmation && !pairQueue && !isCreatePath}
         anchorEl={anchorEl}
         onClose={onClose}
         anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
@@ -406,7 +443,9 @@ export default function AddToQueueDialog({
                 <MenuItem
                   key={queue.id}
                   selected={idx === focusIndex}
-                  disabled={isPending}
+                  disabled={
+                    isPending || (isPairwiseQueue(queue) && !isPairSelection)
+                  }
                   onClick={() => handleSelect(queue)}
                   onMouseEnter={() => setFocusIndex(idx)}
                   sx={{
@@ -415,7 +454,22 @@ export default function AddToQueueDialog({
                     borderRadius: "4px",
                   }}
                 >
-                  {queue.name}
+                  {isPairwiseQueue(queue) ? (
+                    <Box sx={{ minWidth: 0 }}>
+                      {queue.name}
+                      <Typography
+                        variant="caption"
+                        color="text.secondary"
+                        sx={{ display: "block", whiteSpace: "normal" }}
+                      >
+                        {isPairSelection
+                          ? "Pairwise. Adds the two as one pair."
+                          : PAIR_NEEDS_TWO}
+                      </Typography>
+                    </Box>
+                  ) : (
+                    queue.name
+                  )}
                 </MenuItem>
               ))}
             </MenuList>
@@ -467,7 +521,10 @@ export default function AddToQueueDialog({
           <MenuItem
             dense
             onClick={() => {
-              onClose();
+              // Not closed yet: some screens drop this dialog, and the drawer
+              // and the selection with it, as soon as it closes.
+              hasCreatedRef.current = false;
+              setIsCreatePath(true);
               setCreateDrawerOpen(true);
             }}
             sx={{
@@ -504,16 +561,36 @@ export default function AddToQueueDialog({
       {/* Inline create queue drawer */}
       <CreateQueueDrawer
         open={createDrawerOpen}
-        onClose={() => setCreateDrawerOpen(false)}
+        onClose={() => {
+          setCreateDrawerOpen(false);
+          if (!hasCreatedRef.current) onClose();
+        }}
         onCreated={(queue) => {
           if (!queue?.id) return;
+          hasCreatedRef.current = true;
+          if (isPairwiseQueue(queue)) {
+            setCreateDrawerOpen(false);
+            if (isPairSelection) {
+              setPairQueue(queue);
+              return;
+            }
+            enqueueSnackbar(
+              `${queue.name} was created. It takes pairs: select exactly two to add one.`,
+              { variant: "info" },
+            );
+            onClose();
+            return;
+          }
           if (requireConfirmation) {
             setCreateDrawerOpen(false);
             setConfirmation(queue);
             return;
           }
           const isFilterMode = selectionMode === "filter";
-          if (!isFilterMode && sourceIds.length === 0) return;
+          if (!isFilterMode && sourceIds.length === 0) {
+            onClose();
+            return;
+          }
 
           const mutationArgs = isFilterMode
             ? {
@@ -543,7 +620,10 @@ export default function AddToQueueDialog({
               showAddResult(queue, data);
               setCreateDrawerOpen(false);
               onSuccess?.();
+              onClose();
             },
+            // The add reports its own error; the selection stays for a retry.
+            onError: () => onClose(),
           });
         }}
       />

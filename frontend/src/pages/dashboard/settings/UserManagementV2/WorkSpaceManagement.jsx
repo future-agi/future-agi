@@ -265,7 +265,8 @@ const WorkSpaceManagement = () => {
 
     setSelectedAll(selectAll);
     const data = getSelectedRowData();
-    setToggleNodes(data);
+    // Under select all these are the rows left out of it.
+    setToggleNodes(selectAll ? toggledNodes : data);
   };
 
   const unCheckedHandler = () => {
@@ -308,7 +309,7 @@ const WorkSpaceManagement = () => {
   const selectedCount = useMemo(() => {
     const context = gridApiRef?.current?.api?.getGridOption("context");
     if (selectedAll) {
-      return context.totalRowCount - toggledNodes.length;
+      return (context?.totalRowCount ?? 0) - toggledNodes.length;
     } else {
       return toggledNodes.length;
     }

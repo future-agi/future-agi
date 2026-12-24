@@ -1,7 +1,5 @@
-// Row view Prev/Next knows the same system filters as the grid: the whole
-// grid view (row ids, collaboration view, expression), not four toggles. The
-// row read itself never sends them (api/develop/row-view.js): it takes column
-// ids only and leaves the neighbours to the grid.
+// Row view Prev/Next reads the same system filters as the grid: the whole
+// grid view (row ids, collaboration view, expression), not four toggles.
 import { renderHook } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { createElement } from "react";

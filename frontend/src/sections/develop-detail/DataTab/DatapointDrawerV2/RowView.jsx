@@ -582,10 +582,12 @@ const RowView = ({ grid, suppressed = false }) => {
     onAddToQueue: () => openQueue(),
     onHelp: () => setHelpOpen(true),
     onTab: (e) => {
+      // In the label form 1–9 answer the focused label.
+      if (e?.target?.closest?.("[data-row-label-form]")) return;
       const t = tabByKey.current[Number(e?.key) - 1];
       if (t) url.setRowTab(t);
     },
-    onSplits: openSplits,
+    onSplits: canEdit ? openSplits : undefined,
     onCollapseAll: () => {
       if (url.rowTab !== "row") url.setRowTab("row");
       setCollapseTick((n) => n + 1);

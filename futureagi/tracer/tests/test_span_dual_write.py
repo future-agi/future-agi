@@ -1457,9 +1457,12 @@ def test_a_session_tombstone_task_that_cannot_be_queued_is_logged(
 
 def _session_pages(monkeypatch, groups, pages, closed=None):
     """Fake the remap read and the membership pages of the session task.
-    Each reader the task closes is appended to ``closed`` when it is given."""
+    Each reader the task closes is appended to ``closed`` when it is given.
+    The job the task queues for the eval results is not run: see
+    test_topics_collector_delete."""
     import tracer.services.clickhouse.v2 as v2
     from tracer.services.public_query import session_traces
+    from tracer.tasks.trace_delete_cascade import retire_session_results_task
 
     reads: list[tuple] = []
     tombstoned: list[list[str]] = []
@@ -1489,6 +1492,7 @@ def _session_pages(monkeypatch, groups, pages, closed=None):
 
     monkeypatch.setattr(session_traces, "clickhouse_session_trace_ids", read)
     monkeypatch.setattr(span_writer, "tombstone_trace_spans", tombstone)
+    monkeypatch.setattr(retire_session_results_task, "delay", lambda *args: None)
     return reads, tombstoned
 
 
@@ -2004,15 +2008,71 @@ def test_tombstone_pages_advance_per_span_id(span_ch, monkeypatch):
     )
     monkeypatch.setattr(collector_tombstones, "V2AnalyticsQueryService", reads)
     assert collector_tombstones.tombstone_spans(PROJECT, [TRACE], limit=10) == 2
-    cursors = [
-        (params["after_trace"], params["after_id"])
+    # The keys are read once, however many pages of rows follow: that read goes
+    # over the whole project each time.
+    assert _key_reads(reads) == [("", "", 10)]
+    assert [
+        [span for _trace, span, _version in params["keys"]]
         for query, params in reads.queries
-        if "groupArray" in query
-    ]
-    assert cursors == [("", ""), (TRACE, "span-a"), (TRACE, "span-b")]
+        if "span_row" in query
+    ] == [["span-a"], ["span-b"]]
     assert [row["id"] for row in _span_rows(span_ch)] == ["span-a", "span-b"]
     # One row per span id per insert: sent as before, with no settings.
     assert span_ch.kwargs == [{}, {}]
+
+
+def _key_reads(reads):
+    """``(after_trace, after_id, limit)`` of each read of live span keys."""
+    return [
+        (params["after_trace"], params["after_id"], params["limit"])
+        for query, params in reads.queries
+        if "groupArray" in query
+    ]
+
+
+def test_a_delete_at_the_cap_reads_its_span_keys_once(span_ch, monkeypatch):
+    # 1,200 spans are three pages of rows; the keys took one read per page.
+    from tracer.services.trace_delete import DEFAULT_MAX_DELETE_SPANS
+
+    reads = _GroupingReads(
+        [_stored(10, id=f"span-{n:04d}") for n in range(1200)], span_ch
+    )
+    monkeypatch.setattr(collector_tombstones, "V2AnalyticsQueryService", reads)
+    collect: dict = {}
+    assert (
+        collector_tombstones.tombstone_spans(
+            PROJECT, [TRACE], limit=DEFAULT_MAX_DELETE_SPANS, collect=collect
+        )
+        == 1200
+    )
+    assert _key_reads(reads) == [("", "", DEFAULT_MAX_DELETE_SPANS)]
+    assert [len(rows) for rows in _span_inserts(span_ch)] == [500, 500, 200]
+    assert len(collect[TRACE]) == 1200
+    assert collector_tombstones.live_span_counts(PROJECT, [TRACE]) == {}
+
+
+def test_a_delete_with_no_cap_reads_its_keys_in_bounded_pages(span_ch, monkeypatch):
+    # The queued tombstone task passes no cap: its key reads stay bounded.
+    monkeypatch.setattr(collector_tombstones, "_KEY_READ_CHUNK", 2)
+    reads = _GroupingReads([_stored(10, id=f"span-{n}") for n in range(5)], span_ch)
+    monkeypatch.setattr(collector_tombstones, "V2AnalyticsQueryService", reads)
+    written = collector_tombstones.tombstone_spans(PROJECT, [TRACE], limit=sys.maxsize)
+    assert written == 5
+    assert _key_reads(reads) == [
+        ("", "", 2),
+        (TRACE, "span-1", 2),
+        (TRACE, "span-3", 2),
+    ]
+    assert collector_tombstones.live_span_counts(PROJECT, [TRACE]) == {}
+
+
+def test_a_delete_never_writes_more_spans_than_its_limit(span_ch, monkeypatch):
+    monkeypatch.setattr(collector_tombstones, "_READ_CHUNK", 2)
+    reads = _GroupingReads([_stored(10, id=f"span-{n}") for n in range(5)], span_ch)
+    monkeypatch.setattr(collector_tombstones, "V2AnalyticsQueryService", reads)
+    assert collector_tombstones.tombstone_spans(PROJECT, [TRACE], limit=3) == 3
+    assert [row["id"] for row in _span_rows(span_ch)] == ["span-0", "span-1", "span-2"]
+    assert collector_tombstones.live_span_counts(PROJECT, [TRACE]) == {TRACE: 2}
 
 
 def test_a_delete_at_the_span_cap_also_counts_a_span_live_under_an_old_identity(

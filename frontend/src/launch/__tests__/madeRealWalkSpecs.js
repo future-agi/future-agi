@@ -86,6 +86,8 @@ export const WALK_SPECS = Object.freeze({
  */
 export const SPECS_NOT_IN_TREE = Object.freeze([
   "DATA-E2E-004",
+  "DATA-E2E-006",
+  "DATA-E2E-008",
   "DATA-E2E-009",
   "DATA-E2E-014",
   "DATA-E2E-016",
@@ -93,6 +95,7 @@ export const SPECS_NOT_IN_TREE = Object.freeze([
   "DATA-E2E-021",
   "DATA-E2E-024",
   "DATA-E2E-037",
+  "DATA-E2E-048",
   "DATA-E2E-049",
   "DATA-E2E-179",
   "DATA-E2E-182",
@@ -142,6 +145,7 @@ export const SPECS_NOT_IN_TREE = Object.freeze([
   "EVAL-E2E-072",
   "EVAL-E2E-080",
   "EXP-E2E-005",
+  "EXP-E2E-006",
   "EXP-E2E-009",
   "EXP-E2E-010",
   "EXP-E2E-014",

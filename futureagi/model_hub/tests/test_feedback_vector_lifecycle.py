@@ -499,6 +499,7 @@ def test_runtime_grounding_retains_feedback_and_tenant_scope(
         "span_context": {"id": "synthetic-span"},
         "response": "The identifier is ABC.",
         "session_context": {"id": "synthetic-session"},
+        "call_context": {"transcript": "synthetic-call"},
         "ground_truth_blocks": [{"type": "text", "text": "runtime ground truth"}],
     }
     params = prepare_run_params(

@@ -24,6 +24,48 @@ const renderWithQueryClient = (ui) => {
 };
 
 describe("VoiceRightPanel", () => {
+  it("shows the analytics when the next call has no such tab, and comes back to it", async () => {
+    const call = (id, extra) => ({
+      id,
+      module: "simulate",
+      status: "completed",
+      provider: "vapi",
+      transcript: [],
+      ...extra,
+    });
+    const withScenario = call("call-1", {
+      scenario_columns: {
+        situation: {
+          value: "Late pickup",
+          visible: true,
+          column_name: "situation",
+          data_type: "text",
+        },
+      },
+    });
+    const client = new QueryClient();
+    const panel = (data) => (
+      <QueryClientProvider client={client}>
+        <VoiceRightPanel data={data} />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(panel(withScenario));
+    await userEvent.click(screen.getByRole("tab", { name: "Scenario" }));
+    expect(screen.getByText("Late pickup")).toBeInTheDocument();
+
+    rerender(panel(call("call-2")));
+    expect(screen.getByRole("tab", { name: "Call Analytics" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(
+      screen.getByText("No call analytics data available"),
+    ).toBeInTheDocument();
+
+    rerender(panel(withScenario));
+    expect(screen.getByText("Late pickup")).toBeInTheDocument();
+  });
+
   it("falls back to simulation attributes when the linked span has empty attributes", async () => {
     renderWithQueryClient(
       <VoiceRightPanel

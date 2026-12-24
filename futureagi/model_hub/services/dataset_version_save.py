@@ -9,6 +9,7 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Max
+from rest_framework.exceptions import ValidationError as RequestValidationError
 
 DEFAULT_MAX_SNAPSHOT_ROWS = 100_000
 DEFAULT_MAX_SNAPSHOT_BYTES = 128 * 1024 * 1024
@@ -62,14 +63,24 @@ from model_hub.models.dataset_splits import DatasetSplit, DatasetSplitMembership
 from model_hub.models.dataset_versions import DatasetVersion  # noqa: E402
 from model_hub.models.develop_dataset import Cell, Column, Row  # noqa: E402
 from model_hub.serializers.dataset_versions import dataset_version_order  # noqa: E402
+from model_hub.services.bounded_dataset_read import (  # noqa: E402
+    BoundedDatasetReadDeadlineExceeded,
+    BoundedDatasetReadLimitExceeded,
+)
 from model_hub.services.dataset_cell_media import (  # noqa: E402
     discard_stored,
     is_staged_media,
     store_staged_value,
 )
 from model_hub.services.dataset_environments import assign_tag, is_environment  # noqa: E402
+from model_hub.services.dataset_grid_rows import SYSTEM_PREFIX  # noqa: E402
 from model_hub.services.dataset_read_columns import readable_columns  # noqa: E402
-from model_hub.services.dataset_row_state import imported_context, user_metadata  # noqa: E402
+from model_hub.services.dataset_row_state import (  # noqa: E402
+    MAX_ROW_TAGS,
+    MAX_TAG_LENGTH,
+    imported_context,
+    user_metadata,
+)
 from model_hub.services.dataset_schema import user_columns  # noqa: E402
 from model_hub.services.dataset_splits import touch_dataset  # noqa: E402
 from model_hub.services.dataset_version_schema import (  # noqa: E402
@@ -94,9 +105,6 @@ def https_refusal_message(exc: BaseException) -> str | None:
 
 
 FORMAT = "dataset-rows-v1"
-# Row tags are capped the same way as tags that arrive with an import.
-MAX_TAG_LENGTH = 64
-MAX_ROW_TAGS = 100
 
 
 class SaveError(Exception):
@@ -427,9 +435,24 @@ def selection_ids(dataset, selection):
     require(selection.get("selected_all_rows", True) is True, "Invalid row selection.")
     require(isinstance(selection.get("search", {}), dict), "Invalid row selection.")
     filters = selection.get("filters", [])
+    require(
+        isinstance(filters, list) and all(isinstance(item, dict) for item in filters),
+        "Invalid selection filters.",
+    )
     # Filters read stored live results, not the writable snapshot's OTHERS subset.
     columns = {str(c.id): c for c in readable_columns(dataset)}
-    validate_selection_filters(filters, columns=columns)
+    # System filters are validated where they are applied. A path inside a column
+    # is checked there too, but its operator and value are taken as given: this
+    # contract has no filter shape, so check them here as for a whole column.
+    keys = [str(item.get("column_id") or "") for item in filters]
+    validate_selection_filters(
+        [
+            {**item, "column_id": key.split("::", 1)[0]}
+            for key, item in zip(keys, filters, strict=True)
+            if not key.startswith(SYSTEM_PREFIX)
+        ],
+        columns=columns,
+    )
     excluded = string_ids(selection.get("exclude_row_ids", []))
     errors: list[Any] = []
     view = GetDatasetTableView()
@@ -442,24 +465,33 @@ def selection_ids(dataset, selection):
         deleted=False,
     )
     try:
-        selected = view._apply_filters(
+        selected, _ = view._matching_rows(
+            dataset,
             cells,
             Row.objects.filter(dataset=dataset),
             filters,
+            selection.get("search"),
             errors,
             columns,
             strict=True,
         )
-    except (ValueError, TypeError, OverflowError, ValidationError, AttributeError):
+    except (
+        BoundedDatasetReadDeadlineExceeded,
+        BoundedDatasetReadLimitExceeded,
+    ) as error:
+        raise SaveError(
+            "These filters read too much of this dataset. Nothing was saved. Add a "
+            "filter that keeps fewer rows, or try again."
+        ) from error
+    except (
+        ValueError,
+        TypeError,
+        OverflowError,
+        ValidationError,
+        RequestValidationError,
+        AttributeError,
+    ):
         raise SaveError("Invalid selection filters.") from None
-    if selection.get("search"):
-        selected, _ = view._apply_search(
-            cells,
-            selected,
-            selection["search"],
-            dataset.id,
-            errors,
-        )
     require(not errors, "Invalid selection filters.")
     return [
         str(key)

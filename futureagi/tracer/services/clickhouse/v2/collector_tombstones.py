@@ -36,6 +36,9 @@ _TRACE_ID_AT = CH_INSERT_COLUMNS.index("trace_id")
 _ID_AT = CH_INSERT_COLUMNS.index("id")
 _READ_TIMEOUT_MS = 10_000
 _READ_CHUNK = 500
+# Span keys of one read (ids and versions only, no content): the most spans one
+# delete request may touch by default, so such a delete reads its keys once.
+_KEY_READ_CHUNK = 50_000
 # Typed JSON columns of ``spans`` (002_spans_v2.sql; 013 made
 # ``attributes_extra`` a String). The native driver cannot decode the JSON
 # type, so these are read as JSON text, the form the span writer inserts
@@ -137,6 +140,60 @@ def session_ids_of_traces(project_id, trace_ids) -> list[str]:
         .data
     )
     return sorted(str(row["session_id"]) for row in rows)
+
+
+def deleted_traces_of_sessions(
+    project_id, session_ids, *, after: str = "", limit: int
+) -> list[str]:
+    """Up to ``limit`` ids, in order from ``after``, of the project's traces
+    that were part of these sessions and hold no live span any more.
+
+    A tombstone is a copy of its span, so the answer keeps naming a trace
+    whose delete got no further than its tombstones. A trace with any live
+    span is left out: it was sent again, or it is part of another session.
+    A span belongs to the session its newest version carries.
+    """
+    ids = _ids(session_ids)
+    if not ids:
+        return []
+    rows = (
+        V2AnalyticsQueryService()
+        .execute_ch_query(
+            f"""
+        SELECT trace_id
+        FROM (
+            SELECT trace_id,
+                   argMax(tuple(is_deleted, trace_session_id), _version) AS latest
+            FROM spans
+            PREWHERE project_id = %(project_id)s
+            WHERE trace_id > %(after)s
+              AND trace_id IN (
+                SELECT DISTINCT trace_id
+                FROM spans
+                PREWHERE project_id = %(project_id)s
+                WHERE trace_session_id IN %(session_ids)s
+              )
+            GROUP BY {_LIVE_IDENTITY}
+        )
+        GROUP BY trace_id
+        HAVING countIf(latest.1 = 0) = 0
+           AND countIf(latest.2 IN %(session_ids)s) > 0
+        ORDER BY trace_id
+        LIMIT %(limit)s
+        """,
+            {
+                "project_id": str(project_id),
+                "session_ids": ids,
+                "after": str(after),
+                "limit": int(limit),
+            },
+            timeout_ms=_READ_TIMEOUT_MS,
+            settings={"max_threads": 1},
+            server_execution_cap_ms=_READ_TIMEOUT_MS,
+        )
+        .data
+    )
+    return [str(row["trace_id"]) for row in rows]
 
 
 def deleted_trace_ids(
@@ -267,16 +324,21 @@ def _is_uuid(value: str) -> bool:
 def tombstone_spans(project_id, trace_ids, *, limit: int, collect=None) -> int:
     """Write ``is_deleted=1`` rows for the project's live spans of these traces.
 
-    Each page is two reads. The first selects keys only: per span id
-    (``trace_id``, ``id``) the newest ``_version`` of each of its live
-    identities (``_LIVE_IDENTITY``), keyset-paged on ``(trace_id, id)`` with
-    ``LIMIT _READ_CHUNK``, so ClickHouse never builds a payload tuple for
-    spans outside the page. The second fetches the full rows of exactly those
-    ``(trace_id, id, _version)`` keys. A span id written under two identities
-    (a collector row and a mirror that differ in type, service or start_time)
-    gets a tombstone at each, so no identity stays live. The page's
-    tombstones are written before the next page is read, so a trace of any
-    size never sits in memory at once. They are one insert per block of at
+    The keys are read first, ``_KEY_READ_CHUNK`` at a time, which is one read
+    for any delete made through the API: per span id (``trace_id``, ``id``)
+    the newest ``_version`` of each of its live identities
+    (``_LIVE_IDENTITY``), keyset-paged on ``(trace_id, id)``. That read goes
+    over the project's rows whatever its limit is, so it is not repeated per
+    page of rows. Then, a page of ``_READ_CHUNK`` keys at a time, the full
+    rows of exactly those ``(trace_id, id, _version)`` keys are fetched, so
+    ClickHouse never builds a payload tuple for spans outside the page. A span
+    id written under two identities (a collector row and a mirror that differ
+    in type, service or start_time) gets a tombstone at each, so no identity
+    stays live. The page's tombstones are written before the next page's rows
+    are read, so the content of a trace of any size never sits in memory at
+    once. A span whose row was replaced and merged away since the keys were
+    read is not counted, so the caller sees the shortfall and asks again.
+    They are one insert per block of at
     most ``MAX_PARTITION_DAYS_PER_INSERT`` ``start_time`` days (one insert
     for most pages), since ClickHouse refuses a block that touches more
     daily partitions; a block holding two rows of one span id is sent with
@@ -296,39 +358,18 @@ def tombstone_spans(project_id, trace_ids, *, limit: int, collect=None) -> int:
     after_trace, after_id = "", ""
     written = 0
     while written < limit:
-        chunk = min(_READ_CHUNK, int(limit) - written)
-        keys = _live_keys(project_id, ids, after_trace, after_id, chunk)
+        key_limit = min(_KEY_READ_CHUNK, int(limit) - written)
+        keys = _live_keys(project_id, ids, after_trace, after_id, key_limit)
         if not keys:
             break
-        if collect is not None:
-            for key_trace, key_span, _versions in keys:
-                collect.setdefault(key_trace, set()).add(key_span)
-        rows = _rows_for_keys(project_id, keys)
-        now = datetime.now(UTC)
-        batch = []
-        spans = set()
-        for row in rows:
-            values = list(row["span_row"])
-            values[_IS_DELETED_AT] = 1
-            values[_UPDATED_AT_AT] = now
-            version = max(time.time_ns(), int(row["span_version"]) + 1)
-            batch.append((*values, version))
-            spans.add(_span_key(values))
-        # A page of spans spread over many days is cut into blocks of at most
-        # MAX_PARTITION_DAYS_PER_INSERT days; one of fewer days stays one
-        # insert, as before.
-        for block in split_by_partition_day(batch):
-            # Two rows of one span id can share a sort key (identities
-            # inside one hour, so one block); only such a block needs the
-            # dedup off.
-            shared_keys = len(block) > len({_span_key(values) for values in block})
-            _insert(
-                block, settings=trace_writer.NO_INSERT_DEDUP if shared_keys else None
-            )
-        # Spans, not rows: callers compare this with ``live_span_counts``.
-        written += len(spans)
+        for start in range(0, len(keys), _READ_CHUNK):
+            page = keys[start : start + _READ_CHUNK]
+            if collect is not None:
+                for key_trace, key_span, _versions in page:
+                    collect.setdefault(key_trace, set()).add(key_span)
+            written += _tombstone_page(project_id, page)
         after_trace, after_id = keys[-1][0], keys[-1][1]
-        if len(keys) < chunk:
+        if len(keys) < key_limit:
             break
     log.info(
         "collector_trace_tombstones_written",
@@ -337,6 +378,29 @@ def tombstone_spans(project_id, trace_ids, *, limit: int, collect=None) -> int:
         n_spans=written,
     )
     return written
+
+
+def _tombstone_page(project_id, keys: list[tuple]) -> int:
+    """Write the tombstones of one page of ``_live_keys``; the spans written."""
+    now = datetime.now(UTC)
+    batch = []
+    spans = set()
+    for row in _rows_for_keys(project_id, keys):
+        values = list(row["span_row"])
+        values[_IS_DELETED_AT] = 1
+        values[_UPDATED_AT_AT] = now
+        version = max(time.time_ns(), int(row["span_version"]) + 1)
+        batch.append((*values, version))
+        spans.add(_span_key(values))
+    # A page of spans spread over many days is cut into blocks of at most
+    # MAX_PARTITION_DAYS_PER_INSERT days; one of fewer days stays one insert.
+    for block in split_by_partition_day(batch):
+        # Two rows of one span id can share a sort key (identities inside one
+        # hour, so one block); only such a block needs the dedup off.
+        shared_keys = len(block) > len({_span_key(values) for values in block})
+        _insert(block, settings=trace_writer.NO_INSERT_DEDUP if shared_keys else None)
+    # Spans, not rows: callers compare this with ``live_span_counts``.
+    return len(spans)
 
 
 def _span_key(values) -> tuple[str, str]:

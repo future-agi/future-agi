@@ -3470,24 +3470,67 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
     def _update_tags_postgres_only(self, request, **kwargs):
         """The trace tags edit while ``FI_SAVED_TAGS_ENABLED`` is off: the
         Postgres row and its ClickHouse copy, which the trace list reads tags
-        from, with no saved-tags read or write."""
+        from, with no saved-tags read or write. A trace sent through the
+        collector has only the ClickHouse row, which is edited itself, as the
+        public tag route does."""
         try:
             trace_id = kwargs.get("pk")
             traces = self.get_queryset().using("default").select_related("project")
-            trace = traces.get(id=trace_id)
+            trace = traces.filter(id=trace_id).first()
+            if trace is None:
+                return self._update_collector_trace_tags(request, trace_id)
             row = {"project": trace.project, "tags": request.validated_data["tags"]}
             scrub_pii_in_trace_rows([row])
             trace.tags = row["tags"]
             trace.save(update_fields=["tags", "updated_at"])
             mirror_traces_on_commit([trace.id])
             return self._gm.success_response({"id": str(trace.id), "tags": trace.tags})
-        except Trace.DoesNotExist:
-            return self._gm.bad_request("Trace not found")
         except (OperationalError, InterfaceError):
             raise
         except Exception as e:  # noqa: BLE001 - request boundary, logs the class only
             logger.error("trace_tags_update_failed", error_type=type(e).__name__)
             return self._gm.bad_request("Error updating tags")
+
+    def _update_collector_trace_tags(self, request, trace_id):
+        """Replace the tags of a trace that exists only in ClickHouse, in the
+        ``traces`` row that the trace list and the tag filter read. Its project
+        must be one the caller could edit a Postgres trace in."""
+        from tracer.services.clickhouse.v2.collector_tombstones import (
+            clickhouse_reads_enabled,
+        )
+        from tracer.services.trace_tags import (
+            TraceTagsNotFound,
+            update_collector_trace_tags,
+        )
+
+        # A deleted trace is not looked up in ClickHouse, whose copy may lag.
+        deleted = Trace._base_manager.using("default").filter(id=trace_id, deleted=True)
+        if not clickhouse_reads_enabled() or deleted.exists():
+            return self._gm.bad_request("Trace not found")
+        try:
+            project = _collector_trace_project(request, trace_id)
+            if project is None:
+                return self._gm.bad_request("Trace not found")
+            row: dict[str, Any] = {
+                "project": project,
+                "tags": request.validated_data["tags"],
+            }
+            scrub_pii_in_trace_rows([row])
+            return self._gm.success_response(
+                update_collector_trace_tags(
+                    trace_id=trace_id,
+                    project_ids=[project.id],
+                    tags=clamp_redacted_tag_items(row["tags"]),
+                )
+            )
+        except TraceTagsNotFound:
+            return self._gm.bad_request("Trace not found")
+        except (OperationalError, InterfaceError):
+            raise
+        except Exception as e:  # noqa: BLE001 - request boundary, logs the class only
+            # Not stored, so never answered as done.
+            logger.error("collector_trace_tags_update_failed", error=type(e).__name__)
+            return self._gm.internal_server_error_response("Error updating tags")
 
     @validated_request(
         query_serializer=TraceBookmarkQuerySerializer,

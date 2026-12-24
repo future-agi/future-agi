@@ -223,6 +223,26 @@ describe("L1 classic writes send dev's bodies", () => {
     expect(del.mock.calls[1][1]).toEqual({
       data: { row_ids: ["R1"], selected_all_rows: true },
     });
+    // The rows a filtered table shows: a server that does not know the form
+    // sees no row and no "every row", and refuses.
+    const selection = {
+      filters: [],
+      search: { key: "alpha", type: ["text"] },
+      exclude_row_ids: ["R1"],
+    };
+    await deleteRowsClassic({ datasetId: DS, selection, confirmedCount: 3 });
+    const { data } = del.mock.calls[2][1];
+    expect(data).toEqual({
+      row_ids: [],
+      selected_all_rows: false,
+      selection,
+      confirmed_count: 3,
+    });
+    const deleteFields = serializerFields("DeleteRowsRequestSerializer");
+    for (const key of Object.keys(data)) expect(deleteFields).toContain(key);
+    const shownFields = serializerFields("DatasetShownRowsSerializer");
+    for (const key of Object.keys(selection))
+      expect(shownFields).toContain(key);
     await duplicateRowsClassic({ datasetId: DS, rowIds: ["R1"], copies: "2" });
     expect(post.mock.calls[1]).toEqual([
       `/model-hub/datasets/${DS}/duplicate-rows/`,

@@ -60,7 +60,7 @@ class SavedViewViewSet(BaseModelViewSetMixin, ModelViewSet):
                 workspace=self.request.workspace,
                 created_by=self.request.user,
                 visibility="personal",
-            )
+            ).exclude(tab_type=SavedView.DATASET_LIST_TAB)
             if tab_type:
                 queryset = queryset.filter(tab_type=tab_type)
             return queryset.select_related("created_by", "updated_by")

@@ -6,6 +6,8 @@ which came back with new activity after their reading (read again at most
 ``max_rereads`` times). Units are taken in the list's own hash order, so a
 project sorting a share of its traffic (``coverage_rate``) always reads the
 same share, and at most ``TOPICS_MAX_UNITS_PER_DAY`` a day (CONTRACT C1).
+Units older than MAX_BACKLOG are left out, in a project with more than it may
+read a day and after a long pause: its topics follow what happens now.
 """
 
 from __future__ import annotations
@@ -14,13 +16,19 @@ from datetime import datetime, time, timedelta
 
 import structlog
 from django.conf import settings
+from django.core.cache import cache
 
 logger = structlog.get_logger(__name__)
 
-PAGE = 2000
-MAX_PAGES = 5
-# While a window holds only units already read, paging goes on this far.
+# Each page reads the whole window in ClickHouse, so pages are few and large.
+PAGE = 10_000
+# How far one scan pages on, past units already read.
 MAX_SCAN_PAGES = 50
+# Units older than this are not waited for: a window that only grows would hold
+# more units already read than a scan can pass.
+MAX_BACKLOG = timedelta(days=2)
+# How long a unit without text is left out: longer than MAX_BACKLOG.
+NO_TEXT_S = 3 * 24 * 3600
 DEFAULT_LOOKBACK = timedelta(hours=1)
 DEFAULT_MAX_UNITS_PER_DAY = 20000
 HASH_SPACE = 2**64
@@ -116,18 +124,48 @@ def read_today(config, now: datetime) -> int:
     ).count()
 
 
+def _no_text_key(project_id, unit_id) -> str:
+    return f"topics-no-text:{project_id}:{unit_id}"
+
+
+def note_no_text(project_id, unit_id, last_seen: datetime) -> None:
+    """Remembers that a unit had no text to read up to ``last_seen``. It gets
+    no reading, so a window that stays open would offer it on every pass."""
+    try:
+        cache.set(
+            _no_text_key(project_id, unit_id), last_seen.timestamp(), timeout=NO_TEXT_S
+        )
+    except Exception:  # noqa: BLE001 - without the note it is offered again
+        logger.warning("topics_sweep_no_text_unnoted")
+
+
+def _without_text(project_id, unit_ids, since: datetime) -> set[str]:
+    """Of these units, the ones noted without text after ``since``."""
+    keys = {_no_text_key(project_id, unit_id): unit_id for unit_id in unit_ids}
+    if not keys:
+        return set()
+    try:
+        noted = cache.get_many(list(keys))
+    except Exception:  # noqa: BLE001 - without the notes they are offered again
+        logger.warning("topics_sweep_no_text_unread")
+        return set()
+    return {keys[key] for key, seen in noted.items() if seen > since.timestamp()}
+
+
 def scan(config, now: datetime, limit: int = 2000) -> tuple[list[str], bool]:
     """``(unit ids, complete)``: the units the drain reads next (see
     ``candidates``), and whether the whole sweep window was scanned. A scan
     cut short (the limit, the day's allowance, the page cap, or a scope the
     list can't read) is not complete: the watermark must then stay, so the
-    rest of the window is read on a later pass. While nothing new has been
-    found, paging goes on up to MAX_SCAN_PAGES, so a window full of units
-    already read never stalls."""
+    rest of the window is read on a later pass. Paging goes on until the
+    limit is picked, also past pages of units already read with a few new
+    ones among them: new units arrive on every page, so a scan that stopped
+    early would never get to the rest."""
     from tracer.services import instant_eval_rows as rows
     from tracer.services.topics import session_source, store
 
     lo = config.last_swept_at or config.enabled_at or (now - DEFAULT_LOOKBACK)
+    lo = max(lo, now - MAX_BACKLOG)
     hi = now - timedelta(seconds=int(config.readiness_s or 0))
     if hi <= lo:
         return [], True
@@ -140,9 +178,8 @@ def scan(config, now: datetime, limit: int = 2000) -> tuple[list[str], bool]:
     max_rereads = int(getattr(config, "max_rereads", 2) or 0)
     picked: list[str] = []
     after = None
-    pages = 0
-    while pages < (MAX_PAGES if picked else MAX_SCAN_PAGES):
-        pages += 1
+    # MAX_BACKLOG spans three days' allowances of units already read at most.
+    for _ in range(max(MAX_SCAN_PAGES, 3 * max_units_per_day() // PAGE + 2)):
         try:
             page = session_source.pick_rows(
                 str(config.project_id), unit, filters, n=PAGE, after=after
@@ -169,7 +206,12 @@ def scan(config, now: datetime, limit: int = 2000) -> tuple[list[str], bool]:
                     config.project_id, unit=unit, unit_ids=set(batch)
                 ).values_list("unit_id", "last_seen_at", "reads")
             }
+        no_text = _without_text(
+            config.project_id, [uid for uid in batch if uid not in read], lo
+        )
         for index, unit_id in enumerate(batch):
+            if unit_id in no_text:
+                continue
             if unit_id in read:
                 last_seen, reads = read[unit_id]
                 if (last_seen and last_seen > lo) or int(reads or 0) >= max_rereads:
@@ -189,9 +231,9 @@ def scan(config, now: datetime, limit: int = 2000) -> tuple[list[str], bool]:
 def candidates(config, now: datetime, limit: int = 2000) -> list[str]:
     """Unit ids for the drain: units with activity in the sweep window (from
     the last sweep to ``now - readiness_s``) in the project's scope and
-    environment, within the coverage share, minus units already read after
-    the window opened or read ``max_rereads`` times, cut to the day's
-    allowance. Hash order."""
+    environment, within the coverage share, minus units already read, or found
+    without text, after the window opened or read ``max_rereads`` times, cut
+    to the day's allowance. Hash order."""
     return scan(config, now, limit)[0]
 
 

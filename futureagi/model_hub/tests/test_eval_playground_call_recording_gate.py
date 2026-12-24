@@ -32,6 +32,7 @@ from simulate.models.run_test import RunTest
 from simulate.models.scenarios import Scenarios
 from simulate.models.test_execution import CallExecution
 from simulate.models.test_execution import TestExecution as SimTestExecution
+from simulate.services.call_metadata_prompts import deduplicate_call_metadata_prompts
 from tracer.models.project import Project
 
 pytestmark = pytest.mark.django_db
@@ -347,6 +348,40 @@ def test_call_metadata_holds_only_allow_listed_keys(
 def test_call_metadata_allow_list_ignores_a_non_dict():
     assert playground.playground_call_metadata(None) == {}
     assert playground.playground_call_metadata(["agent_description"]) == {}
+
+
+def test_a_large_runs_call_carries_the_agent_description(preview, call_execution):
+    # A run of 20 or more calls stores its repeated prompts once on the run.
+    execution = call_execution.test_execution
+    assert deduplicate_call_metadata_prompts(
+        execution, [call_execution], total_expected_calls=20
+    )
+    execution.save(update_fields=["execution_metadata"])
+    call_execution.save(update_fields=["call_metadata"])
+    call_execution.refresh_from_db()
+    assert "agent_description" not in call_execution.call_metadata
+
+    call_args, context = preview(call_execution)
+
+    assert context["call_metadata"] == KEPT_METADATA
+    # The simulator's own prompt moved with it and stays out of the eval.
+    sent = str(call_args)
+    assert "Simulator instructions" not in sent
+    assert "prompt_refs" not in sent
+
+
+def test_an_agent_description_the_run_no_longer_holds_is_left_out(
+    preview, call_execution
+):
+    metadata = {**call_execution.call_metadata, "prompt_refs": {}}
+    metadata["prompt_refs"]["agent_description"] = "0123456789abcdef"
+    del metadata["agent_description"]
+    call_execution.call_metadata = metadata
+    call_execution.save(update_fields=["call_metadata"])
+
+    _, context = preview(call_execution)
+
+    assert "agent_description" not in context["call_metadata"]
 
 
 # --- Recordings carried in the request's own inputs ---------------------------

@@ -443,6 +443,63 @@ describe("PricingPage", () => {
     });
   });
 
+  it.each([
+    ["with the amount so far", true],
+    ["not where nothing is left to charge", false],
+  ])(
+    "tells a Pay-as-you-go customer about the usage still to be charged, %s",
+    async (_name, owed) => {
+      const note =
+        "Your Pay-as-you-go usage up to this change is charged on 2027-01-01, on its own invoice, at Pay-as-you-go rates. It is $780.00 so far.";
+      mockGet.mockResolvedValue({
+        data: {
+          result: {
+            ...MOCK_PLANS_RESPONSE.data.result,
+            current_plan: "free",
+          },
+        },
+      });
+      mockPost.mockImplementation((url) =>
+        Promise.resolve({
+          data: {
+            result:
+              url === "/usage/v2/plan/preview/"
+                ? {
+                    target_plan: "team",
+                    target_plan_display_name: "Team",
+                    billing_interval: "monthly",
+                    direction: "upgrade",
+                    estimated_charge_today_usd: 3.74,
+                    recurring_usd: 29.0,
+                    next_renewal_date: "2027-01-01",
+                    ...(owed && {
+                      earlier_usage: {
+                        amount_usd: 780.0,
+                        billed_on: "2027-01-01",
+                        note,
+                      },
+                    }),
+                  }
+                : { checkout_url: "https://checkout.stripe.test/s" },
+          },
+        }),
+      );
+      const { default: PricingPage } = await import("../PricingPage");
+      renderWithQuery(<PricingPage />);
+
+      fireEvent.click(
+        await screen.findByRole("button", { name: /Upgrade to PAYG/i }),
+      );
+
+      expect(
+        await screen.findByTestId("upgrade-proration-preview"),
+      ).toHaveTextContent("$3.74");
+      const told = screen.queryByTestId("upgrade-earlier-usage");
+      if (owed) expect(told).toHaveTextContent(note);
+      else expect(told).toBeNull();
+    },
+  );
+
   it("shows downgrade preview with removed add-ons and effective dates when switching to Free/Developer", async () => {
     mockGet.mockResolvedValue({
       data: {

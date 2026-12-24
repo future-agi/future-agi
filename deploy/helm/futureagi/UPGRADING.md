@@ -89,8 +89,19 @@ an install that sets `codeExecutor.enabled=true`, do one of these:
    non-privileged, with `Unconfined` seccomp and `unconfined` AppArmor.
 
 Nodes must also allow unprivileged user namespaces. See the
-[chart README](README.md#upgrading). Installs with `codeExecutor.enabled=false`,
-the default, are unaffected.
+[chart README](README.md#upgrading). Installs with `codeExecutor.enabled=false`
+and `codeExecutor.localFallback=false`, the defaults, are unaffected.
+
+**`codeExecutor.localFallback=true` with the sandbox off.** Releases up to
+v1.68 then ran code evals inside the worker pods. This release never does:
+custom code evals, the built-in ones (`is_json`, `equals`, `regex`,
+`bleu_score` and others) and Python-code dataset columns run only in the
+sandbox. The chart refuses these values before it changes anything. Set
+`codeExecutor.enabled=true` with one of the two options above, or set
+`codeExecutor.localFallback=false` to accept that these evals fail with
+`Code executor unavailable`. The sandbox needs `NET_ADMIN` at start and
+unprivileged user namespaces; a cluster that refuses either cannot run code
+evals on this release.
 
 ### Check network defaults
 
@@ -165,9 +176,13 @@ Review each of these release changes before upgrading an existing release:
    can be run again. v1.68.0 and earlier read and write only the plaintext
    columns. During the rollout, a pod of such a release sends a webhook that a new
    pod created or edited without its headers and signature, and a header or secret
-   change saved by an old pod on that webhook is not used. Avoid editing webhooks
-   until every old pod has exited. After a rollback to such a release, enter the
-   headers and secret of webhooks changed since the upgrade again.
+   change saved by an old pod on that webhook is not used. To avoid the first,
+   set `FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET=false` for the rollout as in item 4:
+   while it is set, webhooks created or edited also keep a plaintext copy, until
+   the first change of their headers or secret after you remove it. Without it,
+   avoid editing webhooks until every old pod has exited, and after a rollback to
+   such a release enter the headers and secret of webhooks changed since the
+   upgrade again.
 
 ### Service provider error rate alerts
 
@@ -209,6 +224,15 @@ Do not start a Hugging Face import until every worker runs the new release. An
 import that a new backend pod queues can fail on a v1.68 or earlier worker and
 leave the dataset with empty rows. Repeat an import started during the rollout.
 
+### Experiments during the rollout
+
+Do not start, rerun or edit an experiment until every worker runs the new release. A
+v1.68 worker does not know recorded runs: the results appear in the table, but the
+run stays queued, and the experiment refuses every rerun and edit. Stop on the
+experiment's page does not free it. Send
+`POST /model-hub/experiments/v2/<experiment id>/stop/` with the body `{}` instead: the
+experiment then shows as stopped, keeps its finished results and can be run again.
+
 ### Omega data of a deleted workspace (`omega.enabled=true`)
 
 With Omega enabled, deleting or deactivating a workspace now also asks Omega EE to
@@ -242,6 +266,13 @@ If staff accounts do not have authenticator apps configured yet, keep
 config.adminRequire2fa=false` if password-only admin sign-in is intended).
 
 ### Check the collector admin address
+
+fi-collector's `/metrics`, and the counters in its `/healthz`, on port 9464 now
+require `Authorization: Bearer <FI_COLLECTOR_ADMIN_TOKEN>`; without it
+`/metrics` answers `401`. The chart generates the token in `<release>-secrets`;
+with `secrets.existingSecret`, add the key to that Secret yourself. Give it to
+your Prometheus scrape job when you upgrade, or its graphs and alerts go
+silent. Probes, which read only the status code, are not affected.
 
 A saved `fiCollector.extraEnv.FI_ADMIN_ADDR: ":9500"` now moves the collector's
 Pod listener, readiness probe, Service target and optional GKE health check

@@ -1,9 +1,10 @@
 """Source-retention cleanup uses real PG rows; only external edges are faked."""
 
 import json
+import sys
 import uuid
 from datetime import timedelta
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from unittest import mock
 
 import pytest
@@ -534,8 +535,9 @@ def test_ch_only_session_delete_retires_copies_without_a_pg_source(
 
 
 @pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("traces_expire", [True, False])
 def test_cloud_scheduler_uses_trace_entitlement_not_report_creation_time(
-    observe_project, monkeypatch, cutoff
+    observe_project, monkeypatch, cutoff, settings, traces_expire
 ):
     # The Cloud scheduler lives in the private ee/cloud tree, which fork CI
     # does not check out; this test runs wherever that tree exists.
@@ -544,7 +546,12 @@ def test_cloud_scheduler_uses_trace_entitlement_not_report_creation_time(
         reason="the Cloud retention scheduler ships in the private ee/cloud tree",
     )
 
+    settings.RETENTION_SOFT_DELETE_TRACES_AND_EVAL_LOGS = traces_expire
     _, run, _ = report(observe_project, cutoff - timedelta(days=1))
+    task, _, _ = instant(observe_project, timezone.now())
+    old_task = None
+    if not traces_expire:
+        old_task, _, _ = instant(observe_project, cutoff - timedelta(days=1))
     monkeypatch.setattr(
         cloud_retention.Entitlements,
         "get_retention_days",
@@ -555,9 +562,76 @@ def test_cloud_scheduler_uses_trace_entitlement_not_report_creation_time(
 
     # Exercise the live compatibility alias and activity's numeric aggregation.
     result = soft_delete_expired_data_activity()
+    task.refresh_from_db()
+    assert task.deleted is False
+    if not traces_expire:
+        # The job leaves traces in place, and Billing says so: what was made
+        # from them stays too, with its content.
+        assert sum(sum(counts.values()) for counts in result.values()) == 0
+        old_task.refresh_from_db()
+        run.refresh_from_db()
+        assert old_task.deleted is False
+        assert run.deleted is False
+        assert run.result == {"summary": {"quote": "private source text"}}
+        return
     assert result[str(observe_project.organization_id)]["analysis_insight_runs"] == 1
     assert sum(sum(counts.values()) for counts in result.values()) == 1
     expired(run)
+
+
+def _cloud_job_leaves(monkeypatch, *data_types):
+    """The Cloud retention job, which this checkout may not hold, with the data
+    types whose window it applies to nothing."""
+    names = ("ee.cloud", "ee.cloud.tasks", "ee.cloud.tasks.retention")
+    for name in names:
+        module = ModuleType(name)
+        module.__path__ = []
+        monkeypatch.setitem(sys.modules, name, module)
+    sys.modules[names[-1]].unenforced_data_types = lambda: frozenset(data_types)
+
+
+@pytest.mark.parametrize("kept", [True, False])
+def test_a_run_over_old_traces_lasts_where_the_traces_do(
+    observe_project, monkeypatch, cutoff, kept
+):
+    from tfc.capabilities import service
+    from tfc.licensing.types import DeploymentLocation
+    from tracer.services.instant_eval_rows import write_rows
+
+    monkeypatch.setattr(
+        service, "get_deployment_location", lambda: DeploymentLocation.CLOUD
+    )
+    _cloud_job_leaves(monkeypatch, *(["traces"] if kept else []))
+    monkeypatch.setattr(
+        "ee.usage.services.entitlements.Entitlements.get_retention_days",
+        lambda *_a, **_kw: 30,
+    )
+    task, _, _ = instant(observe_project, timezone.now(), unit="traces")
+    old = cutoff - timedelta(days=1)
+    facets = {
+        "old": {
+            "time": old,
+            "source_created_at": old,
+            "end_user_id": None,
+            "user_label": "",
+            "model": "",
+            "turns": 1,
+            "duration_ms": 5,
+            "error": False,
+            "excerpt": "what the user asked",
+        }
+    }
+
+    write_rows(task.id, "traces", [("old", 1)], facets)
+
+    assert EvalTask._base_manager.get(pk=task.id).deleted is not kept
+    stored = InstantEvalRow.objects.filter(task=task, row_id="old")
+    assert stored.exists() is kept
+    if kept:
+        retention.require_retained_source(observe_project.organization_id, old)
+    else:
+        with pytest.raises(retention.AnalysisSourceExpired):
+            retention.require_retained_source(observe_project.organization_id, old)
 
 
 def test_policy_boundary_preserves_self_hosted_and_fails_closed_on_cloud_error(
@@ -566,6 +640,8 @@ def test_policy_boundary_preserves_self_hosted_and_fails_closed_on_cloud_error(
     from tfc.capabilities import service
     from tfc.ee_gates import trace_retention_cutoff
     from tfc.licensing.types import DeploymentLocation
+
+    _cloud_job_leaves(monkeypatch, "eval_results")
 
     monkeypatch.setattr(
         service, "get_deployment_location", lambda: DeploymentLocation.SELF_HOSTED

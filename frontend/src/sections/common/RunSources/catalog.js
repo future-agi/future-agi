@@ -39,9 +39,6 @@ const CARD_SURFACE = Object.freeze({
   agent: "exp.new.kindMenu",
   running: "exp.new.runningSources",
   voice: "exp.new.runningSources",
-  // Nothing on the server starts a harness, so an experiment with one would
-  // never run: a launch build offers neither the card nor its entries.
-  harness: "shell.protoOnly",
 });
 /** Whether a step-1 card shows in this build. */
 export const stepCardShown = (id) =>
@@ -308,8 +305,15 @@ const BY_ID = Object.fromEntries(
 const HARNESS_IDS = new Set(HARNESSES.map((e) => e.id));
 
 /** Every offered entry, in catalog order. */
-export const allEntries = () =>
-  stepCardShown("harness") ? ALL : ALL.filter((e) => !HARNESS_IDS.has(e.id));
+export const allEntries = () => ALL;
+
+/**
+ * Whether picking this entry opens Your code with the harness's agent.py: the
+ * server never starts a harness, so it runs from the customer's machine. Only
+ * the prototype keeps the setup that adds one as a run of the experiment.
+ */
+export const opensHarnessDoor = (id) =>
+  HARNESS_IDS.has(id) && !isSurfaceShown("shell.protoOnly");
 
 /** Picker visibility follows the card gate; the server's report gates picks. */
 export const isOffered = (id) =>
@@ -342,8 +346,7 @@ const CARD_ENTRIES = {
  * @param {object} [availability]  runSourceAvailability.js
  */
 export function entriesFor(kind, availability) {
-  if (kind === "harness")
-    return stepCardShown("harness") ? runnable(HARNESSES, availability) : [];
+  if (kind === "harness") return runnable(HARNESSES, availability);
   if (!runningShown()) return [];
   if (CARD_ENTRIES[kind]) return runnable(CARD_ENTRIES[kind], availability);
   return runnable(

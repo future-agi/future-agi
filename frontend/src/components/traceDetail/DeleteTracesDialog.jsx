@@ -5,7 +5,11 @@ import { enqueueSnackbar } from "notistack";
 import axios, { endpoints } from "src/utils/axios";
 import ConfirmDialog from "src/components/custom-dialog/confirm-dialog";
 import { getRequestErrorMessage } from "src/utils/errorUtils";
-import { deleteTracesLabel } from "./traceDelete";
+import {
+  deleteOutcomeUnknown,
+  deleteOutcomeUnknownMessage,
+  deleteTracesLabel,
+} from "./traceDelete";
 
 // A refusal (403 for a Viewer, 413 over the cap) shows the server's reason.
 // The axios interceptor rejects with the response body spread onto the
@@ -20,6 +24,8 @@ function refusalMessage(error) {
  * Confirms, then deletes, the given traces of one project. Nothing is sent
  * until the person presses the confirm button, which names the count; the
  * request carries that count so the server refuses a mismatch.
+ * `onOutcomeUnknown` runs when the connection ended before the server's
+ * answer: the delete may still be going on, so the caller reads its list again.
  */
 export default function DeleteTracesDialog({
   open,
@@ -28,6 +34,7 @@ export default function DeleteTracesDialog({
   traceIds,
   traceName,
   onDeleted,
+  onOutcomeUnknown,
 }) {
   const ids = useMemo(
     () => [...new Set((traceIds || []).filter(Boolean))],
@@ -70,6 +77,13 @@ export default function DeleteTracesDialog({
       enqueueSnackbar(message, { variant });
       onDeleted?.(data);
     } catch (error) {
+      if (deleteOutcomeUnknown(error)) {
+        enqueueSnackbar(deleteOutcomeUnknownMessage(count), {
+          variant: "warning",
+        });
+        onOutcomeUnknown?.();
+        return;
+      }
       enqueueSnackbar(refusalMessage(error), { variant: "error" });
     } finally {
       setDeleting(false);
@@ -105,4 +119,5 @@ DeleteTracesDialog.propTypes = {
   traceIds: PropTypes.arrayOf(PropTypes.string).isRequired,
   traceName: PropTypes.string,
   onDeleted: PropTypes.func,
+  onOutcomeUnknown: PropTypes.func,
 };

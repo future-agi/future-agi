@@ -35,6 +35,73 @@ def _load_settings(names, **env):
     )
 
 
+# The browser origins the API accepts (tfc.utils.cors_defaults), as the settings
+# put them together. In a local install behind a TLS proxy a bare APP_URL reads
+# as http, while the browser sends https: neither may lock the UI out.
+def _load_cors(**env):
+    loaded = _load_settings(
+        [
+            "CORS_ALLOW_ALL_ORIGINS",
+            "CORS_ALLOWED_ORIGINS",
+            "CORS_ALLOWED_ORIGIN_REGEXES",
+            "CORS_ORIGIN_REGEX_WHITELIST",
+        ],
+        **{
+            "DJANGO_SETTINGS_MODULE": "tfc.settings.settings",
+            "ENV_TYPE": "local",
+            "APP_URL": "",
+            "FRONTEND_URL": "",
+            "BASE_URL": "https://api.example.com",
+            "CORS_ALLOWED_ORIGINS": "",
+            "CORS_ALLOWED_ORIGIN_REGEXES": "",
+            "EXTRA_CSRF_ORIGINS": "",
+            **env,
+        },
+    )
+    assert loaded.returncode == 0, loaded.stderr
+    return loaded.stdout.splitlines()[-1]
+
+
+def test_a_bare_app_url_and_extra_origins_are_allowed_origins():
+    line = _load_cors(
+        APP_URL="app.example.com",
+        EXTRA_CSRF_ORIGINS="https://second.example.com, https://*.preview.example.com",
+    )
+    assert line.startswith("False ")
+    for origin in (
+        "https://app.example.com",
+        "http://app.example.com",
+        "https://second.example.com",
+        "https://api.example.com",
+    ):
+        assert f"'{origin}'" in line
+    # The wildcard is a regex in both names of the list, never a listed origin.
+    assert line.count("preview") == 2
+    assert "*.preview" not in line
+
+
+def test_an_app_url_with_a_scheme_allows_only_that_scheme():
+    line = _load_cors(APP_URL="https://app.example.com")
+    assert "'https://app.example.com'" in line
+    assert "'http://app.example.com'" not in line
+
+
+def test_explicit_origins_are_not_widened_by_trusted_ones():
+    line = _load_cors(
+        APP_URL="app.example.com",
+        CORS_ALLOWED_ORIGINS="https://ui.example.com",
+        EXTRA_CSRF_ORIGINS="https://second.example.com,https://*.preview.example.com",
+    )
+    assert line == "False ['https://ui.example.com'] [] []"
+
+
+def test_a_loopback_app_url_still_allows_any_origin():
+    line = _load_cors(
+        APP_URL="localhost:3000", EXTRA_CSRF_ORIGINS="https://*.example.com"
+    )
+    assert line == "True [] [] []"
+
+
 # USAGE_EVENTS_MAX_LEN, the cap on the usage:events billing stream, is read
 # as fi-collector reads it (cmd/fi-collector/main.go): blank is the default,
 # and zero, a negative number or text refuses to start. 0 would trim events

@@ -87,6 +87,26 @@ def eval_template_scope_q(organization: Any, workspace: Any) -> Q:
     return in_workspace | builtin
 
 
+def observe_projects_named(request: Any, organization: Any, name: Any) -> list[Any]:
+    """The observe projects of this name that ``request`` may run evaluations on.
+
+    The one lookup for starting a run and for reading it back. The default
+    workspace also has the older projects stored without a workspace; its own
+    project of that name wins over one of those.
+    """
+    found = list(
+        Project.no_workspace_objects.filter(
+            project_workspace_scope_q(request, project_prefix=""),
+            name=name,
+            organization=organization,
+            trace_type="observe",
+        )
+    )
+    if getattr(request, "workspace", None) is None:
+        return found
+    return [project for project in found if project.workspace_id is not None] or found
+
+
 def _resolve_project_workspace(
     request: Any, organization: Any, project: Project
 ) -> Workspace | None:
@@ -325,22 +345,16 @@ class CICDJobSerializer(serializers.Serializer):
 
     def _validate_project(self, project_name, organization, request):
         """Validates that the project exists in the caller's authorized scope."""
-        try:
-            return Project.no_workspace_objects.filter(
-                project_workspace_scope_q(request, project_prefix="")
-            ).get(
-                name=project_name,
-                organization=organization,
-                trace_type="observe",
-            )
-        except Project.DoesNotExist:
+        projects = observe_projects_named(request, organization, project_name)
+        if not projects:
             raise serializers.ValidationError(
                 {"project_name": f"Project with name '{project_name}' not found."}
-            ) from None
-        except Project.MultipleObjectsReturned:
+            )
+        if len(projects) > 1:
             raise serializers.ValidationError(
                 {"project_name": f"Multiple projects match name '{project_name}'."}
-            ) from None
+            )
+        return projects[0]
 
     def _validate_version(self, project, version):
         """Validates that the version is unique for the given project."""
@@ -481,10 +495,12 @@ class CICDEvaluationRunsQuerySerializer(serializers.Serializer):
         workspace = _request_workspace(self.context)
         versions = self._parse_versions(data.get("versions"))
         evaluation_runs, missing_versions = find_evaluation_runs(
-            data.get("project_name"),
+            observe_projects_named(
+                self.context.get("request"), organization, data.get("project_name")
+            ),
             versions,
             organization,
-            workspace=workspace,
+            workspace,
         )
         # The view turns missing/other-org versions into 404 rather than 400.
         data["parsed_versions"] = versions

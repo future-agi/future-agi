@@ -104,7 +104,6 @@ import CompositeEvalDialog from "src/sections/common/DevelopCellRenderer/Evaluat
 import { MultiImageViewerProvider } from "../Common/MultiImageViewer";
 import DevelopFilterBox from "./DevelopFilters/DevelopFilterBox";
 import TopBanner from "./TopBanner";
-import { transformFilter, validateFilter } from "./DevelopFilters/common";
 import useRowViewUrl from "./DatapointDrawerV2/useRowViewUrl";
 import useWavesurferCache from "src/hooks/use-wavesurfer-cache";
 import AddRowData from "./AddRowData";
@@ -126,6 +125,7 @@ import {
 } from "src/api/develop/dataset-splits";
 import { isSurfaceShown } from "src/launch/launchSwitch";
 import {
+  clearDataGridFilters,
   getDataGridFilters,
   getDataGridSearch,
   getDataGridView,
@@ -133,6 +133,12 @@ import {
   useDataGridView,
   useDataGridViewStore,
 } from "./DataGrid/useDataGridView";
+import {
+  describeShownRows,
+  gridSort,
+  shownRowsQuery,
+  sortFor,
+} from "./DataGrid/shownRows";
 import { flashRows, takeReveal } from "./DataGrid/newRowsReveal";
 import { addColumnDef } from "./DataGrid/AddColumnHeader";
 import {
@@ -176,7 +182,7 @@ import {
   versionCellClassRules,
   versionCellTooltip,
   versionRowClassRules,
-  versionedQueryOptions,
+  useAsOfViewStore,
 } from "./Versions/versionedSource";
 const PdfPreviewDrawer = lazy(() => import("src/components/PdfPreviewDrawer"));
 const TraceDetailDrawerV2 = lazy(
@@ -327,18 +333,6 @@ CustomRowOverlay.propTypes = {
   failureReason: PropTypes.string,
 };
 
-/**
- * The grid's API filters. The versioned dataset grid adds the toolbar's
- * system filters (Failed only, Splits, Errored cells).
- */
-const gridFiltersFor = (datasetId, versioned) =>
-  versioned
-    ? getDataGridFilters(datasetId)
-    : useDevelopFilterStore
-        .getState()
-        .filters.filter(validateFilter)
-        .map(transformFilter);
-
 /** Pending new rows (change-set `add_row`) as table rows with a `New` chip. */
 const pendingNewRows = (datasetId) =>
   pendingRowsOf(useChangeSetStore.getState().getOps(datasetId));
@@ -371,10 +365,6 @@ export const getDataSource = (
           gridApi?.refreshServerSide({ purge: true });
       })
     : () => {};
-  // Only the dataset page reads past versions; scenario grids stay on latest.
-  const tableQuery = versioned
-    ? versionedQueryOptions
-    : (_queryClient, ...args) => getDatasetQueryOptions(...args);
   const source = {
     destroy: () => {
       active = false;
@@ -384,12 +374,16 @@ export const getDataSource = (
       gridApi = params.api;
       const { request } = params;
       const pageNumber = Math.floor(request.startRow / DATASET_ROWS_LIMIT);
-      const sort = request?.sortModel?.map(({ colId, sort }) => ({
-        column_id: colId,
-        type: sort === "asc" ? "ascending" : "descending",
-      }));
-      const search = useDevelopSearchStore.getState().search;
-      const validFilters = gridFiltersFor(datasetId, versioned);
+      // Only the dataset page reads past versions; scenario grids stay on latest.
+      const shown = describeShownRows(datasetId, {
+        versioned,
+        sort: sortFor(request.sortModel),
+      });
+      const pageOptions = {
+        enabled: true,
+        staleTime: 5 * 1000,
+        pageSize: DATASET_ROWS_LIMIT,
+      };
       let tempOrigin;
 
       if (overlayTimeoutRef.current) {
@@ -398,14 +392,11 @@ export const getDataSource = (
       }
 
       try {
-        const queryOptions = tableQuery(
+        const queryOptions = shownRowsQuery(
           queryClient,
-          datasetId,
+          shown,
           pageNumber,
-          validFilters,
-          sort,
-          search,
-          { enabled: true, staleTime: 5 * 1000, pageSize: DATASET_ROWS_LIMIT },
+          pageOptions,
         );
         const cachedState = queryClient.getQueryState(queryOptions.queryKey);
         const servedFromCache =
@@ -503,16 +494,26 @@ export const getDataSource = (
         const pendingRows = (
           versioned && !processingData ? pendingNewRows(datasetId) : []
         ).filter((r) => !onlyIds?.length || onlyIds.includes(getRowId(r)));
-        params.api.setGridOption("context", {
-          totalRowCount: (totalRows ?? 0) + pendingRows.length,
-          filteredRowCount: totalRows ?? 0,
-          datasetId,
-        });
-
-        if (
+        const generating =
           isSynthetic &&
-          (syntheticFailed || getResultSyntheticPercentage(result) !== 100)
-        ) {
+          (syntheticFailed || getResultSyntheticPercentage(result) !== 100);
+        // A late answer for an earlier view must not replace this view's
+        // count. `shownKey` says which rows the count is of; placeholder rows
+        // stand for none, so "all rows" actions wait.
+        const now = describeShownRows(datasetId, {
+          versioned,
+          sort: gridSort(params.api),
+        });
+        if (now.key === shown.key) {
+          params.api.setGridOption("context", {
+            totalRowCount: (totalRows ?? 0) + pendingRows.length,
+            filteredRowCount: totalRows ?? 0,
+            datasetId,
+            shownKey: processingData || generating ? null : shown.key,
+          });
+        }
+
+        if (generating) {
           params.success({
             rowData: [],
             rowCount: 0,
@@ -574,19 +575,7 @@ export const getDataSource = (
                 .filter((page) => page < totalPages)
                 .forEach((page) => {
                   queryClient.prefetchQuery(
-                    tableQuery(
-                      queryClient,
-                      datasetId,
-                      page,
-                      validFilters,
-                      sort,
-                      search,
-                      {
-                        enabled: true,
-                        staleTime: 5 * 1000,
-                        pageSize: DATASET_ROWS_LIMIT,
-                      },
-                    ),
+                    shownRowsQuery(queryClient, shown, page, pageOptions),
                   );
                 }),
             );
@@ -619,7 +608,16 @@ export const getDataSource = (
             return source.getRows(params, cancelledReads + 1);
           return;
         }
-        onReadError({ datasetId, error: e });
+        // A refusal can arrive after the filter, search, sort or version it was
+        // for is gone: the rows asked for since then stay on the page.
+        // (`waiting` is left out: its end does not always read again.)
+        const asked = ({ view, filters, search, sort }) =>
+          JSON.stringify([view, filters, search, sort]);
+        const now = describeShownRows(datasetId, {
+          versioned,
+          sort: gridSort(params.api),
+        });
+        if (asked(now) === asked(shown)) onReadError({ datasetId, error: e });
         logger.error("[getRows] failed", {
           message: e instanceof Error ? e.message : String(e),
           stack: e instanceof Error ? e.stack : undefined,
@@ -644,7 +642,13 @@ const onRowSelectionChanged = ({ api, context, source }) => {
   const { selectAll, toggledNodes } = api.getServerSideSelectionState();
 
   if (selectAll && totalRowCount - toggledNodes.length === 0) {
+    // Every row is unticked: nothing is selected, not "all but these".
     api.deselectAll();
+    useDevelopSelectedRowsStore.setState({
+      toggledNodes: [],
+      selectAll: false,
+    });
+    return;
   }
 
   useDevelopSelectedRowsStore.setState({
@@ -1139,17 +1143,24 @@ const DevelopDataV2 = ({
     };
   }, [dataset]);
 
-  // Select all covers the rows of the filters it was ticked under. When they
-  // change, the bar would keep the old count and act on other rows. Watch the
-  // stores the actions read: not every filter reset tells the grid.
+  // Select all covers the rows it was ticked under. When the grid shows others
+  // (a filter, a search, a sort, a version, the rows added since one), the bar
+  // would keep the old count and act on other rows. Watch the stores and the
+  // URL the description reads: not every filter reset tells the grid.
+  const versionParam = searchParams.get("version");
+  const shownKeyRef = useRef(null);
   useEffect(() => {
-    const narrowing = () =>
-      JSON.stringify([getDataGridFilters(dataset), getDataGridSearch()]);
-    let current = narrowing();
     const clearSelectAll = () => {
-      const next = narrowing();
-      if (next === current) return;
-      current = next;
+      const next = describeShownRows(dataset, {
+        versioned,
+        sort: sortFor(getDataGridView(dataset).sort),
+      }).key;
+      const previous = shownKeyRef.current;
+      if (next === previous) return;
+      shownKeyRef.current = next;
+      if (previous === null) return;
+      // A refused read was of the earlier rows: read the ones asked for now.
+      setReadFailure(null);
       if (!useDevelopSelectedRowsStore.getState().selectAll) return;
       useDevelopSelectedRowsStore.setState({
         toggledNodes: [],
@@ -1158,13 +1169,15 @@ const DevelopDataV2 = ({
       const api = gridApiRef.current?.api;
       if (isGridApiLive(api)) api.deselectAll();
     };
+    clearSelectAll();
     const stops = [
       useDevelopFilterStore,
       useDevelopSearchStore,
       useDataGridViewStore,
+      useAsOfViewStore,
     ].map((store) => store.subscribe(clearSelectAll));
     return () => stops.forEach((stop) => stop());
-  }, [dataset]);
+  }, [dataset, versioned, versionParam]);
 
   useEffect(() => {
     const dataSource = getDataSource(
@@ -1540,6 +1553,12 @@ const DevelopDataV2 = ({
   const refreshRowsManual = useCallback(async () => {
     const api = gridApiRef.current?.api;
     if (!isGridApiLive(api)) return;
+    const shown = describeShownRows(dataset, {
+      versioned,
+      sort: gridSort(api),
+    });
+    // This reads the latest table; a version's saved rows never change.
+    if (shown.view) return;
     const cacheBlockState = api.getCacheBlockState();
 
     // Get only loaded/active blocks
@@ -1564,20 +1583,7 @@ const DevelopDataV2 = ({
       pagesToRefresh = [0];
     }
 
-    const columnState = api.getColumnState();
-
-    const sort = columnState.reduce((acc, { colId, sort }) => {
-      if (sort) {
-        acc.push({
-          column_id: colId,
-          type: sort === "asc" ? "ascending" : "descending",
-        });
-      }
-      return acc;
-    }, []);
-
-    const search = useDevelopSearchStore.getState().search;
-    const validFilters = gridFiltersFor(dataset, versioned);
+    const { search, sort, filters: validFilters } = shown;
 
     const maxActivePage = activePages.length
       ? Math.max(...activePages)
@@ -2109,10 +2115,20 @@ const DevelopDataV2 = ({
   );
 
   if (readFailure?.datasetId === dataset) {
+    const narrowed =
+      getDataGridFilters(dataset).length > 0 || Boolean(getDataGridSearch());
     return (
       <DatasetReadError
         error={readFailure.error}
         onRetry={() => setReadFailure(null)}
+        onClearFilters={
+          narrowed
+            ? () => {
+                clearDataGridFilters(dataset);
+                setReadFailure(null);
+              }
+            : undefined
+        }
       />
     );
   }

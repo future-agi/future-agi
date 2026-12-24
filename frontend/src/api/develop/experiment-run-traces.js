@@ -31,6 +31,13 @@ export const experimentRunTraceKeys = {
     limit,
     offset,
   ],
+  items: (runId, limit, offset) => [
+    "experiment-run",
+    runId,
+    "items",
+    limit,
+    offset,
+  ],
 };
 
 const resultOf = (response) => response?.data?.result ?? null;
@@ -59,6 +66,20 @@ export const useExperimentRunTraces = (
     select: resultOf,
     enabled: Boolean(runId),
     ...options,
+  });
+
+// The run's recorded answers and scores: GET /model-hub/experiment-runs/{run_id}/items/.
+export const useExperimentRunItems = (runId, { limit = 50, offset = 0 } = {}) =>
+  useQuery({
+    queryKey: experimentRunTraceKeys.items(runId, limit, offset),
+    queryFn: ({ signal }) =>
+      generatedApi.experimentRunItemsList(
+        runId,
+        { limit, offset, max_value_bytes: 4096 },
+        { signal },
+      ),
+    select: resultOf,
+    enabled: Boolean(runId),
   });
 
 // The header's ordinal, label and app_url are nullable (SRV-4): a run made

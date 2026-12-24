@@ -117,7 +117,7 @@ describe("fetchConnectors catalog resilience", () => {
     expect(result.byId["disabled-srv"]).toBeUndefined();
   });
 
-  it("omits org-config custom servers when org MCP is disabled and preserves legacy byId on name overlap", async () => {
+  it("omits org-config custom servers when org MCP is disabled and lists a Falcon connector next to the gateway's of the same name", async () => {
     mocks.endpoints.gateway.connectorCatalog = "/gateway/connector-catalog";
     mocks.get.mockImplementation((url) => {
       if (url === "/gateway/connector-catalog") {
@@ -163,12 +163,40 @@ describe("fetchConnectors catalog resilience", () => {
 
     const result = await fetchConnectors();
     expect(result.partial).toBe(false);
-    expect(result.results.map((c) => c.id)).toEqual([
-      "slack-gw",
-      "saved-falcon-jira",
+    // Chat uses both, so both are listed and can be told apart.
+    expect(result.results.map((c) => [c.id, c.name])).toEqual([
+      ["slack-gw", "Slack (AI Gateway)"],
+      ["saved-falcon-slack", "Slack"],
+      ["saved-falcon-jira", "Jira"],
     ]);
     expect(result.byId["saved-falcon-slack"]?.name).toBe("Slack");
     expect(result.byId["disabled-org-srv"]).toBeUndefined();
+  });
+
+  it("keeps a Falcon connector listed when a server saved in the org config has its name", async () => {
+    mocks.get.mockImplementation((url) => {
+      if (url === "/gateway/org-config/active") {
+        return Promise.resolve({
+          data: {
+            result: {
+              mcp: { enabled: true, servers: { linear: { enabled: true } } },
+            },
+          },
+        });
+      }
+      if (url === "/falcon/connectors") {
+        return Promise.resolve({
+          data: { results: [{ id: "saved-falcon-linear", name: "Linear" }] },
+        });
+      }
+      return Promise.reject(new Error(`Unexpected URL: ${url}`));
+    });
+
+    const result = await fetchConnectors();
+    expect(result.results.map((c) => [c.id, c.name])).toEqual([
+      ["linear", "linear (AI Gateway)"],
+      ["saved-falcon-linear", "Linear"],
+    ]);
   });
 
   it("omits org-config custom servers when mcp.enabled is omitted (matches backend mcp.enabled === true)", async () => {

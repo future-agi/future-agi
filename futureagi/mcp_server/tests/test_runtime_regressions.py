@@ -27,9 +27,12 @@ from mcp_server.models.connection import MCPConnection
 from mcp_server.models.session import MCPSession
 from mcp_server.models.tool_config import MCPToolGroupConfig
 from mcp_server.usage_helpers import (
+    REDACTED,
     get_enabled_tools,
     get_or_create_connection,
     get_or_create_session,
+    holds_redacted_value,
+    redact_params,
     update_session_counters,
 )
 from model_hub.models.develop_dataset import Dataset, Row
@@ -410,6 +413,46 @@ def test_usage_keeps_publish_file_summaries_up_to_the_file_cap(
     stored = mcp_session.usage_records.get().request_params["files"]
     assert [item["path"] for item in stored[:3]] == ["f0.md", "f1.md", "f2.md"]
     assert stored[3:] == ["[Filtered]"]
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"agent_id": "a1", "api_key": "typed"},
+        {"env_values": {"DATABASE_URL": "typed", "MODE": "typed"}},
+        {"source": {"environment_values": {"DATABASE_URL": "typed"}}},
+        {"providers": [{"websocket_headers": {"X-Custom-Auth": "typed"}}]},
+        {"servers": [{"env": [{"name": "MODE", "value": "typed"}]}]},
+        # Not secrets, but their names are filtered as well.
+        {"packet": {"candidate_digest": f"sha256:{'a' * 64}"}},
+        {"harness": {"context_tokens": 131072}},
+        {"expected_drafts": {"environment": {"id": "d1", "revision": 3}}},
+    ],
+)
+def test_filtered_params_are_recognized_when_they_are_sent_back(params):
+    assert holds_redacted_value(params) is False
+    assert holds_redacted_value(redact_params(params)) is True
+
+
+@pytest.mark.parametrize(
+    ("params", "expected"),
+    [
+        # The filter text put back into the shape the tool asks for.
+        ({"websocket_headers": {"X-Custom-Auth": REDACTED}}, True),
+        ({"env": [{"name": "MODE", "value": REDACTED}]}, True),
+        ({"env_values": json.dumps({"MODE": "typed", "KEY": REDACTED})}, True),
+        # Ordinary data, such as a cell copied from a scrubbed log.
+        ({"rows": [{"cells": [{"column_name": "in", "value": REDACTED}]}]}, False),
+        ({"new_value": json.dumps({"authorization": REDACTED})}, False),
+        # Only the whole value counts, also where a secret belongs.
+        ({"api_key": f"typed{REDACTED}typed"}, False),
+        ({"env_values": {"NOTE": f"Scrub to {REDACTED}", "PORT": 8080}}, False),
+        ({"api_key": None, "max_tokens": 200}, False),
+        ({}, False),
+    ],
+)
+def test_only_the_whole_filter_text_in_a_secret_place_is_recognized(params, expected):
+    assert holds_redacted_value(params) is expected
 
 
 _PUBLISH_MARKER = "PRIVATE-SKILL-TEXT-MARKER"

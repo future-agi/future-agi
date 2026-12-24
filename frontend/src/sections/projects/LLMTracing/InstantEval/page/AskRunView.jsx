@@ -75,6 +75,7 @@ import {
   problemAnswer as namedProblemAnswer,
 } from "./viz/askAnswers";
 import { InfoTip } from "./viz/vizParts";
+import AskChangeSplit from "./AskChangeSplit";
 import AskChartBoundary from "./AskChartBoundary";
 import AskRowsTable from "./AskRowsTable";
 import { runScopeWords, runTime } from "./askFormat";
@@ -1051,6 +1052,7 @@ export default function AskRunView({
   onEditAsNew,
   onDeleted,
   onLiveSaved,
+  change,
 }) {
   const navigate = useNavigate();
   const canRun = useCanStartRuns();
@@ -1985,6 +1987,18 @@ export default function AskRunView({
             )}
           </Box>
         )}
+        {/* Only beside a summary: a run that is gone shows none of its answers. */}
+        {change && summary && question && !failedBeforeAnswering && (
+          <AskChangeSplit
+            projectId={projectId}
+            taskId={run.taskId}
+            tz={run.tz}
+            unit={unit}
+            question={question}
+            change={change}
+            live={live}
+          />
+        )}
         <StatusLine run={run} unit={unit} creating={creating} />
         {failedBeforeAnswering && (
           <Alert
@@ -2370,4 +2384,6 @@ AskRunView.propTypes = {
   onDeleted: PropTypes.func,
   // Keep answering saved a live task.
   onLiveSaved: PropTypes.func,
+  // Asked about a change: what to compare its answers by (askChange.js).
+  change: PropTypes.string,
 };

@@ -30,8 +30,10 @@ import { useCopyAnnotationQueueItems } from "src/api/annotation-queues/duplicate
 import LabelPicker from "./components/label-picker";
 import AnnotatorPicker from "./components/annotator-picker";
 import {
+  AUTOMATIC_ASSIGNMENT_STRATEGIES,
   QUEUE_ROLES,
   QUEUE_STATUS_TRANSITIONS,
+  automaticAssignmentError,
   isQueueAnnotatorRole,
   queueRoleList,
 } from "./constants";
@@ -160,16 +162,17 @@ export default function CreateQueueDrawer({
   const mode = watch("mode");
   const annotators = watch("annotators");
   const autoAssign = watch("autoAssign");
+  const assignmentStrategy = watch("assignment_strategy");
   const annotatorCount = annotators.filter(isQueueAnnotatorRole).length;
 
   // RHF only re-runs field validation on user interaction with that field, so
   // the "Cannot exceed annotator count" error on `annotations_required` would
   // stay stale when annotators are added/removed or have their roles changed.
   // Re-trigger whenever the annotator count shifts so the error clears (or
-  // re-appears) in step with the picker.
+  // re-appears) in step with the picker. The strategy limits it as well.
   useEffect(() => {
     trigger("annotations_required");
-  }, [annotatorCount, trigger]);
+  }, [annotatorCount, assignmentStrategy, trigger]);
 
   useEffect(() => {
     if (open && editQueue) {
@@ -195,7 +198,9 @@ export default function CreateQueueDrawer({
         annotators: qAnnotators,
         status: editQueue.status || "draft",
       });
-      setIncludeItems(Boolean(editQueue._isDuplicate && editQueue._sourceQueueId));
+      setIncludeItems(
+        Boolean(editQueue._isDuplicate && editQueue._sourceQueueId),
+      );
       setAdvancedOpen(false);
     } else if (open) {
       // Pre-select the current user as manager for new queues
@@ -231,7 +236,9 @@ export default function CreateQueueDrawer({
       requires_review: formData.requires_review,
       auto_assign: formData.autoAssign,
       ...(!isEdit ? { mode: formData.mode } : {}),
-      ...(formData.mode === "pairwise" ? {} : { label_ids: formData.label_ids }),
+      ...(formData.mode === "pairwise"
+        ? {}
+        : { label_ids: formData.label_ids }),
       annotator_ids: formData.annotators.map((a) => a.userId),
       annotator_roles: Object.fromEntries(
         formData.annotators.map((a) => [a.userId, a.roles || [a.role]]),
@@ -401,28 +408,33 @@ export default function CreateQueueDrawer({
                   )}
                 />
 
-                {/* The app cannot add pairs or take votes yet: show the mode
-                    only for a queue that already has it. */}
-                {editQueue?.mode === "pairwise" && (
-                  <Controller
-                    name="mode"
-                    control={control}
-                    render={({ field }) => (
-                      <TextField
-                        {...field}
-                        select
-                        label="Queue mode"
-                        size="small"
-                        fullWidth
-                        disabled={!!isEdit}
-                        helperText="Mode cannot be changed after creation. Pairwise compares two sources without labels."
-                      >
-                        <MenuItem value="standard">Standard</MenuItem>
-                        <MenuItem value="pairwise">Pairwise</MenuItem>
-                      </TextField>
-                    )}
-                  />
-                )}
+                <Controller
+                  name="mode"
+                  control={control}
+                  render={({ field }) => (
+                    <TextField
+                      {...field}
+                      select
+                      label="Queue mode"
+                      size="small"
+                      fullWidth
+                      // A copy keeps the mode: its items are pairs or single
+                      // items by the mode of the original.
+                      disabled={!!isEdit || isDuplicate}
+                      helperText={
+                        mode === "pairwise"
+                          ? "Annotators compare two sources and vote A, B or tie. No labels are needed. The mode cannot be changed later."
+                          : "Annotators label one item at a time. The mode cannot be changed later."
+                      }
+                      FormHelperTextProps={{
+                        sx: { ml: 0, color: "text.secondary" },
+                      }}
+                    >
+                      <MenuItem value="standard">Standard</MenuItem>
+                      <MenuItem value="pairwise">Pairwise</MenuItem>
+                    </TextField>
+                  )}
+                />
 
                 {isEdit && (
                   <Controller
@@ -513,6 +525,9 @@ export default function CreateQueueDrawer({
                         <Checkbox
                           size="small"
                           checked={field.value}
+                          disabled={
+                            assignmentStrategy !== "manual" && !field.value
+                          }
                           onChange={(e) => field.onChange(e.target.checked)}
                         />
                       }
@@ -547,7 +562,13 @@ export default function CreateQueueDrawer({
                       if (n < 1) return "Each item needs at least 1 submission";
                       if (annotatorCount > 0 && n > annotatorCount)
                         return `Can't be more than the number of annotators added (${annotatorCount})`;
-                      return true;
+                      return (
+                        automaticAssignmentError(
+                          assignmentStrategy,
+                          n,
+                          editQueue,
+                        ) ?? true
+                      );
                     },
                   }}
                   render={({ field, fieldState }) => (
@@ -720,6 +741,22 @@ export default function CreateQueueDrawer({
                                 <Typography variant="body2">Manual</Typography>
                               }
                             />
+                            {/* Chosen in the queue's settings; kept here. */}
+                            {AUTOMATIC_ASSIGNMENT_STRATEGIES.filter(
+                              ({ value }) =>
+                                value === editQueue?.assignment_strategy,
+                            ).map(({ value, label }) => (
+                              <FormControlLabel
+                                key={value}
+                                value={value}
+                                control={<Radio size="small" />}
+                                label={
+                                  <Typography variant="body2">
+                                    {label}
+                                  </Typography>
+                                }
+                              />
+                            ))}
                           </RadioGroup>
                         )}
                       />

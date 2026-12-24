@@ -1722,8 +1722,14 @@ const RunResultsView = ({
   // (the panel's own keys, in the filtered order) and the grid follows it;
   // closed, they move the grid's row cursor.
   const ROW_KEYS_REASON = "The open row panel moves the rows";
+  // D and R are the open panel's own keys (diff, raw).
+  const PANEL_KEY_REASON = "The open row panel uses this key";
   useShortcuts("results", {
-    density: () => setDensity(nextDensity(density)),
+    density: {
+      run: () => setDensity(nextDensity(density)),
+      when: () => !drawerOpen,
+      reason: PANEL_KEY_REASON,
+    },
     diffToggle: toggleDiff,
     next: {
       run: () => moveCursor(1),
@@ -1804,9 +1810,7 @@ const RunResultsView = ({
     // IT-R4 G3 (P6): R = review the cursor row (Review tab, votes focused).
     reviewTab: {
       run: () => {
-        const node = drawerOpen
-          ? gridRef.current?.api?.getRowNode?.(url.row)
-          : focusedNode();
+        const node = focusedNode();
         if (!node?.data) return;
         openRow(node.data, undefined, { dtab: "review" });
         setTimeout(() => {
@@ -1816,8 +1820,8 @@ const RunResultsView = ({
           vote?.focus?.();
         }, 600);
       },
-      when: () => multiRun,
-      reason: "Review compares two runs",
+      when: () => multiRun && !drawerOpen,
+      reason: drawerOpen ? PANEL_KEY_REASON : "Review compares two runs",
     },
   });
 

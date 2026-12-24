@@ -7,7 +7,9 @@ is refused with one fixed message after authentication, request validation
 and the scoped dataset/column lookup, but before any metadata, status or cell
 write and before any task is queued. A queued or direct worker call refuses
 before its first read or write and ends as a non-retryable failure, so
-Temporal neither retries it nor records a success.
+Temporal neither retries it nor records a success. A column rerun that was
+queued before the switch went off then marks its own waiting cells with the
+refusal.
 
 The deployment switch CUSTOM_CODE_COLUMNS_ENABLED (default off) is the only
 thing that lets code columns past these refusals. While it is off, every

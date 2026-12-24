@@ -6,6 +6,8 @@ from typing import Any
 from uuid import uuid4
 
 from django.db import transaction
+from django.db.models import CharField
+from django.db.models.functions import Cast
 from django.utils import timezone
 from rest_framework.exceptions import APIException
 from rest_framework.response import Response
@@ -15,6 +17,7 @@ from accounts.models.audit_log import AuditAction, AuditLog, AuditScope
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import WorkspaceMembership
 from model_hub.models.dataset_share import DatasetAccessRecord, WorkspaceSharingPolicy
+from model_hub.models.develop_dataset import Dataset
 from model_hub.serializers.dataset_share import LABELS, LEVELS, PERMS
 from tfc.constants.levels import Level
 from tfc.permissions.utils import get_effective_workspace_level
@@ -250,6 +253,17 @@ def require_permission(view, permission):
         )
 
 
+def require_saved_edit(request, dataset):
+    """Refuse a person whose saved access to this dataset is below Edit.
+
+    Without a saved record the workspace role decides, and every write checks
+    that role before its handler runs.
+    """
+    records = DatasetAccessRecord.objects.using("default").filter(dataset=dataset)
+    if records.exists():
+        require_permission(access_view(request, dataset), "edit")
+
+
 def update_access(request, dataset, data):
     view = access_view(request, dataset)
     require_permission(view, "manage")
@@ -417,8 +431,15 @@ def policy_view(request, workspace):
             access_type="public",
             deleted=False,
             is_active=True,
+            revoked_at__isnull=True,
             expires_at__gt=now,
             created_at__gt=now - timedelta(days=max_days),
+            # A link to a deleted dataset opens nothing, whatever the policy.
+            resource_id__in=Dataset.no_workspace_objects.filter(
+                organization=workspace.organization, deleted=False
+            )
+            .annotate(text_id=Cast("pk", CharField()))
+            .values("text_id"),
         ).count()
     return result
 

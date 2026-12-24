@@ -8,6 +8,10 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
+from tfc.utils.audit import get_current_actor, log_audit
+
+_CURRENT_ACTOR = object()
+
 
 def list_member_created_gateway_keys(organization, user_id) -> list[dict[str, str]]:
     """Return active gateway keys created by ``user_id`` in ``organization``.
@@ -43,10 +47,11 @@ def revoke_member_gateway_keys_in_atomic(
     user_id,
     *,
     report_organization=None,
+    actor=_CURRENT_ACTOR,
 ) -> list[dict[str, str]]:
     """Lock and mark REVOKED every active ``AgentccAPIKey`` for ``user_id``
-    inside the caller's ``transaction.atomic()`` block, and schedule best-effort
-    gateway revocation on commit.
+    inside the caller's ``transaction.atomic()`` block, write one audit entry
+    per revoked key, and schedule best-effort gateway revocation on commit.
 
     When ``organization`` is provided, only keys in that organization are
     revoked (preserving keys in other organizations). When ``organization`` is
@@ -58,6 +63,9 @@ def revoke_member_gateway_keys_in_atomic(
     to ``organization``), preserving the existing member-removal response
     contract without exposing secrets, prefixes, hashes, or gateway key IDs.
     Safe and idempotent when called repeatedly or when no active keys exist.
+
+    ``actor`` is who ended the member's access; without it the audit entries
+    name the current request's user.
     """
     if user_id is None:
         return []
@@ -109,10 +117,43 @@ def revoke_member_gateway_keys_in_atomic(
         status=AgentccAPIKey.REVOKED,
         updated_at=now,
     )
+    _audit_revoked_keys(
+        active_keys,
+        acting_organization=target_report_org,
+        actor=get_current_actor() if actor is _CURRENT_ACTOR else actor,
+    )
     for gw_id in gw_ids:
         transaction.on_commit(partial(revoke_gateway_key_best_effort, gw_id))
 
     return [{"id": key_id, "name": name} for key_id, name in reported_rows]
+
+
+def _audit_revoked_keys(keys, *, acting_organization, actor) -> None:
+    """Write one entry per key, in the key's own organization.
+
+    A key of another organization goes when the whole account is turned off:
+    that organization reads what happened, not who did it elsewhere.
+    """
+    from accounts.models import Organization
+    from accounts.models.audit_log import AuditAction, AuditScope
+
+    acting_id = getattr(acting_organization, "pk", acting_organization)
+    organizations = Organization._base_manager.in_bulk(
+        {key.organization_id for key in keys if key.organization_id}
+    )
+    for key in keys:
+        organization = organizations.get(key.organization_id)
+        if organization is None:
+            continue
+        log_audit(
+            organization=organization,
+            action=AuditAction.GATEWAY_KEY_REVOKED,
+            scope=AuditScope.ORGANIZATION,
+            target_id=key.pk,
+            changes={"name": key.name, "status": key.REVOKED},
+            metadata={"reason": "The key's creator lost access to the organization."},
+            actor=actor if str(key.organization_id) == str(acting_id) else None,
+        )
 
 
 def revoke_member_mcp_oauth_grants(user_id, *, organization_id=None) -> None:

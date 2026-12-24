@@ -72,7 +72,9 @@ function VerdictReviewList({ executionId, callId, evals }) {
       <Stack spacing={1.25}>
         {evals.map((result) => (
           <VerdictRow
-            key={result.id}
+            // Per call: a grader has the same id on every call of the run, and
+            // a note typed on one call must not carry over to the next.
+            key={`${callId}:${result.id}`}
             executionId={executionId}
             callId={callId}
             result={result}

@@ -10,6 +10,10 @@ import { a2aAuthProblem } from "src/sections/common/RunSources/endpoint/a2aMessa
 
 const S = EXPERIMENT_STEP;
 
+/** Why an MCP server's auth cannot be sent, or null (the A2A agent's kinds). */
+export const mcpAuthProblem = (auth) =>
+  a2aAuthProblem(auth)?.replace("A2A agents", "MCP servers") ?? null;
+
 const quote = (s) => `“${String(s ?? "").trim()}”`;
 
 const kindLabel = (kind) =>
@@ -118,7 +122,13 @@ export const SERVER_BLOCK_COPY = Object.freeze({
   // Inside one run (a prompt_config entry); dev drops these silently.
   "prompt_config[].target_type": {
     step: S.CONFIGURATION,
+    // Uploaded results and traces are saved from their card, not by Run.
     text: (v) =>
+      ({
+        external:
+          "Upload these results from their card first, or remove that run.",
+        traces: "Score these traces from their card first, or remove that run.",
+      })[v] ??
       `${kindLabel(v)} runs aren't supported here. Remove that run, or use a prompt or an agent.`,
   },
   // A prompt or agent run fills {{name}} only from the column named `name`;
@@ -193,6 +203,33 @@ export const SERVER_BLOCK_COPY = Object.freeze({
     step: S.CONFIGURATION,
     text: () =>
       "This A2A agent run carries settings of another run type, which an A2A agent doesn't take. Remove the run and add the A2A agent again, then run.",
+  },
+  // An MCP tool run: what its card holds that the server refuses.
+  "prompt_config[].mcp_tool.server": {
+    step: S.CONFIGURATION,
+    text: (v) =>
+      v?.transport === "stdio"
+        ? "An MCP server started by a command can't run here. Serve it over Streamable HTTP and connect its URL, then run."
+        : "Connect the MCP server's URL, then run.",
+  },
+  "prompt_config[].mcp_tool.tool": {
+    step: S.CONFIGURATION,
+    text: () => "Connect the MCP server and pick a tool, then run.",
+  },
+  "prompt_config[].mcp_tool.auth": {
+    step: S.CONFIGURATION,
+    text: (v) =>
+      `${mcpAuthProblem(v) ?? "Check the MCP server's auth."} Then run.`,
+  },
+  "prompt_config[].mcp_tool.side_effects": {
+    step: S.CONFIGURATION,
+    text: () =>
+      "An MCP tool run calls your server for real: stubs and dry runs aren't available. Connect a server that is safe to call, then run.",
+  },
+  "prompt_config[].mcp_tool.other": {
+    step: S.CONFIGURATION,
+    text: () =>
+      "This MCP tool run carries settings of another run type, which a tool doesn't take. Remove the run and add the MCP tool again, then run.",
   },
   "prompt_config[].a2a.auth": {
     step: S.CONFIGURATION,

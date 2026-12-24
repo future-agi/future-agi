@@ -9,7 +9,7 @@ explicit degraded API response instead of a falsely exact empty picker.
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from hashlib import blake2b
 from typing import TYPE_CHECKING, Any, Literal, NotRequired, TypedDict
@@ -49,7 +49,9 @@ from tracer.services.clickhouse.v2.saved_tags_overlay import (
 )
 from tracer.services.clickhouse.value_recording_gate import (
     DEFAULT_URL_SOURCE_TRACES,
+    UrlValueVerdicts,
     decide_url_values,
+    is_over_budget,
     value_holds_a_url,
 )
 
@@ -579,10 +581,46 @@ def gate_end_user_filter_values(
     if not url_values:
         return tuple(values), True
 
-    non_url = tuple(v for v in values if not value_holds_a_url(v))
+    verdicts = decide_end_user_url_values(
+        analytics,
+        url_values,
+        project_ids=project_ids,
+        source_column=source_column,
+        organization=organization,
+        deadline=deadline,
+        trace_execute=trace_execute,
+        memo=memo,
+    )
+    kept = tuple(v for v in values if not value_holds_a_url(v) or v in verdicts.served)
+    return kept, True
+
+
+def decide_end_user_url_values(
+    analytics: QueryExecutor,
+    url_values: Sequence[str],
+    *,
+    project_ids: Sequence[str],
+    source_column: str,
+    window_start: datetime | None = None,
+    window_end: datetime | None = None,
+    widen_on_miss: bool = False,
+    slice_over_budget: bool = False,
+    organization: Any = None,
+    deadline: ReadDeadline | None = None,
+    trace_execute: EvidenceExecute | None = None,
+    memo: dict[Any, Any] | None = None,
+) -> UrlValueVerdicts:
+    """``decide_url_values`` for a column of ``end_users``: a value is served
+    where one of the end users holding it has a source trace that keeps its
+    recordings, and withheld where every one of them is withheld."""
+
+    if source_column not in {"user_id", "user_id_type", "user_id_hash"}:
+        raise ValueError("unsupported end-user filter-value column")
+    url_values = tuple(dict.fromkeys(url_values))
+    unchecked = UrlValueVerdicts(frozenset(), frozenset(), frozenset(url_values))
     project_scope = tuple(dict.fromkeys(str(p) for p in project_ids if p))
     if not project_scope:
-        return non_url, True
+        return unchecked
 
     result_limit = max(256, len(url_values) * DEFAULT_URL_SOURCE_TRACES)
     lookup_sql = f"""
@@ -630,7 +668,8 @@ def gate_end_user_filter_values(
             values=len(url_values),
             error_type=type(exc).__name__,
         )
-        return non_url, True
+        over_budget = is_over_budget(exc)
+        return replace(unchecked, errored=not over_budget, over_budget=over_budget)
 
     rows = list(result.data or [])
     ids_by_value: dict[str, list[str]] = {}
@@ -648,25 +687,38 @@ def gate_end_user_filter_values(
             all_ids.append(uid)
 
     if not all_ids:
-        return non_url, True
+        return unchecked
 
     verdicts = decide_url_values(
         all_ids,
         project_ids=project_scope,
         value_sql="toString(end_user_id)",
         held_sql=f"end_user_id IS NOT NULL AND end_user_id != toUUID('{NIL_UUID}')",
+        window_start=window_start,
+        window_end=window_end,
+        widen_on_miss=widen_on_miss,
+        slice_over_budget=slice_over_budget,
         organization=organization,
         deadline=deadline,
         trace_execute=trace_execute,
         memo=memo,
     )
-    served_values = {
-        url_value
-        for url_value in url_values
-        if any(uid in verdicts.served for uid in ids_by_value.get(url_value, []))
-    }
-    kept = tuple(v for v in values if not value_holds_a_url(v) or v in served_values)
-    return kept, True
+    served = frozenset(
+        value
+        for value, uids in ids_by_value.items()
+        if any(uid in verdicts.served for uid in uids)
+    )
+    withheld = frozenset(
+        value
+        for value, uids in ids_by_value.items()
+        if all(uid in verdicts.withheld for uid in uids)
+    )
+    return replace(
+        verdicts,
+        served=served,
+        withheld=withheld,
+        omitted=frozenset(url_values) - served - withheld,
+    )
 
 
 def gate_session_filter_options(
@@ -1805,6 +1857,7 @@ __all__ = [
     "FilterValueCursorPageRead",
     "FilterValueRead",
     "SessionFilterValueCursorPageRead",
+    "decide_end_user_url_values",
     "gate_end_user_filter_values",
     "gate_session_filter_options",
     "read_end_user_filter_value_cursor_page",

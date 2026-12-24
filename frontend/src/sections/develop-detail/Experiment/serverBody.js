@@ -32,9 +32,15 @@ import {
 import { HTTP_RESEND_COPY } from "src/sections/common/Runs/httpResendCopy";
 import { EXPERIMENT_STEP, PROMPT_CONFIG_TYPE } from "./constants";
 import { VOICE_RUN_NAME, isVoiceHttp, voiceCardOf } from "./voiceSource";
-import { sameNameMapping, serverBlockOf } from "./serverBlockCopy";
+import {
+  mcpAuthProblem,
+  sameNameMapping,
+  serverBlockOf,
+} from "./serverBlockCopy";
 import { runScopeBody, SCOPE_FIELDS } from "./runScopeBody";
 import { isSurfaceShown } from "src/launch/launchSwitch";
+import { withoutExperimentExecutionPin } from "src/launch/experimentExecutionPin";
+import { experimentEvaluatorEntry } from "./schema";
 import { a2aAuthProblem } from "src/sections/common/RunSources/endpoint/a2aMessage";
 
 export const EXPERIMENT_CREATE_ROUTE = Object.freeze({
@@ -49,6 +55,16 @@ export const EXPERIMENT_UPDATE_ROUTE = Object.freeze({
 // Dev starts every V2 experiment with max_concurrent_rows=10
 // (ExperimentsTableV2View.post, model_hub/views/experiments.py).
 export const DEV_ROWS_AT_ONCE = 10;
+
+// Create fields that change nothing a run does: typing a name or a description
+// asks for no new carry-over count.
+const COUNT_READS_NOT = Object.freeze([
+  "name",
+  "description",
+  "metadata",
+  "record",
+  "start_from_experiment_id",
+]);
 
 const trimmed = (v) => String(v ?? "").trim();
 
@@ -113,6 +129,54 @@ function a2aBlockFields(a2a) {
   return out;
 }
 
+// The keys an MCP tool entry carries; an empty one of another run type stays
+// home, any other value blocks Run.
+const MCP_ENTRY_KEYS = Object.freeze(["id", "name", "target_type", "mcp_tool"]);
+
+/** What stops an MCP tool entry: [field, value] pairs for serverBlockOf. */
+function mcpBlocks(entry) {
+  const m = entry?.mcp_tool ?? {};
+  const out = [];
+  if (m.server?.transport === "stdio" || !trimmed(m.server?.url))
+    out.push(["prompt_config[].mcp_tool.server", m.server]);
+  if (!trimmed(m.tool)) out.push(["prompt_config[].mcp_tool.tool", m.tool]);
+  if (mcpAuthProblem(m.auth))
+    out.push(["prompt_config[].mcp_tool.auth", m.auth]);
+  if (m.side_effects && m.side_effects !== "real")
+    out.push(["prompt_config[].mcp_tool.side_effects", m.side_effects]);
+  Object.keys(entry ?? {})
+    .filter((key) => !MCP_ENTRY_KEYS.includes(key) && !isEmpty(entry[key]))
+    .forEach((key) =>
+      out.push([
+        key === "limits"
+          ? "prompt_config[].limits"
+          : "prompt_config[].mcp_tool.other",
+        entry[key],
+      ]),
+    );
+  return out;
+}
+
+/** The MCP tool entry the server takes (McpToolExperimentEntrySerializer). */
+function mcpEntry(entry) {
+  const { server, tool, arguments: args, auth } = entry?.mcp_tool ?? {};
+  return {
+    ...(entry?.id ? { id: entry.id } : {}),
+    ...(entry?.name ? { name: entry.name } : {}),
+    target_type: "mcp_tool",
+    mcp_tool: {
+      server: {
+        transport: "http",
+        url: trimmed(server?.url),
+        ...(server?.name ? { name: server.name } : {}),
+      },
+      tool: trimmed(tool),
+      arguments: args ?? {},
+      ...(auth?.kind && auth.kind !== "none" ? { auth } : {}),
+    },
+  };
+}
+
 // A Voice agent run is an HTTP source with protocol "voice" (voiceSource.js):
 // it travels with these keys only. The server reads the agent and scenario
 // from `http` and takes no URL; anything else in `http` would be an HTTP
@@ -165,6 +229,22 @@ function withoutPaths(body, paths) {
   return out;
 }
 
+// Uploaded results and scored traces are saved from their card, as a run of the
+// dataset: the experiment itself has nothing left to do for them.
+const withoutDoneRuns = (body) =>
+  Array.isArray(body?.prompt_config)
+    ? {
+        ...body,
+        prompt_config: body.prompt_config.filter((e) => !e?.done_run_id),
+      }
+    : body;
+const NOTHING_LEFT_TO_RUN = Object.freeze({
+  field: "prompt_config",
+  step: EXPERIMENT_STEP.CONFIGURATION,
+  text: "These results are already saved as a run of their own. Add a prompt, an agent or an endpoint to run an experiment beside them, or close New experiment.",
+  generic: false,
+});
+
 /**
  * @param {object} body  the DSX body (experimentBody.js)
  * @param {{isEditing?: boolean, initial?: {name?: string, description?: string},
@@ -202,7 +282,10 @@ export function serverExperimentBody(body, ctx = {}) {
       generic: false,
     });
   }
-  const scopedBody = c.isEditing ? body : runScopeBody(body);
+  const waiting = c.isEditing ? body : withoutDoneRuns(body);
+  if (body?.prompt_config?.length && !waiting.prompt_config.length)
+    blocks.push(NOTHING_LEFT_TO_RUN);
+  const scopedBody = c.isEditing ? body : runScopeBody(waiting);
   const unknown = new Set(unknownFields(scopedBody, definition));
   const top = {};
   const metadata = {};
@@ -304,6 +387,16 @@ export function serverExperimentBody(body, ctx = {}) {
             ),
           );
         });
+      return;
+    }
+    // A new MCP tool run is saved the same way (http.protocol "mcp_tool"): one
+    // tools/call per row on the server's own URL.
+    if (kind === "mcp_tool" && !c.isEditing) {
+      mcpBlocks(entry).forEach(([field, value]) =>
+        blocks.push(serverBlockOf(field, value, c)),
+      );
+      top.prompt_config = [...top.prompt_config];
+      top.prompt_config[index] = mcpEntry(entry);
       return;
     }
     // A new Agent harness run travels as it is: the server keeps its recipe
@@ -728,6 +821,43 @@ function savedHttpEntry(entry, card, columns) {
     out.variable_mapping = JSON.parse(JSON.stringify(saved.variable_mapping));
   else delete out.variable_mapping;
   return out;
+}
+
+/**
+ * The body of the read-only carry-over count: the create body of the form as it
+ * stands (the same cleaning, so the count is of what a create would run) without
+ * what the count does not read. Null without a source, and while Run is blocked
+ * or the form has no run or no evaluation yet.
+ */
+export function carryOverPreviewBody(raw, { datasetId, columns = [] } = {}) {
+  const source = raw?.startFrom?.experimentId;
+  if (!source) return null;
+  const { body, blocks } = wireExperimentBody(
+    withHttpSourceSettings(
+      experimentBodyOfValues(raw, { datasetId }),
+      raw?.promptConfig,
+      { columns },
+    ),
+    { columns },
+  );
+  const evals = (raw?.userEvalMetrics ?? []).map((item) => {
+    const entry = experimentEvaluatorEntry(item);
+    return isSurfaceShown("exp.new")
+      ? entry
+      : withoutExperimentExecutionPin(entry);
+  });
+  if (blocks.length || !body.prompt_config?.length || !evals.length)
+    return null;
+  const settings = { ...body };
+  COUNT_READS_NOT.forEach((key) => delete settings[key]);
+  // The create names the source only once the count kept a row. Always written
+  // last here, so that answer does not change the question.
+  delete settings.carry_over_from_experiment_id;
+  return {
+    ...settings,
+    user_eval_metrics: evals,
+    carry_over_from_experiment_id: source,
+  };
 }
 
 /** Preserve stored HTTP settings omitted by the legacy form-to-body helper. */

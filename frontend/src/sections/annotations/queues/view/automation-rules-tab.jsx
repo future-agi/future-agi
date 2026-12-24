@@ -27,7 +27,11 @@ import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import { AG_THEME_OVERRIDES } from "src/theme/ag-theme";
 import "src/styles/clean-data-table.css";
 import CreateRuleDialog from "./create-rule-dialog";
-import { SOURCE_OPTIONS, TRIGGER_FREQUENCY_OPTIONS } from "../constants";
+import {
+  SOURCE_OPTIONS,
+  TRIGGER_FREQUENCY_OPTIONS,
+  isPairwiseQueue,
+} from "../constants";
 import EditRuleDialog from "./edit-rule-dialog";
 
 // ---------------------------------------------------------------------------
@@ -217,6 +221,7 @@ function ActionsCellRenderer({ data, context }) {
 export default function AutomationRulesTab({ queueId, queue }) {
   const agTheme = useAgThemeWith(AG_THEME_OVERRIDES.noHeaderBorder);
   const gridRef = useRef(null);
+  const isPairwise = isPairwiseQueue(queue);
   const [createOpen, setCreateOpen] = useState(false);
   const [editTarget, setEditTarget] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
@@ -341,10 +346,14 @@ export default function AutomationRulesTab({ queueId, queue }) {
     () => (
       <EmptyContent
         title="No automation rules configured."
-        description="Create a rule to automatically add items to this queue."
+        description={
+          isPairwise
+            ? "Create a rule to copy matches to a dataset, tag them or call a webhook."
+            : "Create a rule to automatically add items to this queue."
+        }
       />
     ),
-    [],
+    [isPairwise],
   );
 
   return (

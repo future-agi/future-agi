@@ -709,6 +709,55 @@ class TestCreateCallExecutionRecordsActivity:
         await sync_to_async(test_execution.refresh_from_db)()
         assert test_execution.total_calls == result.total_created
 
+    @pytest.mark.django_db(transaction=True)
+    @pytest.mark.asyncio
+    async def test_bounded_run_lists_its_calls_in_the_order_of_the_rows(
+        self, test_execution, scenario
+    ):
+        from simulate.temporal.activities.test_execution import (
+            create_call_execution_records_bounded,
+        )
+        from simulate.temporal.types.activities import CreateCallRecordsInput
+        from tfc.temporal.common.heartbeat import Heartbeater
+
+        dataset_id = scenario.dataset_id
+        await Row.objects.filter(dataset_id=dataset_id).adelete()
+        # Ids that sort differently from the order in which the rows were added.
+        row_ids = [uuid.UUID(int=n) for n in (3, 1, 4, 2)]
+        added = timezone.now()
+        for number, row_id in enumerate(row_ids):
+            await Row.objects.acreate(id=row_id, dataset_id=dataset_id, order=number)
+            await Row.objects.filter(id=row_id).aupdate(
+                created_at=added + timedelta(seconds=number)
+            )
+
+        with (
+            patch("temporalio.activity.info"),
+            patch.object(
+                Heartbeater,
+                "__aenter__",
+                new=AsyncMock(return_value=MagicMock(details=None)),
+            ),
+            patch.object(Heartbeater, "__aexit__", new=AsyncMock(return_value=None)),
+        ):
+            result = await create_call_execution_records_bounded(
+                CreateCallRecordsInput(
+                    test_execution_id=str(test_execution.id),
+                    scenarios=[{"id": str(scenario.id), "row_ids": [], "row_count": 4}],
+                )
+            )
+
+        assert result.error is None
+        # The run table and the CSV export sort the calls this way.
+        calls = CallExecution.objects.filter(test_execution=test_execution)
+        listed = [
+            row_id
+            async for row_id in calls.order_by("-created_at", "-id").values_list(
+                "row_id", flat=True
+            )
+        ]
+        assert listed == row_ids
+
 
 # ============================================================================
 # Activity Integration Tests - finalize_test_execution

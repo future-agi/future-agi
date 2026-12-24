@@ -159,8 +159,9 @@ def test_handle_api_error_keeps_status_and_provider_for_rejected_key():
 @pytest.mark.unit
 def test_handle_api_error_withholds_text_for_403_status_only():
     from agentic_eval.core_evals.run_prompt.error_handler import (
-        AUTH_ERROR_USER_MESSAGE,
+        ACCESS_DENIED_USER_MESSAGE,
         handle_api_error,
+        is_provider_auth_error,
     )
 
     class Forbidden(Exception):
@@ -171,7 +172,11 @@ def test_handle_api_error_withholds_text_for_403_status_only():
 
     assert KEY_FRAGMENT not in logger.text()
     assert logger.calls[0][2]["status_code"] == 403
-    assert message == AUTH_ERROR_USER_MESSAGE
+    assert message == ACCESS_DENIED_USER_MESSAGE
+    # An outer layer passes the fixed text on unchanged.
+    reraised = Exception(message)
+    assert not is_provider_auth_error(reraised)
+    assert handle_api_error(reraised, logger) == message
 
 
 @pytest.mark.unit

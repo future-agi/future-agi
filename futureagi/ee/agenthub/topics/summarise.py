@@ -23,8 +23,8 @@ import json
 import re
 
 from ee.agenthub.insights import facets, units
-from ee.agenthub.insights.llm import FAST, Spend, chat_json
-from ee.agenthub.insights.units import NOTE, SESSION_CHARS
+from ee.agenthub.insights.llm import FAST, THINKING_TOKENS, Spend, chat_json
+from ee.agenthub.insights.units import CUT_NOTE, NOTE, SESSION_CHARS
 
 # The built-in lenses, by Topics id, and the Insights lens each one asks.
 BUILT_IN = {"want": "usage", "short": "failures", "feel": "experience"}
@@ -54,7 +54,8 @@ DESCRIPTION_CHARS = 500
 # engine's notes marking what was left out come on top, up to NOTE_CHARS.
 NOTE_CHARS = SESSION_CHARS
 # The reply's token cap: one lens gets what an Insights reading does, and
-# each further lens adds room for its answer and label, up to MAX_LENSES.
+# each further lens adds room for its answer and label, up to MAX_LENSES. The
+# model's own thinking has THINKING_TOKENS on top.
 BASE_TOKENS = 700
 TOKENS_PER_LENS = 200
 MAX_TOKENS = 4000
@@ -260,7 +261,8 @@ def build_prompt(content: str, lenses: list[dict], description: str = "") -> str
 
 
 def max_tokens_for(lens_count: int) -> int:
-    return min(MAX_TOKENS, BASE_TOKENS + TOKENS_PER_LENS * max(1, lens_count))
+    reply = min(MAX_TOKENS, BASE_TOKENS + TOKENS_PER_LENS * max(1, lens_count))
+    return reply + THINKING_TOKENS
 
 
 def _flag(value) -> int:
@@ -279,6 +281,28 @@ def _feeling(value) -> str:
     """One of FEELINGS, else ""."""
     text = str(value or "").strip().lower()
     return text if text in FEELINGS else ""
+
+
+def _settled(reading: dict, lenses: list[dict]) -> dict:
+    """The reading with each thing it says said once: an answer that there is
+    nothing to say is blank, and so is its label; Where AI falls short is
+    blank exactly when no failure stands, which is what "No problem" counts
+    (``tracer.services.topics.measures.no_problem_q``, which also counts the
+    'none' readings stored before this held). A list lens keeps the label it
+    was given."""
+    for lens in lenses:
+        said = reading["lenses"][lens["id"]]
+        if lens["id"] == "short":
+            said["answer"], said["label"] = facets.shortfall(reading, **said)
+        elif lens["mode"] == "list":
+            continue
+        elif said["answer"] and not facets.answered(
+            said["answer"], BUILT_IN.get(lens["id"], "custom")
+        ):
+            said.update(answer="", label="")
+    if not reading["failure_present"]:
+        reading["broke_turn"] = None
+    return reading
 
 
 def _broke_turn(value) -> int | None:
@@ -347,30 +371,68 @@ def _value_part(word: str) -> bool:
     return bool(core) and (not core.isalpha() or capitals)
 
 
+def _holds_value(words: list[str]) -> bool:
+    return any(re.search(r"[\d@]|\w[._+]\w", word) for word in words)
+
+
+def _end_masked(text: str) -> str:
+    """``text``, which a cut ends, with the part of a value it ends in as
+    CUT_VALUE."""
+    line = text.rfind("\n") + 1
+    prefix = units._SPEAKS.match(text, line) or units._CALL.match(text, line)
+    start = prefix.end() if prefix else line
+    # A field cut just after a space ends in one.
+    words = text[start:].rstrip(" ").split(" ")
+    keep = len(words)
+    while keep and _value_part(words[keep - 1]):
+        keep -= 1
+    if not _holds_value(words[keep:]):
+        return text
+    return text[:start] + " ".join([*words[:keep], CUT_VALUE])
+
+
+def _start_masked(text: str) -> str:
+    """``text``, the rest of a message after a cut, with the part of a value
+    it starts in as CUT_VALUE. What a call returned is no rest of anything."""
+    line, end, below = text.partition("\n")
+    words = line.lstrip(" ").split(" ")
+    if words[0] == "->":
+        return text
+    past = 0
+    while past < len(words) and _value_part(words[past]):
+        past += 1
+    if not _holds_value(words[:past]):
+        return text
+    return " ".join(["", CUT_VALUE, *words[past:]]) + end + below
+
+
 def _cut_values_masked(text: str) -> str:
-    """``text`` with the words just before each "…" that may be part of a
-    value (``_value_part``) as CUT_VALUE when one of them holds a digit, "@"
-    or a mark joining two parts ("jane.doe"): what a field cut short
-    (``units._clip``) kept of a card number, a phone number, an email or an
+    """``text`` with the words just before each cut, and those just after one
+    in a message, that may be part of a value (``_value_part``) as CUT_VALUE
+    when one of them holds a digit, "@" or a mark joining two parts
+    ("jane.doe"): what a cut (``units._message``, ``units._field``,
+    ``units._clip``) kept of a card number, a phone number, an email or an
     IBAN is too little of it for redaction to recognise. Who speaks, a
     step's name, the arrow, "ERROR" and the engine's notes are kept."""
-    pieces, at = [], 0
-    for mark in re.finditer("…", text):
-        head = text[at : mark.start()]
-        line = head.rfind("\n") + 1
-        prefix = units._SPEAKS.match(head, line) or units._CALL.match(head, line)
-        start = prefix.end() if prefix else line
-        # A field cut just after a space ends in " …".
-        words = head[start:].rstrip(" ").split(" ")
-        keep = len(words)
-        while keep and _value_part(words[keep - 1]):
-            keep -= 1
-        if any(re.search(r"[\d@]|\w[._+]\w", word) for word in words[keep:]):
-            head = head[:start] + " ".join([*words[:keep], CUT_VALUE])
-        pieces.append(f"{head}…")
+    pieces, at, noted = [], 0, False
+    for mark in re.finditer(f"…|{CUT_NOTE.pattern}", text):
+        kept = text[at : mark.start()]
+        kept = _start_masked(kept) if noted else kept
+        noted = mark.group() != "…"
+        masked = _end_masked(kept)
+        # A note stands apart from the words around it.
+        gap = " " if noted and masked != kept else ""
+        pieces.append(f"{masked}{gap}{mark.group()}")
         at = mark.end()
-    pieces.append(text[at:])
+    pieces.append(_start_masked(text[at:]) if noted else text[at:])
     return "".join(pieces)
+
+
+def _encodable(text: str) -> str:
+    """``text`` with "?" for half an emoji, which a message cut by its sender
+    ends with: neither the scanner nor the model takes a text that holds one,
+    and the whole session would go unread for it."""
+    return text.encode("utf-8", "replace").decode("utf-8")
 
 
 def _redacted(text: str) -> str:
@@ -384,7 +446,7 @@ def _redacted(text: str) -> str:
         raise pii_scrubber.PIIScrubError(
             "Personal data can't be redacted here, so the session is not read."
         )
-    text = pii_scrubber.scrub_pii_in_string(text, strict=True)
+    text = pii_scrubber.scrub_pii_in_string(_encodable(text), strict=True)
     if text == pii_scrubber.UNSCANNABLE_VALUE:
         raise pii_scrubber.PIIScrubError(
             "The session couldn't be scanned for personal data, so it is not read."
@@ -484,14 +546,14 @@ def summarise(
 
     The text is sent as given unless ``redact_pii`` is set; then the lens
     questions, labels and ``agent_description`` are redacted too, and with no
-    PII scanner to run nothing is sent and PIIScrubError is raised. The model
-    is called once, its reply capped at ``max_tokens_for`` the lenses. Quotes
+    PII scanner to run nothing is sent and PIIScrubError is raised. The fast
+    model is called once, with room for ``max_tokens_for`` the lenses. Quotes
     are checked against the text as the model saw it, and their offsets index
     the text as sent (after redaction and clipping); ``key`` names the
     session in their evidence ids. A failure stands only on a quote that
-    shows it, as in Insights. Lens answers are returned as the model wrote
-    them, including 'none' or 'not applicable', and the shortfall lens's
-    answer whether or not the failure stood. With no lens to read, or lenses
+    shows it, as in Insights. A lens with nothing to say ('none', 'not
+    applicable') comes back blank, and so does the shortfall lens when no
+    failure stands (``_settled``). With no lens to read, or lenses
     past their limits (``resolve_lenses``, LENS_CHARS together), nothing is
     sent and ValueError is raised."""
     resolved = resolve_lenses(lenses)
@@ -505,7 +567,7 @@ def summarise(
     resolved, description = _shown(resolved, description, redact_pii)
     if sum(len(_lens_line(lens)) for lens in resolved) > LENS_CHARS:
         raise ValueError(f"the lenses take over {LENS_CHARS} characters")
-    text = _clipped(content)
+    text = _encodable(_clipped(content))
     try:
         scale = max(0.1, float(token_scale))
     except (TypeError, ValueError):
@@ -517,7 +579,9 @@ def summarise(
         max_tokens=min(int(max_tokens_for(len(resolved)) * scale), MAX_TOKENS * 2),
         temperature=0.1,
         spend=spend,
-        attempts=1,
+        # A larger model may think past THINKING_TOKENS: its cut reply is
+        # asked for once more, with more room.
+        attempts=1 if (tier or FAST) == FAST else 2,
     )
     raw = raw if isinstance(raw, dict) else {}
     # A yes or no written as a word reads as one, as the signals do.
@@ -529,6 +593,7 @@ def summarise(
     reading["lens_answer"] = short.get("answer", "")
     shown, origin = _as_shown(text)
     reading = facets.backed(reading, raw, shown, key)
+    reading = _settled(reading, resolved)
     for item in reading["evidence"]:
         start, end = origin[item["start"]], origin[item["end"] - 1] + 1
         item.update(

@@ -44,10 +44,7 @@ afterEach(() => {
 });
 
 describe("L1 organise verbs follow the list's organise capability", () => {
-  // /api/capabilities/ reports no dataset_metadata, and the dataset settings
-  // write (DatasetBehaviorRequestSerializer) takes no agent ids and drops
-  // them, so the release offers neither door.
-  it("the real set registers folders only, with a row active or selected", () => {
+  it("the real set registers all three, with a row active or selected", () => {
     setRealBackendForTests(true);
     setLaunchOverrideForTest({
       showUnreleased: false,
@@ -55,40 +52,27 @@ describe("L1 organise verbs follow the list's organise capability", () => {
       madeReal: [],
     });
     const { result } = renderHook(() =>
-      useDatasetOrganize({ selected: [DS], active: DS, canEdit: true }),
+      useDatasetOrganize({
+        selected: [DS],
+        active: DS,
+        canEdit: true,
+        // What /api/capabilities/ answers for dataset_metadata.
+        metadataCapability: { allowed: true },
+      }),
     );
     expect(
       useCommandStore.getState().sources["datasets.organize"],
-    ).toHaveLength(1);
-    expect(organizeVerbs().map((command) => command.label)).toEqual([
-      "Move to folder…",
-    ]);
-    for (const kind of ["metadata", "agents"]) {
-      act(() => result.current.openFor(kind));
-      expect(result.current.dialogs).toBeNull();
-    }
-    // The folder door opens its dialog.
-    act(() => result.current.openFor("folder"));
-    expect(result.current.dialogs).not.toBeNull();
-  });
-
-  it("metadata and agents come back with their own claims, beside folders", () => {
-    setRealBackendForTests(true);
-    setLaunchOverrideForTest({
-      showUnreleased: false,
-      launch: true,
-      madeReal: ["list.organize.metadata", "list.organize.agents"],
-    });
-    const { result } = renderHook(() =>
-      useDatasetOrganize({ selected: [DS], canEdit: true }),
-    );
+    ).toHaveLength(3);
     expect(organizeVerbs().map((command) => command.label)).toEqual([
       "Set metadata…",
       "Move to folder…",
       "Attach to agents…",
     ]);
-    act(() => result.current.openFor("folder"));
-    expect(result.current.dialogs).not.toBeNull();
+    // Each door opens its dialog.
+    for (const kind of ["metadata", "agents", "folder"]) {
+      act(() => result.current.openFor(kind));
+      expect(result.current.dialogs).not.toBeNull();
+    }
   });
 
   it("the prototype set still offers all three on the active row", () => {

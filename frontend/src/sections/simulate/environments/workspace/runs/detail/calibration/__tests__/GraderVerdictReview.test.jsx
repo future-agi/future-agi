@@ -75,6 +75,39 @@ describe("GraderVerdictReview", () => {
     );
   });
 
+  it("never carries a note typed on one call over to the next call", async () => {
+    state.overrides = ["call-1", "call-2"].map((callId) => ({
+      call_execution_id: callId,
+      grader_key: "grader-1",
+      verdict: "pass",
+      note: "",
+      is_mine: true,
+    }));
+    const review = (callId) => (
+      <GraderVerdictReview
+        executionId="run-1"
+        callId={callId}
+        evals={EVALS}
+        reviewable
+      />
+    );
+    const { rerender } = render(review("call-1"));
+    await userEvent.type(
+      screen.getByRole("textbox", { name: "Verdict note" }),
+      "about call one",
+    );
+
+    // Next call: the drawer keeps this list mounted, with the same graders.
+    rerender(review("call-2"));
+    const note = screen.getByRole("textbox", { name: "Verdict note" });
+    expect(note).toHaveValue("");
+
+    setMutate.mockClear();
+    await userEvent.click(note);
+    await userEvent.tab();
+    expect(setMutate).not.toHaveBeenCalled();
+  });
+
   it("shows your saved verdict and clears it", async () => {
     state.overrides = [
       {

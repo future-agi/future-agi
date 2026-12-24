@@ -1,16 +1,21 @@
 # ruff: noqa: F811 -- shared waitlist fixtures
 """Launch waitlist bypass matrix: every authenticated path refuses a gated org.
 
-Every request authenticates for real (a bearer from /accounts/token/ or key
-headers), so the auth class and the gate run.
+Every request authenticates for real (a session bearer or key headers), so the
+auth class and the gate run.
 """
 
 from __future__ import annotations
+
+from collections.abc import Iterator
+from contextlib import contextmanager
+from unittest.mock import patch
 
 import pytest
 from django.urls import Resolver404, resolve
 from rest_framework.test import APIClient
 
+from accounts.authentication import APIKeyAuthentication
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.waitlist import WaitlistSettings
@@ -24,6 +29,7 @@ from accounts.tests.waitlist_fixtures import (  # noqa: F401
 from accounts.waitlist.gate import WAITLIST_OPEN_ROUTES
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
+from tfc.tests.sign_in import sign_in
 from tfc.utils.error_codes import get_error_message
 
 pytestmark = pytest.mark.django_db
@@ -125,6 +131,97 @@ class TestJwtAndKeys:
         assert not _is_waitlisted(open_client.get(PRODUCT_URL))
         gated_client = jwt_client(gated_org.user, gated_org.organization)
         _assert_waitlisted(gated_client.get(PRODUCT_URL))
+
+
+def _set_runtime_switch(enabled: bool) -> None:
+    WaitlistSettings.objects.filter(pk=1).update(enabled=enabled)
+    reset_waitlist_settings_cache()
+
+
+def _assert_answers(response) -> None:
+    assert response.status_code == 200, getattr(response, "data", response)
+
+
+def _warm_client(gated, path: str = "/accounts/waitlist/") -> APIClient:
+    """A client whose session holds a saved scope for ``path``.
+
+    The first request creates the default workspace, which outdates the scope it
+    saved. The second one saves the scope that later requests reuse.
+    """
+    client = sign_in(gated.user, organization=gated.organization)
+    for _ in range(2):
+        _assert_answers(client.get(path))
+    return client
+
+
+@contextmanager
+def _saved_scope_only() -> Iterator[None]:
+    """Fail unless every request inside reuses the session's saved scope."""
+    with patch.object(APIKeyAuthentication, "_resolve_workspace_access") as resolve_new:
+        yield
+    resolve_new.assert_not_called()
+
+
+@pytest.mark.django_db(transaction=True)
+class TestSavedScope:
+    """A session saves its scope on commit, so these tests commit for real."""
+
+    def test_open_route_does_not_open_the_product(self, gated_org):
+        client = _warm_client(gated_org)
+        with _saved_scope_only():
+            _assert_waitlisted(client.get(PRODUCT_URL))
+            _assert_answers(client.get("/accounts/waitlist/"))
+            _assert_waitlisted(client.get(PRODUCT_URL))
+
+    @pytest.mark.parametrize(
+        "path",
+        ["/accounts/waitlist/", "/accounts/onboarding/", "/accounts/user-info/"],
+    )
+    def test_open_route_still_answers(self, gated_org, path):
+        client = _warm_client(gated_org, path)
+        with _saved_scope_only():
+            _assert_answers(client.get(path))
+
+    def test_sharing_a_post_still_reaches_its_own_checks(self, gated_org):
+        client = _warm_client(gated_org)
+        with _saved_scope_only():
+            response = client.post("/accounts/waitlist/post/", {}, format="json")
+        assert response.status_code == 400
+        assert "url" in response.data["details"]
+
+    def test_switching_on_shuts_a_session_opened_while_off(self, gated_org):
+        _set_runtime_switch(False)
+        client = _warm_client(gated_org, PRODUCT_URL)
+        with _saved_scope_only():
+            _assert_answers(client.get(PRODUCT_URL))
+        _set_runtime_switch(True)
+        with _saved_scope_only():
+            _assert_waitlisted(client.get(PRODUCT_URL))
+
+    @pytest.mark.parametrize(
+        "name,value", [("LAUNCH_WAITLIST_ENABLED", False), ("CLOUD_DEPLOYMENT", "")]
+    )
+    def test_waitlist_off_opens_the_product(self, gated_org, settings, name, value):
+        client = _warm_client(gated_org)
+        setattr(settings, name, value)
+        with _saved_scope_only():
+            _assert_answers(client.get(PRODUCT_URL))
+
+    def test_admission_opens_a_running_session(self, gated_org):
+        client = _warm_client(gated_org)
+        _assert_waitlisted(client.get(PRODUCT_URL))
+        Organization.objects.filter(pk=gated_org.organization.pk).update(
+            waitlist_gated=False
+        )
+        _assert_answers(client.get(PRODUCT_URL))
+        # The scope saved since then holds the admitted organization, so the
+        # gate stops reading the waitlist for this session.
+        with (
+            _saved_scope_only(),
+            patch("accounts.waitlist.gate.WaitlistSettings.load") as load,
+        ):
+            _assert_answers(client.get(PRODUCT_URL))
+        load.assert_not_called()
 
 
 BLOCKED = [

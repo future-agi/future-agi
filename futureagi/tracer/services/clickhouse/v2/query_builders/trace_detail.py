@@ -470,6 +470,7 @@ def retrieve_trace_detail_ch(
         TraceDetailNotFound,
         read_saved_tags,
         read_trace_detail,
+        read_trace_row_tags,
     )
     from tracer.views.trace import _project_workspace_scope_q
 
@@ -987,13 +988,22 @@ def retrieve_trace_detail_ch(
     # tags, else the root span's ingested tags (never the span's saved tags).
     # Both are read outside the span entries the step below cleans, so they go
     # through it as ``header_tags`` and are served cleaned where the trace is
-    # withheld. With it off the header shows the root span's tags, as before.
+    # withheld. With it off the header shows the tags of the trace's own row
+    # and, for a trace nobody tagged, the root span's tags.
     header_tags: list[Any] | None = None
     if trace_data is None and saved_tags_enabled():
         header_tags = list(
             saved_trace_tags
             if saved_trace_tags is not None
             else parse_ingested_tags(ingested_span_tags.get(root_span_id or ""))
+        )
+    elif trace_data is None:
+        # Tagged in Observe: the tags the trace list shows for it.
+        header_tags = (
+            read_trace_row_tags(
+                analytics=analytics, project_id=project_id, trace_id=str(trace_id)
+            )
+            or None
         )
     trace_data, trace_withheld = _withhold_trace_recordings(
         request,

@@ -36,6 +36,7 @@ import { copyText } from "src/sections/common/ux/CopyButton";
 import { notify } from "src/sections/common/ux/toast";
 import { useRegisterCommands } from "src/sections/common/CommandPalette/commandRegistry";
 import useVersionUrl from "../DataTab/Versions/useVersionUrl";
+import { useSavedRowsShown } from "../DataTab/Versions/versionedSource";
 import GoToRowPopover from "../DataTab/DataGrid/GoToRowPopover";
 import CellPeekPopover from "../DataTab/DataGrid/CellPeekPopover";
 import useRowViewUrl from "../DataTab/DatapointDrawerV2/useRowViewUrl";
@@ -69,6 +70,13 @@ const DevelopBarLeftSection = ({
   const { openRow } = useRowViewUrl();
   const [searchParams] = useSearchParams();
   const systemFiltersShown = isSurfaceShown("dataset.filtersSystem.pills");
+  // Saved rows have no results to narrow by: no way into Failed only there,
+  // but the way out of it stays.
+  const savedRowsShown = useSavedRowsShown(
+    dataset,
+    searchParams.get("version"),
+  );
+  const failedOnlyOffered = systemFiltersShown && !savedRowsShown;
   const { toggleHistory } = useVersionUrl();
   const { gridView, search, setSearchExtended, activeFilters, viewState } =
     useDataToolbarView(dataset);
@@ -193,7 +201,7 @@ const DevelopBarLeftSection = ({
         keywords: ["failed only", "fails"],
         icon: "solar:close-circle-linear",
         run: () => gridView.setFailedOnly(true),
-        when: () => !disabledAll && Boolean(failedRows),
+        when: () => failedOnlyOffered && !disabledAll && Boolean(failedRows),
       },
       {
         id: "grid.goToRow",
@@ -219,7 +227,7 @@ const DevelopBarLeftSection = ({
         when: () => !disabledAll,
       },
     ],
-    [disabledAll, failedRows],
+    [disabledAll, failedRows, failedOnlyOffered],
   );
 
   return (
@@ -289,20 +297,18 @@ const DevelopBarLeftSection = ({
       <SplitFilterButton datasetId={dataset} disabled={disabledAll} />
       {/* IT-R4 G5 P6: no chip before any evaluated run; kept while on so
           the filter can always be turned off. */}
-      {/* L6 launch switch: Failed only is a system filter dev's table
-          read does not serve (dataset.filtersSystem.pills). */}
-      {systemFiltersShown &&
-        (Boolean(failedRows) ||
-          Boolean(failedByEval?.length) ||
-          failedOnlyOn) && (
-          <FailedOnlyChip
-            datasetId={dataset}
-            count={failedRows}
-            evals={failedByEval}
-            version={versionNumber}
-            disabled={disabledAll}
-          />
-        )}
+      {/* L6 launch switch: dataset.filtersSystem.pills. */}
+      {((failedOnlyOffered &&
+        (Boolean(failedRows) || Boolean(failedByEval?.length))) ||
+        (systemFiltersShown && failedOnlyOn)) && (
+        <FailedOnlyChip
+          datasetId={dataset}
+          count={failedRows}
+          evals={failedByEval}
+          version={versionNumber}
+          disabled={disabledAll}
+        />
+      )}
       {!hideFilter && !phone && (
         <KeyHintTooltip
           title={

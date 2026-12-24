@@ -5615,6 +5615,10 @@ const TraceFilterPanel = ({
   ValuePickerOverride,
   showAi = true,
   showQueryTab = true,
+  // The caller's own Expression mode, shown beside Basic and Query, and the
+  // mode the panel opens in (null keeps the last one).
+  expressionTab = null,
+  initialTab = null,
   categories: categoriesOverride,
   propertyFilter,
   operatorFilter,
@@ -5758,6 +5762,11 @@ const TraceFilterPanel = ({
     (hasSkillProperties ? [...CATEGORIES, SKILLS_CATEGORY] : CATEGORIES);
   const effectiveDefaultRow = defaultRowOverride || DEFAULT_ROW;
   const [activeTab, setActiveTab] = useState("basic");
+  useEffect(() => {
+    if (open && initialTab) setActiveTab(initialTab);
+  }, [open, initialTab]);
+  const shownTab =
+    activeTab === "expression" && !expressionTab ? "basic" : activeTab;
   const [aiQuery, setAiQuery] = useState("");
   // True when the last AI query returned zero filters (shows inline hint).
   const [aiEmpty, setAiEmpty] = useState(false);
@@ -6884,7 +6893,7 @@ const TraceFilterPanel = ({
         {/* Tabs */}
         {showQueryTab && (
           <Tabs
-            value={activeTab}
+            value={shownTab}
             onChange={(_, v) => {
               setActiveTab(v);
               // The notices are about the last Query edit and the last Ask
@@ -6902,11 +6911,12 @@ const TraceFilterPanel = ({
           >
             <Tab value="basic" label="Basic" />
             <Tab value="query" label="Query" />
+            {expressionTab && <Tab value="expression" label="Expression" />}
           </Tabs>
         )}
 
         {/* Basic tab */}
-        {(activeTab === "basic" || !showQueryTab) && (
+        {(shownTab === "basic" || !showQueryTab) && (
           <Box sx={{ px: 0.5, pt: 0.25 }}>
             <Stack spacing={1}>
               {propsLoading && (
@@ -7033,6 +7043,11 @@ const TraceFilterPanel = ({
               </Stack>
             </Stack>
           </Box>
+        )}
+
+        {/* Expression tab — the caller's own content */}
+        {showQueryTab && shownTab === "expression" && (
+          <Box sx={{ px: 0.5, pt: 0.25 }}>{expressionTab}</Box>
         )}
 
         {/* Query tab — inline token builder using same properties from dashboard API */}
@@ -7199,6 +7214,8 @@ TraceFilterPanel.propTypes = {
   ValuePickerOverride: PropTypes.elementType,
   showAi: PropTypes.bool,
   showQueryTab: PropTypes.bool,
+  expressionTab: PropTypes.node,
+  initialTab: PropTypes.oneOf(["basic", "query", "expression"]),
   categories: PropTypes.array,
   propertyFilter: PropTypes.func,
   operatorFilter: PropTypes.func,

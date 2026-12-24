@@ -19,6 +19,16 @@ const ANSWERS = {
   eval: ["Pass", "Fail"],
 };
 
+/**
+ * Why the server refused a tree: its `errors` list, word for word. utils/axios
+ * rejects with the response body itself, so they are on the error.
+ */
+export function dagRefusalOf(error, fallback) {
+  const errors = error?.errors ?? error?.response?.data?.errors;
+  if (Array.isArray(errors) && errors.length) return errors.join(" · ");
+  return error?.message ?? fallback;
+}
+
 /** The next free id with a prefix (`n3`, `leaf2`). */
 export function nextId(dag, prefix) {
   const taken = new Set((dag?.nodes ?? []).map((n) => n.id));

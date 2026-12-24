@@ -30,6 +30,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
 from accounts.authentication import is_browser_session
+from accounts.services.simulate_access import restrict_simulate_to_environments
 from model_hub.models.develop_dataset import Dataset
 from model_hub.models.evals_metric import EvalTemplateVersion
 from model_hub.views.utils.dataset_limit import (
@@ -377,7 +378,11 @@ def _root_span_ids(project, trace_ids: list[str]) -> list[str]:
 
 
 def _agent_for(project):
-    """The newest agent whose production traces land in the project."""
+    """The newest agent whose production traces land in the project; None for
+    an organization that sees only Simulate's environments, which could not
+    open the scenario a guard makes for it."""
+    if restrict_simulate_to_environments(project.organization):
+        return None
     return (
         AgentDefinition.no_workspace_objects.filter(
             Q(production_project_id=project.id)
@@ -392,6 +397,8 @@ def _agent_for(project):
 
 
 def _scenario_for(name: str, organization, workspace):
+    if restrict_simulate_to_environments(organization):
+        return None
     return (
         Scenarios.no_workspace_objects.filter(
             workspace_scope_q("workspace", workspace, organization),

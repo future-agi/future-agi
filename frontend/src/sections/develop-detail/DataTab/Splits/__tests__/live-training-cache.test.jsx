@@ -114,4 +114,33 @@ describe("live training export cache", () => {
     expect(client.getQueryState(key).isInvalidated).toBe(true);
     expect(client.getQueryState(other).isInvalidated).toBe(false);
   });
+
+  it("assigns more rows than one request takes, and says how far it came", async () => {
+    // DatasetSplitMembershipSerializer: at most 1,000 row ids a request.
+    const rowIds = Array.from({ length: 2300 }, (_, i) => `r${i}`);
+    const wrapper = ({ children }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(() => useAssignSplits("DS"), { wrapper });
+    const assign = () =>
+      result.current.mutateAsync({ row_ids: rowIds, add: ["s"], remove: [] });
+    mocks.post.mockReset();
+    mocks.post.mockImplementation(async (_url, body) => ({
+      data: { status: true, result: { updated: body.row_ids.length } },
+    }));
+    await act(async () => expect(await assign()).toEqual({ updated: 2300 }));
+    const sent = mocks.post.mock.calls.map(([, body]) => body.row_ids);
+    expect(sent.map((ids) => ids.length)).toEqual([1000, 1000, 300]);
+    expect(sent.flat()).toEqual(rowIds);
+
+    mocks.post.mockReset();
+    mocks.post
+      .mockResolvedValueOnce({
+        data: { status: true, result: { updated: 1000 } },
+      })
+      .mockRejectedValue({ result: "Workspace write access required." });
+    await act(async () =>
+      expect(assign()).rejects.toThrow("Only 1,000 of 2,300 rows were saved."),
+    );
+  });
 });

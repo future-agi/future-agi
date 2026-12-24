@@ -88,8 +88,8 @@ export function suggestedGraphs(datasets) {
 }
 
 /**
- * The dialog's opening line. `real`: the real dataset list has no Agent
- * filter, group or latest-run column yet, so it promises none of them.
+ * The dialog's opening line. `real`: the real dataset list shows no agent's
+ * latest run, so it promises none.
  */
 export const agentsCopy = (n, { real = false } = {}) => {
   if (real)

@@ -14,6 +14,7 @@ import Image from "src/components/image";
 import lazyWithRetry from "src/utils/lazyWithRetry";
 import ActionMenu from "./ActionMenu";
 import SecretKeyRenderer from "./SecretKeyRenderer";
+import KeyAccessChip from "./KeyAccessChip";
 import KeyExpiryStatus, { KeyStatusChip } from "./KeyExpiryStatus";
 import stringAvatar from "src/utils/stringAvatar";
 import { ROW_HEIGHT } from "src/theme/sizes";
@@ -107,6 +108,7 @@ export default function DevKeysView() {
               {getValue()}
             </Typography>
             <KeyStatusChip row={row.original} />
+            <KeyAccessChip scope={row.original.scope} />
           </Box>
         ),
       },

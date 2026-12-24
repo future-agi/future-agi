@@ -1,4 +1,4 @@
-"""Dataset grid views: scoped listing, creation, soft deletion and restoration."""
+"""Dataset grid views and row layouts: list, create, change, delete and restore."""
 
 from django.db import IntegrityError, transaction
 from django.db.models import Q
@@ -11,6 +11,7 @@ from rest_framework.views import APIView
 from model_hub.models.dataset_views import DatasetSavedView
 from model_hub.models.develop_dataset import Dataset
 from model_hub.serializers.dataset_views import (
+    DatasetViewChangeSerializer,
     DatasetViewDeletedResponseSerializer,
     DatasetViewListResponseSerializer,
     DatasetViewQuerySerializer,
@@ -18,7 +19,21 @@ from model_hub.serializers.dataset_views import (
     DatasetViewSerializer,
     DatasetViewWriteSerializer,
 )
-from model_hub.services.dataset_view_state import validate_grid_state
+from model_hub.services.dataset_list_views import (
+    LIST_SURFACE,
+    create_list_view,
+    list_views,
+    locked_list_view,
+    shown_list_view,
+)
+from model_hub.services.dataset_permissions import visible_datasets
+from model_hub.services.dataset_view_surfaces import (
+    GRID,
+    check_restorable,
+    saved_views,
+    shown_view,
+    stored_view,
+)
 from tfc.constants.levels import Level
 from tfc.middleware.workspace_context import (
     get_current_organization,
@@ -27,6 +42,7 @@ from tfc.middleware.workspace_context import (
 from tfc.permissions.utils import get_effective_workspace_level
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
+from tracer.models.saved_view import SavedView
 
 
 def _scope(request):
@@ -55,14 +71,20 @@ def _datasets(request):
         workspace_filter |= Q(workspace__isnull=True) | Q(
             workspace__is_default=True, workspace__organization=organization
         )
-    return Dataset.no_workspace_objects.filter(
-        workspace_filter, organization=organization, deleted=False
+    # The route's access check does not know the dataset named as `scope`, so a
+    # dataset closed to the caller is left out here.
+    return visible_datasets(
+        request,
+        Dataset.no_workspace_objects.filter(
+            workspace_filter, organization=organization, deleted=False
+        ),
     )
 
 
-def _views(request):
+def _views(request, surface=None):
     return (
-        DatasetSavedView.objects.filter(dataset__in=_datasets(request))
+        saved_views(surface)
+        .filter(dataset__in=_datasets(request))
         .filter(Q(created_by=request.user) | Q(shared=True))
         .select_related("created_by")
     )
@@ -89,17 +111,20 @@ def _can_delete(request, view):
 
 
 def _result(request, view):
+    if isinstance(view, SavedView):
+        shown, scope = shown_list_view(view), view.workspace_id
+    else:
+        shown, scope = shown_view(view), view.dataset_id
     return DatasetViewSerializer(
         {
+            **shown,
             "id": view.id,
-            "surface": "grid",
-            "scope": view.dataset_id,
-            "name": view.name,
-            "state": view.state,
+            "scope": scope,
             "shared": view.shared,
             "mine": view.created_by_id == request.user.id,
             "can_delete": _can_delete(request, view),
-            "created_by": view.created_by.name,
+            # A shared list view outlives its author's account.
+            "created_by": view.created_by.name if view.created_by else "",
             "created_at": view.created_at,
         }
     ).data
@@ -107,6 +132,16 @@ def _result(request, view):
 
 def _success(result):
     return Response({"status": True, "result": result})
+
+
+def _name_taken(surface):
+    kind = "view" if surface == GRID else "layout"
+    return Response(
+        build_error_envelope(
+            f"A {kind} with that name already exists.", status_code=409
+        ),
+        status=409,
+    )
 
 
 class DatasetSavedViewsView(APIView):
@@ -123,11 +158,14 @@ class DatasetSavedViewsView(APIView):
         responses={200: DatasetViewListResponseSerializer},
     )
     def get(self, request):
-        dataset = get_object_or_404(
-            _datasets(request), id=request.validated_query_data["scope"]
-        )
-        views = _views(request).filter(dataset=dataset, deleted=False)
         query = request.validated_query_data
+        if query["surface"] == LIST_SURFACE:
+            views = list_views(_scope(request)[1], request.user).filter(deleted=False)
+        else:
+            dataset = get_object_or_404(_datasets(request), id=query["scope"])
+            views = _views(request, query["surface"]).filter(
+                dataset=dataset, deleted=False
+            )
         if query.get("after"):
             cursor = get_object_or_404(views, id=query["after"])
             views = views.filter(
@@ -149,12 +187,14 @@ class DatasetSavedViewsView(APIView):
     )
     def post(self, request):
         data = request.validated_data
+        if data["surface"] == LIST_SURFACE:
+            return self._save_list_view(request, data)
         dataset = get_object_or_404(_datasets(request), id=data["scope"])
         try:
             with transaction.atomic():
                 if "restore_id" in data:
                     view = get_object_or_404(
-                        _views(request).select_for_update(),
+                        _views(request, data["surface"]).select_for_update(),
                         id=data["restore_id"],
                         dataset=dataset,
                     )
@@ -166,7 +206,7 @@ class DatasetSavedViewsView(APIView):
                         raise PermissionDenied(
                             "Only the author or an administrator can restore this view."
                         )
-                    validate_grid_state(view.state, dataset)
+                    check_restorable(view, dataset)
                     view.deleted = False
                     view.save(update_fields=["deleted"])
                 else:
@@ -174,22 +214,44 @@ class DatasetSavedViewsView(APIView):
                         raise PermissionDenied(
                             "Sharing a view requires workspace write access."
                         )
-                    state = validate_grid_state(data["state"], dataset)
                     view = DatasetSavedView.objects.create(
                         dataset=dataset,
                         created_by=request.user,
+                        shared=data["shared"],
+                        **stored_view(
+                            data["surface"], data["name"], data["state"], dataset
+                        ),
+                    )
+        except IntegrityError:
+            return _name_taken(data["surface"])
+        return _success(_result(request, view))
+
+    def _save_list_view(self, request, data):
+        workspace = _scope(request)[1]
+        try:
+            with transaction.atomic():
+                if "restore_id" in data:
+                    view = locked_list_view(workspace, request.user, data["restore_id"])
+                    if not _can_delete(request, view):
+                        raise PermissionDenied(
+                            "Only the author or an administrator can restore this view."
+                        )
+                    view.deleted = False
+                    view.save(update_fields=["deleted"])
+                else:
+                    if data["shared"] and not _can_share(request):
+                        raise PermissionDenied(
+                            "Sharing a view requires workspace write access."
+                        )
+                    view = create_list_view(
+                        workspace,
+                        request.user,
                         name=data["name"],
-                        state=state,
+                        state=data["state"],
                         shared=data["shared"],
                     )
         except IntegrityError:
-            return Response(
-                build_error_envelope(
-                    "A view with that name already exists.",
-                    status_code=409,
-                ),
-                status=409,
-            )
+            return _name_taken(GRID)
         return _success(_result(request, view))
 
 
@@ -197,13 +259,50 @@ class DatasetSavedViewDetailView(APIView):
     permission_classes = [IsAuthenticated]
     # As above: the caller's own private view, or the workspace write role.
     workspace_write_exempt = True
-    dataset_permissions = {"delete": "view"}
+    dataset_permissions = {"delete": "view", "put": "view"}
+
+    @validated_request(
+        request_serializer=DatasetViewChangeSerializer,
+        responses={200: DatasetViewResponseSerializer},
+    )
+    def put(self, request, view_id):
+        data = request.validated_data
+        try:
+            with transaction.atomic():
+                view = get_object_or_404(
+                    _views(request, data["surface"]).select_for_update(),
+                    id=view_id,
+                    deleted=False,
+                )
+                if (view.shared or data["shared"]) and not _can_share(request):
+                    raise PermissionDenied(
+                        "Changing a shared view requires workspace write access."
+                    )
+                # A view keeps its author's name, so an administrator who may
+                # delete it still may not put other content under that name.
+                if view.created_by_id != request.user.id:
+                    raise PermissionDenied("Only the author can change this view.")
+                changes = stored_view(
+                    data["surface"], data["name"], data["state"], view.dataset
+                )
+                view.name = changes["name"]
+                view.state = changes["state"]
+                view.shared = data["shared"]
+                view.save(update_fields=["name", "state", "shared"])
+        except IntegrityError:
+            return _name_taken(data["surface"])
+        return _success(_result(request, view))
 
     @validated_request(responses={200: DatasetViewDeletedResponseSerializer})
     def delete(self, request, view_id):
         with transaction.atomic():
-            view = get_object_or_404(
-                _views(request).select_for_update(), id=view_id, deleted=False
+            view = (
+                _views(request)
+                .select_for_update()
+                .filter(id=view_id, deleted=False)
+                .first()
+            ) or locked_list_view(
+                _scope(request)[1], request.user, view_id, deleted=False
             )
             if view.shared and not _can_share(request):
                 raise PermissionDenied(

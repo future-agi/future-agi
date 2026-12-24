@@ -1,4 +1,5 @@
 import structlog
+
 from ai_tools.registry import registry as tool_registry
 from tfc.ee_gating import FeatureUnavailable, check_ee_feature
 
@@ -142,6 +143,9 @@ PAGE_TO_MODE = {
     "imagine": "imagine",
 }
 
+# What every Imagine answer needs, however the message ranks the other tools
+IMAGINE_TOOLS = {"render_widget", "get_trace", "get_span"}
+
 # Dashboard asks often name a domain; route them where create_dashboard is offered
 DASHBOARD_KEYWORDS = ["dashboard"]
 
@@ -197,6 +201,18 @@ def detect_mode(page_context, user_message):
         return PAGE_TO_MODE[page_context]
 
     return "general"
+
+
+def chosen_focus(mode, context_info):
+    """The context picked in an Imagine chat, or None.
+
+    The page stays "imagine", or the chat would lose its widget tool. The pick
+    arrives beside it and only adds the tools of that context.
+    """
+    focus = (context_info or {}).get("focus")
+    if mode != "imagine" or not isinstance(focus, str) or focus not in MODES:
+        return None
+    return None if focus in ("general", "imagine") else focus
 
 
 def filter_tools_for_message(tools, user_message, recent_tool_names=None, max_tools=40):
@@ -293,8 +309,11 @@ def filter_tools_for_message(tools, user_message, recent_tool_names=None, max_to
     return must_include + top_candidates
 
 
-def load_tools_for_mode(mode, active_skill=None):
-    """Load tools for the detected mode. Returns deduplicated list."""
+def load_tools_for_mode(mode, active_skill=None, focus=None):
+    """Load tools for the detected mode. Returns deduplicated list.
+
+    ``focus`` adds the tools of a second mode (see ``chosen_focus``).
+    """
     tools = []
     seen = set()
 
@@ -313,15 +332,17 @@ def load_tools_for_mode(mode, active_skill=None):
             seen.add(name)
 
     # Mode-specific tools (by category)
-    mode_config = MODES.get(mode, MODES["general"])
-    for category in mode_config.get("categories", []):
+    mode_configs = [MODES.get(mode, MODES["general"])]
+    if focus:
+        mode_configs.append(MODES[focus])
+    for category in [c for config in mode_configs for c in config["categories"]]:
         for tool in tool_registry.list_by_category(category):
             if tool.name not in seen:
                 tools.append(tool)
                 seen.add(tool.name)
 
     # Extra tools for this mode (explicit tool names, not categories)
-    for name in mode_config.get("extra_tools", []):
+    for name in [n for config in mode_configs for n in config.get("extra_tools", [])]:
         tool = tool_registry.get(name)
         if tool and name not in seen:
             tools.append(tool)

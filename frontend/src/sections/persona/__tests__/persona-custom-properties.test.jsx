@@ -109,6 +109,67 @@ describe("Persona custom properties multi-value support", () => {
     ]);
   });
 
+  // The API takes numbers, yes/no values and objects too.
+  const apiProperties = {
+    age: 42,
+    open_orders: 0,
+    vip: false,
+    address: { city: "Pune" },
+    contacts: [{ name: "Asha" }, "none", 7],
+  };
+  const openForm = (metadata) => ({
+    ...basePersona,
+    customProperties: getPersonaDefaultValues({ metadata }).customProperties,
+  });
+
+  it("shows a value that is no text as readable text, never [object Object]", () => {
+    expect(
+      openForm(apiProperties).customProperties.map(({ key, values }) => ({
+        key,
+        values,
+      })),
+    ).toEqual([
+      { key: "age", values: ["42"] },
+      { key: "open_orders", values: ["0"] },
+      { key: "vip", values: ["false"] },
+      { key: "address", values: ['{"city":"Pune"}'] },
+      { key: "contacts", values: ['{"name":"Asha"}', "none", "7"] },
+    ]);
+  });
+
+  it("saves values nobody touched exactly as the API stored them", () => {
+    const result = PersonCreateValidationSchema.safeParse(
+      openForm(apiProperties),
+    );
+
+    expect(result.success).toBe(true);
+    expect(result.data.customProperties).toEqual(apiProperties);
+  });
+
+  it("saves an edited value as the text that was typed", () => {
+    const form = openForm(apiProperties);
+    form.customProperties[0].values = ["43"];
+    form.customProperties[3].values = ["Pune, India"];
+
+    const result = PersonCreateValidationSchema.safeParse(form);
+
+    expect(result.data.customProperties).toEqual({
+      ...apiProperties,
+      age: "43",
+      address: "Pune, India",
+    });
+  });
+
+  it.each([[null], [[]], [{}]])(
+    "asks for a value where %j is stored",
+    (empty) => {
+      const form = openForm({ tier: empty });
+
+      expect(form.customProperties[0].values).toEqual([""]);
+      expect(PersonCreateValidationSchema.safeParse(form).success).toBe(false);
+    },
+  );
+
   it("allows adding and removing multiple values for a custom-created property", () => {
     render(<Harness />);
 

@@ -5,6 +5,9 @@ export const NODE_TYPES = {
   LLM_PROMPT: "llm_prompt",
   AGENT: "agent",
   HTTP_REQUEST: "http_request",
+  // Any step the API offers and this builder has no form for (If/Else,
+  // Evaluation, ...). It is shown, connected and moved here, never rewritten.
+  API_STEP: "api_step",
 };
 
 export const AGENT_NODE = {
@@ -31,7 +34,31 @@ export const NODE_TYPE_CONFIG = {
     color: "status.success.fg",
   },
   [NODE_TYPES.AGENT]: AGENT_NODE,
+  [NODE_TYPES.API_STEP]: {
+    id: NODE_TYPES.API_STEP,
+    title: "API step",
+    description: "Set up through the API",
+    iconSrc: "/assets/icons/ic_rounded_square.svg",
+    color: "status.info.fg",
+  },
 };
+
+const API_STEP_TITLES = {
+  conditional: "If/Else",
+  eval: "Evaluation",
+  code_execution: "Custom code execution",
+};
+
+/** Title, icon and description of a canvas node; an API step by its template. */
+export function getNodeTypeConfig(node) {
+  const config = NODE_TYPE_CONFIG[node?.type];
+  if (node?.type !== NODE_TYPES.API_STEP) return config;
+  const templateName = node.data?.node_template_name;
+  return {
+    ...config,
+    title: API_STEP_TITLES[templateName] || templateName || config.title,
+  };
+}
 
 export const AGENT_PLAYGROUND_TABS = [
   {

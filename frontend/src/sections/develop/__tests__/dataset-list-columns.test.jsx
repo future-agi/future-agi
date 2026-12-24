@@ -38,9 +38,9 @@ const state = (enabled) =>
     experimentsBasic: false,
     madeReal: enabled ? ["dataset.list.columns"] : [],
   });
-const extras = ["source", "updatedAt"];
-// GetDatasetsView's rows carry no owner, version, baseline or run.
-const deferred = ["owner", "version", "baseline", "bestRun", "lastExperiment"];
+const extras = ["owner", "source", "updatedAt"];
+// No list read carries a version, baseline or run.
+const deferred = ["version", "baseline", "bestRun", "lastExperiment"];
 afterEach(() => setLaunchOverrideForTest(null));
 
 describe("real dataset list metadata columns", () => {

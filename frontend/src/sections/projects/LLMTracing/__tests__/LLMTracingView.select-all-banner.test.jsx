@@ -1,5 +1,5 @@
 import React from "react";
-import { render, waitFor } from "@testing-library/react";
+import { act, render, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import LLMTracingView from "../LLMTracingView";
@@ -13,6 +13,7 @@ const harness = vi.hoisted(() => ({
     setHeaderConfig: vi.fn(),
   },
   selectAllBannerProps: [],
+  addTagsProps: null,
   llmTracingState: {},
   params: { observeId: "project-1" },
   projectDetail: { source: "observe" },
@@ -255,7 +256,10 @@ vi.mock("src/components/tooltip", () => ({
   default: ({ children }) => children,
 }));
 vi.mock("src/components/traceDetail/AddTagsPopover", () => ({
-  default: () => null,
+  default: (props) => {
+    harness.addTagsProps = props;
+    return null;
+  },
 }));
 vi.mock("src/components/traceDetailDrawer/addToDataset/add-dataset", () => ({
   default: () => null,
@@ -377,4 +381,37 @@ describe("LLMTracingView SelectAllBanner page-slice props", () => {
       }),
     );
   });
+
+  // Only the page-wide refresh makes the grids forget the pages they have
+  // read; a refresh of the grid alone shows the old tags again.
+  it.each(["trace", "spans"])(
+    "reads the %s list again as soon as the bulk tag dialog is closed",
+    async (selectedTab) => {
+      harness.selectedTab = selectedTab;
+      harness.addTagsProps = null;
+      const gridApi = createPagedGridApi(selectedTab);
+      if (selectedTab === "trace") harness.traceGridApi = gridApi;
+      else harness.spanGridApi = gridApi;
+      const refreshed = vi.fn();
+      window.addEventListener("observe-refresh", refreshed);
+
+      try {
+        renderView();
+        await waitFor(() => expect(harness.addTagsProps).not.toBeNull());
+        act(() => harness.addTagsProps.onClose());
+
+        expect(refreshed).toHaveBeenCalledTimes(1);
+        expect(refreshed.mock.calls[0][0].detail).toEqual({
+          observeId: "project-1",
+        });
+        expect(gridApi.deselectAll).toHaveBeenCalled();
+
+        // A save that ends after the dialog was closed reads it once more.
+        act(() => harness.addTagsProps.onSuccess());
+        expect(refreshed).toHaveBeenCalledTimes(2);
+      } finally {
+        window.removeEventListener("observe-refresh", refreshed);
+      }
+    },
+  );
 });

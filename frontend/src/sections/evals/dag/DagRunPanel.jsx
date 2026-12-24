@@ -16,6 +16,7 @@ import { enqueueSnackbar } from "notistack";
 import axios, { endpoints } from "src/utils/axios";
 import { isContractedApiPath } from "src/api/contracts/api-surface";
 import { useDevelopDatasetList } from "src/api/develop/develop-detail";
+import { dagRefusalOf } from "../types/dagEditorModel";
 import useDagInputs from "./useDagInputs";
 
 // The server runs at most this many rows a run.
@@ -79,9 +80,7 @@ export default function DagRunPanel({ templateId, dag, dirty = false }) {
         queryKey: ["w7-dag-paths", templateId],
       });
     } catch (e) {
-      setError(
-        e?.response?.data?.errors?.join(" · ") ?? e?.message ?? "Run failed",
-      );
+      setError(dagRefusalOf(e, "Run failed"));
     } finally {
       setBusy(false);
     }

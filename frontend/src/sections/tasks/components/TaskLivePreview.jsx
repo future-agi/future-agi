@@ -2538,6 +2538,22 @@ const VariableMappingView = ({
                       </Typography>
                     </Box>
                   )}
+                  {/* The test request can name no version, so the server runs
+                      the default one. */}
+                  {evalItem?.pinned_version && (
+                    <Typography
+                      component="p"
+                      variant="caption"
+                      color="text.secondary"
+                      sx={{ fontSize: "11px", mb: 0.5 }}
+                    >
+                      {`Tests here run the evaluator's default version. The task runs ${
+                        evalItem.pinned_version_number
+                          ? `V${evalItem.pinned_version_number}`
+                          : "the version chosen for it"
+                      }.`}
+                    </Typography>
+                  )}
                   {testResults[idx].status === "success" && (
                     <EvalResultDisplay result={testResults[idx].result} />
                   )}

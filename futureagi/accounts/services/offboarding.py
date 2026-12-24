@@ -208,7 +208,7 @@ def offboard_organization_member(user, organization, *, actor=None, mark_removed
             actor=actor,
         )
 
-    revoke_organization_credentials(user.pk, organization.pk)
+    revoke_organization_credentials(user.pk, organization.pk, actor=actor)
     # Once the removal commits, this member's open sockets for this
     # organization close; a channel-layer failure never fails the removal.
     transaction.on_commit(
@@ -226,11 +226,13 @@ def _close_member_sockets(organization_id, user_id):
 
 @primary_required
 @transaction.atomic
-def revoke_organization_credentials(user_id, organization_id, *, using="default"):
+def revoke_organization_credentials(
+    user_id, organization_id, *, using="default", actor=None
+):
     """Revoke only this tenant's personal/gateway/service keys and scoped sessions."""
     if organization_id is None:
         raise ValueError("Tenant revocation requires an organization")
-    revoke_personal_keys(user_id, organization_id, using=using)
+    revoke_personal_keys(user_id, organization_id, using=using, actor=actor)
     tokens = AuthToken._base_manager.using(using).filter(
         user_id=user_id,
         scoped_organization_id=organization_id,
@@ -312,7 +314,7 @@ def reactivate_organization_member(user, organization, *, actor=None):
                     "deleted_at": None,
                 },
             )
-    revoke_organization_credentials(user.pk, organization.pk)
+    revoke_organization_credentials(user.pk, organization.pk, actor=actor)
     log_audit(
         organization=organization,
         action="member.reactivated",

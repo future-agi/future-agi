@@ -61,6 +61,11 @@ import LLMPromptEditor from "./LLMPromptEditor";
 import { deriveLlmInstructions } from "../utils/llmMessageInstructions";
 import OutputTypeConfig from "./OutputTypeConfig";
 import FewShotExamples from "./FewShotExamples";
+import FewShotExamplesEditor, {
+  fewShotExamplesError,
+  partitionFewShotItems,
+  serializeFewShotExamples,
+} from "./FewShotExamplesEditor";
 import CodeEvalEditor from "./CodeEvalEditor";
 import { isEvalTemplateReadOnly } from "src/sections/common/EvalPicker/evalReadOnly";
 import ResizablePanels from "src/components/resizablePanels/ResizablePanels";
@@ -230,6 +235,10 @@ const EvalDetailPage = () => {
   const [customTagInput, setCustomTagInput] = useState("");
   const [messages, setMessages] = useState([{ role: "system", content: "" }]);
   const [fewShotExamples, setFewShotExamples] = useState([]);
+  const {
+    datasets: plainFewShotExamples,
+    inlineExamples: judgedFewShotExamples,
+  } = useMemo(() => partitionFewShotItems(fewShotExamples), [fewShotExamples]);
   const [templateFormat, setTemplateFormat] = useState(
     () =>
       evalData?.template_format ||
@@ -471,8 +480,8 @@ const EvalDetailPage = () => {
     setContextOptions(nextForm.contextOptions);
     setErrorLocalizerEnabled(nextForm.errorLocalizerEnabled);
     setMessages(nextForm.messages);
-    // The judge gets every stored example, so the selector lists them all,
-    // also literal ones without a dataset. The others are saved unchanged.
+    // One list as stored: the selector shows the datasets and plain examples,
+    // the editor those with a verdict. An untouched one is saved unchanged.
     setFewShotExamples(nextForm.fewShotExamples || []);
     setAllowNa(Boolean(nextForm.allowNa));
   }, []);
@@ -959,6 +968,11 @@ const EvalDetailPage = () => {
       setOpenModelMenuSignal((n) => n + 1);
       return;
     }
+    const exampleError = fewShotExamplesError(fewShotExamples);
+    if (exampleError) {
+      enqueueSnackbar(exampleError, { variant: "error" });
+      return;
+    }
     try {
       const dataInjection = buildDataInjection(contextOptions);
       const summary =
@@ -1031,7 +1045,9 @@ const EvalDetailPage = () => {
         error_localizer_enabled: errorLocalizerActive,
         template_format: templateFormat,
         messages: evalType === "llm" ? messages : undefined,
-        few_shot_examples: evalType === "llm" ? fewShotExamples : undefined,
+        few_shot_examples: ["llm", "agent"].includes(evalType)
+          ? serializeFewShotExamples(fewShotExamples)
+          : undefined,
         allow_na: allowNaShown ? allowNa : undefined,
       };
       const testMapping = testPlaygroundRef.current?.getTestMapping?.() ?? null;
@@ -1813,16 +1829,32 @@ const EvalDetailPage = () => {
                       disabled={isSystemEval}
                       modelSelectorDisabled={false}
                     />
+                  </>
+                )}
+
+                {!isComposite && ["llm", "agent"].includes(evalType) && (
+                  <>
                     <FewShotExamples
                       isJevModel={isJevModel}
                       modelLabel={decisionLabel}
-                      selectedDatasets={fewShotExamples}
+                      selectedDatasets={plainFewShotExamples}
                       onChange={(v) => {
-                        setFewShotExamples(v);
+                        setFewShotExamples([...v, ...judgedFewShotExamples]);
                         markDirty();
                       }}
                       disabled={isSystemEval}
                     />
+                    {!isJevModel && (
+                      <FewShotExamplesEditor
+                        examples={judgedFewShotExamples}
+                        outputType={outputType}
+                        disabled={isSystemEval}
+                        onChange={(v) => {
+                          setFewShotExamples([...plainFewShotExamples, ...v]);
+                          markDirty();
+                        }}
+                      />
+                    )}
                   </>
                 )}
 

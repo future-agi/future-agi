@@ -158,6 +158,7 @@ export async function fetchConnectors({ includeLegacy = true } = {}) {
       is_active: app.connected !== false,
       is_verified: Boolean(app.connected ?? primaryServer?.connected ?? true),
       source: "gateway",
+      app_id: app.id,
     };
     byId[id] = entry;
     if (app.id && !byId[app.id]) byId[app.id] = entry;
@@ -184,6 +185,7 @@ export async function fetchConnectors({ includeLegacy = true } = {}) {
         is_active: true,
         is_verified: true,
         source: "gateway",
+        ...(cfg?.url ? { server_url: cfg.url } : {}),
       };
       byId[serverId] = entry;
       merged.push(entry);
@@ -193,10 +195,18 @@ export async function fetchConnectors({ includeLegacy = true } = {}) {
     if (!conn) continue;
     const key = conn.id;
     if (key && !byId[key]) byId[key] = conn;
-    const nameKey = String(conn.name || "").toLowerCase();
-    if ((key && seen.has(key)) || (nameKey && seen.has(nameKey))) continue;
+    if (key && seen.has(key)) continue;
     if (key) seen.add(key);
-    if (nameKey) seen.add(nameKey);
+    // Chat uses both when they share a name, so both stay listed and the
+    // gateway's says which one it is.
+    const nameKey = String(conn.name || "").toLowerCase();
+    for (const entry of nameKey ? merged : []) {
+      if (
+        entry.source === "gateway" &&
+        String(entry.name).toLowerCase() === nameKey
+      )
+        entry.name = `${entry.name} (AI Gateway)`;
+    }
     merged.push(conn);
   }
   return { status: true, results: merged, byId, partial, catalogUnsupported };

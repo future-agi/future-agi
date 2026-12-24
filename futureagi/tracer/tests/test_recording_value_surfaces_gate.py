@@ -19,6 +19,7 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
+from clickhouse_driver.errors import ErrorCodes, ServerException
 
 from tracer.services.clickhouse.exact_attribute_detail import (
     read_exact_attribute_detail,
@@ -1687,3 +1688,339 @@ def test_dashboard_widget_execute_gates_breakdowns_before_completeness(monkeypat
                 },
             )
         assert failed.value.error_code == "query_failed"
+
+        # A lookup stopped at its own read limit would stop there again: the
+        # worker publishes the chart and says how many labels it left out.
+        too_dense = _DenseTraceStore([], max_hours=0)
+        monkeypatch.setattr(simulation_recordings, "evidence_execute", too_dense)
+        response = DashboardWidgetViewSet()._execute_ch_query_config(
+            query_config,
+            workspace,
+            _exact_worker=True,
+            cache_identity_override={
+                "workspace_id": WORKSPACE_ID,
+                "query_config": query_config,
+            },
+        )
+        assert response.status_code == 200
+        [published] = response.data["result"]["metrics"]
+        assert published["breakdown_values_omitted"] == 2
+        assert published["query_complete"] is True
+        assert "breakdown_lookup_over_budget" not in published
+        assert "://" not in json.dumps(published)
+
+        # The request hands the same lookup to the worker, which has more time.
+        with (
+            patch("tracer.views.dashboard._read_dashboard_snapshot", return_value=None),
+            patch(
+                "tracer.views.dashboard.exceeds_remaining_deadline",
+                return_value=False,
+            ),
+            patch(
+                "tracer.views.dashboard._read_public_dashboard_query",
+                return_value={"query_status": "pending", "metrics": []},
+            ) as handed_over,
+        ):
+            response = DashboardWidgetViewSet()._execute_ch_query_config(
+                query_config, workspace
+            )
+        assert response.data["result"]["query_status"] == "pending"
+        assert handed_over.call_args.kwargs["refresh"] is True
+
+
+# ---------------------------------------------------------------------------
+# A window one statement cannot read whole
+# ---------------------------------------------------------------------------
+
+WINDOW_END = datetime(2026, 4, 30, 12, 30, tzinfo=UTC)
+WINDOW_START = WINDOW_END - timedelta(days=30)
+
+
+class _DenseTraceStore(_FakeTraceStore):
+    """A project whose spans break the read limit over ``max_hours`` hours.
+
+    ``spans`` are ``(value, trace_id, hours before the window's end)``; a trace
+    whose id starts with ``kept`` keeps its recordings, any other does not.
+    """
+
+    def __init__(
+        self, spans: list[tuple[str, str, float]], *, max_hours: float | None
+    ) -> None:
+        super().__init__(
+            value_sources={},
+            trace_evidence={
+                (PROJECT_ID, trace): [
+                    _evidence_element(
+                        links=[
+                            KEPT_CALL_ID
+                            if trace.startswith("kept")
+                            else WITHHELD_CALL_ID
+                        ]
+                    )
+                ]
+                for _value, trace, _hours in spans
+            },
+        )
+        self.spans = sorted(spans, key=lambda span: span[2])
+        self.max_hours = max_hours
+        self.windows: list[tuple[datetime, datetime]] = []
+
+    def __call__(self, statement, params, settings, timeout_ms):
+        if "sv_values" not in params:
+            return super().__call__(statement, params, settings, timeout_ms)
+        epoch = datetime(1970, 1, 1, tzinfo=UTC)
+        start = epoch + timedelta(microseconds=params.get("sv_from", 0))
+        end = epoch + timedelta(microseconds=params.get("sv_to", 4_000_000_000_000_000))
+        if self.max_hours is not None and end - start > timedelta(hours=self.max_hours):
+            raise ServerException("limit for bytes", code=ErrorCodes.TOO_MANY_BYTES)
+        self.windows.append((start, end))
+        rows: list[dict[str, Any]] = []
+        for value in params["sv_values"]:
+            found = [
+                (trace, WINDOW_END - timedelta(hours=hours))
+                for spelled, trace, hours in self.spans
+                if spelled == value
+                and start <= WINDOW_END - timedelta(hours=hours) <= end
+            ]
+            rows.extend(
+                {
+                    "sv_value": value,
+                    "sv_project_id": PROJECT_ID,
+                    "sv_trace_id": trace,
+                    "sv_last": at,
+                    "sv_resource_mark": 0,
+                }
+                for trace, at in list(dict(found).items())[:16]
+            )
+        return rows
+
+
+def _decide_over_the_window(store, values, **options):
+    return decide_url_values(
+        values,
+        project_ids=[PROJECT_ID],
+        value_sql="attrs_string[%(sv_key)s]",
+        held_sql="mapContains(attrs_string, %(sv_key)s)",
+        attribute_key="http.url",
+        window_start=WINDOW_START,
+        window_end=WINDOW_END,
+        organization=SimpleNamespace(id=ORG_ID),
+        deadline=ReadDeadline.start(60_000),
+        trace_execute=store,
+        **options,
+    )
+
+
+@pytest.mark.unit
+def test_window_over_the_read_limit_is_decided_in_slices(monkeypatch):
+    _stub_recording_visibility(monkeypatch)
+    recent, old, private, gone = (
+        f"https://app.example.test/{name}"
+        for name in ("recent", "old", "private", "gone")
+    )
+    spans = [
+        (recent, "kept-recent", 0.2),
+        (old, "withheld-new", 3),
+        (old, "kept-old", 400),
+        (private, "withheld-a", 0.1),
+        (private, "withheld-b", 90),
+    ]
+    values = [recent, old, private, gone]
+
+    whole = _decide_over_the_window(_DenseTraceStore(spans, max_hours=None), values)
+    store = _DenseTraceStore(spans, max_hours=5)
+    sliced = _decide_over_the_window(store, values, slice_over_budget=True)
+
+    # The same verdicts as one statement over the whole window gives.
+    assert sliced == whole
+    assert sliced.served == {recent, old}
+    assert sliced.withheld == {private}
+    assert sliced.omitted == {gone}
+    assert (sliced.errored, sliced.over_budget) == (False, False)
+    # Newest first, with no hole between two slices, down to the window's start.
+    assert store.windows[0][1] == WINDOW_END
+    assert store.windows[-1][0] == WINDOW_START
+    for newer, older in zip(store.windows, store.windows[1:], strict=False):
+        assert newer[0] == older[1]
+
+    # A picker asks one statement only, as before.
+    picker = _decide_over_the_window(_DenseTraceStore(spans, max_hours=5), values)
+    assert picker.omitted == set(values)
+    assert (picker.errored, picker.over_budget) == (False, True)
+
+
+@pytest.mark.unit
+def test_slices_never_look_past_the_most_recent_traces_of_a_value(monkeypatch):
+    # Sixteen withheld traces decide the value, over however many slices they
+    # are spread: an older trace that keeps its recordings does not serve it.
+    _stub_recording_visibility(monkeypatch)
+    withheld = [
+        (RECORDING_URL_WITHHELD, f"withheld-{index}", 0.5 + index * 3)
+        for index in range(16)
+    ]
+    spans = [*withheld, (RECORDING_URL_WITHHELD, "kept-older", 60)]
+
+    for max_hours in (None, 2, 5):
+        verdicts = _decide_over_the_window(
+            _DenseTraceStore(spans, max_hours=max_hours),
+            [RECORDING_URL_WITHHELD],
+            slice_over_budget=True,
+        )
+        assert verdicts.withheld == {RECORDING_URL_WITHHELD}, max_hours
+        assert not verdicts.served
+
+    # One withheld trace fewer, and the older trace is among the sixteen.
+    verdicts = _decide_over_the_window(
+        _DenseTraceStore(spans[1:], max_hours=5),
+        [RECORDING_URL_WITHHELD],
+        slice_over_budget=True,
+    )
+    assert verdicts.served == {RECORDING_URL_WITHHELD}
+
+
+@pytest.mark.unit
+def test_an_hour_over_the_read_limit_leaves_the_open_values_unchecked(monkeypatch):
+    _stub_recording_visibility(monkeypatch)
+    verdicts = _decide_over_the_window(
+        _DenseTraceStore([(RECORDING_URL_KEPT, "kept-1", 0.1)], max_hours=0),
+        [RECORDING_URL_KEPT],
+        slice_over_budget=True,
+    )
+    assert verdicts.omitted == {RECORDING_URL_KEPT}
+    assert not verdicts.served
+    assert (verdicts.errored, verdicts.over_budget) == (False, True)
+
+
+@pytest.mark.unit
+def test_attribute_detail_over_the_read_limit_is_still_published(monkeypatch):
+    _stub_recording_visibility(monkeypatch)
+    rows = [
+        _detail_row(
+            attribute_type="string",
+            value_json=json.dumps(value),
+            value_count=2,
+            type_count=4,
+            unique_values=2,
+            span_count=4,
+        )
+        for value in (RECORDING_URL_KEPT, "plain")
+    ]
+    spans = [(RECORDING_URL_KEPT, "kept-1", 1)]
+
+    def detail(max_hours):
+        return read_exact_attribute_detail(
+            project_id=PROJECT_ID,
+            attribute_key="http.url",
+            executor=SimpleNamespace(
+                execute=lambda *_a, **_kw: SimpleNamespace(data=rows)
+            ),
+            window_end=WINDOW_END,
+            organization=SimpleNamespace(id=ORG_ID),
+            trace_execute=_DenseTraceStore(spans, max_hours=max_hours),
+        )
+
+    sliced, unchecked = detail(5), detail(0)
+    assert [item["value"] for item in sliced["top_values"]] == [
+        RECORDING_URL_KEPT,
+        "plain",
+    ]
+    assert [item["value"] for item in unchecked["top_values"]] == ["plain"]
+    for payload in (sliced, unchecked):
+        assert payload["count"] == 4
+        assert exact_payload_is_complete(payload) is True
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("metric_type", ["system_metric", "eval_metric"])
+def test_dashboard_user_breakdown_checks_user_ids_that_are_urls(
+    monkeypatch, metric_type
+):
+    _stub_recording_visibility(monkeypatch)
+    store = _standard_store(
+        extra_sources={
+            END_USER_WITHHELD_ID: [
+                {"project_id": PROJECT_ID, "trace_id": WITHHELD_TRACE}
+            ],
+            END_USER_KEPT_ID: [{"project_id": PROJECT_ID, "trace_id": KEPT_TRACE}],
+        }
+    )
+    unknown_user = "https://people.example.test/unknown"
+    user_ids = {
+        RECORDING_URL_WITHHELD: END_USER_WITHHELD_ID,
+        RECORDING_URL_KEPT: END_USER_KEPT_ID,
+    }
+    analytics = SimpleNamespace(
+        execute_ch_query=lambda _sql, params, **_kw: SimpleNamespace(
+            data=[
+                {"val": value, "end_user_id": user_ids[value]}
+                for value in params["url_values"]
+                if value in user_ids
+            ]
+        )
+    )
+    metric = {"id": "m", "name": "m", "type": metric_type, "aggregation": "count"}
+    builder = DashboardQueryBuilderV2(
+        _dashboard_config(
+            metric=metric, breakdowns=[{"type": "system_metric", "name": "user"}]
+        )
+    )
+    rows = [
+        {"breakdown_value": label, "value": 1}
+        for label in (
+            "alice",
+            RECORDING_URL_WITHHELD,
+            RECORDING_URL_KEPT,
+            unknown_user,
+        )
+    ]
+    metric_info = {**builder.metric_info(metric), "query_complete": True}
+
+    def gated(**options):
+        [(info, kept)] = builder.gate_breakdown_results(
+            [(metric_info, rows)],
+            organization=SimpleNamespace(id=ORG_ID),
+            trace_execute=store,
+            **options,
+        )
+        return info, [row["breakdown_value"] for row in kept]
+
+    info, labels = gated(analytics=analytics)
+    assert labels == ["alice", RECORDING_URL_KEPT]
+    # The withheld user is not counted, only the one nothing was found for.
+    assert info["breakdown_values_omitted"] == 1
+    assert info["query_complete"] is True
+
+    # With nothing to look the users up in, none of them is served.
+    info, labels = gated()
+    assert labels == ["alice"]
+    assert info["breakdown_values_omitted"] == 3
+
+
+@pytest.mark.unit
+def test_dashboard_metrics_of_a_widget_share_one_label_lookup(monkeypatch):
+    _stub_recording_visibility(monkeypatch)
+    store = _standard_store()
+    metric = {
+        "id": "m",
+        "name": "trace_count",
+        "type": "system_metric",
+        "aggregation": "count",
+    }
+    builder = DashboardQueryBuilderV2(
+        _dashboard_config(
+            metric=metric,
+            breakdowns=[{"type": "custom_attribute", "name": "recording_url"}],
+        )
+    )
+    rows = [
+        {"breakdown_value": RECORDING_URL_WITHHELD, "value": 1},
+        {"breakdown_value": RECORDING_URL_KEPT, "value": 1},
+    ]
+    results = builder.gate_breakdown_results(
+        [(builder.metric_info(metric), rows)] * 3,
+        organization=SimpleNamespace(id=ORG_ID),
+        trace_execute=store,
+    )
+
+    assert [gated for _info, gated in results] == [[rows[1]]] * 3
+    assert len([p for _sql, p in store.calls if "sv_values" in p]) == 1

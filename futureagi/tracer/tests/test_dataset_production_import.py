@@ -1,10 +1,14 @@
 """Tests for production trace dataset import, bulk_sync, JSON/text cells, and session_id."""
 
 import json
+import time
 import uuid
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
 import pytest
+from clickhouse_connect.driver.exceptions import DatabaseError
+from django.utils import timezone
 from rest_framework import status
 
 from accounts.models.workspace import Workspace
@@ -20,6 +24,10 @@ from model_hub.utils.dataset_limit import DatasetLimitCheck, DatasetLimitOutcome
 from tracer.models.dataset_import import DatasetImportReceipt
 from tracer.models.project import Project
 from tracer.models.trace_session import TraceSession
+from tracer.services import dataset_sources
+from tracer.services.clickhouse.application_read_policy import (
+    _application_read_execution_cap_ms,
+)
 from tracer.services.dataset_bulk import import_spans_bulk
 from tracer.tests.test_dataset import ch_only_span_row, get_result
 
@@ -88,6 +96,336 @@ class TestProductionTraceDatasetImport:
             format="json",
         )
         assert forbidden.status_code == status.HTTP_400_BAD_REQUEST
+
+    def test_preview_sources_reads_the_project_of_picked_rows(
+        self, auth_client, observe_project, ch_seed
+    ):
+        trace_id = str(uuid.uuid4())
+        root_id = f"ch_root_{uuid.uuid4().hex[:12]}"
+        ch_seed([ch_only_span_row(observe_project, trace_id, root_id)])
+        body = {"source_kind": "traces", "failures_only": False}
+
+        response = auth_client.post(
+            "/tracer/dataset/preview_sources/",
+            {**body, "trace_ids": [trace_id]},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK, response.json()
+        result = get_result(response)
+        assert result["project_id"] == str(observe_project.id)
+        assert [item["span_id"] for item in result["items"]] == [root_id]
+
+        # Without picked rows there is nothing to read the project from.
+        for extra in ({}, {"trace_ids": []}):
+            refused = auth_client.post(
+                "/tracer/dataset/preview_sources/", {**body, **extra}, format="json"
+            )
+            assert refused.status_code == status.HTTP_400_BAD_REQUEST
+        unknown = auth_client.post(
+            "/tracer/dataset/preview_sources/",
+            {**body, "trace_ids": [str(uuid.uuid4())]},
+            format="json",
+        )
+        assert unknown.status_code == status.HTTP_400_BAD_REQUEST
+
+    def test_a_long_preview_is_listed_and_counted_under_the_wall(
+        self, auth_client, observe_project, ch_seed, monkeypatch, settings
+    ):
+        """Every read of the preview on a real ClickHouse: the list, the list of
+        failing sources and the count, each sent with the server's time limit."""
+        settings.INTERACTIVE_READ_DEFAULT_WALL_MS = 30_000
+        spans, caps = [], []
+        for index in range(201):
+            span = ch_only_span_row(
+                observe_project, str(uuid.uuid4()), f"ch_root_{uuid.uuid4().hex[:12]}"
+            )
+            span["trace_session_id"] = str(uuid.uuid5(uuid.NAMESPACE_OID, str(index)))
+            spans.append(span)
+        ch_seed(spans)
+        capped = dataset_sources.reader_with_server_cap
+
+        def noted(cap_ms, factory):
+            caps.append(cap_ms)
+            return capped(cap_ms, factory)
+
+        monkeypatch.setattr(dataset_sources, "reader_with_server_cap", noted)
+
+        def preview(**fields):
+            response = auth_client.post(
+                "/tracer/dataset/preview_sources/",
+                {"project": str(observe_project.id), **fields},
+                format="json",
+            )
+            assert response.status_code == status.HTTP_200_OK, response.json()
+            return get_result(response)
+
+        for kind in ("traces", "spans", "sessions"):
+            result = preview(source_kind=kind, failures_only=False)
+            assert (len(result["items"]), result["limited"]) == (200, True)
+            assert result["matching"] == 201
+        assert len(caps) == 6 and all(0 < cap <= 30_000 for cap in caps)
+
+        failing = {span["trace_id"] for span in spans}
+        monkeypatch.setattr(
+            dataset_sources, "_failing_sources", lambda project, since: (failing, set())
+        )
+        for kind in ("traces", "sessions"):
+            result = preview(source_kind=kind, failures_only=True)
+            assert (result["limited"], result["matching"]) == (True, 201)
+        assert len(caps) == 12
+
+    @pytest.mark.parametrize("read_before", [0, 1], ids=["list", "count"])
+    def test_a_preview_stopped_at_the_wall_answers_in_words(
+        self, auth_client, observe_project, read_before, settings
+    ):
+        """A list that can't be read names a way out; one that can is shown
+        without its count. The second read gets the time that is left."""
+        settings.INTERACTIVE_READ_DEFAULT_WALL_MS = 30_000
+        caps = []
+        listed = [
+            (f"span-{index}", str(uuid.uuid4()), None, "root", timezone.now())
+            for index in range(201)
+        ]
+
+        def query(*_args, **_kwargs):
+            caps.append(_application_read_execution_cap_ms.get())
+            if len(caps) > read_before:
+                raise DatabaseError(
+                    "Received ClickHouse exception, code: 159, server response: private"
+                )
+            time.sleep(0.05)
+            return SimpleNamespace(result_rows=listed)
+
+        reader = MagicMock()
+        reader.__enter__.return_value._client.query.side_effect = query
+        with patch.object(dataset_sources, "get_reader", return_value=reader):
+            response = auth_client.post(
+                "/tracer/dataset/preview_sources/",
+                {
+                    "project": str(observe_project.id),
+                    "source_kind": "traces",
+                    "failures_only": False,
+                },
+                format="json",
+            )
+        assert "private" not in str(response.json())
+        assert 0 < caps[0] <= 30_000
+        if read_before:
+            assert response.status_code == status.HTTP_200_OK, response.json()
+            result = get_result(response)
+            assert len(result["items"]) == 200
+            assert (result["limited"], result["matching"]) == (True, None)
+            assert caps[1] <= 30_000 - 50
+        else:
+            assert response.status_code == status.HTTP_400_BAD_REQUEST
+            assert "took too long to read" in str(response.json())
+            assert "shorter date range" in str(response.json())
+
+    def test_another_read_error_of_a_preview_is_not_called_slow(self, observe_project):
+        reader = MagicMock()
+        reader.__enter__.return_value._client.query.side_effect = DatabaseError(
+            "Received ClickHouse exception, code: 47, server response: private"
+        )
+        with (
+            patch.object(dataset_sources, "get_reader", return_value=reader),
+            pytest.raises(DatabaseError),
+        ):
+            dataset_sources.preview_sources(
+                observe_project, {"source_kind": "traces", "failures_only": False}
+            )
+
+    def test_add_to_existing_dataset_refuses_a_saved_view_grant(
+        self,
+        auth_client,
+        organization,
+        workspace,
+        observe_project,
+        ch_seed,
+        monkeypatch,
+    ):
+        from model_hub.models.dataset_share import DatasetAccessRecord
+        from tfc.constants.levels import Level
+
+        dataset = Dataset.no_workspace_objects.create(
+            name=f"Shared to view {uuid.uuid4().hex[:8]}",
+            organization=organization,
+            workspace=workspace,
+            model_type=ModelTypes.GENERATIVE_LLM.value,
+            source=DatasetSourceChoices.BUILD.value,
+        )
+        span_id = f"ch_view_{uuid.uuid4().hex[:12]}"
+        ch_seed([ch_only_span_row(observe_project, str(uuid.uuid4()), span_id)])
+        payload = {
+            "dataset_id": str(dataset.id),
+            "project": str(observe_project.id),
+            "bulk_sync": True,
+            "span_ids": [span_id],
+            "new_mapping_config": [
+                {"col_name": "input", "span_field": "input", "data_type": "json"}
+            ],
+        }
+        monkeypatch.setattr(
+            "model_hub.services.dataset_share.get_effective_workspace_level",
+            lambda *args: Level.MEMBER,
+        )
+        record = DatasetAccessRecord.objects.create(
+            dataset=dataset, workspace_level="view"
+        )
+
+        refused = auth_client.post(
+            "/tracer/dataset/add_to_existing_dataset/", payload, format="json"
+        )
+
+        assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.json()
+        assert "You need edit access" in refused.json()["result"]
+        assert not Row.no_workspace_objects.filter(dataset=dataset).exists()
+        assert not Column.no_workspace_objects.filter(dataset=dataset).exists()
+
+        record.workspace_level = "edit"
+        record.save(update_fields=["workspace_level"])
+        added = auth_client.post(
+            "/tracer/dataset/add_to_existing_dataset/", payload, format="json"
+        )
+        assert added.status_code == status.HTTP_200_OK, added.json()
+        assert get_result(added)["added"] == 1
+
+    def test_the_sheet_reads_the_columns_of_an_empty_and_a_filled_dataset(
+        self, auth_client, organization, workspace
+    ):
+        """The sheet asks with for_scenario, and an error there blocks the import."""
+        dataset = Dataset.no_workspace_objects.create(
+            name=f"Empty {uuid.uuid4().hex[:8]}",
+            organization=organization,
+            workspace=workspace,
+            model_type=ModelTypes.GENERATIVE_LLM.value,
+            source=DatasetSourceChoices.BUILD.value,
+            column_order=[],
+        )
+        url = f"/model-hub/dataset/columns/{dataset.id}/?for_scenario=true"
+
+        empty = auth_client.get(url)
+
+        assert empty.status_code == status.HTTP_200_OK, empty.json()
+        assert get_result(empty)["columns"] == []
+
+        made = [
+            Column.no_workspace_objects.create(
+                dataset=dataset, name=name, data_type="text", source=source.value
+            )
+            for name, source in (
+                ("output", SourceChoices.RUN_PROMPT),
+                ("input", SourceChoices.OTHERS),
+            )
+        ]
+        dataset.column_order = [str(column.id) for column in reversed(made)]
+        dataset.save(update_fields=["column_order"])
+        assert [
+            (column["name"], column["source"])
+            for column in get_result(auth_client.get(url))["columns"]
+        ] == [("input", "OTHERS"), ("output", "run_prompt")]
+
+    @pytest.mark.parametrize("bulk_sync", [True, False])
+    @pytest.mark.parametrize(
+        "source", [SourceChoices.RUN_PROMPT, SourceChoices.EVALUATION]
+    )
+    def test_a_new_column_cannot_take_the_name_of_a_result_column(
+        self,
+        auth_client,
+        organization,
+        workspace,
+        observe_project,
+        ch_seed,
+        source,
+        bulk_sync,
+    ):
+        """The screens don't list such a column, so they call its name new."""
+        dataset = Dataset.no_workspace_objects.create(
+            name=f"With results {uuid.uuid4().hex[:8]}",
+            organization=organization,
+            workspace=workspace,
+            model_type=ModelTypes.GENERATIVE_LLM.value,
+            source=DatasetSourceChoices.BUILD.value,
+        )
+        Column.no_workspace_objects.create(
+            dataset=dataset, name="output", data_type="text", source=source.value
+        )
+        span_id = f"ch_name_{uuid.uuid4().hex[:12]}"
+        ch_seed([ch_only_span_row(observe_project, str(uuid.uuid4()), span_id)])
+        payload = {
+            "dataset_id": str(dataset.id),
+            "project": str(observe_project.id),
+            "bulk_sync": bulk_sync,
+            "span_ids": [span_id],
+            "new_mapping_config": [
+                {"col_name": name, "span_field": name, "data_type": "json"}
+                for name in ("input", "output")
+            ],
+        }
+
+        refused = auth_client.post(
+            "/tracer/dataset/add_to_existing_dataset/", payload, format="json"
+        )
+
+        assert refused.status_code == status.HTTP_400_BAD_REQUEST, refused.json()
+        assert '"output" already holds the results' in refused.json()["result"]
+        assert not Row.no_workspace_objects.filter(dataset=dataset).exists()
+        assert Column.no_workspace_objects.filter(dataset=dataset).count() == 1
+
+    def test_session_rows_are_added_once_with_their_counts(
+        self, auth_client, organization, workspace, user, observe_project, ch_seed
+    ):
+        """What the sheet sends for a session picked in full: its root spans."""
+        session = TraceSession.no_workspace_objects.create(
+            project=observe_project, name="sess-sheet-1"
+        )
+        roots = [f"ch_sheet_{uuid.uuid4().hex[:12]}" for _ in range(2)]
+        rows = [
+            ch_only_span_row(observe_project, str(uuid.uuid4()), root) for root in roots
+        ]
+        for row in rows:
+            row["trace_session_id"] = str(session.id)
+        ch_seed(rows)
+        dataset = Dataset.no_workspace_objects.create(
+            name=f"Session sheet {uuid.uuid4().hex[:8]}",
+            organization=organization,
+            workspace=workspace,
+            model_type=ModelTypes.GENERATIVE_LLM.value,
+            source=DatasetSourceChoices.BUILD.value,
+            user=user,
+        )
+        payload = {
+            "dataset_id": str(dataset.id),
+            "project": str(observe_project.id),
+            "bulk_sync": True,
+            "source_kind": "session",
+            "span_ids": roots,
+            "session_ids": [str(session.id)],
+            "mapping_config": [],
+            "new_mapping_config": [
+                {"col_name": "input", "span_field": "input", "data_type": "json"}
+            ],
+        }
+
+        first = auth_client.post(
+            "/tracer/dataset/add_to_existing_dataset/", payload, format="json"
+        )
+        again = auth_client.post(
+            "/tracer/dataset/add_to_existing_dataset/",
+            {
+                **payload,
+                "mapping_config": [{"col_name": "input", "span_field": "input"}],
+                "new_mapping_config": [],
+            },
+            format="json",
+        )
+
+        assert first.status_code == status.HTTP_200_OK, first.json()
+        assert (get_result(first)["added"], get_result(first)["skipped"]) == (2, 0)
+        assert again.status_code == status.HTTP_200_OK, again.json()
+        assert (get_result(again)["added"], get_result(again)["skipped"]) == (0, 2)
+        stored = Row.objects.filter(dataset=dataset, deleted=False)
+        assert stored.count() == 2
+        assert {row.metadata["source_context"]["kind"] for row in stored} == {"session"}
 
     def test_preview_sources_rejects_anonymous(self, api_client, observe_project):
         response = api_client.post(

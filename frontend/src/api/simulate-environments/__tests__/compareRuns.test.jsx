@@ -386,4 +386,40 @@ describe("useCompareRuns", () => {
     expect(query.options.refetchInterval(query)).toBe(false);
     unmount();
   });
+
+  // Someone grades run B again while the comparison is open, or opens it before
+  // the run is done: the server refuses until the run finishes.
+  it.each([false, true])(
+    "asks again while a run is unfinished (a comparison on screen: %s)",
+    async (onScreen) => {
+      if (onScreen)
+        axios.get.mockResolvedValueOnce({ data: compareRunsResponse() });
+      axios.get.mockRejectedValue({
+        statusCode: 400,
+        error: "comparison_run_unfinished",
+        message: "Compare this run once it finishes",
+        retryable: false,
+        execution_id: RUN.b,
+      });
+      const { result, unmount } = renderHook(
+        () => useCompareRuns("env-1", RUN_IDS),
+        { wrapper },
+      );
+      if (onScreen) {
+        await waitFor(() => expect(result.current.isSuccess).toBe(true));
+        await client.refetchQueries({ queryKey: compareRunsKeyPrefix });
+      }
+      await waitFor(() => expect(result.current.isError).toBe(true));
+      const [query] = client
+        .getQueryCache()
+        .findAll({ queryKey: compareRunsKeyPrefix });
+      expect(query.options.refetchInterval(query)).toBe(5000);
+
+      axios.get.mockResolvedValue({ data: compareRunsResponse() });
+      await client.refetchQueries({ queryKey: compareRunsKeyPrefix });
+      await waitFor(() => expect(result.current.isSuccess).toBe(true));
+      expect(query.options.refetchInterval(query)).toBe(false);
+      unmount();
+    },
+  );
 });

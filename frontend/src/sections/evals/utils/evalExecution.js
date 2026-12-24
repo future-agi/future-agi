@@ -11,6 +11,7 @@ import {
   knownUnavailableSides,
   unavailableSideForKey,
 } from "src/components/traceDetailDrawer/contentUnavailable";
+import { takesContextOptions } from "src/sections/common/EvalPicker/evalPickerConfigUtils";
 
 import { resolvePath, unavailableSideForPath } from "./rowPathWalker";
 import { buildCompositeRuntimeConfig } from "../Helpers/compositeRuntimeConfig";
@@ -188,6 +189,45 @@ export const evalTypeIdOf = (evalItem) =>
       "",
   );
 
+const CALL_FIELDS = [
+  "status",
+  "call_type",
+  "started_at",
+  "duration_seconds",
+  "call_summary",
+  "ended_reason",
+];
+const CALL_AGENT_ROLES = new Set(["agent", "assistant", "bot"]);
+
+// The call a task's run hands an agent eval of a voice call (the server's
+// build_call_context): what was said, in order, and how the call went. Phone
+// numbers and recordings stay out, and so does the id, which would name a
+// simulation call. The judge reads it only where call context is on or its
+// prompt names the call.
+const buildVoiceCallCtx = (evalItem, callDetail) => {
+  if (!takesContextOptions(evalTypeOf(evalItem), evalItem?.model)) return {};
+  const said = callDetail?.transcript;
+  const transcript = (Array.isArray(said) ? said : [])
+    .filter((turn) => typeof turn?.content === "string" && turn.content.trim())
+    .map(({ role, content }) => ({
+      speaker: CALL_AGENT_ROLES.has(String(role).toLowerCase())
+        ? "agent"
+        : role || "unknown",
+      content,
+    }));
+  if (transcript.length === 0) return {};
+  const fields = CALL_FIELDS.map((key) => [key, callDetail[key]]).filter(
+    ([, value]) => value != null && value !== "",
+  );
+  return {
+    call_context: {
+      ...Object.fromEntries(fields),
+      message_count: transcript.length,
+      transcript,
+    },
+  };
+};
+
 // Mirrors the server's _WHOLE_CONTEXT_EVAL_TYPE_IDS: an agent eval renders
 // the whole span and a custom code eval hands every input to user code.
 const WHOLE_CONTEXT_EVAL_TYPE_IDS = new Set([
@@ -364,6 +404,7 @@ export const executeEvalForRow = async ({
       config: singleConfig,
       ...(singlePaths ? { mapping_paths: singlePaths } : {}),
       ...autoCtx,
+      ...(t === "VoiceCall" ? buildVoiceCallCtx(evalItem, spanDetail) : {}),
     };
     const { data } = await axios.post(
       endpoints.develop.eval.evalPlayground,

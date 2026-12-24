@@ -131,7 +131,7 @@ def litellm_try_except(
         else:
             is_auth = is_provider_auth_error(exc)
             if is_auth:
-                error_message = AUTH_ERROR_USER_MESSAGE
+                error_message = provider_auth_user_message(exc)
             else:
                 error_message = format_concise_error(parse_api_error(root_exc))
                 if len(error_message) > 500:
@@ -158,7 +158,7 @@ def litellm_try_except(
         else:
             is_auth = is_provider_auth_error(exc)
             if is_auth:
-                error_message = AUTH_ERROR_USER_MESSAGE
+                error_message = provider_auth_user_message(exc)
             elif root_exc is not exc:
                 error_message = format_concise_error(parse_api_error(root_exc))
             else:
@@ -313,12 +313,19 @@ def _find_root_api_error(exception: Exception) -> BaseException:
 AUTH_ERROR_LOG_MESSAGE = "provider rejected the API key (provider text withheld)"
 
 # Returned and re-raised in place of the provider's text for the same errors,
-# because callers log the re-raised message. It is worded to stay true for a
-# 403 that denies access rather than rejecting the key. It must keep matching
+# because callers log the re-raised message. It must keep matching
 # _AUTH_MESSAGE_RE so outer layers classify the re-raised error the same way.
 AUTH_ERROR_USER_MESSAGE = (
     "Authentication failed: the provider rejected the API key or denied "
     "access. Check the API key saved for this provider."
+)
+
+# The same for a 403: the provider refused this request, not the key itself.
+# It must not match _AUTH_MESSAGE_RE, so outer layers pass it on as it is.
+ACCESS_DENIED_USER_MESSAGE = (
+    "The provider refused this request (403). Check that your key for this "
+    "provider may use this model, and that the provider did not block the "
+    "content."
 )
 
 # Permission-denied errors are caught by their 403 status code.
@@ -381,6 +388,21 @@ def is_provider_auth_error(exception: BaseException) -> bool:
         if not backend_key_errors and _AUTH_MESSAGE_RE.search(str(exc)):
             return True
     return False
+
+
+def provider_auth_user_message(exception: BaseException) -> str:
+    """The fixed text shown in place of the provider's own for an error that
+    ``is_provider_auth_error`` accepts."""
+    if find_provider_auth_error(exception) is None and any(
+        403
+        in (
+            getattr(exc, "status_code", None),
+            getattr(getattr(exc, "response", None), "status_code", None),
+        )
+        for exc in _iter_exception_chain(exception)
+    ):
+        return ACCESS_DENIED_USER_MESSAGE
+    return AUTH_ERROR_USER_MESSAGE
 
 
 def auth_safe_cause(exception: BaseException) -> BaseException | None:
@@ -795,7 +817,7 @@ def handle_api_error(
     # Callers re-raise and log the returned message, so a rejected key gets a
     # fixed message rather than the provider's text.
     if withhold_provider_text:
-        return AUTH_ERROR_USER_MESSAGE
+        return provider_auth_user_message(exception)
 
     # Return concise format
     return format_concise_error(parsed_error)

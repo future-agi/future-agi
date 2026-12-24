@@ -107,7 +107,7 @@ def _reading(unit_id, want):
         "outcome": "resolved",
         "sentiment": 4,
         "failure_present": False,
-        "failure_mode": "none",
+        "failure_mode": "None.",
         "language": "English",
         "evidence": [{"quote": "where is it", "supports": "want"}],
         "signals": {"reasked": True},
@@ -239,6 +239,8 @@ def test_the_first_topics_are_written(observe_project, config, store, monkeypatc
     assert fact.embeddings == {"want": [1.0, 0.0]}
     assert fact.reading_mode == "basic"
     assert fact.signals["reasked"] == 1
+    # No failure, however the reading says so.
+    assert fact.failure_mode == ""
     assert fact.quotes == [{"quote": "where is it", "turn": 0}]
     # Assigned by centroid in version 1: u1 into Tracking, u2 into Orders.
     by_unit = {unit_id: (topic_id, kw) for _, unit_id, topic_id, kw in store.assigned}
@@ -311,6 +313,40 @@ def test_a_unit_removed_while_discovery_reads_it_is_not_written_back(
         assert left["u1"].lens_readings == {}
     placed = facts_store.assignments(observe_project, "want")
     assert list(placed.values_list("unit_id", flat=True)) == ["u2"]
+
+
+@needs_buildout
+def test_units_that_had_no_fact_before_they_were_read_are_stored_without_naming_any(
+    observe_project,
+):
+    """``held`` names the facts the units had before they were read. Left out,
+    no unit had one: every reading is stored. A unit whose held fact is gone
+    stays out."""
+    from tracer.services.topics import store as facts_store
+
+    def write(**held):
+        return enable._write_facts(
+            observe_project,
+            "sessions",
+            FOUND["readings"],
+            FOUND["vectors"],
+            ["want"],
+            {},
+            None,
+            "hash-v1",
+            merge_only=False,
+            source_data=({}, {}, {}),
+            **held,
+        )
+
+    assert write() == 2
+    facts = facts_store.facts(observe_project)
+    held = dict(facts.values_list("unit_id", "pk"))
+    assert set(held) == {"u1", "u2"}
+
+    facts_store.tombstone_units(str(observe_project.id), ["u1"])
+    assert write(held=held) == 1
+    assert list(facts.values_list("unit_id", flat=True)) == ["u2"]
 
 
 @needs_buildout

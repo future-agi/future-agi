@@ -49,8 +49,24 @@ class HostedRunLimitsSerializer(serializers.Serializer):
     max_executions_per_run = serializers.IntegerField()
 
 
+class ExperimentRunSourceSerializer(serializers.Serializer):
+    available = serializers.BooleanField()
+    # The sentence a person reads when the source cannot run here.
+    reason = serializers.CharField(allow_null=True)
+
+
+class ExperimentRunSourcesSerializer(serializers.Serializer):
+    """What New experiment can run, by kind: prompt, agent, http, a2a, mcp_tool,
+    traces and voice."""
+
+    # The workspace the answer is for.
+    workspace_id = serializers.CharField(allow_null=True)
+    sources = serializers.DictField(child=ExperimentRunSourceSerializer())
+
+
 class CapabilitiesResponseSerializer(serializers.Serializer):
     run_limits = HostedRunLimitsSerializer(required=False)
+    experiment_run_sources = ExperimentRunSourcesSerializer(required=False)
     deployment_flavor = serializers.ChoiceField(
         choices=[flavor.value for flavor in DeploymentFlavor],
     )

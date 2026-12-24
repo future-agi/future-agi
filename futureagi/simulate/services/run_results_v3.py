@@ -98,6 +98,10 @@ from simulate.utils.processing_outcomes import (
     is_harness_verdict_withheld,
 )
 from simulate.utils.scenario_rows import org_cells
+from simulate.utils.template_rows import (
+    is_detached_from_template_row,
+    kept_template_row_data,
+)
 
 OUTCOME_LABELS = {
     "queued": "Queued",
@@ -146,6 +150,10 @@ CALL_ROW_METADATA_KEYS = (
     "row_id",
     "persona",
     "persona_attribution",
+    # Read together to tell which row's values a result carries.
+    "scenario_name",
+    "template_row_data_replaced",
+    "template_row_id_replaced",
     "use_case",
     "goal",
     "hosted_harness_receipt",
@@ -566,7 +574,7 @@ def _row_sources(
 ) -> _RowSources:
     metadata = call_row_metadata(call)
     metadata = metadata if isinstance(metadata, dict) else {}
-    row_data = metadata.get("row_data")
+    row_data = kept_template_row_data(metadata, call) or metadata.get("row_data")
     row_data = row_data if isinstance(row_data, dict) else {}
     row_id = str(call.row_id or metadata.get("row_id") or "")
     harness_scenario = harness_scenarios.get(str(call.id))
@@ -622,8 +630,7 @@ def _shared_columns(call: CallExecution, sources: _RowSources) -> dict[str, Any]
         or sources.scenario_metadata.get("goal")
         or call.scenario.name
     )
-    detached_template = metadata.get("persona_attribution") in ("mapped", "unknown")
-    if detached_template:
+    if is_detached_from_template_row(metadata, call):
         ideal_outcome = row_data.get("ideal_outcome") or row_data.get("outcome")
         situation = row_data.get("situation")
     else:

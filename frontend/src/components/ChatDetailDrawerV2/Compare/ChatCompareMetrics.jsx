@@ -210,8 +210,8 @@ const ChatCompareMetrics = ({ data, isLoading }) => {
             value={String(formatIfFloat(m?.value) ?? "—")}
             change={m?.change != null ? Number(formatIfFloat(m.change)) : null}
             changePercent={
-              m?.percentageChange != null
-                ? Number(formatIfFloat(m.percentageChange))
+              m?.percentage_change != null
+                ? Number(formatIfFloat(m.percentage_change))
                 : null
             }
             changeText={getChangeText(false)}

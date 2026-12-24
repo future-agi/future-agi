@@ -14,6 +14,7 @@ import { enqueueSnackbar } from "notistack";
 
 const state = vi.hoisted(() => ({
   hub: true,
+  canRun: true,
   topics: true,
   mode: "live",
   config: null,
@@ -31,6 +32,9 @@ vi.mock("notistack", () => ({
 vi.mock("src/sections/insights-hub/hubContext", async (importOriginal) => ({
   ...(await importOriginal()),
   useInsightsHub: () => ({ inHub: state.hub }),
+}));
+vi.mock("src/sections/projects/runPermission", () => ({
+  useCanStartRuns: () => state.canRun,
 }));
 vi.mock("src/sections/topics/topicsTabFlag", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -133,12 +137,32 @@ beforeEach(() => {
   state.config = CONFIG;
   state.tracked = [];
   state.reads = 0;
+  state.canRun = true;
   track.mutateAsync.mockReset();
   invalidate.mockReset();
   vi.mocked(enqueueSnackbar).mockClear();
 });
 
 describe("TrackCategoryMenuItem", () => {
+  it("is greyed out with its reason for a Viewer, whom the server refuses", () => {
+    state.canRun = false;
+    const { onClose } = renderItem();
+    expect(item()).toHaveAttribute("title", "Viewers can't add topics.");
+    expect(item()).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(item());
+    expect(track.mutateAsync).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("still leads a Viewer to a category that is a topic already", () => {
+    state.canRun = false;
+    renderItem({ tracked: { topic_id: "t1", lens: "want", sorting: false } });
+    expect(item()).not.toHaveAttribute("aria-disabled");
+    fireEvent.click(item());
+    expect(lastToast()[0]).toBe("Already added to Topics · What users want");
+    expect(track.mutateAsync).not.toHaveBeenCalled();
+  });
+
   it("adds the category with the exact body and says it is sorting", async () => {
     track.mutateAsync.mockResolvedValueOnce({
       topic_id: "t-new",

@@ -1,10 +1,8 @@
 """F32 (New dataset > Upload a file): which reader stores a local-file upload.
 
 The reader is on unless turned off, read at call time. A deployment turns it
-off with the env var DSX_PREVIEWED_JSON_UPLOAD_ENABLED (the Django setting of
-the same name parses it): only an explicit true keeps it on once the env var
-holds a value; a blank one counts as unset. A caller that overrides the setting (override_settings, as tests do)
-decides with an explicit True. With neither, it is on.
+off with the env var DSX_PREVIEWED_JSON_UPLOAD_ENABLED=false; the rule for its
+other values and for override_settings is in tfc/utils/default_on.py.
 
 OFF, nothing changes: create-from-local-file validates every file with
 FileProcessor, and the file worker stores it with FileProcessor and column
@@ -27,13 +25,11 @@ writes it. The worker follows that record, never the file name alone:
   downloaded or parsed. The upload fails with HELD_MESSAGE, stores no table
   and is not retried.
 
-Turn it on with the env var on the tasks_l workers first, then the API
-(each with a restart); turn it off in the reverse order. No rebuild.
+Turn it off on the API first, then on the tasks_l workers (each with a
+restart); turn it on again in the reverse order. No rebuild.
 """
 
 import os
-
-from django.conf import UserSettingsHolder, settings
 
 from model_hub.models.choices import DatasetSourceChoices
 from model_hub.services import file_import_json
@@ -42,6 +38,7 @@ from model_hub.services.file_import_transforms import (
     read_csv_import,
     validate_import_options,
 )
+from tfc.utils.default_on import on_unless_turned_off
 
 SETTING = "DSX_PREVIEWED_JSON_UPLOAD_ENABLED"
 READER_KEY = "file_import_reader"
@@ -54,21 +51,8 @@ UNSUPPORTED_TRANSFORMS = (
 HELD_MESSAGE = "This upload can't be imported right now. Upload the file again."
 
 
-def _overridden() -> bool:
-    """Whether a caller set or removed the setting with override_settings; the
-    settings module's own value is never an override."""
-    holder = getattr(settings, "_wrapped", None)
-    while isinstance(holder, UserSettingsHolder):
-        if SETTING in holder.__dict__ or SETTING in holder.__dict__.get("_deleted", ()):
-            return True
-        holder = holder.default_settings
-    return False
-
-
 def previewed_json_enabled() -> bool:
-    if os.environ.get(SETTING, "").strip() or _overridden():
-        return getattr(settings, SETTING, False) is True
-    return True
+    return on_unless_turned_off(SETTING)
 
 
 def _api_key_request(request) -> bool:

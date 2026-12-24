@@ -21,6 +21,12 @@ from simulate.services.harness_releases import (
 )
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.hosted_runner import _build_target, _chat_target_credentials
+from simulate.utils.template_rows import (
+    DETACHED_COLUMNS_REASON,
+    detached_columns_reason,
+    is_detached_from_template_row,
+    kept_template_row_data,
+)
 
 
 class TestHttpChatEndpointConnections:
@@ -254,14 +260,24 @@ def test_call_read_serializers_expose_persona_attribution():
     assert ser.get_persona_attribution(call_empty) is None
 
 
-@pytest.mark.parametrize("sdk_caller", [True, False])
-def test_chat_sink_lone_scenario_name_is_stored_on_template_run_test(sdk_caller):
+@pytest.mark.parametrize(
+    ("sdk_caller", "own_name", "attribution"),
+    [
+        (True, " r37  banking ", "scenario_row"),
+        (True, "Hotel refunds", "unknown"),
+        (False, "Hotel refunds", None),
+    ],
+)
+def test_chat_sink_lone_scenario_name_is_stored_on_template_run_test(
+    sdk_caller, own_name, attribution
+):
     """Real chat sink emits call_metadata.scenario_name without persona/outcome: an
-    SDK result is stored as an unknown case, our own runner's keeps its row."""
+    SDK result keeps its row when that is the call's own scenario and is an unknown
+    case when it is another; our own runner's always keeps its row."""
     call = SimpleNamespace(
         row_id="row-template-1",
         test_execution=SimpleNamespace(execution_metadata={}),
-        scenario=SimpleNamespace(metadata={"origin": "template"}),
+        scenario=SimpleNamespace(name=own_name, metadata={"origin": "template"}),
         call_metadata={
             "external_runner": "alk",
             "row_id": "row-template-1",
@@ -288,11 +304,14 @@ def test_chat_sink_lone_scenario_name_is_stored_on_template_run_test(sdk_caller)
         sdk_caller=sdk_caller,
     )
     meta = call.call_metadata
-    if not sdk_caller:
+    if attribution != "unknown":
         assert call.row_id == meta["row_id"] == "row-template-1"
         assert meta["row_data"] == template_row
-        assert "persona_attribution" not in meta
+        assert meta.get("persona_attribution") == attribution
+        assert "template_row_id_replaced" not in meta
+        assert not is_detached_from_template_row(meta, call)
         return
+    assert is_detached_from_template_row(meta, call)
     assert meta["persona_attribution"] == "unknown"
     assert meta["persona_name"] == "Unknown persona"
     assert meta["row_data"] == {"persona": "Unknown persona"}
@@ -300,6 +319,88 @@ def test_chat_sink_lone_scenario_name_is_stored_on_template_run_test(sdk_caller)
     assert meta["template_row_id_replaced"] == "row-template-1"
     assert "row_id" not in meta
     assert call.row_id is None
+
+
+def _call_stored_by_v1_68(**changes):
+    """What v1.68.0 stored for a chat result with nothing but the scenario's name."""
+    metadata = {
+        "external_runner": "alk",
+        "row_id": "row-template-1",
+        "scenario_name": "R37 Banking",
+        "persona_name": "Unknown persona",
+        "persona_attribution": "mapped",
+        "row_data": {"persona": "Unknown persona", "situation": "R37 Banking"},
+        "template_row_data_replaced": {
+            "persona": {"name": "Marie Dubois"},
+            "situation": "Dispute charge on CARD118",
+            "outcome": "Passes when agent verifies Marie and CARD118",
+        },
+        **changes,
+    }
+    return SimpleNamespace(
+        id="call-1",
+        row_id="row-template-1",
+        scenario=SimpleNamespace(name="R37 Banking", metadata={"origin": "template"}),
+        call_metadata=metadata,
+    )
+
+
+def test_a_result_stored_by_an_earlier_release_still_shows_its_row():
+    from simulate.services.run_results_v3 import _row_sources, _shared_columns
+
+    call = _call_stored_by_v1_68()
+    assert not is_detached_from_template_row(call.call_metadata, call)
+    shared = _shared_columns(call, _row_sources(call, {}, {}))
+    assert shared["persona"] == "Marie Dubois"
+    assert shared["scenario_details"] == "Dispute charge on CARD118"
+    assert shared["ideal_outcome"] == "Passes when agent verifies Marie and CARD118"
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        # It named a persona or an outcome of its own.
+        {"row_data": {"persona": {"name": "Zoltan"}, "situation": "R37 Banking"}},
+        {
+            "row_data": {
+                "persona": "Unknown persona",
+                "situation": "R37 Banking",
+                "outcome": "Refund confirmed",
+                "ideal_outcome": "Refund confirmed",
+            }
+        },
+        # It ran another scenario.
+        {
+            "scenario_name": "Hotel refunds",
+            "row_data": {"persona": "Unknown persona", "situation": "Hotel refunds"},
+        },
+        # This release took the row off the call on purpose.
+        {"template_row_id_replaced": "row-template-1"},
+        {"persona_attribution": "unknown"},
+    ],
+    ids=["persona", "outcome", "other-scenario", "detached", "unknown"],
+)
+def test_a_stored_result_of_another_case_never_reads_the_row(changes):
+    call = _call_stored_by_v1_68(**changes)
+    assert kept_template_row_data(call.call_metadata, call) is None
+    assert is_detached_from_template_row(call.call_metadata, call)
+
+
+def test_an_empty_scenario_column_of_another_case_says_why():
+    column_id = "7d0e6f8a-2f5e-4c43-9a53-0d1f6f6c1f11"
+    config = SimpleNamespace(
+        mapping={"expected": column_id, "conversation": "transcript"}
+    )
+    other_case = _call_stored_by_v1_68(persona_attribution="unknown")
+    own_case = _call_stored_by_v1_68()
+
+    assert (
+        detached_columns_reason(other_case, config, ("expected",))
+        == DETACHED_COLUMNS_REASON
+    )
+    # An empty transcript has nothing to do with the row.
+    assert detached_columns_reason(other_case, config, ("conversation",)) is None
+    assert detached_columns_reason(own_case, config, ("expected",)) is None
 
 
 def test_reconciled_call_detaches_template_row_id_and_blocks_serializer_leak():
@@ -524,6 +625,8 @@ def test_paged_batch_advances_after_template_reconcile(
         )
         for name in ("persona", "situation", "outcome")
     }
+    dataset.column_order = [str(column.id) for column in columns.values()]
+    dataset.save(update_fields=["column_order"])
     rows = []
     for idx, (person, card) in enumerate(
         (("Marie Dubois", "CARD118"), ("Clara Moreau", "CARD204"))
@@ -653,22 +756,32 @@ def test_paged_batch_advances_after_template_reconcile(
         )
         assert res_1.status_code == 200, res_1.content
         call_1.refresh_from_db()
-        assert call_1.row_id is None
-        assert call_1.call_metadata["persona_attribution"] == (
-            "mapped" if mode == "mapped" else "unknown"
-        )
-        assert call_1.call_metadata["template_row_id_replaced"] == str(rows[0].id)
-        assert "row_id" not in call_1.call_metadata
-
-        # Drawer serializer returns wrapped column dicts with no template leak.
         cols_1 = CallExecutionDetailSerializer().get_scenario_columns(call_1)
-        assert "Marie" not in str(cols_1)
-        assert "CARD118" not in str(cols_1)
-        assert cols_1["persona"]["column_name"] == "persona"
-        assert cols_1["persona"]["visible"] is True
+        if mode == "scenario_name":
+            # It named the scenario its call was created for: the row's persona
+            # and outcome are shown and graded.
+            assert str(call_1.row_id) == str(rows[0].id)
+            assert call_1.call_metadata["persona_attribution"] == "scenario_row"
+            assert "template_row_id_replaced" not in call_1.call_metadata
+            assert "Marie Dubois" in str(cols_1)
+            assert "verifies Marie Dubois and CARD118" in str(cols_1)
+            assert call_1.call_metadata["row_data"]["outcome"] == (
+                "Passes when agent verifies Marie Dubois and CARD118"
+            )
+        else:
+            assert call_1.row_id is None
+            assert call_1.call_metadata["persona_attribution"] == mode
+            assert call_1.call_metadata["template_row_id_replaced"] == str(rows[0].id)
+            assert "row_id" not in call_1.call_metadata
+
+            # Drawer serializer returns wrapped column dicts with no template leak.
+            assert "Marie" not in str(cols_1)
+            assert "CARD118" not in str(cols_1)
+            assert cols_1["persona"]["column_name"] == "persona"
+            assert cols_1["persona"]["visible"] is True
         if mode == "mapped":
             assert cols_1["ideal_outcome"]["value"] == "Confirm hotel refund 1"
-        else:
+        elif mode == "unknown":
             assert cols_1["persona"]["value"] == "Unknown persona"
 
         # Page 2 must allocate row 1 (not re-issue row 0) and report has_more=False.
@@ -697,8 +810,12 @@ def test_paged_batch_advances_after_template_reconcile(
         )
         assert res_2.status_code == 200, res_2.content
         call_2.refresh_from_db()
-        assert call_2.row_id is None
-        assert call_2.call_metadata["template_row_id_replaced"] == str(rows[1].id)
+        if mode == "scenario_name":
+            assert str(call_2.row_id) == str(rows[1].id)
+            assert "Clara Moreau" in str(call_2.call_metadata["row_data"])
+        else:
+            assert call_2.row_id is None
+            assert call_2.call_metadata["template_row_id_replaced"] == str(rows[1].id)
 
         # Page 3 sees both rows already completed and stops instead of looping.
         page_3 = client.post(

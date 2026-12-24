@@ -517,10 +517,13 @@ export const useFalconSocket = ({
       const selectedCtx = store.selectedContext;
       const activeSkill = store.activeSkill;
 
-      // Build the context payload — override page if user chose a specific context
+      // Build the context payload — override page if user chose a specific context.
+      // An Imagine chat keeps its page, which is what offers the widget tool, and
+      // sends the choice beside it.
+      const contextKey = context?.page === "imagine" ? "focus" : "page";
       const contextPayload =
         selectedCtx && selectedCtx !== "auto"
-          ? { ...context, page: selectedCtx }
+          ? { ...context, [contextKey]: selectedCtx }
           : context;
 
       const payload = {

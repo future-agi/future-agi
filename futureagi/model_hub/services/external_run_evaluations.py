@@ -1,7 +1,9 @@
 """Evaluate pinned external receipts; never execute their producer or edit Cells."""
 
+import json
 import math
 import re
+import time
 from copy import copy, deepcopy
 from functools import partial
 from types import SimpleNamespace
@@ -39,6 +41,8 @@ from model_hub.services.experiment_run_writes import (
     record_run_item_result,
     transition_run,
 )
+from model_hub.services.recorded_evaluators import pins_definition, recorded_definition
+from model_hub.utils.json_path_resolver import resolve_json_path
 from model_hub.views.eval_runner import EvaluationRunner
 from tfc.routers import force_primary
 from tfc.utils.safe_traceback import sanitized_exception_traceback
@@ -46,6 +50,9 @@ from tfc.utils.safe_traceback import sanitized_exception_traceback
 logger = structlog.get_logger(__name__)
 
 STORED_EVALUATION = "stored_evaluation"
+#: How long one job scores a run's rows, one after another: the job itself is
+#: ended after an hour (process_evaluation_single_task), and a run can have more.
+STORED_RUN_SECONDS = 45 * 60
 _VERSION_FIELDS = (
     "version_number",
     "prompt_messages",
@@ -76,22 +83,94 @@ def _stored(run):
     return _envelope(run.metadata)[_RUN_KEY].get(STORED_EVALUATION)
 
 
-def _value(item, reference):
-    """Resolve only explicit JSON paths in this exact receipt's stored values."""
+def version_columns(version):
+    """The dataset column ids whose cells a table-saved version's rows hold."""
+    columns = (getattr(version, "metadata", None) or {}).get("columns")
+    if isinstance(columns, dict):  # An experiment's copy: {column id: copy's id}.
+        return frozenset(columns)
+    if isinstance(columns, list):
+        return frozenset(str(c.get("id")) for c in columns if isinstance(c, dict))
+    return frozenset()
+
+
+def _value(item, reference, columns=frozenset()):
+    """Resolve only explicit JSON paths in this exact receipt's stored values.
+
+    ``columns`` (version_columns): a row has no value stored for its empty cells,
+    so one of these that is missing in ``input.values`` reads as empty.
+    """
     if not isinstance(reference, str):
         raise RunWriteError("Stored mappings must be input, expected or output paths")
     root, *path = reference.split(".")
     if root not in {"input", "expected", "output"}:
         raise RunWriteError("Stored mappings must be input, expected or output paths")
     value = getattr(item, root)
-    for part in path:
-        if isinstance(value, dict) and part in value:
-            value = value[part]
-        elif isinstance(value, list) and part.isdecimal() and int(part) < len(value):
-            value = value[int(part)]
+    cells = value.get("values") if root == "input" and isinstance(value, dict) else None
+    if (
+        path[:1] == ["values"]
+        and isinstance(cells, dict)
+        and path[1:2]
+        and path[1] in columns
+        and cells.get(path[1]) in (None, "")
+    ):
+        return cells.get(path[1])
+    from_text = False
+    while path:
+        if isinstance(value, str):
+            try:
+                value = json.loads(value)  # A cell holds JSON as its text.
+                from_text = True
+            except ValueError:
+                pass
+        if isinstance(value, dict):
+            # A column's or key's own name can hold dots.
+            for size in range(1, len(path) + 1):
+                if ".".join(path[:size]) in value:
+                    value, path = value[".".join(path[:size])], path[size:]
+                    break
+            else:
+                raise RunWriteError("Stored mapping path was not found")
+        elif (
+            isinstance(value, list)
+            and path[0].isdecimal()
+            and int(path[0]) < len(value)
+        ):
+            value, path = value[int(path[0])], path[1:]
         else:
             raise RunWriteError("Stored mapping path was not found")
+    if from_text and not isinstance(value, str):
+        # A part of a JSON text is text too, written as a dataset run writes it.
+        return resolve_json_path(value, "")
     return deepcopy(value)
+
+
+def stored_refusal(template, config):
+    """Why this evaluator can't score a stored output, or None.
+
+    ``config``: the settings of the definition that would run (a version's
+    snapshot), laid over the template's own.
+    """
+    if template.template_type != "single":
+        return "A composite evaluation can't score stored outputs."
+    config = {**(template.config or {}), **(config or {})}
+    if (
+        template.eval_type not in {"llm", "code"}
+        or config.get("eval_type_id") == "AgentEvaluator"
+    ):
+        return "An agent evaluation can't score stored outputs."
+    if config.get("run_prompt_column"):
+        return "It reads the prompt that made the output, which isn't stored."
+    # The engine expands dataset references from both the template and saved
+    # prompt; only literal examples are pinned.
+    if any(
+        isinstance(example, dict)
+        and "id" in example
+        and "input" not in example
+        and "output" not in example
+        for example in config.get("few_shot_examples") or []
+    ):
+        return "Its few-shot examples are rows of a dataset, which aren't stored."
+    return None
 
 
 def _item_pin(item):
@@ -181,8 +260,13 @@ def admit_external_run_evaluation(
     item_ids=None,
     mapping=None,
     evaluator_version_id=None,
+    max_items=100,
 ):
-    """Pin one child; replay only retries publication without an acknowledgement."""
+    """Pin one child; replay only retries publication without an acknowledgement.
+
+    ``max_items`` bounds a selection that a request sends; a whole run scored on
+    the server can have more.
+    """
     if evaluator_version_id is not None:
         pin = next(
             (
@@ -204,7 +288,7 @@ def admit_external_run_evaluation(
                 raise RunWriteError("Every planned parent item must be recorded")
         if mapping is None:
             mapping = (pin.get("binding_config") or {}).get("mapping")
-    limit = 10000 if evaluator_version_id is not None else 100
+    limit = 10000 if evaluator_version_id is not None else max_items
     if not item_ids or len(item_ids) > limit or len(set(item_ids)) != len(item_ids):
         raise RunWriteError(f"Select 1 to {limit} unique stored items")
     if not isinstance(mapping, dict) or not 1 <= len(mapping) <= 100:
@@ -259,13 +343,14 @@ def admit_external_run_evaluation(
     if len(items) != len(item_ids):
         raise RunWriteError("Stored item was not found in the parent run")
     plan = _planned(parent)
+    columns = version_columns(parent.dataset_version)
     sources = []
     for item in items:
         if (str(item.example_id), item.trial_number) not in plan:
             raise RunWriteError("Stored item is outside the parent plan")
         sources.append(_item_pin(item))
         for reference in mapping.values():
-            _value(item, reference)
+            _value(item, reference, columns)
     metric = (
         UserEvalMetric.no_workspace_objects.select_related("template")
         .filter(
@@ -278,8 +363,9 @@ def admit_external_run_evaluation(
     if metric is None:
         raise RunWriteError("Evaluator binding was not found in the parent dataset")
     template = metric.template
-    if template.template_type != "single" or template.eval_type not in {"llm", "code"}:
-        raise RunWriteError("Stored evaluation requires one non-agent evaluator")
+    refusal = stored_refusal(template, None)
+    if refusal:
+        raise RunWriteError(refusal)
     child = create_experiment_run(
         run_id=run_id,
         dataset_version=parent.dataset_version,
@@ -302,13 +388,20 @@ def admit_external_run_evaluation(
     # the binding; describe and seal the binding this child will actually run.
     # Creation already authorized the exact version, including a request-local
     # selection. Re-resolving the reusable binding would discard that choice.
-    version = EvalTemplateVersion.objects.filter(
-        pk=pin["evaluator_version_id"],
-        eval_template_id=template.id,
-        deleted=False,
-    ).first()
+    version = (
+        recorded_definition(template, pin)
+        if pins_definition(pin)
+        else EvalTemplateVersion.objects.filter(
+            pk=pin["evaluator_version_id"],
+            eval_template_id=template.id,
+            deleted=False,
+        ).first()
+    )
     if version is None:
         raise RunWriteError("evaluator has no valid resolved version")
+    refusal = stored_refusal(template, pin["config_snapshot"])
+    if refusal:
+        raise RunWriteError(refusal)
     admitted = copy(metric)
     admitted.config = {**(metric.config or {}), "mapping": deepcopy(mapping)}
     local = {key: value for key, value in pin.items() if key != "comparison"}
@@ -326,20 +419,6 @@ def admit_external_run_evaluation(
         "choice_scores",
     ):
         execution[name] = deepcopy(pin[name])
-    if execution["config"].get("eval_type_id") == "AgentEvaluator":
-        raise RunWriteError("Agent evaluators are not part of stored evaluation")
-    if execution["config"].get("run_prompt_column"):
-        raise RunWriteError("Stored evaluation has no producer prompt")
-    # The engine expands dataset references from both the template and saved
-    # prompt. This merged snapshot covers both; only literal examples are pinned.
-    if any(
-        isinstance(example, dict)
-        and "id" in example
-        and "input" not in example
-        and "output" not in example
-        for example in execution["config"].get("few_shot_examples") or []
-    ):
-        raise RunWriteError("Stored evaluation requires literal few-shot examples")
     metadata = _envelope(child.metadata)
     metadata[_RUN_KEY][STORED_EVALUATION] = {
         "request_hash": request_hash,
@@ -366,19 +445,26 @@ def admit_external_run_evaluation(
 class StoredEvaluationRunner(EvaluationRunner):
     """Use the shared engine and accounting with immutable values, never Cells."""
 
+    _columns = frozenset()
+
     def __init__(self, run):
         admission = _stored(run)
         (pin,) = run.evaluator_versions
         dataset = run.dataset_version.dataset
-        version = EvalTemplateVersion.objects.filter(
-            id=pin["evaluator_version_id"],
-            eval_template_id=pin["template_id"],
-            deleted=False,
-        ).first()
-        if version is None or any(
-            getattr(version, name) != pin[name] for name in _VERSION_FIELDS
-        ):
-            raise RunWriteError("Pinned evaluator version is no longer intact")
+        self._columns = version_columns(run.dataset_version)
+        version = None
+        # The admission holds a built-in evaluator's whole definition: there is no
+        # version row that could have changed since.
+        if not pins_definition(pin):
+            version = EvalTemplateVersion.objects.filter(
+                id=pin["evaluator_version_id"],
+                eval_template_id=pin["template_id"],
+                deleted=False,
+            ).first()
+            if version is None or any(
+                getattr(version, name) != pin[name] for name in _VERSION_FIELDS
+            ):
+                raise RunWriteError("Pinned evaluator version is no longer intact")
         creation = _envelope(run.metadata)[_RUN_KEY].get("creation")
         actor_user_id = (
             creation.get("created_by_id") if isinstance(creation, dict) else None
@@ -391,7 +477,10 @@ class StoredEvaluationRunner(EvaluationRunner):
             organization_id=dataset.organization_id,
             workspace_id=dataset.workspace_id,
             version_number=pin["version_number"],
-            source_configs={"run_id": str(run.id), "version_id": str(version.id)},
+            source_configs={
+                "run_id": str(run.id),
+                **({"version_id": str(version.id)} if version is not None else {}),
+            },
             actor_user_id=actor_user_id,
         )
         self.dataset = dataset
@@ -435,7 +524,7 @@ class StoredEvaluationRunner(EvaluationRunner):
 
     def _prepare_mapping_data(self, row, mappings):
         return list(mappings), [
-            _value(self._item, value) for value in mappings.values()
+            _value(self._item, value, self._columns) for value in mappings.values()
         ]
 
     def _get_required_fields_and_mappings(self, **kwargs):
@@ -446,7 +535,7 @@ class StoredEvaluationRunner(EvaluationRunner):
     def _replace_dynamic_ids(self, value, row):
         return re.sub(
             r"\{\{(.*?)\}\}",
-            lambda match: str(_value(self._item, match.group(1))),
+            lambda match: str(_value(self._item, match.group(1), self._columns)),
             value,
         )
 
@@ -602,6 +691,22 @@ def _sources(run, admission):
     return result
 
 
+def _continue_run(run_id, item_id):
+    """Hand the rows from ``item_id`` on to a new job before this one times out."""
+    from temporalio.exceptions import WorkflowAlreadyStartedError
+
+    from model_hub.tasks.user_evaluation import process_evaluation_single_task
+
+    try:
+        process_evaluation_single_task.apply_async(
+            args=({"type": "stored_run", "run_id": str(run_id)},),
+            task_id=f"stored-run-evaluation-{run_id}-from-{item_id}",
+            dispatch_timeout_seconds=10,
+        )
+    except WorkflowAlreadyStartedError:
+        pass  # An earlier delivery of this job handed them on.
+
+
 @force_primary()
 def process_stored_run_evaluation(run_id):
     """At most one invocation per child item, including overlapping deliveries.
@@ -642,7 +747,11 @@ def process_stored_run_evaluation(run_id):
         }
         if run.status == "queued":
             run = transition_run(run_id=run.id, status="running", **scope)
+    deadline = time.monotonic() + STORED_RUN_SECONDS
     for source in sources:
+        if time.monotonic() > deadline:
+            _continue_run(run.id, source.id)
+            return {"run_id": str(run.id), "status": "running"}
         receipt = f"stored-evaluation-{source.id}"
         with transaction.atomic():
             run = _load_run(run_id=run.id, **scope)

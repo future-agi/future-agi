@@ -59,6 +59,7 @@ import {
   SIMULATION_RULE_FILTER_FIELDS,
   SOURCE_OPTIONS,
   TRIGGER_FREQUENCY_OPTIONS,
+  isPairwiseQueue,
 } from "src/sections/annotations/queues/constants";
 import {
   buildConditionsForRule,
@@ -85,7 +86,7 @@ import {
 } from "src/config/runtime_limits";
 
 import RuleDestinationFields, {
-  defaultDestination,
+  defaultDestinationFor,
   destinationPayload,
   destinationReady,
 } from "./rule-destination-fields";
@@ -877,7 +878,8 @@ export function RuleFilterSection({
 }
 
 export default function CreateRuleDialog({ open, onClose, queueId, queue }) {
-  const [destination, setDestination] = useState(defaultDestination);
+  const firstDestination = useMemo(() => defaultDestinationFor(queue), [queue]);
+  const [destination, setDestination] = useState(firstDestination);
   const [name, setName] = useState("");
   const [nameTouched, setNameTouched] = useState(false);
   const [sourceType, setSourceType] = useState("trace");
@@ -894,7 +896,7 @@ export default function CreateRuleDialog({ open, onClose, queueId, queue }) {
 
   useEffect(() => {
     if (!open) {
-      setDestination(defaultDestination);
+      setDestination(firstDestination);
       setName("");
       setNameTouched(false);
       setSourceType("trace");
@@ -903,7 +905,7 @@ export default function CreateRuleDialog({ open, onClose, queueId, queue }) {
       setFilters(defaultFiltersForSource("trace"));
       setServerError("");
     }
-  }, [open]);
+  }, [open, firstDestination]);
 
   const handleSourceChange = useCallback((newSource) => {
     setSourceType(newSource);
@@ -1051,7 +1053,12 @@ export default function CreateRuleDialog({ open, onClose, queueId, queue }) {
             </TextField>
           </Stack>
 
-          <RuleDestinationFields value={destination} onChange={setDestination} sourceType={sourceType} />
+          <RuleDestinationFields
+            value={destination}
+            onChange={setDestination}
+            sourceType={sourceType}
+            queueTakesItems={!isPairwiseQueue(queue)}
+          />
 
           <RuleScopePicker
             sourceType={sourceType}

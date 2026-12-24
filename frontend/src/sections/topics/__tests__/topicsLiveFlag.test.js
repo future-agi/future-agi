@@ -60,6 +60,19 @@ it("admits a Topics-only organization and respects the live kill switch", () => 
   expect(isTopicsLiveEnabled()).toBe(false);
 });
 
+// frontend/Dockerfile builds every image with VITE_TOPICS_LIVE=off.
+it("lets the rollout turn live Topics on in an image built with its default", () => {
+  vi.stubEnv("VITE_TOPICS_LIVE", "off");
+  expect(isTopicsLiveEnabled()).toBe(true);
+  window.__FUTURE_AGI_CONFIG__ = { VITE_TOPICS_LIVE: "" };
+  expect(isTopicsLiveEnabled()).toBe(true);
+  sdk.flags.topicsLive = false;
+  expect(isTopicsLiveEnabled()).toBe(false);
+  sdk.flags.topicsLive = true;
+  window.__FUTURE_AGI_CONFIG__ = { VITE_TOPICS_LIVE: "off" };
+  expect(isTopicsLiveEnabled()).toBe(false);
+});
+
 it("pauses live reads and rechecks Topics while the organization changes", () => {
   const { result, unmount } = renderHook(() => ({
     topics: useTopicsTabFlag(),

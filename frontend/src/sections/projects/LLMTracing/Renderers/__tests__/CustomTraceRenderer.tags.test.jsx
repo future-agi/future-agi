@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, userEvent } from "src/utils/test-utils";
+import { OBSERVE_LIST_REFRESH_EVENT } from "../../../observeEvents";
 import CustomTraceRenderer from "../CustomTraceRenderer";
 
 // Stub the real popover (react-query / network) so these tests focus on the
@@ -69,9 +70,35 @@ describe("CustomTraceRenderer — tags column", () => {
     expect(popover).toHaveAttribute("data-trace-id", "");
   });
 
-  it("refreshes the server-side grid when the popover closes (not mid-edit)", async () => {
+  // The trace and span grids keep the pages they have read, so a refresh of
+  // the grid alone would draw the old tags; the list event drops those pages.
+  it.each(["trace", "span"])(
+    "asks the %s grid for a full list read when the popover closes (not mid-edit)",
+    async (entityType) => {
+      const user = userEvent.setup();
+      const refreshed = vi.fn();
+      window.addEventListener(OBSERVE_LIST_REFRESH_EVENT, refreshed);
+      try {
+        const { container, refreshServerSide } = renderTagsColumn({
+          context: { entityType },
+        });
+
+        await user.click(container.firstChild);
+        expect(refreshed).not.toHaveBeenCalled();
+
+        await user.click(screen.getByTestId("popover-close"));
+        expect(refreshed).toHaveBeenCalledTimes(1);
+        expect(refreshed.mock.calls[0][0].detail).toEqual({ manual: true });
+        expect(refreshServerSide).not.toHaveBeenCalled();
+      } finally {
+        window.removeEventListener(OBSERVE_LIST_REFRESH_EVENT, refreshed);
+      }
+    },
+  );
+
+  it("refreshes any other server-side grid through its own api", async () => {
     const user = userEvent.setup();
-    const { container, refreshServerSide } = renderTagsColumn();
+    const { container, refreshServerSide } = renderTagsColumn({ context: {} });
 
     await user.click(container.firstChild);
     expect(refreshServerSide).not.toHaveBeenCalled();

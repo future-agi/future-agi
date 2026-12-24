@@ -2223,6 +2223,13 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "one project the delete took from Project.no_workspace_objects"
             ),
         ),
+        "deleted_traces_of_sessions": filed(
+            PROJECT_SET,
+            why=(
+                "trace ids, and nothing else, of deleted sessions in the one project "
+                "the session delete took from Project.no_workspace_objects"
+            ),
+        ),
     },
     "tracer.services.clickhouse.v2.project_live_spans": {
         "project_has_live_span": filed(

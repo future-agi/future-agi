@@ -25,6 +25,15 @@ TRACER_SCHEDULES: list[ScheduleConfig] = [
         queue="tasks_l",
         description="Resume durable metric erasure and queued snapshot captures",
     ),
+    # Queues export jobs, a few at a time, for the schedules whose hour or day has
+    # passed; the jobs themselves run on tasks_l.
+    ScheduleConfig(
+        schedule_id="dispatch-export-schedules",
+        activity_name="dispatch_export_schedules",
+        interval_seconds=60,
+        queue="tasks_s",
+        description="Queue due scheduled Observe exports",
+    ),
     # Hourly trajectory store canary report (rollout S5 to S8). Returns at
     # once, with no I/O, while FI_TRAJECTORY_CANARY_PROJECTS is empty (the
     # default); otherwise it reads ClickHouse (SELECT only), the collectors'

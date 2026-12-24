@@ -207,6 +207,9 @@ const DRAWER_URL_KEYS = [
   "version_id",
 ];
 
+/** Why Run waits on Review after Start from. */
+const COUNTING_ROWS = "Counting the rows that did not change…";
+
 const savedRowLabelOf = (row) =>
   row ? `Saved row ${row.order + 1}` : "Saved row";
 const USER_ORIGINS = ["others"];
@@ -855,20 +858,19 @@ const RunExperimentForm = ({
     allRunsList.length > 0 &&
     terminalRunsOf(values.promptConfig ?? [], allRunsList).length ===
       allRunsList.length;
-  // Start from with carry-over: only the new rows run (R2-SPEC §5.3.1).
-  const sf = values.startFrom;
-  const { preview: carryPreview } = useCarryPreview({
+  // Start from with carry-over: Review shows what runs, and Run waits for that
+  // count, so a create never runs rows the screen has not priced.
+  const carryCount = useCarryPreview({
     values,
     versions,
     savedVersions,
+    runsCurrentRows,
+    columns: mappingColumns,
     datasetId,
   });
-  const carried =
-    !isEditing && sf?.versionMoved && sf?.carryOver !== false
-      ? Math.min(Number(carryPreview?.carried) || 0, Number(exampleCount) || 0)
-      : 0;
+  const countingRows =
+    !isEditing && values.startFrom?.carryOver !== false && carryCount.pending;
   const trialsN = Number(values.trials) || 1;
-  const toRun = Math.max(0, (Number(exampleCount) || 0) - carried);
   // L5 G3: each run plays its own tries (card limits, else Trials), so the
   // count sums per run (one count for the footer, Review and the summary).
   const perRunTries =
@@ -878,15 +880,6 @@ const RunExperimentForm = ({
           tries: runTriesOf(values.promptConfig?.[r.configIndex], trialsN),
         }))
       : null;
-  const triesSum = perRunTries
-    ? perRunTries.reduce((s, r) => s + r.tries, 0)
-    : trialsN * runsTotal;
-  const mixedTries =
-    perRunTries && new Set(perRunTries.map((r) => r.tries)).size > 1;
-  const carryTries = mixedTries
-    ? perRunTries.map((r) => `${r.label} ×${r.tries}`).join(" · ")
-    : null;
-  const carryTrials = perRunTries?.[0]?.tries ?? trialsN;
   // v2.1 (edit:estimate): an Edit save starts only its re-run and new
   // runs (editRunScope, the footer estimate's own scope), so the summary
   // counts those tries and says the kept runs keep theirs.
@@ -932,19 +925,17 @@ const RunExperimentForm = ({
     : null;
   const summaryLine = editSummary
     ? editSummary
-    : runsTotal && carried
-      ? `${toRun.toLocaleString("en-US")} new rows${carryTries ? ` · ${carryTries}` : ` × ${carryTrials} ${carryTrials === 1 ? "try" : "tries"} × ${runsTotal} ${runsTotal === 1 ? "run" : "runs"}`} = ${(toRun * triesSum).toLocaleString("en-US")} tries · ${carried.toLocaleString("en-US")} rows carried over`
-      : runsTotal
-        ? executionSummary({
-            examples: exampleCount,
-            trials: Number(values.trials) || 1,
-            runs: runsTotal,
-            perRun: perRunTries,
-          })
-        : exampleCount != null
-          ? // The Runs heading right above already says how to add one.
-            `${Number(exampleCount).toLocaleString("en-US")} rows`
-          : null;
+    : runsTotal
+      ? executionSummary({
+          examples: exampleCount,
+          trials: Number(values.trials) || 1,
+          runs: runsTotal,
+          perRun: perRunTries,
+        })
+      : exampleCount != null
+        ? // The Runs heading right above already says how to add one.
+          `${Number(exampleCount).toLocaleString("en-US")} rows`
+        : null;
 
   // IT-R4 G1 P1: one rule: an unmapped variable disables Continue on Data
   // (the sentence + its fix sit in the table) and the run button on Review
@@ -1039,7 +1030,9 @@ const RunExperimentForm = ({
       : reviewServerBlock?.text ??
         (noDatasetRows
           ? "Add at least one row on the Data tab before running an experiment."
-          : null);
+          : countingRows
+            ? COUNTING_ROWS
+            : null);
   const handleNext = () => {
     // Footer and keyboard share this guard: loading is not a customer error.
     if (prefillPending) return;
@@ -1169,13 +1162,13 @@ const RunExperimentForm = ({
           getValues("promptConfig") ?? [],
           flattenRuns(getValues("promptConfig") ?? []),
         ).length;
-        // The create's own carry-over summary: what the server carried.
+        // The create's own carry-over summary: what the server carried, each
+        // run's rows added up.
         const carry = res?.data?.result?.carry_over;
-        const carriedRows = Number(carry?.carried) || 0;
-        const carried = carry?.message
-          ? carry.message
-          : carriedRows > 0
-            ? `${title} started · ${carriedRows.toLocaleString("en-US")} unchanged ${carriedRows === 1 ? "row" : "rows"} carried over, ${(Number(carry?.to_run) || 0).toLocaleString("en-US")} to run`
+        const kept = Number(carry?.carried) || 0;
+        const carried =
+          kept > 0
+            ? `${title} started · ${kept.toLocaleString("en-US")} unchanged ${kept === 1 ? "result" : "results"} carried over, ${(Number(carry?.to_run) || 0).toLocaleString("en-US")} to run`
             : null;
         const text = carried
           ? carried
@@ -1456,6 +1449,11 @@ const RunExperimentForm = ({
 
   const trySubmit = () => {
     setSubmitRefusal(null);
+    // The keyboard reaches this with the button off.
+    if (countingRows) {
+      setSubmitRefusal({ step: currentStep, text: COUNTING_ROWS });
+      return;
+    }
     const first = issues.findIndex((list) => list.length);
     if (first !== -1) {
       openAfterSubmit.current = false;
@@ -2352,6 +2350,18 @@ const RunExperiment = ({
     if (!deep.open || openRunExperiment) return;
     const st = useRunExperimentStore.getState();
     const prefillNow = st.prefill ?? {};
+    if (deep.rows === "selection" && !prefillNow.row_ids?.length) {
+      // The picked rows were too many for the URL and went with the reload.
+      // Opening without them would run, and charge for, every row instead.
+      const next = new URLSearchParams(window.location.search);
+      DRAWER_URL_KEYS.forEach((k) => next.delete(k));
+      setSearchParams(next, { replace: true });
+      enqueueSnackbar(
+        "This link couldn't hold all the selected rows. Select them again to run an experiment on them.",
+        { variant: "warning" },
+      );
+      return;
+    }
     st.initiateCreateMode({
       prefill: {
         ...prefillNow,

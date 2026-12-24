@@ -105,9 +105,24 @@ describe("Download dialog Rows line (HO D6)", () => {
     );
     expect(rowsText()).toBe(selection.label);
     expect(rowsText()).not.toMatch(/The current filter/);
-    // The file holds the picked rows only, and no request names them.
+    // The file holds the picked rows only, and the read asks for them by id.
     expect(screen.getByTestId("export-size")).toHaveTextContent(/^3 rows/);
-    expect(JSON.stringify(mocks.get.mock.calls)).not.toContain("system:");
+    const sent = mocks.get.mock.calls
+      .map(([, options]) => options?.params?.filters)
+      .filter(Boolean)
+      .map((filters) => JSON.parse(filters));
+    expect(sent.length).toBeGreaterThan(0);
+    for (const filters of sent)
+      expect(filters).toEqual([
+        {
+          column_id: "system:row_ids",
+          filter_config: {
+            filter_type: "categorical",
+            filter_op: "in",
+            filter_value: ["r1", "r2", "r3"],
+          },
+        },
+      ]);
   });
 
   it("a grid filter without a label keeps 'The current filter'", async () => {

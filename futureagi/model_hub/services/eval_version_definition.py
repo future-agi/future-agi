@@ -40,8 +40,9 @@ def definition_sha256(version):
 
 def version_label(pin):
     number = pin.get("version_number")
-    return (
-        f"v{number}"
-        if type(number) is int and number > 0
-        else pin["evaluator_version_id"]
-    )
+    if type(number) is int and number > 0:
+        return f"v{number}"
+    version_id = pin["evaluator_version_id"]
+    # A built-in evaluator has no version number: its definition's short id
+    # tells two definitions apart (services/recorded_evaluators.py).
+    return f"definition {version_id[:8]}" if "definition_source" in pin else version_id

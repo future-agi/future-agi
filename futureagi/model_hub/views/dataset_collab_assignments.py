@@ -28,6 +28,7 @@ from model_hub.serializers.dataset_collab_assignments import (
     AssignmentQuerySerializer,
     AssignmentSerializer,
 )
+from model_hub.services.dataset_row_state import shown_rows
 from model_hub.services.results_catalog import live_runs
 from model_hub.utils.json_parser import BoundedJSONParser
 from model_hub.views.develop_dataset import (
@@ -172,8 +173,9 @@ class DatasetAssignmentsView(AssignmentScopeView):
         query = request.validated_query_data
         assignments = self.assignments(request)
         run_id = None
+        # Each number here opens the grid on those rows; it hides archived rows.
         population = (
-            _request_row_queryset(request, self.dataset)
+            shown_rows(_request_row_queryset(request, self.dataset))
             .order_by("order", "pk")
             .values_list("pk", flat=True)
         )

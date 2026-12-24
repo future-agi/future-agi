@@ -76,11 +76,33 @@ def test_service_entries_keep_existing_fields_and_advertise_nothing_unbuilt(oss_
     assert "metrics_enabled" in data
     assert "coding_agent_attempts_enabled" in data
     assert "voice_provider_import_enabled" in data
-    # Stars, dataset metadata and run sources are reported by the changes that
-    # ship their routes and fields, never before.
-    assert "dataset_stars" not in data["features"]
-    assert "dataset_metadata" not in data["features"]
-    assert "experiment_run_sources" not in data
+    # A request with no workspace can run nothing, and says so.
+    report = data["experiment_run_sources"]
+    assert report["workspace_id"] is None
+    assert not any(source["available"] for source in report["sources"].values())
+
+
+@pytest.mark.parametrize("stars", [True, False])
+def test_dataset_stars_and_metadata_are_reported_as_the_server_keeps_them(
+    oss_view, stars
+):
+    with override_settings(DSX_DATASET_STARS_ENABLED=stars):
+        response = _get()
+
+    assert CapabilitiesResponseSerializer(data=response.data).is_valid()
+    features = response.data["features"]
+    # The star route answers 404 while its switch is off.
+    assert features["dataset_stars"]["allowed"] is stars
+    assert features["dataset_stars"]["reason_code"] == (
+        None if stars else "SERVICE_UNAVAILABLE"
+    )
+    assert features["dataset_metadata"]["allowed"] is True
+    for feature in ("dataset_stars", "dataset_metadata"):
+        assert features[feature]["kind"] == "service"
+
+
+def test_dataset_stars_are_on_unless_turned_off(oss_view):
+    assert _get().data["features"]["dataset_stars"]["allowed"] is True
 
 
 @pytest.mark.parametrize("paused", [False, True])
@@ -115,12 +137,25 @@ def test_custom_code_evals_capability_reads_the_deployment_setting(oss_view, pau
 
 
 @pytest.mark.parametrize(
-    ("backend", "available"), [("s3", True), ("minio", True), ("gcs", False)]
+    ("backend", "private_bucket", "available"),
+    [
+        ("s3", "", True),
+        ("minio", "", True),
+        ("gcs", "content-private", True),
+        ("gcs", "", False),
+        ("gcs", "content", False),
+    ],
 )
 def test_observe_exports_capability_follows_the_file_storage(
-    oss_view, backend, available
+    oss_view, backend, private_bucket, available
 ):
-    with override_settings(STORAGE_BACKEND=backend):
+    with override_settings(
+        STORAGE_BACKEND=backend,
+        UPLOAD_BUCKET_NAME="content",
+        PRIVATE_STORAGE_BUCKET=private_bucket,
+        # Shares the public upload bucket: never enough for an export.
+        ALLOW_INSECURE_GCS_SINGLE_BUCKET=True,
+    ):
         response = _get()
 
     assert response.status_code == 200
@@ -136,8 +171,9 @@ def test_observe_exports_capability_follows_the_file_storage(
         assert "reason" not in feature
     else:
         assert feature["reason"] == (
-            "This installation cannot store private export files. "
-            "Exports need S3 or MinIO file storage."
+            "This installation cannot store private export files. Exports need a "
+            "private storage bucket (PRIVATE_STORAGE_BUCKET) that is separate from "
+            "the upload bucket."
         )
 
 

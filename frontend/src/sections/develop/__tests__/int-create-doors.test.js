@@ -20,10 +20,10 @@ const ids = () => offeredImportOptions().map((o) => o.id);
 describe("New dataset doors", () => {
   afterEach(() => setLaunchOverrideForTest(null));
 
-  // The DSX J09 feature-age ruling restores
-  // the pre-existing HF (disabled) and manual-grid doors only. From
-  // production traces opens a sheet no layout mounts, so it is not offered.
-  it("a launch build offers the HF and manual-grid doors, not from-production", () => {
+  // The DSX J09 feature-age ruling restores the pre-existing HF (disabled) and
+  // manual-grid doors. From production traces opens the sheet the dashboard
+  // layout mounts, so it needs no claim.
+  it("a launch build offers the HF, manual-grid and from-production doors", () => {
     setLaunchOverrideForTest({
       showUnreleased: false,
       launch: true,
@@ -33,6 +33,7 @@ describe("New dataset doors", () => {
     expect(ids()).toEqual([
       "addSdk",
       "uploadFile",
+      "fromProduction",
       "manuallyCreateDataset",
       "addFromExistingDataset",
       "taskSuite",
@@ -41,14 +42,14 @@ describe("New dataset doors", () => {
     ]);
     expect(createDoorShown("importFromHuggingface")).toBe(true);
     expect(createDoorShown("taskSuite")).toBe(true);
-    expect(createDoorShown("fromProduction")).toBe(false);
+    expect(createDoorShown("fromProduction")).toBe(true);
     expect(createDoorShown("manuallyCreateDataset")).toBe(true);
   });
 
-  it("the release's own claims keep from-production closed", () => {
+  it("the release as shipped offers from-production", () => {
     setLaunchOverrideForTest({ launch: true });
-    expect(createDoorShown("fromProduction")).toBe(false);
-    expect(ids()).not.toContain("fromProduction");
+    expect(createDoorShown("fromProduction")).toBe(true);
+    expect(ids()).toContain("fromProduction");
   });
 
   it("experimentsBasic ON changes nothing here", () => {
@@ -60,7 +61,7 @@ describe("New dataset doors", () => {
     });
     expect(ids()).toContain("manuallyCreateDataset");
     expect(ids()).toContain("taskSuite");
-    expect(ids()).not.toContain("fromProduction");
+    expect(ids()).toContain("fromProduction");
     expect(ids()).toContain("importFromHuggingface");
   });
 

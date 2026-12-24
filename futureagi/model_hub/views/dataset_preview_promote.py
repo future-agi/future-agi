@@ -10,6 +10,7 @@ from rest_framework.views import APIView
 
 from model_hub.serializers.contracts import MODEL_HUB_ERROR_RESPONSES
 from model_hub.serializers.dataset_preview_promote import (
+    DatasetPreviewPromoteProgressQuerySerializer,
     DatasetPreviewPromoteRequestSerializer,
     DatasetPreviewPromoteResponseSerializer,
     DatasetPreviewPromoteResultSerializer,
@@ -17,6 +18,8 @@ from model_hub.serializers.dataset_preview_promote import (
 from model_hub.services.dataset_preview_promote import (
     DatasetPreviewPromoteError,
     promote_dataset_preview_to_experiment_run,
+    promoted_run,
+    promotion_result,
 )
 from model_hub.services.dataset_share import access_view, require_permission
 from model_hub.utils.json_parser import BoundedJSONParser
@@ -40,16 +43,19 @@ class DatasetPreviewPromoteRunView(APIView):
         responses={
             200: DatasetPreviewPromoteResponseSerializer,
             **MODEL_HUB_ERROR_RESPONSES,
+            402: MODEL_HUB_ERROR_RESPONSES[400],
+            503: MODEL_HUB_ERROR_RESPONSES[500],
         },
         reject_unknown_fields=True,
         operation_id="dataset_preview_promote_experiment_run",
         operation_description=(
             "Promote a local dataset preview evaluation into a persisted, "
             "leaderboard-rankable ExperimentRun on the dataset. Snapshots or "
-            "reuses a DatasetVersion, pins the evaluator template version, runs "
-            "server-side evaluation across dataset rows (never copying local "
-            "preview scores), and finalizes the run so GET /model-hub/leaderboards/ "
-            "ranks it."
+            "reuses a DatasetVersion, pins the evaluator template version and queues "
+            "a job that scores every dataset row (never copying local preview "
+            "scores) and finalizes the run so GET /model-hub/leaderboards/ ranks "
+            "it. The answer is the queued run; GET this path with run_id for its "
+            "progress. Sending the run_id of a stalled run queues its job again."
         ),
     )
     @primary_required
@@ -89,16 +95,43 @@ class DatasetPreviewPromoteRunView(APIView):
                 run_id=data.get("run_id"),
             )
         except DatasetPreviewPromoteError as exc:
+            if exc.response is not None:
+                return exc.response
             if exc.status_code == 404:
                 return _gm.not_found(str(exc))
-            if exc.status_code == 403:
+            if exc.status_code in (403, 409, 503):
                 return Response(
-                    build_error_envelope(str(exc), status_code=403), status=403
-                )
-            if exc.status_code == 409:
-                return Response(
-                    build_error_envelope(str(exc), status_code=409), status=409
+                    build_error_envelope(str(exc), status_code=exc.status_code),
+                    status=exc.status_code,
                 )
             return _gm.bad_request(str(exc))
 
         return _gm.success_response(DatasetPreviewPromoteResultSerializer(result).data)
+
+    @validated_request(
+        query_serializer=DatasetPreviewPromoteProgressQuerySerializer,
+        responses={
+            200: DatasetPreviewPromoteResponseSerializer,
+            **MODEL_HUB_ERROR_RESPONSES,
+        },
+        reject_unknown_fields=True,
+        operation_id="dataset_preview_promote_progress",
+        operation_description="Read a promoted run and how many rows it has scored.",
+    )
+    @primary_required
+    def get(self, request: Request, dataset_id: UUID) -> Any:
+        dataset = (
+            scoped_dataset_queryset(request, enforce_access=True)
+            .filter(id=dataset_id, deleted=False)
+            .first()
+        )
+        run = (
+            promoted_run(dataset, request.validated_query_data["run_id"])
+            if dataset is not None
+            else None
+        )
+        if run is None:
+            return _gm.not_found("Ranked run not found")
+        return _gm.success_response(
+            DatasetPreviewPromoteResultSerializer(promotion_result(run)).data
+        )

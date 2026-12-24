@@ -334,10 +334,11 @@ def _gate_detail_top_values(
     Only URL-bearing values with a keeping source trace are served. Values
     that are withheld or cannot be verified (no source trace, a failed or
     timed-out lookup, a read-only lane) are dropped. Returns the gated values
-    and whether a lookup errored (failed or timed out). A detail with no
-    errored lookup stays complete so its counts, types, and non-URL values are
-    still published; an errored one is marked degraded by the caller so the
-    exact snapshot is not published and the refresh is retried.
+    and whether a lookup errored. A detail with no errored lookup, one stopped
+    at a read or time limit included, stays complete so its counts, types, and
+    non-URL values are still published; an errored one is marked degraded by
+    the caller so the exact snapshot is not published and the refresh is
+    retried.
     """
     string_candidates: list[str] = []
     extra_candidates: list[str] = []
@@ -380,6 +381,7 @@ def _gate_detail_top_values(
             attribute_key=attribute_key,
             window_start=window_start,
             window_end=window_end,
+            slice_over_budget=True,
             organization=organization,
             deadline=deadline,
             trace_execute=trace_execute,
@@ -401,6 +403,7 @@ def _gate_detail_top_values(
             attribute_key=attribute_key,
             window_start=window_start,
             window_end=window_end,
+            slice_over_budget=True,
             organization=organization,
             deadline=deadline,
             trace_execute=trace_execute,

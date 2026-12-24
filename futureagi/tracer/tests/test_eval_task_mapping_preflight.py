@@ -265,6 +265,74 @@ def test_multi_observation_type_task_is_allowed_when_older_type_carries_mapping(
     assert response.status_code == 200, response.content
 
 
+def test_older_spans_of_the_same_type_may_carry_the_mapping(
+    auth_client, project, workspace, ch_seed
+):
+    """The newest spans say nothing about older ones the task also reads."""
+    trace = Trace.objects.create(project=project, name="t-same-type")
+    now = timezone.now()
+    ch_seed(
+        [
+            ObservationSpan(
+                id=f"llm-{i}-{uuid.uuid4().hex[:8]}",
+                project=project,
+                trace=trace,
+                name="ChatCompletion",
+                observation_type="llm",
+                start_time=now - timedelta(seconds=10 + i),
+                end_time=now - timedelta(seconds=9 + i),
+                created_at=now,
+                span_attributes={"raw": {"input": "[...]"}} if i == 5 else {},
+                status="OK",
+            )
+            for i in range(6)
+        ]
+    )
+    cfg = _config(project, workspace, "older-raw-config", {"input": "raw.input"})
+    response = _post(auth_client, project, cfg, filters={"observation_type": ["llm"]})
+    assert response.status_code == 200, response.content
+
+
+def test_a_dated_task_reads_spans_that_started_in_the_window(
+    auth_client, project, workspace, ch_seed
+):
+    """The run takes spans by start time, so one that arrived late counts too."""
+    trace = Trace.objects.create(project=project, name="t-late")
+    now = timezone.now()
+    ch_seed(
+        [
+            ObservationSpan(
+                id=f"{name}-{uuid.uuid4().hex[:8]}",
+                project=project,
+                trace=trace,
+                name="ChatCompletion",
+                observation_type="llm",
+                start_time=now - timedelta(minutes=90),
+                end_time=now - timedelta(minutes=89),
+                created_at=arrived,
+                span_attributes=attributes,
+                status="OK",
+            )
+            for name, arrived, attributes in (
+                ("on-time", now - timedelta(minutes=88), {}),
+                ("late", now, {"raw": {"input": "[...]"}}),
+            )
+        ]
+    )
+    cfg = _config(project, workspace, "late-raw-config", {"input": "raw.input"})
+    window = [
+        (now - timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+        for minutes in (120, 60)
+    ]
+    response = _post(
+        auth_client,
+        project,
+        cfg,
+        filters={"observation_type": ["llm"], "date_range": window},
+    )
+    assert response.status_code == 200, response.content
+
+
 def test_single_string_observation_type_is_still_checked(
     auth_client, seeded, workspace
 ):

@@ -119,25 +119,26 @@ def ask_fingerprint(report_module, unit, monkeypatch) -> str:
     return hashlib.sha256("\n".join(sent[0]).encode()).hexdigest()[:16]
 
 
-# Taken from the code before reports over calls were added.
+# Taken from the code before reports over calls were added; the read_ ones since
+# the reader is told what this analysis left out and what shows a failure.
 GOLDEN = {
     "traces": {
         "summary_system": "5fa7ded7f42fd498",
         "summary_prompt": "205e86b4b56c4f15",
-        "read_system": "bb3f5ed9815891d0",
-        "read_prompt": "22a89ee3a986d777",
+        "read_system": "bdb949ae905ac254",
+        "read_prompt": "113d6ae78469e48d",
     },
     "sessions": {
         "summary_system": "5fa7ded7f42fd498",
         "summary_prompt": "fe14fe7347e49696",
-        "read_system": "d1f63c38b4425b0b",
-        "read_prompt": "68430021c780d32d",
+        "read_system": "e9260227e5fb96ee",
+        "read_prompt": "fd72664b7630b883",
     },
     "users": {
         "summary_system": "5fa7ded7f42fd498",
         "summary_prompt": "2eabdbbf07642cc1",
-        "read_system": "c73d725f08f1a340",
-        "read_prompt": "22a89ee3a986d777",
+        "read_system": "ddd9613cf1f27a65",
+        "read_prompt": "113d6ae78469e48d",
     },
 }
 

@@ -432,6 +432,30 @@ def a2a_reply_text(payload):
     return "\n".join(texts), None
 
 
+#: Column types whose cells hold a JSON value as text, and what each must be.
+_MCP_CELL_TYPES = {
+    "integer": (int,),
+    "float": (int, float),
+    "boolean": (bool,),
+    "json": (dict, list),
+    "array": (list,),
+}
+
+
+def _typed_cell(value, data_type):
+    """A cell's value in its column's type: a tool's schema refuses "5" for 5."""
+    wanted = _MCP_CELL_TYPES.get(data_type)
+    if wanted is None or not isinstance(value, str):
+        return value
+    try:
+        parsed = json.loads(value.strip().lower() if data_type == "boolean" else value)
+    except ValueError:
+        return value
+    if isinstance(parsed, bool) and bool not in wanted:
+        return value
+    return parsed if isinstance(parsed, wanted) else value
+
+
 def build_mcp_tool_request(source, *, values, columns=(), row_id=None):
     """Build one bounded Streamable HTTP JSON-RPC tools/call request for a row."""
     endpoint = source["http"]
@@ -450,6 +474,7 @@ def build_mcp_tool_request(source, *, values, columns=(), row_id=None):
     missing, empty = [], []
     resolved_arguments = {}
     mapping = source.get("variable_mapping", {})
+    types = {str(column["id"]): column.get("data_type") for column in columns}
     for arg_name, spec in arg_specs.items():
         if not isinstance(spec, dict):
             raise ValueError("Invalid MCP argument specification.")
@@ -469,7 +494,9 @@ def build_mcp_tool_request(source, *, values, columns=(), row_id=None):
         if value is None or (isinstance(value, str) and (not value or value.isspace())):
             if arg_name not in empty:
                 empty.append(arg_name)
-        resolved_arguments[arg_name] = value
+        resolved_arguments[arg_name] = _typed_cell(
+            value, types.get(str(mapping.get(arg_name)))
+        )
 
     url = endpoint["url"].strip()
     if len(url.encode("utf-8")) > MAX_RENDERED_URL_BYTES:
@@ -529,6 +556,61 @@ def _parse_mcp_response(response):
             raise ValueError("No JSON-RPC message in event stream.")
         return last_rpc
     return response.json()
+
+
+#: Why an MCP tool run cannot ask for stand-in answers.
+MCP_CALLS_ARE_REAL = (
+    "Every row calls the tool on your server. Stubs and dry runs aren't available: "
+    "choose Real, or use a server that is safe to call."
+)
+MCP_PROTOCOL_VERSION = "2025-06-18"
+_MCP_SESSION_WANTED = re.compile(r"session|initiali[sz]", re.IGNORECASE)
+
+
+def mcp_exchange(send, *, headers, body):
+    """Send one MCP request; open a session first for a server that wants one.
+
+    ``send(headers=, body=)`` makes one bounded request. A server without sessions
+    answers at once. One with sessions refuses the request before it runs anything
+    (HTTP 400 or 404 naming the session): then initialize and send it once more.
+    """
+    response = send(headers=headers, body=body)
+    if response.status_code not in (400, 404) or not _MCP_SESSION_WANTED.search(
+        response.text or ""
+    ):
+        return response
+    opened = send(
+        headers=headers,
+        body=_json(
+            {
+                "jsonrpc": "2.0",
+                "id": "initialize",
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": MCP_PROTOCOL_VERSION,
+                    "capabilities": {},
+                    "clientInfo": {"name": "futureagi", "version": "1"},
+                },
+            }
+        ),
+    )
+    if not 200 <= opened.status_code < 300:
+        return opened
+    try:
+        agreed = _parse_mcp_response(opened)["result"]["protocolVersion"]
+    except (ValueError, KeyError, TypeError):
+        return response
+    session = opened.headers.get("Mcp-Session-Id")
+    ready = {
+        **headers,
+        "MCP-Protocol-Version": str(agreed),
+        **({"Mcp-Session-Id": session} if session else {}),
+    }
+    send(
+        headers=ready,
+        body=_json({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+    )
+    return send(headers=ready, body=body)
 
 
 def mcp_tool_reply_text(payload):
@@ -631,15 +713,25 @@ def execute_http_row(source, *, values, columns=(), row_id=None, resolve_secret=
                 value = header["value"]
             headers[header["name"]] = value
         if error is None:
-            response = outbound_destination.request(
-                method=request["method"],
-                url=request["url"],
-                headers=headers,
-                # The transport's private JSON pipe accepts text and encodes UTF-8.
-                data=request["body"]
-                if request["method"] not in ("GET", "HEAD")
-                else None,
-                timeout=source["http"].get("timeout_seconds", 30),
+            limit = source["http"].get("timeout_seconds", 30)
+
+            def send(*, headers, body):
+                return outbound_destination.request(
+                    method=request["method"],
+                    url=request["url"],
+                    headers=headers,
+                    # The transport's private JSON pipe accepts text and encodes UTF-8.
+                    data=body if request["method"] not in ("GET", "HEAD") else None,
+                    # One limit for the row, also when a session is opened first.
+                    timeout=max(1, limit - (monotonic() - started))
+                    if mcp_tool
+                    else limit,
+                )
+
+            response = (
+                mcp_exchange(send, headers=headers, body=request["body"])
+                if mcp_tool
+                else send(headers=headers, body=request["body"])
             )
             status_code = response.status_code
             if not 200 <= status_code < 300:
@@ -1453,7 +1545,12 @@ def _http_row(experiment_id, source_id, row_id, admission_id):
     if len(columns) != len(mapping) or set(values) - set(mapping):
         raise ValueError("HTTP input columns no longer match the snapshot identity.")
     descriptions = [
-        {"id": reverse[str(item.pk)], "name": item.name} for item in columns
+        {
+            "id": reverse[str(item.pk)],
+            "name": item.name,
+            "data_type": item.data_type,
+        }
+        for item in columns
     ]
     return experiment, context, source, column, link, values, descriptions
 

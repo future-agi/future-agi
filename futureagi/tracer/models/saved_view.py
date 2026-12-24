@@ -26,6 +26,11 @@ class SavedView(BaseModel):
         ("project", "Project"),
     )
 
+    # The dataset list's views (model_hub/services/dataset_list_views.py), kept
+    # out of the choices above because no Observe view may have this type.
+    # "project" visibility there means shared with the workspace.
+    DATASET_LIST_TAB = "dataset_list"
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     project = models.ForeignKey(
         Project,
@@ -89,6 +94,10 @@ class SavedView(BaseModel):
 
     def __str__(self):
         return f"{self.name} ({self.tab_type})"
+
+    @property
+    def shared(self):
+        return self.visibility == "project"
 
     @classmethod
     def scoped(cls, created_by, *, project, workspace, tab_type):

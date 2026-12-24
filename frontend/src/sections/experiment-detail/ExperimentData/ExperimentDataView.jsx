@@ -10,6 +10,7 @@ import {
   Box,
   CircularProgress,
   GlobalStyles,
+  Link,
   Stack,
   Typography,
 } from "@mui/material";
@@ -184,6 +185,8 @@ function ExperimentDataView() {
   const openerRef = useRef(null);
   const wasOpen = useRef(false);
   const [movementScope, setMovementScope] = useState(null);
+  // The experiment whose scores of the expected answers are open.
+  const [expectedOf, setExpectedOf] = useState(null);
   const noteEligibleRuns = useCallback((scope, baseline, eligible) => {
     setMovementScope(eligible ? { scope, baseline, eligible } : null);
   }, []);
@@ -263,7 +266,26 @@ function ExperimentDataView() {
   });
 
   if (useClassicResultsFallback) {
-    return <ClassicExperimentDataView />;
+    const partialRuns = experiment?.partial_runs_total ?? 0;
+    return (
+      <>
+        {partialRuns > 0 && (
+          <Typography
+            role="status"
+            typography="s2"
+            color="text.secondary"
+            sx={{ px: 2, pt: 1 }}
+          >
+            {`This view has all of the newest results. ${
+              partialRuns === 1
+                ? "1 recorded run holds only a part of them and is"
+                : `${partialRuns} recorded runs hold only a part of them and are`
+            } not shown.`}
+          </Typography>
+        )}
+        <ClassicExperimentDataView />
+      </>
+    );
   }
   if (isLoading || (!experiment && !isError)) {
     return (
@@ -283,6 +305,40 @@ function ExperimentDataView() {
           This experiment could not be loaded.
         </Typography>
       </Box>
+    );
+  }
+
+  // The evaluations score the expected answers too. Those scores belong to no
+  // run: the original view, which every run writes as well, shows them.
+  const scoresExpected =
+    Boolean(experiment.column_id) && experiment.user_eval_metrics?.length > 0;
+  const showExpected = scoresExpected && expectedOf === experimentId;
+  const expectedNote = scoresExpected && (
+    <Typography
+      typography="s2"
+      color="text.secondary"
+      component="div"
+      sx={{ px: 2, pt: 1 }}
+    >
+      {showExpected
+        ? "The newest results, with the scores of the expected answers. "
+        : "The evaluations score the expected answers too. "}
+      <Link
+        component="button"
+        type="button"
+        onClick={() => setExpectedOf(showExpected ? null : experimentId)}
+        sx={{ typography: "s2", verticalAlign: "baseline" }}
+      >
+        {showExpected ? "Back to the runs" : "Show these scores"}
+      </Link>
+    </Typography>
+  );
+  if (showExpected) {
+    return (
+      <>
+        {expectedNote}
+        <ClassicExperimentDataView />
+      </>
     );
   }
 
@@ -307,6 +363,7 @@ function ExperimentDataView() {
         selectedRuns={linked ?? undefined}
         apartRuns={apart ?? undefined}
       />
+      {expectedNote}
       <RunResultsView
         datasetId={datasetId}
         runIds={runIds}

@@ -3,6 +3,7 @@
 import hashlib
 import json
 import uuid
+from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass
 from functools import wraps
@@ -41,6 +42,9 @@ class Submission:
     experiment_id: str
     response: Response
     admission_id: str | None = None
+    #: Starts a run that has no staged admission, given ``response``. It is called
+    #: once the mutation is saved: a worker reads only what is committed.
+    start: Callable[[Response], None] | None = None
 
 
 def request_hash(data, operation):
@@ -538,18 +542,27 @@ def native_graph_plan(native, snapshot, *, workspace=None):
 #: Why more than one trial is refused on the classic path.
 ONE_TRIAL_REFUSAL = (
     "Trials must be 1 for this experiment: it has more than 10,000 rows, or an "
-    "evaluation without a saved version (built-in evaluations have none)."
+    "evaluation that is composite or gives labels without scores (such as Tone)."
+)
+
+#: Why such an evaluation can't score the stored answers of an HTTP endpoint.
+HTTP_SCORED_WHEN_SENT = (
+    "This experiment calls an HTTP endpoint. An evaluation that is composite or "
+    "gives labels without scores (such as Tone) scores a row there only when it is "
+    "sent. Create a new experiment with this evaluation."
 )
 
 
 def evaluators_without_version(experiment):
-    """Ids of the live evaluators that have no saved version.
+    """Ids of the live evaluators with no version a recorded run can score.
 
-    A native run pins a version of every evaluator, and built-in evaluators are
-    seeded without one: an experiment that uses one runs on the classic path,
-    its reruns as its first run.
+    Any evaluator that gives scores can be recorded, a built-in one by the
+    definition it runs with. The results of the others are kept in the result
+    cells only (recorded_evaluators.keeps_results_in_cells): an experiment that
+    uses one runs on the classic path, its reruns as its first run.
     """
-    from model_hub.models.evals_metric import EvalTemplateVersion, UserEvalMetric
+    from model_hub.models.evals_metric import UserEvalMetric
+    from model_hub.services.recorded_evaluators import keeps_results_in_cells
 
     metric_ids = experiment.user_eval_template_ids.through.objects.filter(
         experimentstable_id=experiment.pk, userevalmetric__deleted=False
@@ -558,9 +571,121 @@ def evaluators_without_version(experiment):
         str(metric.pk)
         for metric in UserEvalMetric.no_workspace_objects.filter(
             pk__in=list(metric_ids)
-        ).select_related("template")
-        if EvalTemplateVersion.objects.resolve_for_metric(metric) is None
+        ).select_related("template", "pinned_version")
+        if keeps_results_in_cells(metric)
     }
+
+
+#: Set in the snapshot's dataset_config while the result cells hold outputs or
+#: scores that no recorded run has. The original results view reads the cells, so
+#: it is then the one that shows everything: with_full_results
+#: (serializers/experiments.py) reads this key for every screen. True, or the id of
+#: the admission whose recorded runs replace them all when they have ended.
+CELLS_NEWER_KEY = "_experiment_v2_cells_newer"
+
+
+def records_runs(experiment):
+    """Whether the experiment's snapshot was captured for recorded runs."""
+    from model_hub.models.native_experiment_runs import NativeExperimentSnapshot
+
+    return NativeExperimentSnapshot.objects.filter(experiment=experiment).exists()
+
+
+def recorded_run_scores(experiment_id, metric_id):
+    """Whether an unfinished recorded run holds this evaluator: it scores it."""
+    from model_hub.models.native_experiment_runs import NativeRunBinding
+
+    try:
+        uuid.UUID(str(experiment_id))
+    except ValueError:
+        return False  # An evaluation's source may name no experiment.
+    return (
+        NativeRunBinding.objects.filter(
+            snapshot__experiment_id=experiment_id,
+            run__deleted=False,
+            run__completed_at__isnull=True,
+            run__evaluator_versions__contains=[{"metric_id": str(metric_id)}],
+        )
+        .exclude(run__status__in=("completed", "failed", "cancelled"))
+        .exists()
+    )
+
+
+def mark_results_in_cells(experiment_id):
+    """Call before starting work that writes the result cells and no recorded run.
+
+    An experiment without a recorded snapshot has no runs to fall behind.
+    """
+    try:
+        uuid.UUID(str(experiment_id))
+    except ValueError:
+        return  # An evaluation's source may name no experiment.
+    with transaction.atomic():
+        snapshot = _locked_recorded_snapshot(experiment_id)
+        config = dict(snapshot.dataset_config or {}) if snapshot is not None else {}
+        if snapshot is None or config.get(CELLS_NEWER_KEY) is True:
+            return
+        config[CELLS_NEWER_KEY] = True
+        snapshot.dataset_config = config
+        snapshot.save(update_fields=["dataset_config"])
+
+
+def _locked_recorded_snapshot(experiment_id):
+    """The locked snapshot of an experiment that records its runs, or None."""
+    datasets = (
+        ExperimentsTable.no_workspace_objects.filter(
+            pk=experiment_id, native_snapshot_binding__isnull=False
+        )
+        .values_list("dataset_id", "snapshot_dataset_id")
+        .first()
+    )
+    if datasets is None:
+        return None
+    # Source dataset before snapshot, as every admission locks them: the same
+    # JSON holds the admission journal.
+    Dataset.no_workspace_objects.select_for_update().get(pk=datasets[0])
+    return Dataset.no_workspace_objects.select_for_update().get(pk=datasets[1])
+
+
+def whole_run_ended(experiment_id):
+    """Show the recorded runs again once a whole run has replaced every result.
+
+    Called when the experiment's workflow ends. A run that was stopped, or never
+    ended, replaced only a part: the cells then keep the newest results.
+    """
+    from model_hub.models.native_experiment_runs import NativeRunBinding
+
+    if not ExperimentsTable.no_workspace_objects.filter(
+        pk=experiment_id, snapshot_dataset__dataset_config__has_key=CELLS_NEWER_KEY
+    ).exists():
+        return
+    with transaction.atomic():
+        snapshot = _locked_recorded_snapshot(experiment_id)
+        config = dict(snapshot.dataset_config or {}) if snapshot is not None else {}
+        admission_id = config.get(CELLS_NEWER_KEY)
+        if not isinstance(admission_id, str):
+            return
+        runs = list(
+            NativeRunBinding.objects.filter(
+                snapshot__experiment_id=experiment_id,
+                execution_id=admission_id,
+                run__deleted=False,
+            ).values_list("run__status", "run__completed_at", "run__task_kind")
+        )
+        # An ended run has these when every planned row has ended. An HTTP run also
+        # fails when an answer could not be recorded: only the cells have it then.
+        if not runs or not all(
+            completed_at is not None
+            and (
+                status in ("completed", "partial")
+                or (status == "failed" and task_kind != "external")
+            )
+            for status, completed_at, task_kind in runs
+        ):
+            return
+        del config[CELLS_NEWER_KEY]
+        snapshot.dataset_config = config
+        snapshot.save(update_fields=["dataset_config"])
 
 
 def ensure_one_trial(experiment):
@@ -585,9 +710,12 @@ def _native_run_settings(experiment, workflow_args, *, eval_only=False):
         requested["trials"] = trials
     if "max_concurrency" in policy:
         requested["concurrency"] = concurrency
-    return (requested or None), {
+    # The run keeps how its trials are read: a later edit never changes it.
+    reducer = {k: policy[k] for k in ("trial_reducer",) if k in policy}
+    return ({**requested, **reducer} or None), {
         "trials": trials,
         "concurrency": concurrency,
+        **reducer,
         **spend_cap_entry,
     }
 
@@ -758,7 +886,10 @@ def _stage_native_prompt_runs(
         NativeRunBinding,
     )
     from model_hub.services.experiment_run_writes import RunWriteError
-    from model_hub.services.native_run_binding import bind_native_run
+    from model_hub.services.native_run_binding import (
+        bind_native_run,
+        rows_with_stored_output,
+    )
 
     pending = []
     prompts = list(
@@ -870,6 +1001,24 @@ def _stage_native_prompt_runs(
                 if sources is not None
                 else (subset_rows[str(prompt.id)] if subset_rows is not None else None)
             )
+            if eval_only and sources is None:
+                # A stopped run, or a fix tried on some rows, left the others
+                # without an output: there is nothing of them to score.
+                stored = rows_with_stored_output(
+                    snapshot, prompt.experiment_dataset, outputs[0]
+                )
+                if rows is not None:
+                    rows = [row for row in rows if row in stored]
+                elif len(stored) != snapshot.examples.count():
+                    rows = sorted(stored)
+                if rows == [] and subset_rows is not None:
+                    raise RunWriteError(
+                        "None of the selected rows has an output to score. "
+                        "Run them first."
+                    )
+                if rows == []:
+                    pending.append("no stored output to score; classic execution only")
+                    continue
             per_row = (evaluator_rows or {}).get(str(prompt.id))
             carried = (
                 carry_plan.for_config(prompt.id) if carry_plan is not None else None
@@ -1074,13 +1223,15 @@ def stage_submission(
     carry_plan=None,
     carry_source=None,
     actor=None,
+    cells_only=False,
     **workflow_args,
 ):
     """Persist intent in the mutation transaction with the experiment locked.
 
     Prompt and agent runs are created by ``actor``, the person who asked for
     them and whose write access is checked. Without one (a new experiment, a
-    schedule) that is the experiment's creator.
+    schedule) that is the experiment's creator. ``cells_only`` says that the
+    workflow also scores a variant that this admission does not record.
     """
     execution_key = validate_execution_key(execution_key)
     if execution_key is not None:
@@ -1140,12 +1291,17 @@ def stage_submission(
         selected_agents = workflow_args.get("rerun_agent_config_ids", [])
     else:
         selected_prompts, selected_agents = None, None
-    # Nothing here can be bound to an evaluator without a saved version: the
-    # same admission then runs the whole experiment on the classic path.
+    # A recorded run cannot hold every evaluator, and a part of the experiment is
+    # not recorded beside newer results that only the cells hold: the same
+    # admission then runs on the classic path. A whole run replaces them all.
+    whole_run = operation in {"create", "rerun"}
     classic = (
-        operation in {"create", "append_variant", "update", "rerun"}
+        (whole_run or operation in {"append_variant", "update"})
         and not native_eval_only
-        and bool(evaluators_without_version(experiment))
+        and (
+            bool(evaluators_without_version(experiment))
+            or (not whole_run and CELLS_NEWER_KEY in config)
+        )
     )
     if classic:
         ensure_one_trial(experiment)
@@ -1156,7 +1312,8 @@ def stage_submission(
                 "finish, then save again."
             )
         native_pending.append(
-            "an evaluator has no saved version; classic execution only"
+            "the experiment has results that only the cells hold; "
+            "classic execution only"
         )
     elif operation in {"create", "append_variant", "update", "rerun", "subset"}:
         scoring_configs = (
@@ -1261,6 +1418,27 @@ def stage_submission(
             )
         )
         workflow_args = {**workflow_args, "native_runs": native_runs}
+    # Which prompts and agents this admission runs or scores, and which of them
+    # it records: the rest write their results to the cells only.
+    changed_evaluators = workflow_args.get("rerun_eval_template_ids")
+    if whole_run or changed_evaluators:
+        targets = prompt_ids | agent_ids
+    else:
+        targets = {*(selected_prompts or ()), *(selected_agents or ())}
+    unrecorded = targets - {run["config_id"] for run in native_runs.values()}
+    if changed_evaluators:
+        # An edit scores stored HTTP answers in their cells; HTTP runs themselves
+        # are bound after this admission (bind_http_submission).
+        from model_hub.services.http_experiment_source import http_source_ids
+
+        unrecorded |= set(http_source_ids(experiment))
+    if classic or unrecorded or cells_only:
+        if records_runs(experiment):
+            config[CELLS_NEWER_KEY] = True
+    elif whole_run and CELLS_NEWER_KEY in config:
+        # Its runs hold all of the newest results only once they have all ended:
+        # stopped or failed on the way, the cells still do.
+        config[CELLS_NEWER_KEY] = admission_id
     plan = _execution_plan(
         experiment,
         admission_id,
@@ -1634,6 +1812,23 @@ def _execution_plan(
     return {"execution_plan": plan, "execution_plan_hash": digest}
 
 
+def _run_costs(run):
+    """The costs of the rows this run paid for. A row carried over from an earlier
+    run keeps that run's cost, which must not use up this run's cap."""
+    from model_hub.models.experiments import ExperimentRunItem
+
+    # The receipt says so, not a key a dataset row can bring in its own metadata.
+    # contains, not a key lookup: an item without the key must stay in the sum.
+    carried = {_SPEND_CAP_RUN_KEY: {"claim_receipt": {"kind": "carried"}}}
+    return (
+        ExperimentRunItem.no_workspace_objects.filter(
+            run=run, deleted=False, cost__isnull=False
+        )
+        .exclude(metadata__contains=carried)
+        .values_list("cost", flat=True)
+    )
+
+
 def enforce_run_spend_cap(run, *, added_cost_usd=0, now=None):
     """Stop the run with typed reason ``spend_cap_reached`` once its cap is met.
 
@@ -1642,19 +1837,14 @@ def enforce_run_spend_cap(run, *, added_cost_usd=0, now=None):
     """
     from django.utils import timezone
 
-    from model_hub.models.experiments import ExperimentRunItem
-
     existing = run_stop_reason(run)
     if existing and existing.get("code") == SPEND_CAP_STOP_REASON_CODE:
         return existing
     if pinned_run_spend_cap_usd(run) is None:
         return None
-    costs = ExperimentRunItem.no_workspace_objects.filter(
-        run=run, deleted=False, cost__isnull=False
-    ).values_list("cost", flat=True)
     reason = check_or_stop_run_spend_cap(
         run,
-        item_costs=costs,
+        item_costs=_run_costs(run),
         added_cost_usd=added_cost_usd,
         now=now or timezone.now(),
     )
@@ -1673,19 +1863,14 @@ def assert_run_within_spend_cap(run, *, now=None):
     """Refuse new row claims when the run has reached its spend cap."""
     from django.utils import timezone
 
-    from model_hub.models.experiments import ExperimentRunItem
-
     existing = run_stop_reason(run)
     if existing and existing.get("code") == SPEND_CAP_STOP_REASON_CODE:
         _assert_spend_cap_pure(run)
     if pinned_run_spend_cap_usd(run) is None:
         return
-    costs = ExperimentRunItem.no_workspace_objects.filter(
-        run=run, deleted=False, cost__isnull=False
-    ).values_list("cost", flat=True)
     reason = check_or_stop_run_spend_cap(
         run,
-        item_costs=costs,
+        item_costs=_run_costs(run),
         now=now or timezone.now(),
     )
     if reason is not None:
@@ -1921,6 +2106,91 @@ def _selected_evaluation_cells(native, data):
     return {**data, "source_ids": [], "cells": cells}, sources
 
 
+def _with_newest_outputs(experiment, native, data):
+    """Name the newest stored outputs for an evaluation of the whole experiment.
+
+    An agent's outputs are scored per recorded run, so an experiment that has
+    agents names, for every variant and row, the newest run that produced it.
+    ``data`` comes back unchanged when that is not the whole work: some row was
+    never recorded, a row ran several times, or a base column is scored too.
+    """
+    from model_hub.models.experiments import (
+        ExperimentAgentConfig,
+        ExperimentDatasetTable,
+        ExperimentRunItem,
+    )
+    from model_hub.models.native_experiment_runs import NativeRunBinding
+
+    if (
+        not data.get("user_eval_metric_ids")
+        or data.get("source_ids")
+        or data.get("cells")
+        or data.get("failed_only")
+        or experiment.column_id is not None
+        or not ExperimentAgentConfig.no_workspace_objects.filter(
+            experiment_dataset__experiment=experiment,
+            experiment_dataset__deleted=False,
+            deleted=False,
+        ).exists()
+    ):
+        return data
+    examples = {
+        str(value)
+        for value in native.examples.values_list("version_item__example_id", flat=True)
+    }
+    cells = []
+    for variant in ExperimentDatasetTable.no_workspace_objects.filter(
+        experiment=experiment, deleted=False
+    ).order_by("id"):
+        missing = set(examples)
+        for binding in (
+            NativeRunBinding.objects.select_related("run")
+            .filter(
+                snapshot=native,
+                variant=variant,
+                run__task_kind__in=["prompt", "graph"],
+                run__dataset_version_id=native.dataset_version_id,
+                run__deleted=False,
+                run__completed_at__isnull=False,
+            )
+            .order_by("-run__ordinal")
+        ):
+            identity = (binding.run.metadata or {}).get("native_identity", {})
+            if identity.get("execution_mode") == "eval_only":
+                continue  # It scored an output that another run produced.
+            # A skipped agent row has no outputs to score (graph_outputs).
+            scorable = ["completed", "failed"]
+            if binding.run.task_kind == "prompt":
+                scorable.append("skipped")
+            stored = missing & {
+                str(value)
+                for value in ExperimentRunItem.no_workspace_objects.filter(
+                    run_id=binding.run_id,
+                    trial_number=1,
+                    status__in=scorable,
+                    deleted=False,
+                ).values_list("example_id", flat=True)
+            }
+            if not stored:
+                continue
+            if (binding.effective_settings or {}).get("trials", 1) != 1:
+                return data
+            missing -= stored
+            cells.extend(
+                {
+                    "column_id": str(binding.output_column_id),
+                    "run_id": str(binding.run_id),
+                    "example_id": example,
+                }
+                for example in sorted(stored)
+            )
+            if not missing:
+                break
+        if missing:
+            return data
+    return {**data, "cells": cells}
+
+
 def stage_subset_submission(
     experiment, data, workspace, execution_key=None, actor=None
 ):
@@ -1967,7 +2237,20 @@ def stage_subset_submission(
         )
         if http_state is not None:
             return http_state
+    # The newest results are, or will be, in the cells only: a part of them is
+    # then rerun there too, never from the older recorded outputs.
+    unrecorded = evaluators_without_version(experiment)
+    cells_first = bool(unrecorded) or CELLS_NEWER_KEY in (snapshot.dataset_config or {})
+    if not cells_first:
+        data = _with_newest_outputs(experiment, native, data)
     data, selected_sources = _selected_evaluation_cells(native, data)
+    if selected_sources is not None and unrecorded & {
+        str(value) for value in data["user_eval_metric_ids"]
+    }:
+        raise ValueError(
+            "This evaluation scores the whole experiment, not one stored run. "
+            "Run it from the experiment's evaluations."
+        )
     cells = _resolve_result_cells(native, data.get("cells", []))
     normalized = {
         "source_ids": sorted({str(value) for value in data.get("source_ids", [])}),
@@ -2073,6 +2356,9 @@ def stage_subset_submission(
     ):
         if run_is_going(experiment):
             raise ExecutionKeyConflict(ACTIVE_SUBSET_REFUSAL)
+        if metrics & unrecorded:
+            # A stored answer is scored in a recorded run, which can't hold it.
+            raise ValueError(HTTP_SCORED_WHEN_SENT)
         return stage_submission(
             experiment,
             normalized,
@@ -2113,9 +2399,7 @@ def stage_subset_submission(
                 raise ValueError("Native evaluator column identity is invalid.")
             eval_columns[str(column.id)] = (left[:36], left[37:], metric_id)
             metrics.add(metric_id)
-    # With any evaluator that has no saved version, the newest outputs may be only
-    # in the cells: a native rerun of another evaluator would score older ones.
-    if selected_sources is None and evaluators_without_version(experiment):
+    if selected_sources is None and cells_first:
         ensure_native_idle(experiment)
         if not eval_only:
             ensure_one_trial(experiment)
@@ -2380,6 +2664,18 @@ def stage_subset_submission(
             # reset and schedule the base failures rather than returning 400.
             return None
         raise ValueError("No rows match the requested subset.")
+    # An evaluation of every variant also scores those selected no run for here;
+    # the workflow writes these scores to the cells.
+    scored_in_cells = (
+        eval_only
+        and selected_sources is None
+        and not variants
+        and any(
+            str(pk) not in selected
+            for configs in (all_prompts, all_agents)
+            for pk in configs.values_list("id", flat=True)
+        )
+    )
     state = stage_submission(
         experiment,
         normalized,
@@ -2387,6 +2683,7 @@ def stage_subset_submission(
         authorized_workspace=workspace,
         execution_key=execution_key,
         actor=actor,
+        cells_only=scored_in_cells,
         subset_rows=selected,
         native_eval_only=eval_only,
         evaluator_metric_ids=sorted(metrics) if eval_only else None,
@@ -2621,11 +2918,14 @@ def submit_transaction(method):
                 if result.status_code >= 400:
                     transaction.set_rollback(True)
                 return result
+        if result.start is not None:
+            result.start(result.response)
+            return result.response
         try:
             if result.admission_id is None:
-                admit_submission(result.experiment_id)
+                admitted = admit_submission(result.experiment_id)
             else:
-                admit_submission(result.experiment_id, result.admission_id)
+                admitted = admit_submission(result.experiment_id, result.admission_id)
         except SubmissionCancelled as error:
             return Response(
                 {
@@ -2656,6 +2956,11 @@ def submit_transaction(method):
                 },
                 status=503,
             )
+        # The answer was built before the start: name the confirmed workflow.
+        body = (result.response.data or {}).get("result")
+        started_id = admitted.get("workflow_id") if isinstance(admitted, dict) else None
+        if started_id and isinstance(body, dict) and "workflow_id" in body:
+            body.update(run_id=started_id, workflow_id=started_id)
         return result.response
 
     return wrapped

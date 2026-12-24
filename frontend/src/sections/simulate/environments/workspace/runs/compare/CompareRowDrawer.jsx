@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { Box, Button, IconButton, Stack, Typography } from "@mui/material";
 
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
+import { takesArrowStep } from "src/utils/arrowStep";
 import { useCallDetail } from "src/api/simulate-environments/runDetail";
 import SideDrawer from "../../../components/SideDrawer";
 import ChatTranscriptPane from "../detail/ChatTranscriptPane";
@@ -123,7 +124,8 @@ function CallColumn({
           </Box>
         )}
         {task && (
-          <Button variant="outlined"
+          <Button
+            variant="outlined"
             size="small"
             onClick={() => onOpenCall(task, run)}
             sx={{ ml: run.isBaseline || sideNote ? 0 : "auto", flexShrink: 0 }}
@@ -213,6 +215,7 @@ export default function CompareRowDrawer({
     row?.scenario ||
     row?.scenarioKey;
   const [full, setFull] = useState(false);
+  const rootRef = useRef(null);
   const baseline = runs.find((run) => run.isBaseline) ?? runs[0];
   // The call the header names: the first run's that played this trial.
   const first = columns.find(({ task }) => task);
@@ -222,9 +225,7 @@ export default function CompareRowDrawer({
   useEffect(() => {
     if (!row) return undefined;
     const onKeyDown = (e) => {
-      const tag = e.target?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || e.target?.isContentEditable)
-        return;
+      if (!takesArrowStep(e, rootRef.current)) return;
       if (e.key === "ArrowDown" && hasNext) {
         e.preventDefault();
         onNext?.();
@@ -239,7 +240,7 @@ export default function CompareRowDrawer({
   return (
     <SideDrawer open={!!row} onClose={onClose} width={full ? "96vw" : "92vw"}>
       {row && (
-        <Stack sx={{ height: "100%", minHeight: 0 }}>
+        <Stack ref={rootRef} sx={{ height: "100%", minHeight: 0 }}>
           <Stack
             direction="row"
             alignItems="center"

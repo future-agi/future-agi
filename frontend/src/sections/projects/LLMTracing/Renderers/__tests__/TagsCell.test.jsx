@@ -6,7 +6,7 @@ import TagsCell from "../TagsCell";
 // stay focused on TagsCell wiring: the cell must open the popover and hand it
 // the row identity + current tags.
 vi.mock("src/components/traceDetail/AddTagsPopover", () => ({
-  default: ({ open, traceId, spanId, currentTags, onClose }) => (
+  default: ({ open, traceId, spanId, currentTags, onClose, onSuccess }) => (
     <div
       data-testid="add-tags-popover"
       data-open={String(open)}
@@ -23,6 +23,13 @@ vi.mock("src/components/traceDetail/AddTagsPopover", () => ({
           close
         </button>
       )}
+      <button
+        type="button"
+        data-testid="popover-saved"
+        onClick={() => onSuccess?.()}
+      >
+        saved
+      </button>
     </div>
   ),
 }));
@@ -198,8 +205,16 @@ describe("TagsCell", () => {
     // mid-edit would rebuild the row and snap the still-open popover shut.
     expect(onTagsUpdated).not.toHaveBeenCalled();
 
+    // A save while the popover is open waits for the close.
+    await user.click(screen.getByTestId("popover-saved"));
+    expect(onTagsUpdated).not.toHaveBeenCalled();
+
     await user.click(screen.getByTestId("popover-close"));
     expect(onTagsUpdated).toHaveBeenCalledTimes(1);
+
+    // A save that ends after the close was not in that read: read once more.
+    await user.click(screen.getByTestId("popover-saved"));
+    expect(onTagsUpdated).toHaveBeenCalledTimes(2);
   });
 
   it("opens the popover via keyboard (Enter) for accessibility", async () => {

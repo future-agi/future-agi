@@ -269,7 +269,10 @@ describe("ImproveJudgePanel save", () => {
     await click("w7-save-version");
 
     expect(mocks.calls).toHaveLength(2);
-    expect(mocks.calls[1].body.config_snapshot.aligned_on.from_version).toBe(1);
+    const { aligned_on } = mocks.calls[1].body.config_snapshot;
+    expect(aligned_on.from_version).toBe(1);
+    // v2 may hold the same numbers: this save's record is still its own.
+    expect(Date.parse(aligned_on.saved_at)).not.toBeNaN();
     expect(screen.getByTestId("w7-save-version")).toHaveTextContent("Saved v3");
   });
 

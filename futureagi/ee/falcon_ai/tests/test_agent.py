@@ -1463,18 +1463,44 @@ class TestBackgroundAnalysisTools:
 
 
 class TestAgentLoopProviderRouting:
-    def test_env_provider_disables_managed_gateway(self, monkeypatch):
-        """A configured provider must reach the client the agent actually builds."""
+    def test_env_provider_disables_managed_gateway_when_asked_for(self, monkeypatch):
+        """A provider the operator asked for reaches the client the agent builds."""
         monkeypatch.setenv("FALCON_AI_PROVIDER", "openai")
+        monkeypatch.setenv("FALCON_AI_MODEL", "gpt-4o")
+        monkeypatch.setenv("FALCON_AI_USE_PROVIDER", " True ")
 
         agent = AgentLoop(MagicMock(), MagicMock())
 
         assert agent.llm_client.use_managed_gateway is False
         assert agent.llm_client.provider == "openai"
+        assert agent.llm_client.model == "gpt-4o"
 
-    def test_no_env_provider_keeps_managed_gateway(self, monkeypatch):
-        monkeypatch.delenv("FALCON_AI_PROVIDER", raising=False)
+    @pytest.mark.parametrize(
+        ("provider", "use_provider"),
+        [
+            (None, None),
+            (None, "true"),
+            ("  ", "true"),
+            ("bedrock", None),
+            ("bedrock", ""),
+            ("bedrock", "false"),
+        ],
+    )
+    def test_an_old_provider_name_alone_keeps_the_managed_gateway(
+        self, monkeypatch, provider, use_provider
+    ):
+        """Earlier versions ignored the name here, so it may be a leftover."""
+        monkeypatch.setenv("FALCON_AI_MODEL", "your-model-id")
+        for name, value in (
+            ("FALCON_AI_PROVIDER", provider),
+            ("FALCON_AI_USE_PROVIDER", use_provider),
+        ):
+            if value is None:
+                monkeypatch.delenv(name, raising=False)
+            else:
+                monkeypatch.setenv(name, value)
 
         agent = AgentLoop(MagicMock(), MagicMock())
 
         assert agent.llm_client.use_managed_gateway is True
+        assert agent.llm_client.model == "falcon_ai"

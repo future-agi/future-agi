@@ -69,6 +69,7 @@ class ProjectAutomationRuleSerializer(AutomationRuleSerializer):
                 raise serializers.ValidationError(
                     {"queue": "Queue must belong to the source project."}
                 )
+            self.refuse_items_for_pairwise_queue(queue, attrs)
         return attrs
 
 

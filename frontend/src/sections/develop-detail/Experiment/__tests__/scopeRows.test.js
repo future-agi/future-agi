@@ -63,15 +63,21 @@ describe("reading every row in scope", () => {
     expect(out.rows.length).toBeGreaterThanOrEqual(PREVIEW_ROW_LIMIT);
   });
 
-  it("keeps only the chosen rows, which the table cannot filter", async () => {
+  it("keeps only the chosen rows, asked by id beside the scope's filters", async () => {
     const get = tableOf(1203, 500);
+    const scope = { column_id: "system:splits", filter_config: {} };
     const out = await readAllTableRows(
       "/t",
-      {},
+      { filters: JSON.stringify([scope]) },
       { get, rowIds: ["r3", "r640"] },
     );
     expect(out.rows.map((r) => r.row_id)).toEqual(["r3", "r640"]);
-    expect(get).toHaveBeenCalledTimes(2);
+    const sent = JSON.parse(get.mock.calls[0][1].params.filters);
+    expect(sent[0]).toEqual(scope);
+    expect(sent[1]).toMatchObject({
+      column_id: "system:row_ids",
+      filter_config: { filter_value: ["r3", "r640"] },
+    });
 
     // Review counts a selection's empty inputs over exactly these rows.
     const review = read("StepperComponentExperiment", "ReviewStep.jsx");

@@ -206,6 +206,8 @@ const ImproveJudgePanel = ({
               ...(result.current?.version
                 ? { from_version: result.current.version }
                 : {}),
+              // The server drops a record that an earlier version holds.
+              saved_at: new Date().toISOString(),
             },
           },
         },

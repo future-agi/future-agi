@@ -80,4 +80,59 @@ describe("DeleteTracesDialog", () => {
     );
     expect(onDeleted).not.toHaveBeenCalled();
   });
+
+  // What the axios interceptor rejects with when the server's own answer never
+  // came: a proxy's page spread onto the error, or no response at all.
+  it.each([
+    ["a proxy's 504 page", { 0: "<", 1: "h", statusCode: 504 }],
+    ["a proxy's 502", { message: "Bad gateway", statusCode: 502 }],
+    ["a proxy's own 503", { 0: "n", 1: "o", statusCode: 503 }],
+    [
+      "a broken connection",
+      { message: "Network Error", transportCode: "ERR_NETWORK" },
+    ],
+    [
+      "a timeout",
+      { message: "timeout exceeded", transportCode: "ECONNABORTED" },
+    ],
+  ])("says the delete may still be going on after %s", async (_, error) => {
+    mocks.post.mockRejectedValue(error);
+    const onDeleted = vi.fn();
+    const onOutcomeUnknown = vi.fn();
+    renderDialog({ onDeleted, onOutcomeUnknown });
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete 2 traces" }));
+
+    await waitFor(() => expect(onOutcomeUnknown).toHaveBeenCalledTimes(1));
+    expect(onDeleted).not.toHaveBeenCalled();
+    expect(mocks.snackbar).toHaveBeenCalledTimes(1);
+    const [message, options] = mocks.snackbar.mock.calls[0];
+    expect(message).toContain("It may still be deleting these traces.");
+    expect(message).not.toMatch(/could not|deleted$/i);
+    expect(options).toEqual({ variant: "warning" });
+    // Never sent a second time on its own.
+    expect(mocks.post).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the server's own 503 a refusal: it says nothing was deleted", async () => {
+    mocks.post.mockRejectedValue({
+      status: false,
+      result:
+        "Observe data is temporarily unavailable. Nothing was deleted. Please retry.",
+      code: "service_unavailable",
+      statusCode: 503,
+      transportCode: "ERR_BAD_RESPONSE",
+    });
+    const onOutcomeUnknown = vi.fn();
+    renderDialog({ onOutcomeUnknown });
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete 2 traces" }));
+
+    await waitFor(() =>
+      expect(mocks.snackbar).toHaveBeenCalledWith(expect.any(String), {
+        variant: "error",
+      }),
+    );
+    expect(onOutcomeUnknown).not.toHaveBeenCalled();
+  });
 });

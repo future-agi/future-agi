@@ -13,22 +13,20 @@ import {
   FormControlLabel,
   Link,
   MenuItem,
-  Radio,
-  RadioGroup,
   Select,
   Stack,
   TextField,
   Typography,
 } from "@mui/material";
-import { endpoints } from "src/utils/axios";
-import { isDevelopEndpointOffered } from "src/sections/develop-detail/DataTab/dataAccessGate";
+import { useQuery } from "@tanstack/react-query";
 import PropTypes from "prop-types";
 import React, { useState } from "react";
+import { getDatasetQueryOptions } from "src/api/develop/develop-detail";
+import useDataGridLayout from "src/sections/develop-detail/DataTab/DataGrid/useDataGridLayout";
 import StatusLine from "src/sections/common/Access/StatusLine";
 import useStatusLine from "src/sections/common/Access/useStatusLine";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
 import { useSharingPolicyQuery } from "src/api/develop/dataset-access";
-import { latestOf, useDatasetVersions } from "src/api/develop/dataset-versions";
 import {
   useCreateSharedLink,
   useDeleteSharedLink,
@@ -46,19 +44,32 @@ import {
   isReissuableLegacy,
   pausedLine,
   publicUrl,
+  publishableColumns,
   viewsLine,
 } from "./publicLinkModel";
 
 const errorText = (e, fallback) =>
   e?.error || e?.result || e?.message || fallback;
 
-function CreateForm({ datasetId, policy, latestNumber, onDone, say }) {
+function CreateForm({ datasetId, policy, onDone, say }) {
   const create = useCreateSharedLink();
-  const [experiments, setExperiments] = useState(false);
-  const [feedback, setFeedback] = useState(false);
-  const [version, setVersion] = useState("frozen");
   const [days, setDays] = useState(defaultExpiry(policy));
   const choices = expiryChoices(policy);
+  // The grid's own read, from its cache when the table is already open.
+  const {
+    data: table,
+    isPending,
+    isError,
+  } = useQuery(getDatasetQueryOptions(datasetId, 0, [], [], ""));
+  const layout = useDataGridLayout(datasetId, { commands: false });
+  const columns = publishableColumns(
+    layout.columns,
+    table?.data?.result?.column_config,
+  );
+  // Starts at the columns this person sees in the table: what they hid there
+  // is stored in their view only, so the server cannot know it.
+  const [picked, setPicked] = useState(null);
+  const chosen = picked ?? columns.filter((c) => !c.hidden).map((c) => c.id);
   const submit = () =>
     create.mutate(
       {
@@ -66,8 +77,8 @@ function CreateForm({ datasetId, policy, latestNumber, onDone, say }) {
         resource_id: datasetId,
         access_type: "public",
         expires_in_days: days,
-        version,
-        include: { rows: true, experiments, feedback },
+        column_ids: chosen,
+        version: "latest",
       },
       {
         onSuccess: () => {
@@ -82,66 +93,47 @@ function CreateForm({ datasetId, policy, latestNumber, onDone, say }) {
       data-testid="public-link-form"
       sx={{ display: "flex", flexDirection: "column", gap: 1 }}
     >
-      <Stack direction="row" alignItems="center" flexWrap="wrap">
-        <Typography variant="s2" sx={{ mr: 1 }}>
-          Shows
-        </Typography>
-        <FormControlLabel
-          control={<Checkbox size="small" checked disabled />}
-          label={<Typography variant="s2">Rows</Typography>}
-        />
-        <FormControlLabel
-          control={
-            <Checkbox
-              size="small"
-              checked={experiments}
-              onChange={(e) => setExperiments(e.target.checked)}
-            />
-          }
-          label={
-            <Typography variant="s2">Experiments and run results</Typography>
-          }
-        />
-        <FormControlLabel
-          control={
-            <Checkbox
-              size="small"
-              checked={feedback}
-              onChange={(e) => setFeedback(e.target.checked)}
-            />
-          }
-          label={<Typography variant="s2">Human feedback</Typography>}
-        />
-      </Stack>
-      <Stack direction="row" alignItems="center">
-        <Typography variant="s2" sx={{ mr: 1 }}>
-          Version
-        </Typography>
-        <RadioGroup
-          row
-          value={version}
-          onChange={(e) => setVersion(e.target.value)}
-        >
+      {/* What dataset_public_link.read_page serves, and nothing else. */}
+      <Typography variant="s2" data-testid="public-link-shows">
+        Anyone with the link can read these columns, with the rows as they are
+        when they open it. Archived rows, experiments and human labels are left
+        out, and so is a column you add later. A failed cell shows as empty,
+        without its error.
+      </Typography>
+      <Box
+        role="group"
+        aria-label="Columns the link shows"
+        sx={{ maxHeight: 160, overflowY: "auto" }}
+      >
+        {columns.map((c) => (
           <FormControlLabel
-            value="frozen"
-            control={<Radio size="small" />}
-            label={
-              <Typography variant="s2">
-                {latestNumber != null
-                  ? `v${latestNumber}, frozen`
-                  : "This version, frozen"}
-              </Typography>
+            key={c.id}
+            control={
+              <Checkbox
+                size="small"
+                checked={chosen.includes(c.id)}
+                onChange={(e) =>
+                  setPicked(
+                    e.target.checked
+                      ? [...chosen, c.id]
+                      : chosen.filter((id) => id !== c.id),
+                  )
+                }
+              />
             }
+            label={<Typography variant="s2">{c.label}</Typography>}
           />
-          <FormControlLabel
-            value="latest"
-            control={<Radio size="small" />}
-            label={
-              <Typography variant="s2">Always the latest version</Typography>
-            }
-          />
-        </RadioGroup>
-      </Stack>
+        ))}
+        {columns.length === 0 && (
+          <Typography variant="s2" color="text.secondary">
+            {isPending
+              ? "Loading the columns…"
+              : isError
+                ? "The columns couldn't be loaded. Close this and try again."
+                : "This dataset has no column to show."}
+          </Typography>
+        )}
+      </Box>
       <Stack direction="row" alignItems="center" spacing={1}>
         <Typography variant="s2">Expires in</Typography>
         <Select
@@ -165,7 +157,7 @@ function CreateForm({ datasetId, policy, latestNumber, onDone, say }) {
           size="small"
           variant="contained"
           onClick={submit}
-          disabled={create.isPending || !days}
+          disabled={create.isPending || !days || chosen.length === 0}
         >
           Create
         </Button>
@@ -176,7 +168,6 @@ function CreateForm({ datasetId, policy, latestNumber, onDone, say }) {
 CreateForm.propTypes = {
   datasetId: PropTypes.string.isRequired,
   policy: PropTypes.object.isRequired,
-  latestNumber: PropTypes.number,
   say: PropTypes.func.isRequired,
   onDone: PropTypes.func.isRequired,
 };
@@ -189,11 +180,6 @@ export default function PublicLinkSection({ datasetId }) {
   const { data: links = [] } = useGetSharedLinks(
     policy?.can_edit ? "dataset" : null,
     datasetId,
-  );
-  const { data: versions } = useDatasetVersions(
-    policy?.can_edit && isDevelopEndpointOffered(endpoints?.develop?.versions?.list)
-      ? datasetId
-      : null,
   );
   const revoke = useDeleteSharedLink();
   const reissue = useReissueSharedLink();
@@ -272,6 +258,15 @@ export default function PublicLinkSection({ datasetId }) {
               ? pausedLine(active, policy.workspace_name)
               : anyoneLine(active)}
           </Typography>
+          {active.column_names?.length > 0 && (
+            <Typography
+              variant="s2"
+              color="text.secondary"
+              data-testid="public-link-columns"
+            >
+              {`Columns: ${active.column_names.join(", ")}`}
+            </Typography>
+          )}
           <Stack direction="row" alignItems="center">
             <Typography
               variant="s3"
@@ -301,7 +296,6 @@ export default function PublicLinkSection({ datasetId }) {
         <CreateForm
           datasetId={datasetId}
           policy={policy}
-          latestNumber={latestOf(versions)?.number}
           onDone={() => setCreating(false)}
           say={say}
         />

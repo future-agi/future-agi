@@ -84,8 +84,8 @@ const SCOPE_OPTIONS = [
 const scopeOption = (scope) =>
   SCOPE_OPTIONS.find((s) => s.value === scope) || { label: scope, unit: "" };
 
-// Meters the current plans record under other names, so a budget on one of
-// them never sees that usage.
+// Meters the current plans record under other names. On a Team or Business
+// subscription a budget on one of them never sees that usage.
 const RETIRED_SCOPES = new Set(["ai_credits", "storage", "text_sim_tokens"]);
 // Not offered on the current plans. Tracing events are recorded only for an
 // organization billed by events instead of by GB, which this page cannot see,
@@ -216,18 +216,21 @@ BudgetWarning.propTypes = {
  * one of them. Total Spend is offered on a current plan only then: on the free
  * plan, enforcement counts no spend for such a budget unless a Monthly Spend
  * Limit is set too, and that limit is what covers spend there.
+ * `keepsOldFreePlan`: it is on the free plan it had before the current plans,
+ * whose usage is still recorded on the older meters, so those stay on offer.
  */
 export default function BudgetManager({
   isPricingV2 = false,
   isV2Subscription = false,
+  keepsOldFreePlan = false,
 }) {
-  const offeredScopes = SCOPE_OPTIONS.filter(
-    ({ value }) =>
-      !isPricingV2 ||
-      (!NOT_OFFERED_SCOPES.has(value) &&
-        (value !== "total_spend" || isV2Subscription)),
+  const offersOldMeters = !isPricingV2 || keepsOldFreePlan;
+  const offeredScopes = SCOPE_OPTIONS.filter(({ value }) =>
+    value === "total_spend"
+      ? !isPricingV2 || isV2Subscription
+      : offersOldMeters || !NOT_OFFERED_SCOPES.has(value),
   );
-  const defaultScope = !isPricingV2
+  const defaultScope = offersOldMeters
     ? EMPTY_BUDGET.scope
     : isV2Subscription
       ? "total_spend"
@@ -811,4 +814,5 @@ export default function BudgetManager({
 BudgetManager.propTypes = {
   isPricingV2: PropTypes.bool,
   isV2Subscription: PropTypes.bool,
+  keepsOldFreePlan: PropTypes.bool,
 };

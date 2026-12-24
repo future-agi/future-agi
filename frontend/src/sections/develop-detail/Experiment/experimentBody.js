@@ -10,7 +10,6 @@ import {
 import { withEndpointLimits } from "./estimateInputs";
 import { flattenRuns } from "./runPlan";
 import { promptConfigTransform } from "./utils";
-import { experimentEvaluatorEntry } from "./schema";
 import { isSurfaceShown } from "src/launch/launchSwitch";
 import { withoutExperimentExecutionPin } from "src/launch/experimentExecutionPin";
 import { withEditRunSettings } from "./editRunSettings";
@@ -47,8 +46,10 @@ export function experimentBody(
   };
   // L5 G3: a create always says its reference column (null = None, so
   // reference evals read `Skipped · no reference column`).
-  if (!isEditing) body.column_id = data?.columnId ?? null;
-  else if (data?.columnId) body.column_id = data.columnId;
+  // An edit says None too (a form that holds no choice says nothing): left out,
+  // the stored column would stay although the save succeeds.
+  if (!isEditing || raw?.columnId !== undefined)
+    body.column_id = data?.columnId ?? null;
   // IT-R5 G1 P1: the try the wizard simulated is the run's first result.
   const seed = !isEditing
     ? (raw?.promptConfig ?? [])
@@ -92,29 +93,4 @@ export function experimentBodyOfValues(
     raw,
     { isEditing, datasetId },
   );
-}
-
-/**
- * The body of the read-only carry-over preview: which rows of the chosen
- * dataset version the source experiment already ran with these runs and
- * evaluators. Null without a source.
- */
-export function carryOverPreviewBody(raw, { datasetId } = {}) {
-  const source = raw?.startFrom?.experimentId;
-  if (!source) return null;
-  const body = experimentBodyOfValues(raw, { datasetId });
-  return {
-    dataset_id: datasetId,
-    dataset_version_id: raw?.datasetVersionId ?? null,
-    carry_over_from_experiment_id: source,
-    prompt_config: body.prompt_config,
-    // The create body's shape: the server reads `template_id`, not the form's
-    // `templateId`.
-    user_eval_metrics: (raw?.userEvalMetrics ?? []).map((evalItem) => {
-      const entry = experimentEvaluatorEntry(evalItem);
-      return isSurfaceShown("exp.new")
-        ? entry
-        : withoutExperimentExecutionPin(entry);
-    }),
-  };
 }

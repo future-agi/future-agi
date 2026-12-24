@@ -5,15 +5,9 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import DataTabLayout from "../DataTabLayout";
 
-const gate = vi.hoisted(() => ({
-  launch: true,
-  madeReal: new Set(),
-  shown: true,
-}));
+const gate = vi.hoisted(() => ({ hidden: null }));
 vi.mock("src/launch/launchSwitch", () => ({
-  showUnreleasedParts: () => false,
-  launchState: () => gate,
-  isSurfaceShown: () => gate.shown,
+  isSurfaceShown: (id) => id !== gate.hidden,
 }));
 vi.mock("../../Review/CorrectionsBlock", () => ({
   default: ({ datasetId }) => (
@@ -40,9 +34,7 @@ vi.mock("src/sections/common/Media/DocumentPreviewProvider", () => ({
 
 afterEach(cleanup);
 beforeEach(() => {
-  gate.launch = true;
-  gate.madeReal = new Set();
-  gate.shown = true;
+  gate.hidden = null;
 });
 const mount = () =>
   render(
@@ -70,14 +62,7 @@ describe("dataset Data tab", () => {
 });
 
 describe("dataset corrections host", () => {
-  it("keeps the grid but does not mount unclaimed corrections even with all surfaces shown", () => {
-    mount();
-    expect(screen.getAllByRole("grid")).toHaveLength(1);
-    expect(screen.queryByRole("region", { name: "Corrections" })).toBeNull();
-  });
-
-  it("passes the route dataset to the existing corrections block after a visible claim", () => {
-    gate.madeReal.add("dataset.collab.corrections");
+  it("shows the route dataset's corrections under the grid", () => {
     mount();
     expect(
       screen.getByRole("region", { name: "Corrections" }).textContent,
@@ -91,18 +76,10 @@ describe("dataset corrections host", () => {
     ).toBe("50%");
   });
 
-  it("does not mount a claimed surface when its launch visibility is off", () => {
-    gate.madeReal.add("dataset.collab.corrections");
-    gate.shown = false;
+  it("keeps the grid without corrections where the launch list hides them", () => {
+    gate.hidden = "dataset.collab.corrections";
     mount();
+    expect(screen.getAllByRole("grid")).toHaveLength(1);
     expect(screen.queryByRole("region", { name: "Corrections" })).toBeNull();
-  });
-
-  it("allows direct prototype use outside launch mode", () => {
-    gate.launch = false;
-    mount();
-    expect(
-      screen.getByRole("region", { name: "Corrections" }).textContent,
-    ).toBe("dataset-one");
   });
 });

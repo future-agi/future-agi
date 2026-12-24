@@ -6,6 +6,7 @@ import SvgColor from "src/components/svg-color";
 import PropTypes from "prop-types";
 import { anomalyStateNote } from "../../anomalyModel";
 import {
+  alertDestinations,
   earlierRuleNote,
   formatConditionText,
   shareCannotFireNote,
@@ -251,6 +252,11 @@ export default function AlertDetails() {
   const earlierNote = earlierRuleNote(alertRuleDetails);
   const cannotFireNote = shareCannotFireNote(alertRuleDetails);
   const anomalyNote = anomalyStateNote(alertRuleDetails);
+  // The conditions name every channel; the list below is for the recipients of
+  // an email alert, also when the last of them has unsubscribed.
+  const showRecipients =
+    alertRuleDetails?.notificationEmails?.length > 0 ||
+    alertDestinations(alertRuleDetails).length === 0;
   // An alert that has never fired says so, and the time it was last checked
   // has its own row. Both wait until the alert has loaded.
   const loaded = Boolean(alertRuleDetails?.id);
@@ -310,7 +316,9 @@ export default function AlertDetails() {
           borderColor: "divider",
         }}
       />
-      <AlertEmails emails={alertRuleDetails?.notificationEmails} />
+      {showRecipients && (
+        <AlertEmails emails={alertRuleDetails?.notificationEmails} />
+      )}
     </Stack>
   );
 }

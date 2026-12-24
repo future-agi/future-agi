@@ -1,6 +1,6 @@
-// On the real backend the selection bar offers what the backend serves: New
-// experiment and Download (n). Assign split and Status & tags stay off, as the
-// latest table read returns no row_meta to show their result.
+// On the real backend the selection bar offers every action the backend serves:
+// Assign split, New experiment and Download (n) always, Status & tags once
+// versioned writes are on, as a version saves them.
 import React from "react";
 import {
   afterEach,
@@ -26,6 +26,10 @@ import { setLaunchOverrideForTest } from "src/launch/launchSwitch";
 import { madeRealSurfaceIds } from "src/launch/madeReal";
 import { withoutSurfaceClaim } from "src/launch/__fixtures__/withoutSurfaceClaim";
 import { setRealBackendForTests } from "src/sections/develop/realBackendCaps";
+import {
+  toOperations,
+  useChangeSetStore,
+} from "../../DataTab/Versions/changeSetStore";
 import {
   useDevelopSelectedRowsStore,
   useRunExperimentStore,
@@ -93,9 +97,9 @@ describe("selection bar on the real backend, versioned writes unclaimed", () => 
     }),
   );
 
-  it("offers New experiment and no Assign split", () => {
+  it("offers New experiment and Assign split, which is saved at once", () => {
     mount();
-    expect(has("Assign split")).toBe(false);
+    expect(has("Assign split")).toBe(true);
     expect(has("New experiment")).toBe(true);
   });
 
@@ -125,11 +129,24 @@ describe("selection bar on the real backend, versioned writes claimed", () => {
     }),
   );
 
-  it("keeps Status & tags and Assign split off", () => {
+  it("offers Status & tags next to Assign split and New experiment", () => {
     mount();
-    expect(has("Status & tags")).toBe(false);
-    expect(has("Assign split")).toBe(false);
+    expect(has("Status & tags")).toBe(true);
+    expect(has("Assign split")).toBe(true);
     expect(has("New experiment")).toBe(true);
     expect(has("Download")).toBe(true);
+  });
+
+  it("stages a restore of archived rows as a change the server can save", async () => {
+    useChangeSetStore.setState({ sets: {} });
+    mount();
+    fireEvent.click(screen.getByTestId("selection-status"));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Restore" }));
+    await waitFor(() =>
+      expect(toOperations(useChangeSetStore.getState().getOps("DS"))).toEqual([
+        { op: "set_status", row_ids: ["r1", "r2"], status: "approved" },
+      ]),
+    );
+    useChangeSetStore.setState({ sets: {} });
   });
 });

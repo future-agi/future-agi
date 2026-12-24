@@ -56,13 +56,9 @@ describe("ShareDatasetDialog", () => {
     setItem.mockRestore();
   });
 
-  // SharedLinkCreateSerializer (tracer/serializers/shared_link.py) lists no
-  // "dataset" resource type, so the server refuses every public dataset link.
-  it.each([
-    ["not on the real server", true, 0],
-    ["in the prototype", false, 1],
-  ])("offers a public link %s", (_name, real, sections) => {
-    setRealBackendForTests(real);
+  // The server makes public dataset links (services/dataset_public_link.py).
+  it("offers the public link section on the real server", () => {
+    setRealBackendForTests(true);
     render(
       <QueryClientProvider client={new QueryClient()}>
         <ShareDatasetDialog
@@ -74,8 +70,6 @@ describe("ShareDatasetDialog", () => {
       </QueryClientProvider>,
     );
     expect(screen.getByLabelText("Dataset link")).toBeInTheDocument();
-    expect(screen.queryAllByTestId("public-link-section")).toHaveLength(
-      sections,
-    );
+    expect(screen.getByTestId("public-link-section")).toBeInTheDocument();
   });
 });

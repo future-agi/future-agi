@@ -130,11 +130,14 @@ def record_missing_eval_input(
     """
     from simulate.services.scoring_status import locked_store_eval_row
     from simulate.utils.eval_summary import derive_kpi_output_type
+    from simulate.utils.template_rows import detached_columns_reason
 
+    fields = getattr(error, "fields", ())
+    detached = detached_columns_reason(call_execution, eval_config, fields)
     payload = build_missing_input_eval_output_payload(
         eval_name=eval_config.name,
-        reason=str(error),
-        fields=getattr(error, "fields", ()),
+        reason=f"{error} {detached}" if detached else str(error),
+        fields=fields,
         output_type=derive_kpi_output_type(eval_config.eval_template),
     )
     key = str(eval_config.id)

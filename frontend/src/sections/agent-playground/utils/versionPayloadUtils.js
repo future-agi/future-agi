@@ -122,6 +122,21 @@ export function buildVersionPayload(nodes = [], edges = [], options = {}) {
           ...(port.ref_port_id && { ref_port_id: port.ref_port_id }),
         }));
       }
+    } else if (node.type === NODE_TYPES.API_STEP) {
+      // Sent back as it was read, inputs included: the server derives the ports
+      // of some of these steps, others keep the ones their author named.
+      apiNode.node_template_id = node.data?.node_template_id || null;
+      apiNode.config = node.data?.config || {};
+      apiNode.ports = (node.data?.ports || []).map((port) => ({
+        id: port.id,
+        key: port.key,
+        display_name: port.display_name,
+        direction: port.direction,
+        data_schema: port.data_schema || {},
+        required: port.required ?? true,
+        default_value: port.default_value ?? null,
+        metadata: port.metadata || {},
+      }));
     } else {
       apiNode.node_template_id = node.data?.node_template_id || null;
       // Merge transient _initialConfig (imported prompt data) over saved config
@@ -320,6 +335,10 @@ export function parseVersionResponse(apiData) {
             direction: p.direction,
             data_schema: p.dataSchema || p.data_schema || {},
             required: p.required,
+            ...(nodeType === NODE_TYPES.API_STEP && {
+              default_value: p.defaultValue ?? p.default_value ?? null,
+              metadata: p.metadata || {},
+            }),
           })),
         }),
         ...(isSubgraph
@@ -346,7 +365,8 @@ export function parseVersionResponse(apiData) {
               },
               ref_graph_version_id: refGraphVersionId,
             }
-          : nodeType === NODE_TYPES.HTTP_REQUEST
+          : nodeType === NODE_TYPES.HTTP_REQUEST ||
+              nodeType === NODE_TYPES.API_STEP
             ? {
                 node_template_id:
                   node.nodeTemplateId ?? node.node_template_id ?? null,
@@ -424,7 +444,11 @@ function mapApiTypeToNodeType(apiNode) {
     return NODE_TYPES.HTTP_REQUEST;
   }
   if (apiNode.type === API_NODE_TYPES.ATOMIC) {
-    return NODE_TYPES.LLM_PROMPT;
+    // Reading any other step as a prompt would store it back without its
+    // settings.
+    return !templateName || templateName === NODE_TYPES.LLM_PROMPT
+      ? NODE_TYPES.LLM_PROMPT
+      : NODE_TYPES.API_STEP;
   }
   return apiNode.type || NODE_TYPES.LLM_PROMPT;
 }

@@ -54,6 +54,22 @@ describe("SaveViewDialog sharing", () => {
     );
   });
 
+  // The app's axios rejects with the answer and its status, not `response`.
+  it("says why the server refused the view", async () => {
+    const onSave = open({ canShare: true });
+    onSave.mockRejectedValue({
+      statusCode: 409,
+      result: "A view with that name already exists.",
+    });
+    fireEvent.change(screen.getByRole("textbox"), {
+      target: { value: "Mine" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /save/i }));
+    expect(
+      await screen.findByText("A view with that name already exists."),
+    ).toBeTruthy();
+  });
+
   it("a viewer sees Share disabled with the reason", async () => {
     open({ canShare: false });
     const box = screen.getByLabelText(SHARE);

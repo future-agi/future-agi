@@ -57,11 +57,11 @@ const AddTagsPopover = ({
     });
 
   const { mutate: saveTags, isPending } = useMutation({
-    mutationFn: (newTags) => {
+    mutationFn: async (newTags) => {
       if (isBulk) {
         // Merge with each item's existing tags to avoid overwriting.
         // Backend PATCH replaces tags[], so we compute the full set here.
-        return Promise.all(
+        const results = await Promise.allSettled(
           items.map((item) => {
             const existing = normalizeTags(item.currentTags || []);
             const merged = [...existing];
@@ -73,17 +73,31 @@ const AddTagsPopover = ({
               : patchTrace(item.id, merged);
           }),
         );
+        const refused = results.filter((r) => r.status === "rejected");
+        if (refused.length === results.length) throw refused[0].reason;
+        return { total: results.length, failed: refused.length };
       }
       if (targetSpanId) {
-        return patchSpan(targetSpanId, newTags);
+        await patchSpan(targetSpanId, newTags);
+      } else {
+        await patchTrace(targetTraceId, newTags);
       }
-      return patchTrace(targetTraceId, newTags);
+      return { total: 1, failed: 0 };
     },
-    onSuccess: () => {
-      enqueueSnackbar(
-        isBulk ? `Tags applied to ${items.length} items` : "Tags updated",
-        { variant: "success" },
-      );
+    // The counts come from the save itself: the selection may already be
+    // cleared when a save ends after the popover was closed.
+    onSuccess: ({ total, failed }) => {
+      if (failed > 0) {
+        enqueueSnackbar(
+          `Tags applied to ${total - failed} of ${total} items. ${failed} could not be tagged.`,
+          { variant: "warning" },
+        );
+      } else {
+        enqueueSnackbar(
+          total > 1 ? `Tags applied to ${total} items` : "Tags updated",
+          { variant: "success" },
+        );
+      }
       // Refreshes the trace-detail drawer. The LLM tracing grid is AG-Grid
       // server-side (not React Query), so it relies on onSuccess instead.
       queryClient.invalidateQueries({ queryKey: ["trace-detail"] });

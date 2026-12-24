@@ -78,6 +78,9 @@ TEMPORAL_ACTIVITY_MODULES = [
     "tracer.tasks.attachment_recordings",
     # Offloaded observe media purge (PII redaction on) and prefix sweeps
     "tracer.tasks.media_purge",
+    # Observe exports, and the dispatch-export-schedules schedule's activity
+    "tracer.tasks.bulk_export",
+    "tracer.tasks.export_schedule",
     "tracer.services.feed_escalation",
     # The sweep-lost-insight-runs schedule's activity
     "tfc.temporal.insights.activities",
@@ -130,6 +133,9 @@ TEMPORAL_ACTIVITY_MODULES = [
     "tfc.temporal.schedules.agentcc_key_rotation",
     # org retention enforcement (gateway logs, eval results, simulation recordings)
     "tfc.temporal.schedules.agentcc_mcp_approvals",
+    # Unconfirmed removals of shared MCP keys, and MCP tool review
+    "tfc.temporal.schedules.agentcc_mcp_credentials",
+    "tfc.temporal.schedules.agentcc_mcp_revisions",
     "tfc.temporal.schedules.agentcc_retention",
     "tfc.temporal.schedules.data_retention",
     # Self-hosted deployment registration and usage heartbeat

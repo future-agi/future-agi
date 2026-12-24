@@ -6,8 +6,13 @@ import ObserveToolbar from "../ObserveToolbar";
 
 // An installation whose file storage cannot keep an export private says so in
 // GET /api/capabilities/. The export menu then gives that reason instead of
-// buttons that cannot work; saved schedules stay reachable.
+// buttons that cannot work; schedules, which write to the customer's own
+// destination, stay open.
 const { post, get } = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn() }));
+vi.mock("src/sections/settings/integrations/access", async (original) => ({
+  ...(await original()),
+  useCanManageIntegrations: () => true,
+}));
 vi.mock("src/utils/axios", async (importOriginal) => ({
   ...(await importOriginal()),
   default: { post, get },
@@ -23,7 +28,7 @@ vi.mock("../tabStore", () => ({
 }));
 
 const REFUSAL =
-  "This installation cannot store private export files. Exports need S3 or MinIO file storage.";
+  "This installation cannot store private export files. Exports need a private storage bucket (PRIVATE_STORAGE_BUCKET) that is separate from the upload bucket.";
 
 // The body of futureagi/tfc/capabilities/views.py, with the service entry the
 // view adds for exports. `reason` is present only when it is off.
@@ -116,6 +121,9 @@ describe("the export menu and the installation's file storage", () => {
     expect(
       screen.queryByRole("combobox", { name: "Export format" }),
     ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Schedule export" }),
+    ).toBeEnabled();
     expect(
       screen.getByRole("button", { name: "Manage schedules" }),
     ).toBeEnabled();

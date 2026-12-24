@@ -19,8 +19,8 @@ config:
     def evaluate(input, output, expected, context, **kwargs):
         try:
             latency = float(str(kwargs.get("text", output or "")).strip())
-        except (ValueError, TypeError) as e:
-            raise ValueError(f"Cannot parse latency value: {e}") from e
+        except (ValueError, TypeError):
+            return {"score": 0.0, "reason": "Cannot parse latency value"}
         mx = kwargs.get("max_latency_ms")
         if mx is None:
             return {"score": 0.0, "reason": "max_latency_ms is required"}

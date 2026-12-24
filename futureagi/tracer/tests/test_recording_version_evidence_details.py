@@ -129,6 +129,12 @@ def _kind(sql: str) -> str:
     return "evidence"
 
 
+def _reads_tags(sql: str) -> bool:
+    """Whether ``sql`` reads the tags of the trace's own row, for the header of a
+    trace that exists only in the store. It takes no part in the evidence."""
+    return "argMax(tags, _version)" in sql
+
+
 class _Sent(NamedTuple):
     """One statement as the stand-ins of the trace store recorded it: the way
     it came (``route``: ``"analytics"``, the detail's analytics service, or
@@ -498,6 +504,8 @@ def _evidence(
     def probe(
         sql: str, params: dict, settings: Any, timeout_ms: Any, cap_ms: Any
     ) -> list:
+        if _reads_tags(sql):
+            return []
         record(_Sent("analytics", sql, params, settings, timeout_ms, cap_ms))
         if probe_error is not None:
             raise probe_error
@@ -507,6 +515,8 @@ def _evidence(
         # The read-only client's driver. The read policy a statement is sent
         # under tells the way it came: the analytics service's, or the
         # evidence read's own.
+        if _reads_tags(query):
+            return [], [("tags", "String")]
         route = "analytics" if is_application_read() else "evidence_execute"
         record(_Sent(route, query, params, kwargs.get("settings"), None))
         if probe_error is not None:

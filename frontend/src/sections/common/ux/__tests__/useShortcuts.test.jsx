@@ -79,6 +79,95 @@ describe("useShortcuts", () => {
   });
 });
 
+// The results page and its open row panel both listen; the page was there
+// first, so it gives up the keys the panel owns (release build, no provider).
+describe("a page with an open row panel", () => {
+  const listed = (action) =>
+    document.querySelector(`[data-shortcut="${action}"]`);
+
+  function Results({ open, page, panel }) {
+    const when = () => !open;
+    useShortcuts("results", {
+      density: { run: page.density, when },
+      reviewTab: { run: page.reviewTab, when },
+      select: page.select,
+    });
+    return <Panel open={open} panel={panel} />;
+  }
+  function Panel({ open, panel }) {
+    useRowKeyboardNav({
+      enabled: open,
+      surface: "drawer",
+      onNext: panel.next,
+      onClose: panel.close,
+      keys: { diff: panel.diff, raw: panel.raw },
+    });
+    return null;
+  }
+  const mocks = (...names) =>
+    Object.fromEntries(names.map((name) => [name, vi.fn()]));
+
+  it("hands D and R to the panel and keeps the keys only the page has", () => {
+    const page = mocks("density", "reviewTab", "select");
+    const panel = mocks("next", "close", "diff", "raw");
+    const { rerender } = render(
+      <Results open={false} page={page} panel={panel} />,
+    );
+    fireEvent.keyDown(document.body, { key: "d" });
+    expect(page.density).toHaveBeenCalledTimes(1);
+    rerender(<Results open page={page} panel={panel} />);
+    ["d", "r", "x", "Escape"].forEach((key) =>
+      fireEvent.keyDown(document.body, { key }),
+    );
+    expect(page.density).toHaveBeenCalledTimes(1);
+    expect(page.reviewTab).not.toHaveBeenCalled();
+    expect(panel.diff).toHaveBeenCalledTimes(1);
+    expect(panel.raw).toHaveBeenCalledTimes(1);
+    expect(page.select).toHaveBeenCalledTimes(1);
+    expect(panel.close).toHaveBeenCalledTimes(1);
+  });
+
+  it("lists in the ? sheet only the keys the panel handles", () => {
+    const page = mocks("density", "reviewTab", "select");
+    const panel = mocks("next", "close", "diff", "raw");
+    const { rerender } = render(
+      <Results open={false} page={page} panel={panel} />,
+    );
+    rerender(<Results open page={page} panel={panel} />);
+    useShortcutStore.getState().openSheet();
+    expect(useShortcutStore.getState().sheet.surface).toBe("drawer");
+    render(<ShortcutSheet open onClose={() => {}} surface="drawer" />);
+    // S skips on the Review tab, which listens itself.
+    ["next", "diff", "raw", "escape", "skip"].forEach((action) =>
+      expect(listed(action), action).not.toBeNull(),
+    );
+    ["prev", "copyLink", "full", "graphView", "submit"].forEach((action) =>
+      expect(listed(action), action).toBeNull(),
+    );
+  });
+});
+
+describe("? where no screen registered its keys", () => {
+  const TS = "d5a1e7c2-0b3f-4a8d-9e61-1c2b3a4d5e06";
+  const surfaceAt = (path) => {
+    window.history.replaceState(null, "", path);
+    useShortcutStore.getState().openSheet();
+    return useShortcutStore.getState().sheet.surface;
+  };
+  afterEach(() => {
+    window.history.replaceState(null, "", "/");
+    useShortcutStore.getState().closeSheet();
+  });
+
+  it("offers no page keys, except the annotate workspace's own", () => {
+    expect(surfaceAt(`/dashboard/develop/${TS}?tab=experiments`)).toBeNull();
+    expect(surfaceAt(`/dashboard/develop/experiment/${TS}/summary`)).toBeNull();
+    expect(surfaceAt("/dashboard/annotations/queues/q1/annotate")).toBe(
+      "review",
+    );
+  });
+});
+
 describe("routeSurface", async () => {
   const { surfaceForRoute } = await import("../routeSurface");
   const TS = "d5a1e7c2-0b3f-4a8d-9e61-1c2b3a4d5e06";

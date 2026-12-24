@@ -114,6 +114,7 @@ from model_hub.services.column_service import (
     create_run_prompt_column,
     update_column_for_rerun,
 )
+from model_hub.services.dataset_row_state import shown_rows
 from model_hub.services.dataset_summary_scope import resolve_summary_row_ids
 from model_hub.services.provider_key_auth import cleared_auth_state, replaces_saved_key
 from model_hub.services.run_prompt_ownership import (
@@ -2792,7 +2793,7 @@ PREVIEW_RUN_PROMPT_ROW_TIMEOUT_SECONDS = 25.0
 PREVIEW_RUN_PROMPT_MIN_ROW_TIMEOUT_SECONDS = 1.0
 PREVIEW_RUN_PROMPT_TIMEOUT_MESSAGE = (
     "Error: Preview timed out before this row could complete. "
-    "Try testing fewer rows or a faster model."
+    "Try testing fewer rows or a faster model. Running the column waits longer."
 )
 
 
@@ -2906,8 +2907,13 @@ class PreviewRunPromptColumnView(APIView):
                         [PREVIEW_RUN_PROMPT_TIMEOUT_MESSAGE] * remaining_rows
                     )
                     break
+                # The rows left share the time left, so one row may use all of it.
                 row_timeout = min(
-                    PREVIEW_RUN_PROMPT_ROW_TIMEOUT_SECONDS, remaining_seconds
+                    remaining_seconds,
+                    max(
+                        PREVIEW_RUN_PROMPT_ROW_TIMEOUT_SECONDS,
+                        remaining_seconds / (len(rows) - len(responses)),
+                    ),
                 )
                 try:
                     output_format = config.get("output_format", "string")
@@ -2975,7 +2981,15 @@ class PreviewRunPromptColumnView(APIView):
                     )
                     break
                 except Exception as e:
-                    responses.append(str(e))
+                    # The handlers reword a provider's timeout, so go by the clock.
+                    row_seconds = remaining_seconds - (
+                        preview_deadline - _preview_monotonic()
+                    )
+                    responses.append(
+                        PREVIEW_RUN_PROMPT_TIMEOUT_MESSAGE
+                        if row_seconds >= row_timeout
+                        else str(e)
+                    )
                     value_infos = {"metadata": {"usage": {}, "cost": {}}}
             return self._gm.success_response(
                 {
@@ -3144,38 +3158,40 @@ class EditRunPromptColumnView(APIView):
                     status=None,  # Don't update status here
                 )
 
-                # Store run_prompter id for triggering workflow after transaction
                 run_prompter_id = str(run_prompter.id)
 
-            # Directly trigger the Temporal workflow after transaction commits
-            from model_hub.tasks.run_prompt import process_prompts_single
+                # Start the job before the commit: its worker waits for this
+                # transaction (process_editing_prompt), and a job that cannot be
+                # started leaves the prompt and its answers as they were.
+                from model_hub.tasks.run_prompt import process_prompts_single
 
-            try:
-                result = process_prompts_single.apply_async(
-                    args=(
-                        {
-                            "type": "editing",
-                            "prompt_id": run_prompter_id,
-                            "revision": run_prompter.updated_at.isoformat(),
-                        },
+                try:
+                    result = process_prompts_single.apply_async(
+                        args=(
+                            {
+                                "type": "editing",
+                                "prompt_id": run_prompter_id,
+                                "revision": run_prompter.updated_at.isoformat(),
+                            },
+                        )
                     )
-                )
-                logger.info(
-                    "run_prompt_edit_workflow_started",
-                    run_prompt_id=run_prompter_id,
-                    workflow_id=str(result.id) if result else "None",
-                )
-            except Exception as e:
-                logger.exception(
-                    "run_prompt_edit_workflow_start_failed",
-                    run_prompt_id=run_prompter_id,
-                    error=str(e),
-                )
-                # Dispatch may have succeeded before the response failed. Leave
-                # this revision visible to its worker or the recovery sweep.
-                return self._gm.internal_server_error_response(
-                    "Failed to start run prompt workflow"
-                )
+                    logger.info(
+                        "run_prompt_edit_workflow_started",
+                        run_prompt_id=run_prompter_id,
+                        workflow_id=str(result.id) if result else "None",
+                    )
+                except Exception as e:
+                    logger.exception(
+                        "run_prompt_edit_workflow_start_failed",
+                        run_prompt_id=run_prompter_id,
+                        error=str(e),
+                    )
+                    # If it did start before the error, its revision never
+                    # exists and the worker skips it.
+                    transaction.set_rollback(True)
+                    return self._gm.internal_server_error_response(
+                        "Failed to start run prompt workflow"
+                    )
 
             return self._gm.success_response("Run prompt column updated successfully")
 
@@ -3742,6 +3758,9 @@ class LiteLLMModelVoicesView(APIView):
             )
 
             if not model_info:
+                # A saved speech prompt may name a model the picker hides.
+                model_info = model_manager.find_hidden_model(model_name)
+            if not model_info:
                 return self._gm.not_found(f"Model '{model_name}' not found")
 
             # Extract voice and format information
@@ -3895,22 +3914,22 @@ class RunPromptForRowsView(APIView):
             run_prompt = None
             if selected_all_rows:
                 run_prompt = RunPrompter.objects.get(id=run_prompt_ids[0])
-                if row_ids and len(row_ids) > 0:
-                    row_ids = list(
+                # The rows the unfiltered grid shows, minus the unticked ones.
+                row_ids = list(
+                    shown_rows(
                         Row.objects.filter(dataset=run_prompt.dataset, deleted=False)
-                        .exclude(id__in=row_ids)
-                        .values_list("id", flat=True)
                     )
-                else:
-                    row_ids = list(
-                        Row.objects.filter(
-                            dataset=run_prompt.dataset, deleted=False
-                        ).values_list("id", flat=True)
-                    )
-            revisions = queue_prompt_rows(run_prompt_ids, row_ids)
-            run_all_prompts_task.apply_async(
-                args=(run_prompt_ids, row_ids), kwargs={"revisions": revisions}
-            )
+                    .exclude(id__in=row_ids or [])
+                    .values_list("id", flat=True)
+                )
+            # One unit: a job that cannot be started leaves the answers in place.
+            with transaction.atomic():
+                revisions = queue_prompt_rows(run_prompt_ids, row_ids)
+                # The prompts hold the rows (queued_row_ids). Sent along as well,
+                # a large selection would not fit in one job.
+                run_all_prompts_task.apply_async(
+                    args=(run_prompt_ids, []), kwargs={"revisions": revisions}
+                )
             return self._gm.success_response(
                 {"success": "Run prompts queued for processing."}
             )
@@ -3923,8 +3942,6 @@ class RunPromptForRowsView(APIView):
 @temporal_activity(time_limit=4 * 3600, queue="tasks_l", max_retries=5, retry_delay=60)
 def run_all_prompts_task(run_prompt_ids, row_ids, revisions=None):
     """Run selected rows through the same lease/ownership path as full runs."""
-    from django.utils.dateparse import parse_datetime
-
     from model_hub.tasks.run_prompt import process_editing_prompt
 
     # Compatibility for activities queued before revisions were included.
@@ -3943,15 +3960,9 @@ def run_all_prompts_task(run_prompt_ids, row_ids, revisions=None):
             }
         revisions = queue_prompt_rows(run_prompt_ids, row_ids, **legacy_request)
     for run_prompt_id in run_prompt_ids:
+        # This job can start before the request that queued it commits. The
+        # revision is compared under the prompt's lock, which waits for that; a
+        # prompt that was changed since, or never committed, is skipped there.
         revision = revisions.get(str(run_prompt_id))
-        revision_at = parse_datetime(revision) if revision else None
-        if (
-            revision_at is None
-            or not RunPrompter.objects.filter(
-                id=run_prompt_id,
-                status=StatusType.RUNNING.value,
-                updated_at=revision_at,
-            ).exists()
-        ):
-            continue
-        process_editing_prompt(run_prompt_id, row_ids=row_ids, revision=revision)
+        if revision:
+            process_editing_prompt(run_prompt_id, row_ids=row_ids, revision=revision)

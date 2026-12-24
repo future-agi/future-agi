@@ -18,6 +18,7 @@ from model_hub.services.results_root_causes import (
     pinned_score_passes,
 )
 from model_hub.services.row_failures import coded_message
+from model_hub.services.trial_reducers import reducer_key
 from tracer.utils.trace_ids import stored_trace_id
 
 MAX_RESPONSE_BYTES = 8 * 1024 * 1024
@@ -673,6 +674,8 @@ def per_try_aggregates(rows, run_id, key, binding, k):
     mode        the most common verdict of the row's scored tries (1 pass,
                 0 fail; a tie is a fail)
     max         the best assessed value of the row's tries
+    median      the middle of the row's assessed values, an errored try as 0
+                (the page's Median is the middle of the rows' values instead)
     pass_at_k   1 when at least one of the row's tries passed
     pass_hat_k  1 when every one of the row's tries passed; each row is read
                 against its own planned tries, so a row with a try that did
@@ -681,7 +684,7 @@ def per_try_aggregates(rows, run_id, key, binding, k):
     Errored and infrastructure-failed tries count as failed tries for
     pass_at_k, pass_hat_k and at_least (row_tries). A row none of whose tries
     counts is left out. An evaluation with no pass/fail rule has no verdicts:
-    only max has a value. On a pass/fail evaluation an assessed value other
+    only max and median have a value. On a pass/fail evaluation an assessed value other
     than 0 or 1 is unknown for every one of them. `k` is the most tries a
     row of the run holds.
     Each entry is {value, n (rows counted), ci95}: a share carries its
@@ -695,7 +698,7 @@ def per_try_aggregates(rows, run_id, key, binding, k):
         metric_shape(binding)["output_type"] == "pass_fail"
         or binding.get("output_type_normalized") in PASS_FAIL_OUTPUTS
     )
-    best, mode, at_k, hat_k = [], [], [], []
+    best, middle, mode, at_k, hat_k = [], [], [], [], []
     at_least = {n: [] for n in range(1, min(max(k, 1), AT_LEAST_MAX) + 1)}
     for row in rows:
         cell = row["results"].get(run_id)
@@ -706,6 +709,9 @@ def per_try_aggregates(rows, run_id, key, binding, k):
         values, judged, tried = row_tries(trials, key, binary=pass_fail)
         if values:
             best.append(max(values))
+        errored = sum(trial.get("status") == "error" for trial in trials)
+        if values or errored:
+            middle.append(median([*values, *[0.0] * errored]))
         if not has_rule:
             continue
         if judged:
@@ -718,18 +724,18 @@ def per_try_aggregates(rows, run_id, key, binding, k):
                 hat_k.append(1 if passes == len(tried) else 0)
             for n, shares in at_least.items():
                 shares.append(1 if passes >= n else 0)
-    best_value = mean(best)
+
+    def of_values(rows):
+        value = mean(rows)
+        interval = (
+            wilson_interval(value, len(rows)) if pass_fail else mean_interval(rows)
+        )
+        return {"value": value, "n": len(rows), "ci95": interval}
+
     return {
         "mode": _share_of(mode),
-        "max": {
-            "value": best_value,
-            "n": len(best),
-            "ci95": (
-                wilson_interval(best_value, len(best))
-                if pass_fail
-                else mean_interval(best)
-            ),
-        },
+        "max": of_values(best),
+        "median": of_values(middle),
         "pass_at_k": _share_of(at_k),
         "pass_hat_k": _share_of(hat_k),
         **{f"at_least:{n}": _share_of(shares) for n, shares in at_least.items()},
@@ -755,9 +761,27 @@ def summary(selection):
         for run in selection.runs
     }
     bindings = getattr(selection, "bindings", None) or {}
+    runs = []
+    progress = progress_by_run(selection.runs, items=selection.items.values())
+    for run in selection.runs:
+        counts = {}
+        for (rid, _, _), item in selection.items.items():
+            if rid == str(run.id):
+                counts[item.status] = counts.get(item.status, 0) + 1
+        runs.append(project_run(run, counts=counts, progress=progress[str(run.id)]))
+    # How each run reads a row's tries, when it set anything but their mean.
+    own = {
+        run["run_id"]: run["trial_reducer"]
+        for run in runs
+        if reducer_key(run["trial_reducer"])
+    }
     aggregates = {}
     for definition in defs:
         key = definition["key"]
+        # The page's default reading of this column: each run by its own rule.
+        definition["run_reducers"] = {
+            rid: own[rid] for rid in definition["runs"] if rid in own
+        }
         # The page offers the per-try aggregates when a run in view plays
         # more than one try per row.
         definition["trials_k"] = max(
@@ -797,15 +821,9 @@ def summary(selection):
                 "reducers": per_try_aggregates(
                     selection.rows, rid, key, bindings.get(rid, {}).get(key), tries[rid]
                 ),
+                # The entry of `reducers` the run itself is read by; None: `value`.
+                "run_reducer": reducer_key(own.get(rid)),
             }
-    runs = []
-    progress = progress_by_run(selection.runs, items=selection.items.values())
-    for run in selection.runs:
-        counts = {}
-        for (rid, _, _), item in selection.items.items():
-            if rid == str(run.id):
-                counts[item.status] = counts.get(item.status, 0) + 1
-        runs.append(project_run(run, counts=counts, progress=progress[str(run.id)]))
     return {
         "runs": runs,
         "metrics": defs,

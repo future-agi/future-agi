@@ -74,7 +74,7 @@ def _build_harness(row_ids, cells_by_row=None, *, fail_on_chunk=None):
             self._ids = ids
             self._is_stream = is_stream
 
-        def order_by(self, _field):
+        def order_by(self, *_fields):
             return self
 
         def values_list(self, field, flat=False):

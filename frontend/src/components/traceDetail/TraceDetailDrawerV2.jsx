@@ -48,9 +48,18 @@ import {
   useDeleteSavedView,
   useReorderSavedViews,
   getOwnViewNames,
-  DEFAULT_VIEW_NAME,
+  defaultViewNameFor,
   findOwnDefaultView,
 } from "src/api/project/saved-views";
+import { TRACE_DRAWER_TAB_TYPE } from "src/api/project/saved-view-types";
+import {
+  completeDrawerView,
+  findSharedDrawerDefault,
+  readOwnDrawerView,
+  readTakenOverDefault,
+  rememberTakenOverDefault,
+  takesOverSharedDefault,
+} from "./sharedDrawerView";
 import { useAuthContext } from "src/auth/hooks";
 import { useResponsive } from "src/hooks/use-responsive";
 import SpanTreeTimeline from "./SpanTreeTimeline";
@@ -636,14 +645,10 @@ const TraceDetailDrawerV2 = ({
 
   // Display panel state — load defaults from localStorage
   const storageKey = `trace-view-default-${projectId}`;
-  const savedDefault = useMemo(() => {
-    try {
-      const raw = localStorage.getItem(storageKey);
-      return raw ? JSON.parse(raw) : null;
-    } catch {
-      return null;
-    }
-  }, [storageKey]);
+  const savedDefault = useMemo(
+    () => readOwnDrawerView(storageKey),
+    [storageKey],
+  );
 
   const [displayAnchorEl, setDisplayAnchorEl] = useState(null);
   const [spanTypeFilter, setSpanTypeFilter] = useState(
@@ -729,20 +734,62 @@ const TraceDetailDrawerV2 = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [customViews, activeDrawerTab]);
 
+  const applyDrawerView = useCallback((view) => {
+    const next = completeDrawerView(view);
+    setViewMode(next.viewMode);
+    setSpanTypeFilter(next.spanTypeFilter);
+    setVisibleMetrics(next.visibleMetrics);
+    setShowAgentGraph(next.showAgentGraph);
+    setSpanFilters(next.filters);
+  }, []);
+
+  // The display a member set for everyone. The views arrive after the drawer
+  // opens, so it is taken over then, and each version is looked at once: a
+  // change made in the open drawer is never undone by it.
+  const sharedDefault = useMemo(
+    () => (readOnly ? null : findSharedDrawerDefault(customViews)),
+    [customViews, readOnly],
+  );
+  const lookedAtSharedRef = React.useRef(null);
+  useEffect(() => {
+    if (!sharedDefault || activeDrawerTab !== "trace") return;
+    const version = `${projectId}|${sharedDefault.at}`;
+    if (lookedAtSharedRef.current === version) return;
+    lookedAtSharedRef.current = version;
+    const current = {
+      viewMode,
+      spanTypeFilter,
+      visibleMetrics,
+      showAgentGraph,
+      filters: spanFilters,
+    };
+    const takenOver = readTakenOverDefault(projectId);
+    if (
+      !takesOverSharedDefault({ shared: sharedDefault, takenOver, current })
+    ) {
+      return;
+    }
+    rememberTakenOverDefault(projectId, sharedDefault);
+    applyDrawerView(sharedDefault.view);
+  }, [
+    sharedDefault,
+    activeDrawerTab,
+    projectId,
+    viewMode,
+    spanTypeFilter,
+    visibleMetrics,
+    showAgentGraph,
+    spanFilters,
+    applyDrawerView,
+  ]);
+
   // Apply saved view config when switching tabs
   const handleTabChange = useCallback(
     (tabId) => {
       setActiveDrawerTab(tabId);
       if (tabId === "trace") {
-        // Reset to user's default or hardcoded default
-        const def = savedDefault || DEFAULT_VIEW_CONFIG;
-        setViewMode(def.viewMode || "tree");
-        setSpanTypeFilter(def.spanTypeFilter ?? null);
-        setVisibleMetrics(
-          def.visibleMetrics || DEFAULT_VIEW_CONFIG.visibleMetrics,
-        );
-        setShowAgentGraph(def.showAgentGraph ?? true);
-        setSpanFilters(def.filters || []);
+        // Back to the person's own display, as the Trace tab last stored it.
+        applyDrawerView(readOwnDrawerView(storageKey));
         return;
       }
       const tab = drawerTabs.find((t) => t.id === tabId);
@@ -757,7 +804,7 @@ const TraceDetailDrawerV2 = ({
         setSpanFilters(tab.config.filters || []);
       }
     },
-    [drawerTabs, savedDefault],
+    [drawerTabs, storageKey, applyDrawerView],
   );
 
   // Auto-save display settings when they change (debounced)
@@ -804,15 +851,19 @@ const TraceDetailDrawerV2 = ({
     updateSavedView,
   ]);
 
-  // Reset view to defaults
+  // Reset view to the default for everyone, or the built-in one
   const handleResetView = useCallback(() => {
-    setViewMode(DEFAULT_VIEW_CONFIG.viewMode);
-    setSpanTypeFilter(DEFAULT_VIEW_CONFIG.spanTypeFilter);
-    setVisibleMetrics(DEFAULT_VIEW_CONFIG.visibleMetrics);
-    setShowAgentGraph(DEFAULT_VIEW_CONFIG.showAgentGraph);
-  }, []);
+    const def = sharedDefault?.view ?? DEFAULT_VIEW_CONFIG;
+    setViewMode(def.viewMode);
+    setSpanTypeFilter(def.spanTypeFilter);
+    setVisibleMetrics(def.visibleMetrics);
+    setShowAgentGraph(def.showAgentGraph);
+    // The filters a default has are part of it; without any, the person's stay.
+    if (def.filters?.length) setSpanFilters(def.filters);
+  }, [sharedDefault]);
 
-  // "Set default for everyone" — make current view project-visible
+  // "Set default for everyone" — on the Trace tab, the display members who
+  // have not changed theirs get; on a saved view, the view becomes shared.
   const handleSetDefaultView = useCallback(() => {
     if (readOnly) return;
     const onDone = {
@@ -836,21 +887,40 @@ const TraceDetailDrawerV2 = ({
     }
 
     const config = {
-      display: { viewMode, spanTypeFilter, visibleMetrics, showAgentGraph },
-      filters: spanFilters,
+      display: {
+        viewMode,
+        spanTypeFilter,
+        visibleMetrics,
+        showAgentGraph,
+        filters: spanFilters,
+      },
     };
 
-    // Adopt the user's own default for this drawer's tab_type ("traces").
-    // Scoped to the current user so we never overwrite a teammate's shared
-    // default (a blind create would 400 on the name).
+    const onShared = {
+      ...onDone,
+      onSuccess: (response) => {
+        // The person who set it follows it like everyone else, so a later
+        // default of a teammate reaches them too.
+        const at = response?.data?.result?.updated_at;
+        if (at) {
+          rememberTakenOverDefault(projectId, { at, view: config.display });
+        }
+        onDone.onSuccess();
+      },
+    };
+
+    // The drawer's own tab type: a "traces" view belongs to the trace list,
+    // whose "Default View" this would overwrite. Adopt the user's own drawer
+    // default (a blind create would 400 on the name); a teammate's is never
+    // overwritten, the one set last counts.
     const existingDefault = findOwnDefaultView(customViews, {
-      tabType: "traces",
+      tabType: TRACE_DRAWER_TAB_TYPE,
       userId: user?.id,
     });
     if (existingDefault) {
       updateSavedView(
         { id: existingDefault.id, visibility: "project", config },
-        onDone,
+        onShared,
       );
       return;
     }
@@ -858,12 +928,12 @@ const TraceDetailDrawerV2 = ({
     createSavedView(
       {
         project_id: projectId,
-        name: DEFAULT_VIEW_NAME,
-        tab_type: "traces",
+        name: defaultViewNameFor(TRACE_DRAWER_TAB_TYPE),
+        tab_type: TRACE_DRAWER_TAB_TYPE,
         visibility: "project",
         config,
       },
-      onDone,
+      onShared,
     );
   }, [
     activeDrawerTab,
@@ -1118,6 +1188,8 @@ const TraceDetailDrawerV2 = ({
           case "is":
             return matchValues.some((v) => sVal === v);
           case "is_not":
+          case "not_equals":
+          case "not_in":
             return matchValues.every((v) => sVal !== v);
           case "contains":
             return matchValues.some((v) => sVal.includes(v));
@@ -2345,6 +2417,12 @@ const TraceDetailDrawerV2 = ({
               setDeleteTraceOpen(false);
               refreshParentGrid?.();
               onClose?.();
+            }}
+            onOutcomeUnknown={() => {
+              // The server may still be deleting it: only the list is read
+              // again, the drawer stays open on the trace.
+              setDeleteTraceOpen(false);
+              refreshParentGrid?.();
             }}
           />
         )}

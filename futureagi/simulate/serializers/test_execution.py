@@ -42,6 +42,7 @@ from simulate.utils.recording_visibility import (
     without_urls,
 )
 from simulate.utils.scenario_rows import org_cells, org_columns, org_rows
+from simulate.utils.template_rows import is_detached_from_template_row
 from simulate.utils.test_execution_utils import canonical_scenario_column_name
 from tracer.models.observability_provider import ProviderChoices
 from tracer.serializers.filters import (
@@ -1319,7 +1320,7 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
             return {}
 
         # Reconciled external calls must never leak unrelated template row cells.
-        if call_metadata.get("persona_attribution") in ("mapped", "unknown"):
+        if is_detached_from_template_row(call_metadata, obj):
             row_data = call_metadata.get("row_data")
             if not isinstance(row_data, dict):
                 return {}

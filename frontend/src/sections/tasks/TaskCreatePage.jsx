@@ -10,6 +10,7 @@ import { useNavigate } from "react-router";
 import { useSearchParams } from "react-router-dom";
 import axios, { endpoints } from "src/utils/axios";
 import { enqueueSnackbar } from "src/components/snackbar";
+import { withoutFieldName } from "src/sections/common/EvalsTasks/task_execution";
 import { formatDate } from "src/utils/report-utils";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
 import { isUUID } from "src/utils/utils";
@@ -108,6 +109,11 @@ const TaskCreatePage = () => {
     // The default range above is twelve months; a preselected one isn't ours.
     datePreset: preselectedStartDate || preselectedEndDate ? "Custom" : "12M",
     runType: "historical",
+    // Null is "not set": sent only once someone fills it in.
+    weekly_spend_limit_usd: null,
+    run_condition: null,
+    webhook_url: null,
+    webhook_condition: null,
   };
 
   // A draft without a preset would inherit the 12M default from the spread
@@ -180,7 +186,7 @@ const TaskCreatePage = () => {
     },
     onError: (err) => {
       enqueueSnackbar(
-        getSafeActionErrorMessage(err, creationUnconfirmed),
+        withoutFieldName(getSafeActionErrorMessage(err, creationUnconfirmed)),
         { variant: "error" },
       );
     },

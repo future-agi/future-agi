@@ -14,6 +14,7 @@ import { NULL_OPERATORS } from "src/components/ComplexFilter/common";
 import { hydrateStoredFilterList } from "src/api/contracts/filter-contract";
 import { ID_ONLY_FIELDS } from "src/sections/projects/LLMTracing/idFields";
 import { readEvalTaskDetail } from "./task_detail_read";
+import { conditionToForm } from "./task_webhook";
 
 // Operator categories shared by the task filter wire builders (validation.js,
 // TaskLivePreview) and TaskFilterBar.
@@ -311,6 +312,17 @@ export const getDefaultTaskValues = (data, observeId) => {
         }),
       ),
       endDate: formatDate(endOfToday()),
+      // Null is "never set": such a field is left out of the next save.
+      weekly_spend_limit_usd: data?.weekly_spend_limit_usd ?? null,
+      run_condition: conditionToForm(data?.run_condition),
+      run_condition_saved: Boolean(data?.run_condition),
+      // The saved address is never read back, only whether there is one.
+      webhook_saved: Boolean(data?.webhook_configured),
+      webhook_condition: conditionToForm(data?.webhook_condition),
+      webhook_signing_secret: data?.webhook_signing_secret ?? null,
+      webhook_url: null,
+      webhook_replace: false,
+      webhook_clear: false,
     };
 
     if (data?.run_type != "continuous") {

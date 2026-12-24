@@ -23,6 +23,12 @@ from tfc.temporal.schedules.agentcc_managed import AGENTCC_MANAGED_SCHEDULES
 from tfc.temporal.schedules.agentcc_mcp_approvals import (
     AGENTCC_MCP_APPROVAL_SCHEDULES,
 )
+from tfc.temporal.schedules.agentcc_mcp_credentials import (
+    AGENTCC_MCP_CREDENTIAL_SCHEDULES,
+)
+from tfc.temporal.schedules.agentcc_mcp_revisions import (
+    AGENTCC_MCP_REVISION_SCHEDULES,
+)
 from tfc.temporal.schedules.agentcc_retention import AGENTCC_RETENTION_SCHEDULES
 from tfc.temporal.schedules.attachment_lifecycle import (
     ATTACHMENT_LIFECYCLE_SCHEDULES,
@@ -75,6 +81,8 @@ ALL_SCHEDULES = [
     *AGENTCC_MANAGED_SCHEDULES,
     *AGENTCC_KEY_ROTATION_SCHEDULES,
     *AGENTCC_MCP_APPROVAL_SCHEDULES,
+    *AGENTCC_MCP_CREDENTIAL_SCHEDULES,
+    *AGENTCC_MCP_REVISION_SCHEDULES,
     *MARKETPLACE_SCHEDULES,
     *AGENTCC_RETENTION_SCHEDULES,
     *DATA_RETENTION_SCHEDULES,
@@ -178,6 +186,8 @@ __all__ = [
     "AGENTCC_KEY_NOTICE_SCHEDULES",
     "AGENTCC_MANAGED_SCHEDULES",
     "AGENTCC_MCP_APPROVAL_SCHEDULES",
+    "AGENTCC_MCP_CREDENTIAL_SCHEDULES",
+    "AGENTCC_MCP_REVISION_SCHEDULES",
     "get_ee_cloud_schedules",
     "get_all_schedules",
     "MARKETPLACE_SCHEDULES",

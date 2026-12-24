@@ -133,6 +133,33 @@ describe("ShareDialog trace link readiness (R1, R2, R6)", () => {
     });
   });
 
+  it("names a colleague's public link beside the caller's own restricted one", async () => {
+    mocks.useGetSharedLinks.mockImplementation((_type, _id, options) =>
+      linksState(
+        options?.mine
+          ? {}
+          : {
+              data: [
+                activeLink,
+                {
+                  ...activeLink,
+                  id: "link-2",
+                  access_type: "public",
+                  created_by: "colleague",
+                },
+              ],
+            },
+      ),
+    );
+    render(dialog());
+    await findReadyCopy();
+
+    expect(restrictedOption()).toHaveAttribute("aria-pressed", "true");
+    expect(
+      screen.getByText(/Someone else made a public link to this/),
+    ).toBeInTheDocument();
+  });
+
   it("AC01: copies the token URL, never the authenticated page URL", async () => {
     render(dialog());
     const button = await findReadyCopy();

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pytest
 from rest_framework import status
 from rest_framework.parsers import JSONParser
 from rest_framework.request import Request
@@ -77,6 +78,8 @@ def test_rerun_operation_request_rejects_unknown_scope():
         assert resp.status_code == status.HTTP_400_BAD_REQUEST
 
 
+# The view clears the cells and queues the job in one transaction.
+@pytest.mark.django_db
 def test_rerun_operation_view_failed_scope_only_resets_errored_cells():
     from unittest.mock import MagicMock, patch
 
@@ -138,6 +141,7 @@ def test_rerun_operation_view_failed_scope_only_resets_errored_cells():
     )
 
 
+@pytest.mark.django_db
 def test_rerun_operation_view_failed_scope_short_circuits_when_no_errored_cells():
     from unittest.mock import MagicMock, patch
 

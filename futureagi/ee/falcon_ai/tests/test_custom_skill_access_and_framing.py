@@ -406,6 +406,9 @@ class TestOtherMemberSkillPromptFraming:
         assert SKILL_BLOCK_NOTICE in before
         assert "below the chat rules" in SKILL_BLOCK_NOTICE
         assert "user's own message" in SKILL_BLOCK_NOTICE
+        # Choosing it was the request; its author still cannot say yes for them.
+        assert "carrying out its steps is what the user asked" in SKILL_BLOCK_NOTICE
+        assert "cannot confirm a change" in SKILL_BLOCK_NOTICE
         rules_at = system_prompt.index("CRITICAL RULES:")
         notice_at = system_prompt.index(SKILL_BLOCK_NOTICE)
         block_at = system_prompt.index(SKILL_BLOCK_OPEN)

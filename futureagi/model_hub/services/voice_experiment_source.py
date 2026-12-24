@@ -42,7 +42,26 @@ VOICE_AGENT_UNAVAILABLE = (
     "The voice agent or scenario is no longer available in this workspace."
 )
 
+CALLS_NOT_PLACED = (
+    "This server has no worker that places one call per dataset row, so a voice "
+    "agent can't run in an experiment. Run it from Simulate instead."
+)
+# The schedule that places the calls start_call queues.
+PLACING_ACTIVITY = "create_call_executions"
+
 _TERMINAL = {"completed", "failed", "cancelled"}
+
+
+def calls_are_placed():
+    """Whether a worker of this server places the calls that start_call queues.
+
+    Without one every row would wait for its deadline and fail.
+    """
+    from tfc.temporal.schedules.simulate import SIMULATE_SCHEDULES
+
+    return any(
+        schedule.activity_name == PLACING_ACTIVITY for schedule in SIMULATE_SCHEDULES
+    )
 
 
 def is_voice(config):

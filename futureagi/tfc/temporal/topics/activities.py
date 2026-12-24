@@ -159,6 +159,7 @@ def run_preview(input: TopicSetupInput, discover) -> dict:
             naming_language=config.naming_language if config else "",
             sample_size=input.sample_size,
             basic_only=config is None or config.basic_only,
+            reading_model=(config.reading_model if config else "") or "fast",
             spend=spend,
         )
     except discover.EmbeddingsUnavailable:
@@ -169,6 +170,18 @@ def run_preview(input: TopicSetupInput, discover) -> dict:
         if exc.code == LICENSE:
             raise _denied() from None
         raise _failure("model_unavailable") from None
+    if config is not None and not config.basic_only:
+        from ee.agenthub.topics import billing
+
+        # Before the result is kept: a preview kept is never run again. The id
+        # follows the preview, so a retried step is charged once.
+        billing.charge_units(
+            project.organization,
+            project,
+            found["summarised"],
+            spend,
+            f"preview:{input.preview_id}",
+        )
     setup_preview.finish(
         input.preview_id,
         found,

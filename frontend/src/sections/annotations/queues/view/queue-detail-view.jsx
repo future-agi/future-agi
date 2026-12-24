@@ -45,12 +45,18 @@ import AddItemsDialog from "../items/add-items-dialog";
 import QueueSettingsTab from "./queue-settings-tab";
 import QueueAnalyticsTab from "./queue-analytics-tab";
 import QueueAgreementTab from "./queue-agreement-tab";
+import PairwiseResultsSummary from "./pairwise-results-summary";
 import ExportToDatasetDialog from "./export-to-dataset-dialog";
 import AutomationRulesTab from "./automation-rules-tab";
 import { paths } from "src/routes/paths";
 import { enqueueSnackbar } from "src/components/snackbar";
 import { SS_KEY_USER_ID } from "src/utils/sessionKeys";
-import { QUEUE_ROLES, hasQueueRole, isQueueAnnotatorRole } from "../constants";
+import {
+  QUEUE_ROLES,
+  hasQueueRole,
+  isPairwiseQueue,
+  isQueueAnnotatorRole,
+} from "../constants";
 import {
   canOpenSubmissionWorkspace,
   resolveQueueItemWorkspaceMode,
@@ -145,6 +151,7 @@ export default function QueueDetailView() {
     return annotators.find((a) => String(a.user_id) === currentUserId) || null;
   }, [queue, user, currentUserId]);
 
+  const isPairwise = isPairwiseQueue(queue);
   const isManager = hasQueueRole(myQueueMembership, QUEUE_ROLES.MANAGER);
   const canAnnotateQueue =
     hasQueueRole(myQueueMembership, QUEUE_ROLES.ANNOTATOR) || isManager;
@@ -580,6 +587,13 @@ export default function QueueDetailView() {
       )}
       {currentTab === "analytics" && (
         <Box sx={{ px: 3, overflow: "auto", flex: 1 }}>
+          {/* The votes are read by queue members only, as the server has it. */}
+          {isPairwise && myQueueMembership && (
+            <PairwiseResultsSummary
+              queueId={queueId}
+              canViewSubmissions={canViewSubmissions}
+            />
+          )}
           <QueueAnalyticsTab queueId={queueId} />
         </Box>
       )}
@@ -645,24 +659,27 @@ export default function QueueDetailView() {
                   showClear={false}
                   sx={{ minWidth: 160, flex: "1 1 170px" }}
                 />
-                <FormSearchSelectFieldState
-                  size="small"
-                  value={filters.source_type}
-                  onChange={(e) =>
-                    handleMultiFilterChange("source_type", e.target.value)
-                  }
-                  options={ITEM_SOURCE_FILTER_OPTIONS.map((o) => ({
-                    label: o.label,
-                    value: o.value,
-                  }))}
-                  placeholder="All Sources"
-                  multiple
-                  checkbox
-                  selectAll
-                  multipleAllLabel="All Sources"
-                  showClear={false}
-                  sx={{ minWidth: 160, flex: "1 1 170px" }}
-                />
+                {/* Every item of a pairwise queue is a pair. */}
+                {!isPairwise && (
+                  <FormSearchSelectFieldState
+                    size="small"
+                    value={filters.source_type}
+                    onChange={(e) =>
+                      handleMultiFilterChange("source_type", e.target.value)
+                    }
+                    options={ITEM_SOURCE_FILTER_OPTIONS.map((o) => ({
+                      label: o.label,
+                      value: o.value,
+                    }))}
+                    placeholder="All Sources"
+                    multiple
+                    checkbox
+                    selectAll
+                    multipleAllLabel="All Sources"
+                    showClear={false}
+                    sx={{ minWidth: 160, flex: "1 1 170px" }}
+                  />
+                )}
                 {queue?.requires_review && (
                   <FormSearchSelectFieldState
                     size="small"
@@ -756,7 +773,7 @@ export default function QueueDetailView() {
                     startIcon={<Iconify icon="solar:add-linear" />}
                     onClick={() => setAddDialogOpen(true)}
                   >
-                    Add Items
+                    {isPairwise ? "Add pair" : "Add Items"}
                   </Button>
                 )}
               </Stack>
@@ -774,6 +791,7 @@ export default function QueueDetailView() {
               }}
             >
               <QueueItemsEmpty
+                isPairwise={isPairwise}
                 onAddClick={
                   isManager ? () => setAddDialogOpen(true) : undefined
                 }

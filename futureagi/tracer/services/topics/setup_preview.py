@@ -136,9 +136,13 @@ def recent(project_id, key: str) -> str | None:
     return str(preview_id)
 
 
-def scope_key(scope, unit: str) -> str:
-    """What makes two setup previews the same: their scope and unit."""
-    text = json.dumps({"scope": scope or [], "unit": unit}, sort_keys=True, default=str)
+def scope_key(scope, unit: str, reading=None) -> str:
+    """What makes two setup previews the same: their scope and unit and, when
+    a model reads them, how it does (``reading``)."""
+    same = {"scope": scope or [], "unit": unit}
+    if reading:
+        same["reading"] = reading
+    text = json.dumps(same, sort_keys=True, default=str)
     return hashlib.sha1(text.encode("utf-8"), usedforsecurity=False).hexdigest()
 
 

@@ -539,6 +539,35 @@ describe("Unit: Workbench save-before-run", () => {
     },
   );
 
+  it("runs the stored version over HTTP when the socket is unavailable", async () => {
+    await mount(false);
+    mocks.streamUrl = null;
+    axios.post.mockResolvedValue({});
+    axios.get.mockResolvedValue({
+      data: {
+        result: {
+          status: "completed",
+          executions_result: { output: ["new answer"] },
+        },
+      },
+    });
+    await act(async () => {
+      await context.saveAndRun(0);
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(axios.post).toHaveBeenCalledTimes(1);
+    const [url, payload] = axios.post.mock.calls[0];
+    expect(url).toBe("/prompts/prompt-1/run_template/");
+    expect(payload).toMatchObject({ version: "v1", is_run: "prompt" });
+    // Sending the configuration of a committed version would run a new draft.
+    expect(payload).not.toHaveProperty("prompt_config");
+    expect(axios.get).toHaveBeenLastCalledWith(
+      "/prompts/prompt-1/get-run-status/",
+      { params: { template_version: "v1" } },
+    );
+    expect(context.results[0].output[0].text).toBe("new answer");
+  });
+
   it.each([true, false])(
     "does not dispatch or overwrite the newly navigated prompt (save succeeds: %s)",
     async (succeeds) => {

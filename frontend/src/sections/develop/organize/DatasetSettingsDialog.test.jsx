@@ -207,7 +207,7 @@ describe("dataset settings", () => {
     expect(datasetCaps(true)).toMatchObject({
       settings: true,
       listFolders: true,
-      listStars: false,
+      listStars: true,
       listOrganize: true,
       listFilters: true,
     });

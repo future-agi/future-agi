@@ -9,6 +9,10 @@ import pytest
 from django.core.cache import cache
 from django.test import RequestFactory
 
+from accounts import aws_marketplace_utils as utils
+from accounts.models.aws_marketplace import AWSMarketplaceCustomer
+from accounts.models.organization import Organization
+from accounts.models.user import User
 from accounts.services.handoff_exchange import HandoffRefused, issue, redeem
 from accounts.views import aws_marketplace as views
 
@@ -79,6 +83,76 @@ def test_form_can_submit_after_redirect_code_expires():
     process.assert_called_once_with(
         "synthetic-purchase-session", "person@example.test", "Test Buyer"
     )
+
+
+# The previous release's web app never exchanges the redirect code. It sends the
+# code itself with the form, however long the buyer took to fill it in.
+def test_previous_web_app_submits_the_redirect_code_after_a_slow_form():
+    code = issue("aws_marketplace_onboarding", {"onboarding_token": "purchase"})
+    with (
+        patch("time.time", return_value=time.time() + 14 * 60),
+        patch.object(
+            views,
+            "process_aws_onboarding",
+            side_effect=[
+                ValueError("An account with this email already exists"),
+                "new@example.test",
+            ],
+        ) as process,
+    ):
+        assert signup(code, "existing@example.test").status_code == 400
+        assert signup(code, "new@example.test").status_code == 200
+        with pytest.raises(HandoffRefused):
+            redeem(code, "aws_marketplace_onboarding")
+    assert [call.args[0] for call in process.call_args_list] == ["purchase"] * 2
+
+
+@pytest.mark.django_db
+def test_previous_web_app_can_submit_again_after_a_server_error():
+    customer = AWSMarketplaceCustomer.objects.create(
+        customer_identifier="synthetic-retry-customer",
+        customer_aws_account_id="123456789012",
+        product_code="test-product",
+        organization=Organization.objects.create(name="Synthetic retry org"),
+    )
+    purchase = utils.create_onboarding_token(
+        customer, customer.customer_identifier, customer.product_code
+    )
+    code = issue("aws_marketplace_onboarding", {"onboarding_token": purchase})
+    buyers = User.objects.filter(email="buyer@corp.example")
+    with (
+        patch.object(utils, "_fetch_entitlements", return_value=[]),
+        patch(
+            "tfc.temporal.drop_in.start_activity",
+            side_effect=[TimeoutError("synthetic"), "started"],
+        ),
+    ):
+        failed = signup(code, "buyer@corp.example")
+        assert failed.status_code == 400
+        assert "Could not complete the marketplace sign-up." in str(failed.data)
+        assert not buyers.exists()
+        assert signup(code, "buyer@corp.example").status_code == 200
+        assert buyers.count() == 1
+        assert signup(code, "second@corp.example").status_code == 400
+    assert not User.objects.filter(email="second@corp.example").exists()
+
+
+def test_redirect_code_ends_with_the_purchase_session():
+    code = issue("aws_marketplace_onboarding", {"onboarding_token": "purchase"})
+    with patch("time.time", return_value=time.time() + 901):
+        response = signup(code)
+    assert response.status_code == 400
+    assert "Invalid or expired onboarding token" in str(response.data)
+
+
+def test_a_login_code_still_ends_after_a_minute():
+    code = issue("sso", {"access": "synthetic-access", "refresh": None})
+    with (
+        patch("time.time", return_value=time.time() + 61),
+        patch("accounts.services.handoff_exchange._binder_matches", return_value=True),
+        pytest.raises(HandoffRefused),
+    ):
+        redeem(code, "sso")
 
 
 def test_correcting_existing_email_reuses_form_attempt():

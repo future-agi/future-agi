@@ -2503,7 +2503,16 @@ FRONTEND_BASE_URL = (os.getenv("FRONTEND_URL", "").strip() or APP_BASE_URL).rstr
 
 # CORS: explicit origins, else the UI's own origins once it has a public URL,
 # else any origin (see tfc.utils.cors_defaults for why).
-from tfc.utils.cors_defaults import resolve_cors_policy  # noqa: E402
+from tfc.utils.cors_defaults import (  # noqa: E402
+    resolve_cors_policy,
+    wildcard_origin_regexes,
+)
+
+# What CSRF_TRUSTED_ORIGINS holds for the UI. The scheme of a bare APP_URL is a
+# guess: with ENV_TYPE=local behind a TLS proxy it is http, the browser's https.
+_cors_trusted_origins = _split_env("EXTRA_CSRF_ORIGINS")
+if APP_URL and not _APP_URL_SCHEME:
+    _cors_trusted_origins += [f"https://{APP_URL}", f"http://{APP_URL}"]
 
 CORS_ALLOW_ALL_ORIGINS, CORS_ALLOWED_ORIGINS = resolve_cors_policy(
     explicit_origins=_split_env("CORS_ALLOWED_ORIGINS"),
@@ -2512,8 +2521,13 @@ CORS_ALLOW_ALL_ORIGINS, CORS_ALLOWED_ORIGINS = resolve_cors_policy(
     frontend_base_url=FRONTEND_BASE_URL,
     base_url=BASE_URL,
     is_local=_is_local or DEBUG,
+    trusted_origins=_cors_trusted_origins,
 )
 CORS_ORIGIN_ALLOW_ALL = CORS_ALLOW_ALL_ORIGINS
+# Only for the derived list: explicit origins and regexes stay exactly as set.
+if not (CORS_ALLOW_ALL_ORIGINS or _cors_origins or CORS_ALLOWED_ORIGIN_REGEXES):
+    # In place: CORS_ORIGIN_REGEX_WHITELIST is the same list.
+    CORS_ALLOWED_ORIGIN_REGEXES.extend(wildcard_origin_regexes(_cors_trusted_origins))
 
 # Where SSO sends the browser back to the UI.
 default_next_url = f"{APP_BASE_URL}/dashboard/develop"
@@ -3361,8 +3375,15 @@ from . import refresh_cookie as _refresh_cookie  # noqa: E402
 MIDDLEWARE = _refresh_cookie.with_refresh_cookie_middleware(MIDDLEWARE)
 # One header more than the fixed-length tuple above, hence the ignore.
 CORS_ALLOW_HEADERS = _refresh_cookie.with_token_transport_header(CORS_ALLOW_HEADERS)  # type: ignore[assignment]
+# X-Request-ID: the web app shows it on an error, for support to look up.
 CORS_EXPOSE_HEADERS = list(
-    dict.fromkeys([*globals().get("CORS_EXPOSE_HEADERS", []), "X-FI-WS-Auth-Uid"])
+    dict.fromkeys(
+        [
+            *globals().get("CORS_EXPOSE_HEADERS", []),
+            "X-Request-ID",
+            "X-FI-WS-Auth-Uid",
+        ]
+    )
 )
 (
     FI_REFRESH_COOKIE_SAMESITE,

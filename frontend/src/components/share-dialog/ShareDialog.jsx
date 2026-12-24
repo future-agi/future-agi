@@ -30,6 +30,7 @@ import useShareExpiry, {
   formatExpiryLabel,
 } from "./useShareExpiry";
 import useCopyLink from "./useCopyLink";
+import OtherPublicLinks from "./OtherPublicLinks";
 
 /* ── AccessOption ─────────────────────────────── */
 
@@ -653,6 +654,11 @@ const ShareDialog = ({ open, onClose, resourceType, resourceId }) => {
               onClick={() => access.changeMode("restricted")}
             />
           </Stack>
+          <OtherPublicLinks
+            open={open}
+            resourceType={resourceType}
+            resourceId={resourceId}
+          />
 
           {/* ── Link Expiration ───────────────── */}
           <Stack

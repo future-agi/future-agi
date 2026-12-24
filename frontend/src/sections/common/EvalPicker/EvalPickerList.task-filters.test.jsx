@@ -39,6 +39,14 @@ const catalog = vi.hoisted(() => ({
       output_type: "pass_fail",
       created_by_name: "Maya Chen",
     },
+    {
+      id: "tpl-tree",
+      name: "Refund tree",
+      template_type: "single",
+      eval_type: "dag",
+      output_type: "percentage",
+      created_by_name: "Maya Chen",
+    },
   ],
 }));
 
@@ -61,6 +69,7 @@ vi.mock("src/sections/evals/hooks/useEvalsList", async (importOriginal) => {
     }
     const term = (search || "").toLowerCase();
     const rows = catalog.rows.filter((row) => {
+      if (filters?.eval_type_not?.includes(row.eval_type)) return false;
       if (templateTypes?.length && !templateTypes.includes(row.template_type))
         return false;
       if (term && !row.name.toLowerCase().includes(term)) return false;
@@ -184,8 +193,25 @@ describe("U02 · eval picker filters from Tasks", () => {
       screen.getByRole("button", { name: "Filter (1)" }),
     ).toBeInTheDocument();
     expect(useEvalsList).toHaveBeenLastCalledWith(
-      expect.objectContaining({ filters: { template_type: ["composite"] } }),
+      expect.objectContaining({
+        filters: { template_type: ["composite"], eval_type_not: ["dag"] },
+      }),
     );
+  });
+
+  it("leaves out a decision tree, which a task cannot run, and says so to a search", () => {
+    renderTaskPicker();
+    expect(screen.getByText("Toxicity check")).toBeInTheDocument();
+    expect(screen.queryByText("Refund tree")).toBeNull();
+    expect(screen.queryByText(/Decision trees can't be added here/)).toBeNull();
+
+    fireEvent.change(screen.getByPlaceholderText("Search evaluations..."), {
+      target: { value: "refund" },
+    });
+    expect(screen.getByText("No evaluations found")).toBeInTheDocument();
+    expect(
+      screen.getByText(/Decision trees can't be added here/),
+    ).toBeInTheDocument();
   });
 
   it("shows only matching names after Name contains and counts the filter", () => {

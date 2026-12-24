@@ -95,13 +95,47 @@ export const DEFAULT_A2A = {
   context_column: null,
   auth: { name: "Authorization", secret: "" },
 };
+// The server calls an MCP server over Streamable HTTP only, and calls it for
+// real: it starts no command and has no stand-in answers.
 export const DEFAULT_MCP_TOOL = {
-  server: { transport: "stdio", command: "", url: "", env_secret: "" },
+  server: { transport: "http", command: "", url: "", env_secret: "" },
+  auth: { kind: "none" },
   tools: [],
   tool: null,
   arguments: {},
-  side_effects: "stubs",
+  side_effects: "real",
 };
+
+/**
+ * A tool's arguments with each typed constant in the type its schema names
+ * (`"5"` for an integer travels as 5): MCP servers refuse the text. Pure.
+ */
+export function typedArguments(toolDef, args = {}) {
+  const props = toolDef?.inputSchema?.properties ?? {};
+  const typed = (type, value) => {
+    const text = String(value ?? "").trim();
+    if (!text) return value;
+    if (type === "number" || type === "integer")
+      return Number.isFinite(Number(text)) ? Number(text) : value;
+    if (type === "boolean" && /^(true|false)$/i.test(text))
+      return text.toLowerCase() === "true";
+    if (type === "object" || type === "array")
+      try {
+        return JSON.parse(text);
+      } catch {
+        return value;
+      }
+    return value;
+  };
+  return Object.fromEntries(
+    Object.entries(args ?? {}).map(([name, spec]) => [
+      name,
+      spec?.kind === "constant" && typeof spec.value === "string"
+        ? { ...spec, value: typed(props[name]?.type, spec.value) }
+        : spec,
+    ]),
+  );
+}
 
 /**
  * A new From code / HTTP / My code / Traces / Harness / A2A / MCP / Voice
@@ -437,6 +471,8 @@ export function r2RunPayload(item, runRef = {}) {
       target_type: "traces",
       name,
       traces: { ...DEFAULT_TRACES, ...(item?.traces ?? {}) },
+      // Scored from its card already (serverBody.js leaves it out).
+      ...(item?.startedRun?.id && { done_run_id: item.startedRun.id }),
       ...runRef,
     };
   if (type === PROMPT_CONFIG_TYPE.HTTP) {
@@ -468,11 +504,22 @@ export function r2RunPayload(item, runRef = {}) {
     };
   }
   if (type === PROMPT_CONFIG_TYPE.MCP_TOOL) {
-    const { tools: _tools, ...m } = {
+    const { tools, ...m } = {
       ...DEFAULT_MCP_TOOL,
       ...(item?.mcp_tool ?? {}),
     };
-    return { target_type: "mcp_tool", name, mcp_tool: m, ...runRef };
+    return {
+      target_type: "mcp_tool",
+      name,
+      mcp_tool: {
+        ...m,
+        arguments: typedArguments(
+          tools?.find((t) => t?.name === m.tool),
+          m.arguments,
+        ),
+      },
+      ...runRef,
+    };
   }
   if (type === PROMPT_CONFIG_TYPE.HARNESS)
     return {
@@ -677,15 +724,24 @@ export function rebindEvaluatorMappings(evals, columnIds = {}) {
 }
 
 /** Edit opens on the source dataset's columns: rebind the saved evaluator
- * inputs from snapshot ids to them. The server maps them back on save. */
+ * inputs and the expected-answers column from snapshot ids to them. The server
+ * maps them back on save. A column the dataset no longer has keeps its id. */
 export function withSourceBoundEvaluators(values, detail) {
-  if (!values?.userEvalMetrics) return values;
+  if (!values) return values;
+  const sources = detail?.source_column_ids ?? {};
   return {
     ...values,
-    userEvalMetrics: rebindEvaluatorMappings(
-      values.userEvalMetrics,
-      detail?.source_column_ids,
-    ),
+    ...(values.columnId
+      ? { columnId: sources[values.columnId] ?? values.columnId }
+      : {}),
+    ...(values.userEvalMetrics
+      ? {
+          userEvalMetrics: rebindEvaluatorMappings(
+            values.userEvalMetrics,
+            detail?.source_column_ids,
+          ),
+        }
+      : {}),
   };
 }
 

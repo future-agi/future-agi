@@ -357,6 +357,24 @@ export function rowIdsFilter(ids, { label } = {}) {
   return { column_id: "system:row_ids", filter_config: filterConfig };
 }
 
+// Rows added or imported but not saved yet live only in the browser, and the
+// server refuses an id that is none. A view of such rows alone must still ask
+// for no saved row, so it names an id no row has.
+const UNSAVED_ROW_ID = /^(new|imp)-/;
+const NO_SAVED_ROW = "00000000-0000-0000-0000-000000000000";
+const savedIdsOf = (ids) =>
+  (ids ?? []).filter((id) => !UNSAVED_ROW_ID.test(String(id)));
+const savedRowIds = (ids) => {
+  const saved = savedIdsOf(ids);
+  return saved.length ? saved : [NO_SAVED_ROW];
+};
+
+// The table read is a GET, and proxies refuse a URL past 8 KB: so many ids fit.
+export const MAX_NAMED_ROW_IDS = 150;
+/** Too many saved rows for one read to name. */
+export const tooManyNamedRows = (ids) =>
+  savedIdsOf(ids).length > MAX_NAMED_ROW_IDS;
+
 /** `system:source_kind`: rows imported from sessions / traces / files / … */
 export const sourceKindFilter = (kind) => ({
   column_id: "system:source_kind",
@@ -397,6 +415,15 @@ export const statusFilter = (statuses) => ({
     filter_value: [...new Set(statuses ?? [])],
   },
 });
+
+const ALL_STATUSES = ["draft", "needs_review", "approved", "archived"];
+/**
+ * The filters of a read that keeps some picked rows. Those that fit a URL go by
+ * name; for more, the caller reads the pages and keeps its own. Naming every
+ * status keeps picked archived rows, which the table hides.
+ */
+export const pickedRowsFilters = (ids) =>
+  tooManyNamedRows(ids) ? [statusFilter(ALL_STATUSES)] : [rowIdsFilter(ids)];
 
 /** W3-1 Tags role: rows tagged with any of these (`metadata.tags`). */
 export const tagsFilter = (tags) => ({
@@ -520,7 +547,7 @@ export function systemFilters({
         filter_value: [...splitIds],
       },
     });
-  if (rowIds?.length) out.push(rowIdsFilter(rowIds));
+  if (rowIds?.length) out.push(rowIdsFilter(savedRowIds(rowIds)));
   if (sourceKind) out.push(sourceKindFilter(sourceKind));
   if (sourceProject) out.push(sourceProjectFilter(sourceProject));
   if (invalidOnly) out.push(invalidFilter());

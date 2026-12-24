@@ -6,29 +6,36 @@
  * even before the full launchSwitch module is mounted, and allows a downstream
  * launchSwitch provider to override them dynamically.
  */
+import { LAUNCH_KEYMAP_SURFACES } from "src/launch/launchSurfaces";
 
-const LAUNCH_KEYMAP_SURFACES = Object.freeze([
-  "global",
-  "list",
-  "grid",
-  "row",
-  "review",
+const SHOWN_KEYMAP_SURFACES = Object.freeze([
+  ...LAUNCH_KEYMAP_SURFACES,
   "newExperiment",
 ]);
 
+// Keys the keymap reserves but no screen handles: they stay off, so the `?`
+// sheet lists only keys that work. Bind the key before taking it off here.
 const HIDDEN_LAUNCH_SHORTCUTS = Object.freeze([
-  "grid:history",
-  "row:saveVersion",
-  "row:splits",
-  "row:tab",
-  "leaderboard:*",
-  "experiments:*",
-  "results:*",
-  "drawer:*",
-  "matrix:*",
-  "paths:*",
-  "summary:*",
-  "taskCompare:*",
+  "results:nextRegressed",
+  "results:prevRegressed",
+  "results:trajectoryTab",
+  "results:openSideBySide",
+  "results:peek",
+  "results:filter",
+  "results:columns",
+  "results:copyOutput",
+  "results:rerunWithChanges",
+  "drawer:nextRegressed",
+  "drawer:prevRegressed",
+  "drawer:submit",
+  "drawer:pick*",
+  "drawer:peek",
+  "drawer:copyOutput",
+  "drawer:rerunWithChanges",
+  "taskCompare:timelineView",
+  "taskCompare:rerunWithChanges",
+  // `I` opens Test a fix on the Paths page (IterateDock).
+  "paths:inspectNode",
 ]);
 
 const HIDDEN_LAUNCH_SURFACES = new Set(["errors.requestId"]);
@@ -69,7 +76,7 @@ export function isShortcutShown(surface, action) {
     return Boolean(customProvider.isShortcutShown(surface, action));
   }
   if (!isLaunchBuild()) return true;
-  if (surface && !LAUNCH_KEYMAP_SURFACES.includes(surface)) return false;
+  if (surface && !SHOWN_KEYMAP_SURFACES.includes(surface)) return false;
   const key = `${surface}:${action}`;
   return !HIDDEN_LAUNCH_SHORTCUTS.some((glob) => matchesGlob(glob, key));
 }

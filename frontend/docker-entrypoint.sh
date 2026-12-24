@@ -252,6 +252,10 @@ if [ "$tls_enabled" = true ]; then
     esac
     if [ ! -s "$path" ] || [ ! -r "$path" ]; then
       echo "[entrypoint] TLS file missing, empty or unreadable: $path" >&2
+      # Up to v1.68 this image ran as root and read a root-owned key.
+      if [ -e "$path" ] && [ ! -r "$path" ]; then
+        echo "[entrypoint] this image runs as uid $(id -u), not root: on the host, chown the file mounted at $path to 101:101 (mode 0400)" >&2
+      fi
       exit 1
     fi
   done

@@ -417,6 +417,28 @@ def redact_params(value: object) -> object:
     return value
 
 
+def holds_redacted_value(value: object, *, secret: bool = False) -> bool:
+    """Whether arguments send the filter text back where ``redact_params`` puts it.
+
+    Under any other name the same text is ordinary data, such as a dataset cell
+    copied from a scrubbed log.
+    """
+    if secret and isinstance(value, str) and REDACTED in value:
+        # A model may write a map or a list as JSON text, which tools decode.
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return value == REDACTED
+    if isinstance(value, dict):
+        return any(
+            holds_redacted_value(item, secret=secret or is_redacted_param(key))
+            for key, item in value.items()
+        )
+    if isinstance(value, list):
+        return any(holds_redacted_value(item, secret=secret) for item in value)
+    return secret and value == REDACTED
+
+
 def _sanitize_params(params):
     """Serialize audit parameters without persisting credentials or env values."""
     if params is None:

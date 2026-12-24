@@ -1,30 +1,48 @@
-"""Tenant-scoped filtering, grouping, facets and folder summaries for datasets."""
+"""Tenant-scoped filtering, grouping, facets and folder summaries for datasets.
+
+The database scopes, searches, sorts and pages the list, and counts what a
+dataset holds for the shown rows only. Facets, groups and the conditions SQL does
+not answer exactly read a few columns of the datasets the other conditions left.
+"""
 
 from __future__ import annotations
 
 import json
 import math
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, time
 from typing import Any
+from uuid import UUID
 
-from django.db.models import Count, Exists, OuterRef, Q, Subquery, Value
-from django.db.models.functions import Coalesce
+from django.db.models import (
+    Count,
+    Exists,
+    F,
+    Func,
+    OuterRef,
+    Q,
+    QuerySet,
+    Subquery,
+    TextField,
+    Value,
+)
+from django.db.models.functions import Coalesce, Lower
 from django.utils.dateparse import parse_date, parse_datetime
 
 from model_hub.constants import MAX_PAGE_SIZE
 from model_hub.db_routing import DATABASE_FOR_DATASET_LIST
-from model_hub.models.choices import DatasetSourceChoices
 from model_hub.models.dataset_stars import DatasetStar
 from model_hub.models.develop_dataset import Column, Row
 from model_hub.models.experiments import ExperimentDatasetTable, ExperimentsTable
 from model_hub.models.optimize_dataset import OptimizeDataset
 from model_hub.services.dataset_agents import attachment_readback
-from model_hub.services.dataset_metadata import METADATA_KEY_RE
-from model_hub.views.develop_dataset import (
-    _request_dataset_queryset,
-    _request_organization,
-    _request_workspace_filter,
+from model_hub.services.dataset_folders import visible_datasets
+from model_hub.services.dataset_metadata import METADATA_KEY_RE, UNSTORABLE
+from model_hub.services.dataset_scores import (
+    DatasetScores,
+    TooManyResults,
+    dataset_scores,
 )
 from tfc.utils.default_on import on_unless_turned_off
 
@@ -179,6 +197,51 @@ SORT_COLUMNS = {
     "updated_at",
 }
 
+# The count a sort field or a filter field reads.
+COUNT_OF_SORT = {
+    "number_of_datapoints": "number_of_datapoints",
+    "number_of_experiments": "number_of_experiments",
+    "number_of_optimisations": "number_of_optimisations",
+    "derived_datasets": "derived_datasets_count",
+    "derived_datasets_count": "derived_datasets_count",
+}
+COUNT_OF_FIELD = {
+    "rows": "number_of_datapoints",
+    "experiments": "number_of_experiments",
+}
+SCORE_FIELDS = frozenset({"baseline", "best"})
+
+# What facets, groups and the conditions evaluated in Python read.
+LIGHT_COLUMNS = (
+    "name",
+    "tags",
+    "metadata",
+    "source",
+    "dataset_config",
+    "created_at",
+    "updated_at",
+    "folder__path",
+    "user__name",
+)
+# Large columns no list row shows.
+UNSHOWN_COLUMNS = (
+    "column_order",
+    "column_config",
+    "synthetic_dataset_config",
+    "eval_reasons",
+)
+
+
+class _TagsText(Func):
+    """The tags as one text, apart by a character no tag can hold."""
+
+    template = (
+        "array_to_string(ARRAY(SELECT jsonb_array_elements_text("
+        "CASE jsonb_typeof(%(expressions)s) WHEN 'array' THEN %(expressions)s "
+        "ELSE '[]'::jsonb END)), chr(31))"
+    )
+    output_field = TextField()
+
 
 def _without_quick_tests(queryset, prefix=""):
     """Drop quick-test hosts from an experiment queryset (NULL-safe)."""
@@ -192,10 +255,9 @@ class DatasetQueryError(ValueError):
     """A query parameter cannot be answered; its message is user-facing."""
 
 
-@dataclass(frozen=True)
+@dataclass
 class _Entry:
     dataset: Any
-    row: dict[str, Any]
     metadata: dict[str, Any]
     tags: list[str]
     kind: str
@@ -207,7 +269,8 @@ class _Entry:
     starred: bool
     created_at: datetime | None
     updated_at: datetime | None
-    has_matching_column: bool
+    # Read only for a condition on them.
+    scores: DatasetScores = DatasetScores()
 
 
 def unknown_field_sentence(field_id: Any) -> str:
@@ -289,10 +352,14 @@ def _metadata_field_type(values: list[Any]) -> str:
     return "categorical"
 
 
-def _compute_metadata_types(entries: list[_Entry]) -> dict[str, str]:
+def _compute_metadata_types(datasets: QuerySet) -> dict[str, str]:
+    """Each metadata key typed by every value the visible datasets hold there."""
     values_by_key: dict[str, list[Any]] = {}
-    for entry in entries:
-        for key, value in entry.metadata.items():
+    stored = datasets.exclude(metadata={}).order_by()
+    for metadata in stored.values_list("metadata", flat=True):
+        if not isinstance(metadata, dict):
+            continue
+        for key, value in metadata.items():
             values_by_key.setdefault(key, []).append(value)
     return {
         key: _metadata_field_type(values_by_key[key]) for key in sorted(values_by_key)
@@ -358,6 +425,9 @@ def _parse_filters(
         parsed = json.loads(text)
     except (TypeError, ValueError) as exc:
         raise DatasetQueryError("The filter is not readable.") from exc
+    # The database refuses these characters inside a text value.
+    if UNSTORABLE.search(json.dumps(parsed, ensure_ascii=False)) or "\\u0000" in text:
+        raise DatasetQueryError("The filter is not readable.")
     if not isinstance(parsed, list):
         raise DatasetQueryError("Filters must be a list of conditions.")
     if len(parsed) > MAX_FILTER_CONDITIONS:
@@ -488,8 +558,10 @@ def _entry_field_value(entry: _Entry, field: FieldSpec) -> Any:
         return entry.updated_at
     if field.id == "created":
         return entry.created_at
-    if field.id in {"baseline", "best"}:
-        return None
+    if field.id == "baseline":
+        return entry.scores.baseline
+    if field.id == "best":
+        return entry.scores.best
     return None
 
 
@@ -650,14 +722,110 @@ def _eval_condition(
     return (dt_val <= end, False)
 
 
-def _matches_search(entry: _Entry, needle: str) -> bool:
-    if needle in (entry.dataset.name or "").lower():
-        return True
-    if needle in (entry.dataset.description or "").lower():
-        return True
-    if any(needle in tag.lower() for tag in entry.tags):
-        return True
-    return entry.has_matching_column
+def _missing_fields(
+    entry: _Entry, conditions: list[tuple[FieldSpec, str, Any]]
+) -> set[str] | None:
+    """The fields whose missing value alone leaves the dataset out.
+
+    Empty when every condition holds; None when one fails on a value.
+    """
+    missing: set[str] = set()
+    for field, op, target in conditions:
+        matched, no_value = _eval_condition(entry, field, op, target)
+        if matched:
+            continue
+        if not no_value:
+            return None
+        missing.add(field.id)
+    return missing
+
+
+def _with_scores(
+    entries: list[_Entry], conditions: list[tuple[FieldSpec, str, Any]]
+) -> list[_Entry]:
+    """The datasets the other conditions left, with their runs' scores.
+
+    Scores average recorded results, so only these datasets' runs are read.
+    """
+    others = [c for c in conditions if c[0].id not in SCORE_FIELDS]
+    entries = [e for e in entries if _missing_fields(e, others) is not None]
+    try:
+        scores = dataset_scores(
+            [entry.dataset.id for entry in entries],
+            best=any(field.id == "best" for field, _, _ in conditions),
+        )
+    except TooManyResults as exc:
+        raise DatasetQueryError(
+            "These datasets have too many results to compare by score. "
+            "Add another condition, such as a folder or a tag."
+        ) from exc
+    for entry in entries:
+        entry.scores = scores.get(entry.dataset.id, entry.scores)
+    return entries
+
+
+def _date_condition(column: str, op: str, target: tuple[datetime, datetime]) -> Q:
+    start, end = target
+    within = Q(**{f"{column}__range": (start, end)})
+    return {
+        "equals": within,
+        "between": within,
+        "not_equals": ~within,
+        "not_between": ~within,
+        "greater_than": Q(**{f"{column}__gt": end}),
+        "greater_than_or_equal": Q(**{f"{column}__gte": start}),
+        "less_than": Q(**{f"{column}__lt": start}),
+        "less_than_or_equal": Q(**{f"{column}__lte": end}),
+    }[op]
+
+
+def _sql_condition(field: FieldSpec, op: str, target: Any) -> Q | None:
+    """The condition in SQL, or None where only ``_eval_condition`` answers it.
+
+    Metadata keys are free text, so they never become part of a lookup.
+    """
+    if field.metadata or (op in NO_VALUE_OPS and field.id != "folder"):
+        return None
+    if field.id == "folder":
+        if op == "is_null" or (op == "equals" and not target):
+            return Q(folder__isnull=True)
+        if op == "equals":
+            return Q(folder__path=target)
+        if op == "starts_with" and target:
+            return Q(folder__path=target) | Q(folder__path__startswith=f"{target}/")
+        return None
+    if field.id == "starred":
+        return Q(starred=target) if op == "equals" else None
+    if field.id in {"updated", "created"}:
+        return _date_condition(f"{field.id}_at", op, target)
+    if field.id == "name":
+        lookup = {
+            "equals": "iexact",
+            "contains": "icontains",
+            "starts_with": "istartswith",
+            "ends_with": "iendswith",
+        }.get(op)
+        return Q(**{f"name__{lookup}": str(target)}) if lookup else None
+    if field.id in {"source", "owner", "tag"} and op in {"equals", "in"}:
+        values = [str(value) for value in (target if op == "in" else [target])]
+        if field.id == "tag":
+            return Q(*(("tags__contains", [v]) for v in values), _connector=Q.OR)
+        column = "source" if field.id == "source" else "user__name"
+        return Q(**{f"{column}__in": values})
+    return None
+
+
+def _search(datasets: QuerySet, needle: str) -> QuerySet:
+    """Datasets whose name, description, a tag or a column name holds the text."""
+    columns = Column.objects.filter(
+        dataset=OuterRef("pk"), deleted=False, name__icontains=needle
+    )
+    return datasets.annotate(tags_text=_TagsText(F("tags"))).filter(
+        Q(name__icontains=needle)
+        | Q(description__icontains=needle)
+        | Q(tags_text__icontains=needle)
+        | Q(Exists(columns))
+    )
 
 
 def _parse_sort(raw_sort: str | None) -> list[tuple[str, bool]]:
@@ -679,38 +847,17 @@ def _parse_sort(raw_sort: str | None) -> list[tuple[str, bool]]:
     return specs
 
 
-def _sort_key(entry: _Entry, column: str) -> Any:
-    if column == "name":
-        name = entry.dataset.name or ""
-        return (name.lower(), name)
-    if column == "number_of_datapoints":
-        return entry.dataset.number_of_datapoints
-    if column == "number_of_experiments":
-        return entry.dataset.number_of_experiments
-    if column == "number_of_optimisations":
-        return entry.dataset.number_of_optimisations
-    if column in {"derived_datasets", "derived_datasets_count"}:
-        return entry.dataset.derived_datasets_count
-    epoch = datetime.min.replace(tzinfo=UTC)
-    if column == "updated_at":
-        return entry.updated_at or epoch
-    return entry.created_at or epoch
-
-
-def _sort_entries(
-    entries: list[_Entry],
-    sort_specs: list[tuple[str, bool]],
-    *,
-    starred_first: bool,
-) -> list[_Entry]:
-    ordered = list(entries)
-    ordered.sort(key=lambda entry: str(entry.dataset.id))
-    effective = sort_specs or [("created_at", True)]
-    for column, descending in reversed(effective):
-        ordered.sort(key=lambda entry: _sort_key(entry, column), reverse=descending)
-    if starred_first:
-        ordered.sort(key=lambda entry: entry.starred, reverse=True)
-    return ordered
+def _ordering(sort_specs: list[tuple[str, bool]], *, starred_first: bool) -> list[Any]:
+    """The list's one order; the id breaks ties, so no row repeats across pages."""
+    order: list[Any] = [F("starred").desc()] if starred_first else []
+    for column, descending in sort_specs or [("created_at", True)]:
+        keys = (
+            [Lower("name"), F("name")]
+            if column == "name"
+            else [F(COUNT_OF_SORT.get(column, column))]
+        )
+        order += [key.desc() if descending else key.asc() for key in keys]
+    return [*order, F("pk").asc()]
 
 
 def _meta_label(value: Any) -> str:
@@ -787,7 +934,7 @@ def _build_groups(
             "label": buckets[key][0],
             "count": len(buckets[key][1]),
             "below_baseline": 0,
-            "datasets": [entry.row for entry in buckets[key][1][:page_size]],
+            "datasets": [entry.dataset.id for entry in buckets[key][1][:page_size]],
         }
         for key in ordered_keys
     ]
@@ -945,179 +1092,194 @@ def _serialize_row(
     return row
 
 
+def _count(rows: QuerySet, dataset: str, *, distinct: bool = False) -> Coalesce:
+    counted = (
+        rows.values(dataset)
+        .annotate(count=Count("id", distinct=distinct))
+        .values("count")[:1]
+    )
+    return Coalesce(Subquery(counted), Value(0))
+
+
+def _counts() -> dict[str, Coalesce]:
+    """What a dataset holds, each as one correlated count."""
+    return {
+        "number_of_datapoints": _count(
+            Row.objects.filter(dataset=OuterRef("pk"), deleted=False), "dataset"
+        ),
+        "number_of_experiments": _count(
+            _without_quick_tests(
+                ExperimentsTable.objects.filter(dataset=OuterRef("pk"), deleted=False)
+            ),
+            "dataset",
+        ),
+        "number_of_optimisations": _count(
+            OptimizeDataset.objects.filter(
+                column__dataset=OuterRef("pk"), deleted=False
+            ),
+            "column__dataset",
+        ),
+        "derived_datasets_count": _count(
+            _without_quick_tests(
+                ExperimentDatasetTable.objects.filter(
+                    experiment__dataset=OuterRef("pk"),
+                    experiment__deleted=False,
+                    deleted=False,
+                ),
+                prefix="experiment__",
+            ),
+            "experiment__dataset",
+            distinct=True,
+        ),
+    }
+
+
+def _visible_datasets(request) -> QuerySet:
+    """The datasets the list shows this person, each with their own star."""
+    stars = DatasetStar.objects.filter(dataset_id=OuterRef("pk"), user=request.user)
+    return (
+        visible_datasets(request)
+        .using(DATABASE_FOR_DATASET_LIST)
+        .annotate(starred=Exists(stars))
+    )
+
+
+def _rows(request, dataset_ids: Iterable[UUID]) -> dict[UUID, dict[str, Any]]:
+    """The list rows of the shown datasets, with everything a row holds."""
+    columns_enabled = on_unless_turned_off("DATASET_LIST_COLUMNS_ENABLED")
+    datasets = list(
+        _visible_datasets(request)
+        .filter(pk__in=list(dataset_ids))
+        .select_related("folder", "user")
+        .defer(*UNSHOWN_COLUMNS)
+        .annotate(**_counts())
+    )
+    attachments = attachment_readback(request, datasets) if datasets else {}
+    return {
+        dataset.id: _serialize_row(
+            dataset, attachments[dataset.id], columns_enabled=columns_enabled
+        )
+        for dataset in datasets
+    }
+
+
+def _entries(request, datasets: QuerySet) -> list[_Entry]:
+    """The few columns that facets, groups and Python conditions read."""
+    light = list(datasets.select_related("folder", "user").only(*LIGHT_COLUMNS))
+    attachments = attachment_readback(request, light) if light else {}
+    entries = []
+    for dataset in light:
+        metadata = dict(dataset.metadata) if isinstance(dataset.metadata, dict) else {}
+        entries.append(
+            _Entry(
+                dataset=dataset,
+                metadata=metadata,
+                tags=list(dataset.tags) if isinstance(dataset.tags, list) else [],
+                kind=metadata.get("kind") or "rows",
+                source=dataset.source,
+                owner_name=dataset.user.name if dataset.user_id else None,
+                folder_path=dataset.folder.path if dataset.folder_id else "",
+                agent_ids=attachments[dataset.id]["agent_ids"],
+                agents=attachments[dataset.id]["agents"],
+                starred=bool(dataset.starred),
+                created_at=_as_utc(dataset.created_at),
+                updated_at=_as_utc(dataset.updated_at),
+            )
+        )
+    return entries
+
+
 def query_datasets(request, params: dict[str, Any]) -> dict[str, Any]:
     """Filter, group, facet and paginate datasets visible to ``request``."""
     page = max(0, int(params.get("page", 0)))
     page_size = max(1, min(int(params.get("page_size", 25)), MAX_PAGE_SIZE))
+    start = page * page_size
+    include_facets = bool(params.get("include_facets", True))
+    filters, group_by = params.get("filters") or "", params.get("group_by") or ""
+
+    datasets = _visible_datasets(request)
+    # A key's type comes from every visible dataset, so a search or another
+    # condition never changes what the key filters as.
+    metadata_types = (
+        _compute_metadata_types(datasets)
+        if include_facets or METADATA_PREFIX in filters or METADATA_PREFIX in group_by
+        else {}
+    )
+    group_field = _resolve_group_by(group_by, metadata_types)
+    sort_specs = _parse_sort(params.get("sort"))
+    counted = {
+        COUNT_OF_SORT[column] for column, _ in sort_specs if column in COUNT_OF_SORT
+    }
+    conditions: list[tuple[FieldSpec, str, Any]] = []
+    for field, op, target in _parse_filters(filters, metadata_types):
+        sql = _sql_condition(field, op, target)
+        if sql is None:
+            conditions.append((field, op, target))
+        else:
+            datasets = datasets.filter(sql)
+        if field.id in COUNT_OF_FIELD:
+            counted.add(COUNT_OF_FIELD[field.id])
+
     search_text = (params.get("search_text") or "").strip()
-    starred_first = bool(params.get("starred_first", True))
-    columns_enabled = on_unless_turned_off("DATASET_LIST_COLUMNS_ENABLED")
-
-    organization = _request_organization(request)
-    if organization is None:
-        all_datasets: list[Any] = []
-    else:
-        queryset = (
-            _request_dataset_queryset(request)
-            .using(DATABASE_FOR_DATASET_LIST)
-            .filter(
-                _request_workspace_filter(request),
-                organization=organization,
-                deleted=False,
-                source__in=[
-                    DatasetSourceChoices.DEMO.value,
-                    DatasetSourceChoices.BUILD.value,
-                    DatasetSourceChoices.OBSERVE.value,
-                ],
-            )
-            .exclude(scenarios__isnull=False)
-            .select_related("folder", "user")
-            .annotate(
-                number_of_datapoints=Coalesce(
-                    Subquery(
-                        Row.objects.filter(dataset=OuterRef("pk"), deleted=False)
-                        .values("dataset")
-                        .annotate(count=Count("id"))
-                        .values("count")[:1]
-                    ),
-                    Value(0),
-                ),
-                number_of_experiments=Coalesce(
-                    Subquery(
-                        _without_quick_tests(
-                            ExperimentsTable.objects.filter(
-                                dataset=OuterRef("pk"), deleted=False
-                            )
-                        )
-                        .values("dataset")
-                        .annotate(count=Count("id"))
-                        .values("count")[:1]
-                    ),
-                    Value(0),
-                ),
-                number_of_optimisations=Coalesce(
-                    Subquery(
-                        OptimizeDataset.objects.filter(
-                            column__dataset=OuterRef("pk"), deleted=False
-                        )
-                        .values("column__dataset")
-                        .annotate(count=Count("id"))
-                        .values("count")[:1]
-                    ),
-                    Value(0),
-                ),
-                derived_datasets_count=Coalesce(
-                    Subquery(
-                        _without_quick_tests(
-                            ExperimentDatasetTable.objects.filter(
-                                experiment__dataset=OuterRef("pk"),
-                                experiment__deleted=False,
-                                deleted=False,
-                            ),
-                            prefix="experiment__",
-                        )
-                        .values("experiment__dataset")
-                        .annotate(count=Count("id", distinct=True))
-                        .values("count")[:1]
-                    ),
-                    Value(0),
-                ),
-                starred=Exists(
-                    DatasetStar.objects.filter(
-                        dataset_id=OuterRef("pk"), user=request.user
-                    )
-                ),
-            )
-        )
-        if search_text:
-            queryset = queryset.annotate(
-                has_matching_column=Exists(
-                    Column.objects.filter(
-                        dataset=OuterRef("pk"),
-                        deleted=False,
-                        name__icontains=search_text,
-                    )
-                )
-            )
-        all_datasets = list(queryset)
-
-    attachments = attachment_readback(request, all_datasets) if all_datasets else {}
-    all_entries: list[_Entry] = []
-    for dataset in all_datasets:
-        attachment = attachments.get(dataset.id, {"agent_ids": [], "agents": []})
-        row = _serialize_row(dataset, attachment, columns_enabled=columns_enabled)
-        all_entries.append(
-            _Entry(
-                dataset=dataset,
-                row=row,
-                metadata=row["metadata"],
-                tags=row["tags"],
-                kind=row["kind"],
-                source=dataset.source,
-                owner_name=dataset.user.name if dataset.user_id else None,
-                folder_path=row["folder"],
-                agent_ids=attachment["agent_ids"],
-                agents=attachment["agents"],
-                starred=row["starred"],
-                created_at=_as_utc(dataset.created_at),
-                updated_at=_as_utc(dataset.updated_at),
-                has_matching_column=bool(
-                    getattr(dataset, "has_matching_column", False)
-                ),
-            )
-        )
-
-    metadata_types = _compute_metadata_types(all_entries)
-    conditions = _parse_filters(params.get("filters"), metadata_types)
-    group_field = _resolve_group_by(params.get("group_by"), metadata_types)
-
     if search_text:
-        needle = search_text.lower()
-        searched = [entry for entry in all_entries if _matches_search(entry, needle)]
-    else:
-        searched = all_entries
+        datasets = _search(datasets, search_text)
+    if counted:
+        datasets = datasets.annotate(
+            **{name: count for name, count in _counts().items() if name in counted}
+        )
+    datasets = datasets.order_by(
+        *_ordering(sort_specs, starred_first=bool(params.get("starred_first", True)))
+    )
 
+    if not conditions and group_field is None and not include_facets:
+        total_count = datasets.count()
+        shown = list(datasets.values_list("pk", flat=True)[start : start + page_size])
+        rows = _rows(request, shown)
+        return {
+            "datasets": [rows[pk] for pk in shown if pk in rows],
+            "total_pages": (total_count + page_size - 1) // page_size,
+            "total_count": total_count,
+            "groups": None,
+            "folders": [],
+            "facets": {},
+            "metadata_types": metadata_types,
+            "left_out": {},
+        }
+
+    entries = _entries(request, datasets)
+    if any(field.id in SCORE_FIELDS for field, _, _ in conditions):
+        entries = _with_scores(entries, conditions)
     matched: list[_Entry] = []
     left_out: dict[str, int] = {}
-    for entry in searched:
-        keep = True
-        failed_non_missing = False
-        missing_fields: set[str] = set()
-        for field, op, target in conditions:
-            ok, missing = _eval_condition(entry, field, op, target)
-            if not ok:
-                keep = False
-                if missing:
-                    missing_fields.add(field.id)
-                else:
-                    failed_non_missing = True
-        if keep:
+    for entry in entries:
+        missing_fields = _missing_fields(entry, conditions)
+        if missing_fields is None:
+            continue
+        if not missing_fields:
             matched.append(entry)
-        elif not failed_non_missing:
-            for field_id in missing_fields:
-                left_out[field_id] = left_out.get(field_id, 0) + 1
+        for field_id in missing_fields:
+            left_out[field_id] = left_out.get(field_id, 0) + 1
 
-    sort_specs = _parse_sort(params.get("sort"))
-    ordered = _sort_entries(matched, sort_specs, starred_first=starred_first)
-
-    total_count = len(ordered)
-    total_pages = (total_count + page_size - 1) // page_size if total_count else 0
-    start = page * page_size
-    page_rows = [entry.row for entry in ordered[start : start + page_size]]
-
+    total_count = len(matched)
+    shown = [entry.dataset.id for entry in matched[start : start + page_size]]
     groups = (
-        _build_groups(ordered, group_field, page_size)
+        _build_groups(matched, group_field, page_size)
         if group_field is not None
         else None
     )
+    rows = _rows(
+        request, {*shown, *(pk for group in groups or [] for pk in group["datasets"])}
+    )
+    for group in groups or []:
+        group["datasets"] = [rows[pk] for pk in group["datasets"] if pk in rows]
 
     return {
-        "datasets": page_rows,
-        "total_pages": total_pages,
+        "datasets": [rows[pk] for pk in shown if pk in rows],
+        "total_pages": (total_count + page_size - 1) // page_size,
         "total_count": total_count,
         "groups": groups,
-        "folders": _build_folders(ordered),
-        "facets": _build_facets(ordered),
+        "folders": _build_folders(matched),
+        "facets": _build_facets(matched) if include_facets else {},
         "metadata_types": metadata_types,
         "left_out": left_out,
     }

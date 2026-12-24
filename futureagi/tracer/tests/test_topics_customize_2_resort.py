@@ -332,15 +332,17 @@ def test_a_topic_with_no_comparable_seed_keeps_sorting(
 
 
 def test_an_edit_mid_pass_makes_another_pass(observe_project, config, monkeypatch):
-    passes = []
+    passes, finals = [], []
+
+    def one_pass(
+        store_, assign, embed, project, config_, lens, requested, version, now, final
+    ):
+        passes.append(version)
+        finals.append(final)
+        return 1
+
     monkeypatch.setattr(resort, "_ee_modules", lambda: (None, None))
-    monkeypatch.setattr(
-        resort,
-        "_one_pass",
-        lambda store_, assign, embed, project, config_, lens, requested, version, now: (
-            passes.append(version) or 1
-        ),
-    )
+    monkeypatch.setattr(resort, "_one_pass", one_pass)
     versions = iter([2, 3, 3, 3])
     monkeypatch.setattr(
         resort, "_current_version", lambda project, lens: next(versions)
@@ -348,12 +350,15 @@ def test_an_edit_mid_pass_makes_another_pass(observe_project, config, monkeypatc
 
     assert run(observe_project) == {"moved": 2}
     assert passes == [2, 3]
+    assert finals == [False, False]
 
     passes.clear()
+    finals.clear()
     rising = iter(range(10, 20))
     monkeypatch.setattr(resort, "_current_version", lambda project, lens: next(rising))
     assert run(observe_project) == {"moved": resort.MAX_PASSES}
     assert len(passes) == resort.MAX_PASSES == 3
+    assert finals == [False, False, True]
 
 
 # ─── The activity's gates ────────────────────────────────────────────────────

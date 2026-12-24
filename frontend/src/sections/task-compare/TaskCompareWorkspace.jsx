@@ -28,8 +28,6 @@ import { useFeatureAllowed } from "src/hooks/useCapabilities";
 import useFalconStore from "src/sections/falcon-ai/store/useFalconStore";
 import { guardedNavigate } from "src/sections/common/CommandPalette/navigationGuard";
 import { iterateHref } from "src/sections/common/Analysis/analysisLinks";
-import { openAddData } from "src/sections/common/AddData/addDataStore";
-import { isSurfaceShown } from "src/launch/launchSwitch";
 import { copyText } from "src/sections/common/ux/CopyButton";
 import notify from "src/sections/common/ux/toast";
 import EmptyState from "src/sections/common/ux/EmptyState";
@@ -44,6 +42,7 @@ import {
   stepNumbersHelp,
 } from "src/sections/common/Align/milestones";
 import TraceDetailDrawerV2 from "src/components/traceDetail/TraceDetailDrawerV2";
+import AddLaneOutputDialog, { addOutputAction } from "./AddLaneOutput";
 import TaskCompareBoundary, { useBoundaryReport } from "./TaskCompareBoundary";
 import useTaskCompareState from "./useTaskCompareState";
 import useWorkspaceData from "./useWorkspaceData";
@@ -369,6 +368,9 @@ function Workspace({ datasetId }) {
   const navigate = useNavigate();
   const { params: p, view } = st;
   const lanes = d.lanes;
+  // The lane whose answer is being copied into a dataset.
+  const [copyLaneId, setCopyLaneId] = useState(null);
+  const copyLane = lanes.find((l) => l.id === copyLaneId) ?? null;
   // What the boundary's `Open raw trace` opens if a child throws (written
   // during render on purpose: effects never run for a render that threw).
   const report = useBoundaryReport();
@@ -944,30 +946,11 @@ function Workspace({ datasetId }) {
           },
         ]
       : []),
-    // Offered with the Add-data sheet it opens, never without it.
-    ...(isSurfaceShown("dataset.fromProduction")
-      ? [
-          {
-            label: "Add output to dataset as expected…",
-            icon: "solar:database-linear",
-            onClick: () =>
-              openAddData({
-                source: {
-                  kind: "experiment",
-                  dataset_id: datasetId,
-                  run_id: lane.id,
-                  row_ids: [d.rowId],
-                },
-                target: null,
-                shape: "rows",
-              }),
-            disabled: lane.kind === "production" || isViewer,
-            reason: isViewer
-              ? "You have view access. Ask an editor to add data."
-              : "Use Observe to add production traces",
-          },
-        ]
-      : []),
+    addOutputAction(lane, {
+      isViewer,
+      blind: d.blind,
+      onOpen: (picked) => setCopyLaneId(picked.id),
+    }),
     ...(legacyCompare
       ? []
       : [
@@ -2226,6 +2209,14 @@ function Workspace({ datasetId }) {
           traceId={traceId}
           open
           onClose={() => setTraceId(null)}
+        />
+      ) : null}
+      {copyLane && d.row?.id ? (
+        <AddLaneOutputDialog
+          lane={copyLane}
+          datasetId={datasetId}
+          exampleId={d.row.id}
+          onClose={() => setCopyLaneId(null)}
         />
       ) : null}
     </Box>

@@ -38,6 +38,7 @@ import {
   useCreateSavedView,
   getOwnViewNames,
 } from "src/api/project/saved-views";
+import { TRACE_DRAWER_TAB_TYPE } from "src/api/project/saved-view-types";
 import { enqueueSnackbar } from "notistack";
 import { getRequestErrorMessage } from "src/utils/errorUtils";
 import { useAuthContext } from "src/auth/hooks";
@@ -216,9 +217,10 @@ const ObserveTabBar = ({
     canEdit &&
     canSaveView &&
     !["insights", "query", "score-analytics"].includes(activeTab);
-  // Only show trace-list views (traces/spans/voice) — exclude "imagine" tabs (those belong to trace detail)
+  // Only show trace-list views (traces/spans/voice) — exclude "imagine" tabs
+  // and the drawer's shared display (those belong to trace detail)
   const customViews = (savedViewsData?.custom_views ?? []).filter(
-    (v) => v.tab_type !== "imagine",
+    (v) => v.tab_type !== "imagine" && v.tab_type !== TRACE_DRAWER_TAB_TYPE,
   );
   // Guard against the unfiltered list — project uniqueness includes imagine views.
   const ownViewNames = getOwnViewNames(savedViewsData?.custom_views, user?.id);

@@ -28,9 +28,11 @@ from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.monitor import (
+    MONITOR_DELIVERY_CREDENTIAL_FIELDS,
     MonitorMetricTypeChoices,
     UserAlertMonitor,
     UserAlertMonitorLog,
+    mask_delivery_credential,
 )
 from tracer.models.project import Project
 from tracer.permissions.metrics import MonitorWritePermission
@@ -59,6 +61,7 @@ from tracer.services.clickhouse.v2.trajectory_hydration import (
     TrajectoryContentUnavailable,
     TrajectoryHydrationUnavailable,
 )
+from tracer.services.feedback_score_alerts import alert_labels, label_options
 from tracer.utils.helper import get_sort_query
 from tracer.utils.monitor import MonitorConfigError, uses_choice_threshold
 from tracer.utils.monitor_graphs import (
@@ -125,6 +128,36 @@ def _monitor_list_status(monitor) -> str:
     if monitor.project_id is None:
         return "needs_project"
     return "triggered" if monitor.has_unresolved_logs else "healthy"
+
+
+def _check_monitor_quota(org) -> None:
+    """Refuse (402) one more alert than the organization's plan includes."""
+    from tfc.ee_gating import EEResource, check_ee_can_create
+
+    check_ee_can_create(
+        EEResource.MONITORS,
+        org_id=str(org.id),
+        current_count=UserAlertMonitor.objects.filter(
+            organization=org, deleted=False
+        ).count(),
+    )
+
+
+def _unchanged_destinations(definition, original) -> dict[str, str]:
+    """The stored destination secrets a copy keeps: those ``definition`` leaves
+    out or repeats masked. An empty value means the copy does not send there.
+    The Dynatrace token only goes along to the address it was saved for."""
+    kept = {}
+    for field in MONITOR_DELIVERY_CREDENTIAL_FIELDS:
+        stored = getattr(original, field)
+        sent = definition.get(field)
+        if stored and (sent is None or sent == mask_delivery_credential(stored)):
+            kept[field] = stored
+    address = str(definition.get("dynatrace_environment_url") or "").strip()
+    stored_address = original.dynatrace_environment_url or ""
+    if address.rstrip("/") != stored_address.rstrip("/"):
+        kept.pop("dynatrace_api_token", None)
+    return kept
 
 
 class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
@@ -693,18 +726,8 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         },
     )
     def create(self, request, *args, **kwargs):
-        from tfc.ee_gating import EEResource, check_ee_can_create
-        from tracer.models.monitor import UserAlertMonitor
-
         org = getattr(request, "organization", None) or request.user.organization
-        current_count = UserAlertMonitor.objects.filter(
-            organization=org, deleted=False
-        ).count()
-        check_ee_can_create(
-            EEResource.MONITORS,
-            org_id=str(org.id),
-            current_count=current_count,
-        )
+        _check_monitor_quota(org)
 
         try:
             data = request.data.copy()
@@ -761,6 +784,7 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         responses={
             200: UserAlertMonitorDuplicateResponseSerializer,
             400: ApiErrorResponseSerializer,
+            402: UserAlertMonitorEntitlementResponseSerializer,
             404: ApiErrorResponseSerializer,
             500: ApiErrorResponseSerializer,
         },
@@ -776,6 +800,13 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             )
         except UserAlertMonitor.DoesNotExist:
             return self._gm.not_found(get_error_message("MONITOR_NOT_FOUND"))
+
+        # A copy is one more alert, so the plan's number of alerts counts here
+        # as it does for a new one.
+        _check_monitor_quota(org)
+
+        if data.get("definition") is not None:
+            return self._create_copy(request, monitor, data["name"], data["definition"])
 
         new_name = data["name"]
         if (
@@ -827,6 +858,8 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             warning_threshold_value=monitor.warning_threshold_value,
             alert_frequency=monitor.alert_frequency,
             auto_threshold_time_window=monitor.auto_threshold_time_window,
+            anomaly_std_multiplier=monitor.anomaly_std_multiplier,
+            anomaly_history_periods=monitor.anomaly_history_periods,
             # A copy reads its thresholds in the meaning the original's are in.
             threshold_rule=monitor.threshold_rule,
             notification_emails=monitor.notification_emails,
@@ -851,6 +884,40 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 "id": str(duplicated_monitor.id),
                 "message": f"{duplicated_monitor.name} duplicated successfully",
             }
+        )
+
+    def _create_copy(self, request, original, name, definition):
+        """Create ``name`` from ``definition``, the settings a person changed in
+        the copy's form. The form only ever holds masked destinations, so one it
+        did not change is copied here from the original."""
+        data = {
+            # The form shows no field for these two.
+            "anomaly_std_multiplier": original.anomaly_std_multiplier,
+            "anomaly_history_periods": original.anomaly_history_periods,
+            **definition,
+            **_unchanged_destinations(definition, original),
+            "name": name,
+            "project": str(original.project_id),
+            "organization": str(original.organization_id),
+            "workspace": str(original.workspace_id) if original.workspace_id else None,
+            "created_by": str(request.user.id),
+            "is_mute": False,
+        }
+        serializer = self.get_serializer(data=data)
+        if not serializer.is_valid():
+            return self._gm.bad_request(serializer.errors)
+        copy = serializer.save(
+            logs=[
+                {
+                    "timestamp": timezone.now().strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+                    "message": f"Monitor {name} has been duplicated from "
+                    f"{original.name}",
+                    "type": "INFO",
+                }
+            ]
+        )
+        return self._gm.success_response(
+            {"id": str(copy.id), "message": f"{copy.name} duplicated successfully"}
         )
 
     @swagger_auto_schema(
@@ -884,7 +951,20 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 not in {
                     MonitorMetricTypeChoices.EVALUATION_METRICS.value,
                     MonitorMetricTypeChoices.DERIVED_METRIC.value,
+                    MonitorMetricTypeChoices.ANNOTATION_SCORE.value,
                 }
+            ]
+            # A feedback score alert watches one label, so each label is an
+            # option of its own: its id is the alert's ``metric``.
+            label_choices = [
+                {
+                    "id": str(label.id),
+                    "name": label.name,
+                    "metric_type": MonitorMetricTypeChoices.ANNOTATION_SCORE.value,
+                    "output_type": label.type,
+                    "choices": label_options(label),
+                }
+                for label in alert_labels(project, org)
             ]
 
             eval_options = [
@@ -906,7 +986,9 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 )
             ]
 
-            return self._gm.success_response(system_options + eval_options)
+            return self._gm.success_response(
+                system_options + eval_options + label_choices
+            )
         except Exception as e:
             logger.error(f"Failed to get monitor metric options: {e}", exc_info=True)
             return self._gm.bad_request(get_error_message("FAILED_TO_GET_MONITOR"))

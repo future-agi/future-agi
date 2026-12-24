@@ -741,8 +741,9 @@ class TestContinuousReclassification:
 @pytest.mark.django_db
 class TestBuiltInTemplateRefresh:
     """An upgrade rewrites the built-in templates in place. Nobody edited the
-    continuous tasks that use them, so none may re-run, and re-bill, its
-    history; an edit its owner did make still does."""
+    tasks that use them, so none may re-run, and re-bill, its history, on a
+    poll, on Resume or on the edit of another eval; an edit its owner did make
+    still does."""
 
     @pytest.fixture
     def seed(self, monkeypatch, settings):
@@ -843,6 +844,122 @@ class TestBuiltInTemplateRefresh:
             )
 
         assert reconcile(task).requeued == 3
+
+    @pytest.mark.parametrize("nested", [False, True], ids=["direct", "composite"])
+    def test_resuming_a_historical_task_keeps_its_finished_results(
+        self, project, seed, nested
+    ):
+        template = seed("first prompt")
+        if nested:
+            template = self._composite_of(project, template)
+        _make_spans(project, 3)
+        config = _config(project, template, "built-in")
+        task = _task(project, evals=[config])
+        assert reconcile(task).created == 3
+        finished = list(_live(task).values_list("id", flat=True)[:2])
+        _mark(task, EvalEntryStatus.COMPLETED, id__in=finished)
+        [first_hash] = set(_live(task).values_list("config_hash", flat=True))
+        EvalTask.objects.filter(id=task.id).update(status=EvalTaskStatus.PAUSED)
+
+        # Two upgrades while it is paused.
+        seed("second prompt")
+        seed("third prompt")
+
+        EvalTask.objects.filter(id=task.id).update(status=EvalTaskStatus.RUNNING)
+        reconcile(task)
+        kept = _live(task, status=EvalEntryStatus.COMPLETED)
+        assert set(kept.values_list("id", flat=True)) == set(finished)
+        # Each result still names the definition that produced it.
+        assert set(kept.values_list("config_hash", flat=True)) == {first_hash}
+        # The unfinished row runs, under the current definition.
+        [pending] = _live(task, status=EvalEntryStatus.PENDING)
+        assert pending.config_hash != first_hash
+
+        # An edit of the evaluator itself still runs every row again.
+        CustomEvalConfig.objects.filter(id=config.id).update(config={"threshold": 0.9})
+        reconcile(task)
+        assert _live(task, status=EvalEntryStatus.PENDING).count() == 3
+
+    def test_results_from_before_an_edit_stay_out_of_date(self, project, seed):
+        """The edit came between two upgrades and no pass has covered it: the
+        second upgrade must not bring the results from before it back."""
+        _make_spans(project, 3)
+        config = _config(project, seed("first prompt"), "built-in")
+        task = _task(project, evals=[config])
+        reconcile(task)
+        _mark(task, EvalEntryStatus.COMPLETED)
+
+        seed("second prompt")
+        CustomEvalConfig.objects.filter(id=config.id).update(config={"threshold": 0.9})
+        seed("third prompt")
+
+        assert reconcile(task).requeued == 3
+
+    def test_editing_another_eval_reruns_only_that_eval(self, project, seed):
+        task, built_in = self._completed_task(project, seed("first prompt"))
+        own_template = EvalTemplate.objects.create(
+            name="Own Evaluator",
+            organization=project.organization,
+            workspace=project.workspace,
+            config={},
+        )
+        own = _config(project, own_template, "own")
+        task.evals.add(own)
+        assert reconcile(task).created == 3
+        _mark(task, EvalEntryStatus.COMPLETED)
+
+        seed("second prompt")
+        CustomEvalConfig.objects.filter(id=own.id).update(config={"threshold": 0.9})
+
+        assert reconcile(task).requeued == 3
+        assert _live(task, status=EvalEntryStatus.PENDING).count() == 3
+        assert _live(
+            task, custom_eval_config=own, status=EvalEntryStatus.PENDING
+        ).exists()
+        assert (
+            _live(
+                task, custom_eval_config=built_in, status=EvalEntryStatus.COMPLETED
+            ).count()
+            == 3
+        )
+
+    def test_details_an_api_client_stored_are_kept(self, project, seed):
+        config = _config(project, seed("first prompt"), "built-in")
+        named, listed = (_task(project, evals=[config]) for _ in range(2))
+        EvalTask.objects.filter(id=named.id).update(evals_details={"mine": 1})
+        EvalTask.objects.filter(id=listed.id).update(evals_details=["mine"])
+
+        seed("second prompt")
+
+        named.refresh_from_db()
+        listed.refresh_from_db()
+        assert named.evals_details["mine"] == 1
+        assert str(config.id) in named.evals_details["refreshed_hashes"]
+        assert listed.evals_details == ["mine"]
+
+    @pytest.mark.parametrize("per_eval", [False, True], ids=["whole", "per_eval"])
+    @pytest.mark.parametrize("stored", [None, "x", 3, [None], [["x"]], {"x": 1}])
+    def test_a_malformed_record_stops_neither_the_refresh_nor_a_pass(
+        self, project, seed, stored, per_eval
+    ):
+        """An API client can write the field, and one task's value must not
+        fail the refresh for everyone."""
+        _make_spans(project, 1)
+        config = _config(project, seed("first prompt"), "built-in")
+        task = _task(project, evals=[config])
+        reconcile(task)
+        _mark(task, EvalEntryStatus.COMPLETED)
+        malformed = {
+            "refreshed_hashes": {str(config.id): stored} if per_eval else stored
+        }
+        EvalTask.objects.filter(id=task.id).update(evals_details=malformed)
+        assert reconcile(task).requeued == 0
+
+        seed("second prompt")
+
+        assert reconcile(task).requeued == 0
+        task.refresh_from_db()
+        assert len(task.evals_details["refreshed_hashes"][str(config.id)]) == 2
 
     def test_an_unstamped_task_is_left_unstamped(self, project, seed):
         config = _config(project, seed("first prompt"), "built-in")

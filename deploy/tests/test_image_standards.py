@@ -2499,6 +2499,25 @@ class FrontendEntrypoint(unittest.TestCase):
                 "[entrypoint] TLS file missing, empty or unreadable", result.stderr
             )
 
+    @unittest.skipIf(os.geteuid() == 0, "root reads every file")
+    def test_a_key_the_image_user_cannot_read_says_who_must_own_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            tls = self.tls_files(directory)
+            key = Path(tls["FRONTEND_TLS_KEY_FILE"])
+            key.chmod(0)
+            result, _ = self.run_entrypoint(**tls)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(
+                f"[entrypoint] TLS file missing, empty or unreadable: {key}\n"
+                f"[entrypoint] this image runs as uid {os.geteuid()}, not root: "
+                f"on the host, chown the file mounted at {key} to 101:101",
+                result.stderr,
+            )
+            key.unlink()
+            result, _ = self.run_entrypoint(**tls)
+            self.assertEqual(result.returncode, 1)
+            self.assertNotIn("chown", result.stderr)
+
     def test_refuses_out_of_range_numbers_busybox_cannot_compare(self):
         with tempfile.TemporaryDirectory() as directory:
             tls = self.tls_files(directory)

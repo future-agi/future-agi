@@ -290,6 +290,21 @@ class TestOrgTwoFactorEnforcement:
         response = signed_in_client.post("/accounts/2fa/totp/setup/")
         assert response.status_code == 200
 
+        # So does everything else the Profile page reads: one refusal there
+        # would put the full-page block back over the setup itself.
+        for path in (
+            "/accounts/get-user-profile-details/",
+            "/accounts/user-info/",
+            "/accounts/passkeys/",
+        ):
+            response = signed_in_client.get(path)
+            assert response.status_code == 200, (path, response.content)
+
+        # Work in the organization stays refused until the factor is set up.
+        response = signed_in_client.get("/accounts/organization/members/")
+        assert response.status_code == 403
+        assert response.json()["code"] == "2fa_required"
+
     def test_member_list_shows_2fa_status(self, auth_client, user):
         """User-info includes 2FA status."""
         response = auth_client.get("/accounts/user-info/")

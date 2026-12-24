@@ -34,8 +34,8 @@ it("enables versioned writes and saved history for a declared versions capabilit
     selectionSplits: true,
     selectionExperiment: true,
     selectionGenerate: false,
-    // The latest table read returns no row status or tags to show.
-    selectionStatusTags: false,
+    // A version saves a row's status and tags; the table read shows them.
+    selectionStatusTags: true,
     selectionDownload: true,
   });
   expect(gridWritesClassic()).toBe(false);

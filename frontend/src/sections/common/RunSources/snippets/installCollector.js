@@ -6,14 +6,16 @@
 // install has not published one. FI_BASE_URL in those snippets is the API
 // address, never read here; only an older cached server, which sets the
 // collector as FI_BASE_URL and has no FI_TRACES_URL line, is read from that
-// line. Never the API address the frontend calls: that one does not serve
-// spans on a self-hosted install.
+// line. The API address the frontend calls is used only on Future AGI Cloud, and
+// only for the hosts in CLOUD_SPAN_HOSTS: it does not serve spans on a
+// self-hosted install.
 import { useContext, useState } from "react";
 import {
   QueryClient,
   QueryClientContext,
   useQuery,
 } from "@tanstack/react-query";
+import { FI_BASE_URL } from "src/sections/common/commands/apiBase";
 import axios, { endpoints } from "src/utils/axios";
 
 // Its own key under the setup page's: this read stays quiet when it fails
@@ -27,15 +29,25 @@ export const SDK_CODE_QUERY_KEY = [
 const PY_TRACES_URL_LINE = /os\.environ\["FI_TRACES_URL"\]\s*=\s*"([^"\n]*)"/;
 const PY_BASE_URL_LINE = /os\.environ\["FI_BASE_URL"\]\s*=\s*"([^"\n]*)"/;
 
+// Cloud API addresses that also take spans at /tracer/v1/traces: this one is the
+// SDKs' default. Add another only after a test span has arrived through it: on
+// an address that takes none, every uploaded row would name a missing trace.
+const CLOUD_SPAN_HOSTS = new Set(["https://api.futureagi.com"]);
+
 /**
  * The collector URL in a project_sdk_code result, or "" when the install
- * has not published one (missing, placeholder, Cloud: no address line).
- * python.js still checks it is a plain http(s) origin before baking it in.
+ * has not published one (missing, placeholder, no address line, a Cloud host
+ * not known to take spans). python.js still checks it is a plain http(s) origin
+ * before baking it in.
  * @param {object | undefined} result
+ * @param {string} [apiBase] the API address this web app calls
  * @returns {string}
  */
-export function collectorUrlFromSdkCode(result) {
+export function collectorUrlFromSdkCode(result, apiBase = FI_BASE_URL) {
   if (!result || result.collector_url_missing) return "";
+  // Only Cloud answers null: it hands out no address of its own.
+  if (result.sdk_urls === null)
+    return CLOUD_SPAN_HOSTS.has(apiBase) ? apiBase : "";
   const keys = result.keys?.Python;
   if (typeof keys !== "string") return "";
   const line = keys.match(PY_TRACES_URL_LINE) ?? keys.match(PY_BASE_URL_LINE);

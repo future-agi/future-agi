@@ -35,7 +35,8 @@ vi.mock("react-router", async (importActual) => {
   };
 });
 
-vi.mock("notistack", () => ({
+vi.mock("notistack", async (original) => ({
+  ...(await original()),
   useSnackbar: () => ({ enqueueSnackbar: mocks.notify }),
 }));
 

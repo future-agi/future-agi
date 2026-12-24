@@ -176,3 +176,56 @@ def test_a_hosted_call_reads_with_keys_and_get_unless_a_span_shaped_root_is_load
     roots, context_only
 ):
     assert hosted_reads_context_only(roots) is context_only
+
+
+def _judge_call(**inputs):
+    """One eval with call context on that requires ``conversation``."""
+    from unittest.mock import patch
+
+    from ee.evals.llm.agent_evaluator.evaluator import AgentEvaluator
+
+    evaluator = AgentEvaluator(
+        rule_prompt="Was the caller helped? {{conversation}}",
+        model="turing_large",
+        output_type="Pass/Fail",
+        organization_id="org-1",
+        workspace_id="ws-1",
+        data_injection={"call_context": True},
+    )
+    with (
+        patch.object(AgentEvaluator, "_run_agent", return_value="agent result"),
+        patch.object(AgentEvaluator, "_build_result", return_value="built"),
+        patch("ai_tools.tools.web.trace_explorer.load_context_data") as loaded,
+    ):
+        result = evaluator._evaluate(False, required_keys=["conversation"], **inputs)
+    return result, loaded
+
+
+SPOKEN_CALL = {
+    **PLAIN_CALL,
+    "transcript": [{"speaker": "user", "content": "Where is my order?"}],
+}
+
+
+def test_an_input_nobody_mapped_is_read_from_the_call():
+    result, loaded = _judge_call(call_context=SPOKEN_CALL)
+    assert result == "built"
+    assert [call.args[1:] for call in loaded.call_args_list] == [("call", SPOKEN_CALL)]
+
+
+@pytest.mark.parametrize(
+    "inputs",
+    [
+        # No call was handed over: there is nothing to read the input from.
+        {},
+        {"call_context": None},
+        # An ordinary simulation's call: it does not say what was said.
+        {"call_context": PLAIN_CALL},
+        {"call_context": {**PLAIN_CALL, "transcript": []}},
+        # Mapped, and empty on this call.
+        {"call_context": SPOKEN_CALL, "conversation": ""},
+    ],
+)
+def test_a_missing_input_the_call_cannot_stand_in_for_ends_the_run(inputs):
+    with pytest.raises(ValueError, match="Missing required input"):
+        _judge_call(**inputs)

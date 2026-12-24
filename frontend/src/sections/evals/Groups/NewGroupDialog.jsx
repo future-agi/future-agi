@@ -55,6 +55,8 @@ export default function NewGroupDialog({ open, onClose }) {
         page: 0,
         page_size: PAGE_SIZE,
         search: debounced,
+        // The server refuses a decision tree in a group.
+        filters: { eval_type_not: ["dag"] },
         sort_by: "name",
         sort_order: "asc",
       }),

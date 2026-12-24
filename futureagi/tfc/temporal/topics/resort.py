@@ -354,9 +354,13 @@ def _set_progress(topic, progress: dict) -> None:
     Topic.no_workspace_objects.filter(id=topic.id).update(sort_progress=progress)
 
 
-def _one_pass(store, assign, embed, project, config, lens, requested, version, now):
+def _one_pass(
+    store, assign, embed, project, config, lens, requested, version, now, final=True
+):
     """One re-sort of the lens at ``version``; returns how many units moved
-    to another topic."""
+    to another topic. Unless it is the ``final`` pass, it stops before it
+    writes a centroid when the lens's version has moved: the next pass starts
+    from the lens as it is then."""
     from django.db import transaction
 
     from tracer.models.topics import Topic, TopicCentroid
@@ -440,24 +444,56 @@ def _one_pass(store, assign, embed, project, config, lens, requested, version, n
         if str(topic.id) in unseeded:
             _set_progress(topic, {**topic.sort_progress, "error": "no_seed"})
 
-    # Write the centroids under the current version; drop excluded ones.
+    # Write the centroids under the current version; drop excluded ones. The
+    # project is held for it, as a refit holds it to write a version: whichever
+    # comes second sees what the first one wrote. Everyone waits for it
+    # meanwhile, so a version's centroids are written in one statement.
     excluded = [str(topic.id) for topic in topics if _excluded(topic)]
-    TopicCentroid.no_workspace_objects.filter(
-        project=project, lens=lens, taxonomy_version=version, topic_id__in=excluded
-    ).delete()
-    for topic_id, vector in vectors.items():
-        TopicCentroid.no_workspace_objects.update_or_create(
-            project=project,
-            lens=lens,
-            taxonomy_version=version,
-            topic_id=topic_id,
-            defaults={
-                "vector": [float(x) for x in vector],
-                "member_count": 0,
-                "embed_model": model,
-                "frozen_at": now,
-            },
+    of_lens = TopicCentroid.no_workspace_objects.filter(project=project, lens=lens)
+    values = [
+        {
+            "topic_id": topic_id,
+            "vector": [float(x) for x in vector],
+            "member_count": 0,
+            "embed_model": model,
+            "frozen_at": now,
+        }
+        for topic_id, vector in vectors.items()
+    ]
+
+    def centroids_in(taxonomy_version: int) -> list[TopicCentroid]:
+        return [
+            TopicCentroid(
+                project=project, lens=lens, taxonomy_version=taxonomy_version, **fields
+            )
+            for fields in values
+        ]
+
+    with transaction.atomic():
+        store.lock_project(project)
+        if not final and _current_version(project, lens) != version:
+            return 0
+        of_lens.filter(taxonomy_version=version, topic_id__in=excluded).delete()
+        TopicCentroid.no_workspace_objects.bulk_create(
+            centroids_in(version),
+            update_conflicts=True,
+            unique_fields=["project", "lens", "taxonomy_version", "topic"],
+            update_fields=[
+                "vector",
+                "member_count",
+                "embed_model",
+                "frozen_at",
+                "updated_at",
+            ],
         )
+        # New units go by the newest centroids. When a refit has written those
+        # since the final pass read the lens, they lack the topics it had not
+        # seen: only those are added, the rest stay as the refit made them.
+        newest, _ = store.active_centroids(project, lens)
+        if newest > version:
+            TopicCentroid.no_workspace_objects.bulk_create(
+                centroids_in(newest), ignore_conflicts=True
+            )
     rows = list(
         TopicCentroid.no_workspace_objects.filter(
             project=project,
@@ -580,6 +616,7 @@ def run_resort(project_id, lens: str, *, topic_ids, edit_id=None, now=None) -> d
             requested,
             version,
             now or _now(),
+            final=passes == MAX_PASSES,
         )
         if _current_version(project, lens) == version:
             break

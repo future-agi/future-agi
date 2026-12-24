@@ -956,6 +956,27 @@ def read_saved_tags(
     )
 
 
+def read_trace_row_tags(
+    *, analytics: _Analytics, project_id: str, trace_id: str
+) -> list[Any]:
+    """The tags on a collector trace's own ``traces`` row, where a tag edit
+    puts them while ``FI_SAVED_TAGS_ENABLED`` is off and where the trace list
+    reads them. Empty when nobody tagged the trace, and when they cannot be
+    read: the rest of the trace is already loaded and is served without them."""
+    from tracer.services.trace_tags import read_collector_trace_tags
+
+    try:
+        tags = read_collector_trace_tags(
+            analytics, trace_id=trace_id, project_id=project_id
+        )
+    except Exception as exc:  # noqa: BLE001 - tags never cost the trace
+        logger.warning(
+            "trace_detail_trace_tags_unavailable", error_type=type(exc).__name__
+        )
+        return []
+    return tags if isinstance(tags, list) else []
+
+
 def read_span_detail(
     *,
     analytics: _Analytics,
@@ -1042,6 +1063,7 @@ __all__ = [
     "TraceDetailReadBuilder",
     "TraceDetailReadUnavailable",
     "read_saved_tags",
+    "read_trace_row_tags",
     "read_span_detail",
     "read_trace_detail",
 ]

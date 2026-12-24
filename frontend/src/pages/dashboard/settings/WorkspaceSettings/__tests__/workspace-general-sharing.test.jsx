@@ -1,15 +1,21 @@
 import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { HelmetProvider } from "react-helmet-async";
 import { MemoryRouter } from "react-router-dom";
 import { NOT_IN_RELEASE } from "src/components/NotInRelease/notInRelease";
 import WorkspaceGeneral from "../WorkspaceGeneral";
 
-// The server's shared links take no dataset (tracer/serializers/
-// shared_link.py, SUPPORTED_SHARED_RESOURCE_TYPE_CHOICES), so General must not
-// offer a working switch for public dataset links.
+// The policy governs public dataset links, which the server makes and opens
+// (model_hub/services/dataset_public_link.py).
 
 const h = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn() }));
 
@@ -59,7 +65,23 @@ vi.mock("src/utils/axios", () => ({
 afterEach(cleanup);
 
 describe("Workspace settings, General: Sharing", () => {
-  it("shows public dataset links as not in this release and asks the server nothing", () => {
+  it("reads the workspace's policy and turns public links on", async () => {
+    // policy_view (futureagi/model_hub/services/dataset_share.py).
+    const policy = {
+      workspace_id: "ws-1",
+      workspace_name: "Design",
+      public_links: false,
+      max_days: 30,
+      max_days_limit: 30,
+      expiry_choices: [1, 7, 30],
+      default_expiry_days: 7,
+      can_edit: true,
+      updated_by: null,
+      updated_at: null,
+      active_links: 0,
+    };
+    h.get.mockResolvedValue({ data: policy });
+    h.put.mockResolvedValue({ data: { ...policy, public_links: true } });
     render(
       <HelmetProvider>
         <QueryClientProvider client={new QueryClient()}>
@@ -69,12 +91,18 @@ describe("Workspace settings, General: Sharing", () => {
         </QueryClientProvider>
       </HelmetProvider>,
     );
-    const sharing = within(screen.getByTestId("workspace-sharing-card"));
-    expect(sharing.getByText(NOT_IN_RELEASE)).toBeVisible();
-    expect(
-      sharing.getByRole("checkbox", { name: "Public links" }),
-    ).toBeDisabled();
-    expect(h.get).not.toHaveBeenCalled();
-    expect(h.put).not.toHaveBeenCalled();
+    const url = "/model-hub/workspaces/ws-1/sharing-policy/";
+    const sharing = within(await screen.findByTestId("workspace-sharing-card"));
+    expect(h.get).toHaveBeenCalledWith(url);
+    expect(sharing.queryByText(NOT_IN_RELEASE)).toBeNull();
+    const publicLinks = sharing.getByRole("checkbox", { name: "Public links" });
+    expect(publicLinks).not.toBeChecked();
+    fireEvent.click(publicLinks);
+    await waitFor(() =>
+      expect(h.put).toHaveBeenCalledExactlyOnceWith(url, {
+        public_links: true,
+      }),
+    );
+    await waitFor(() => expect(publicLinks).toBeChecked());
   });
 });

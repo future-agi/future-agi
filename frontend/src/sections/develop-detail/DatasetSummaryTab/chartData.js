@@ -146,8 +146,6 @@ export const getPassFailChartData = (values) => {
 
   values?.forEach((item) => {
     const output = item?.output || {};
-    const pass = toFiniteNumber(output.pass) ?? 0;
-    const fail = toFiniteNumber(output.fail) ?? 0;
     const error = toFiniteNumber(output.error) ?? 0;
     const unknown = toFiniteNumber(output.unknown) ?? 0;
     const passCount = toFiniteNumber(output.pass_count) ?? 0;
@@ -155,6 +153,15 @@ export const getPassFailChartData = (values) => {
     const errorCount = toFiniteNumber(output.error_count) ?? 0;
     const unknownCount = toFiniteNumber(output.unknown_count) ?? 0;
     const totalCells = toFiniteNumber(item?.total_cells) ?? 0;
+    // The pass and fail rates are shares of the scored cells. The stack shows
+    // shares of all cells, so its four parts add up to 100.
+    const hasCounts = totalCells > 0 && passCount + failCount > 0;
+    const pass = hasCounts
+      ? Number(((passCount / totalCells) * 100).toFixed(2))
+      : toFiniteNumber(output.pass) ?? 0;
+    const fail = hasCounts
+      ? Number(((failCount / totalCells) * 100).toFixed(2))
+      : toFiniteNumber(output.fail) ?? 0;
     const status = resolvePassFailStatus({
       status: output.status,
       totalCells,

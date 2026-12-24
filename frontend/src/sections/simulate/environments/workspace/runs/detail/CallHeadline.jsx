@@ -7,6 +7,14 @@ import {
   isCallNotStarted,
 } from "./trace/traceTable.constants";
 
+// How a result sent from outside came by its persona, by `persona_attribution`.
+const ATTRIBUTION_TAGS = {
+  mapped: "Mapped",
+  unknown: "Unknown persona",
+  // The result named only its scenario: the persona is the row's it was created for.
+  scenario_row: "From the scenario row",
+};
+
 /**
  * The drawer header's one-line summary of the open call: its outcome, then
  * which scenario and persona it ran, so stepping between rows shows where you
@@ -14,16 +22,14 @@ import {
  */
 export default function CallHeadline({ task }) {
   const outcome = callRowOutcome(task);
-  const attributionTag =
-    task.personaAttribution === "mapped"
-      ? "Mapped"
-      : task.personaAttribution === "unknown"
-        ? "Unknown persona"
-        : null;
+  const attributionTag = ATTRIBUTION_TAGS[task.personaAttribution] ?? null;
   const personaLabel =
     task.persona && attributionTag && task.persona !== attributionTag
       ? `${task.persona} (${attributionTag})`
-      : task.persona || attributionTag;
+      : task.persona ||
+        (attributionTag === ATTRIBUTION_TAGS.scenario_row
+          ? null
+          : attributionTag);
   const noise = formatBackgroundNoise(task);
   const rest = [
     isCallNotStarted(task) && "Not charged",

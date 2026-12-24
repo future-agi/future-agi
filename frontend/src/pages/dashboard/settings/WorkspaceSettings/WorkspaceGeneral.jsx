@@ -15,6 +15,7 @@ import PageHeader from "src/components/page-header";
 import { RouterLink } from "src/routes/components";
 import { dsTypography } from "src/theme/ds-tokens";
 import axiosInstance, { endpoints } from "src/utils/axios";
+import { getRequestErrorMessage } from "src/utils/errorUtils";
 import { isPrototypeMode } from "src/utils/prototype";
 import { useAuthContext } from "src/auth/hooks";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
@@ -146,9 +147,12 @@ export default function WorkspaceGeneral() {
       // Directory pages stay fresh indefinitely unless explicitly invalidated.
       queryClient.invalidateQueries({ queryKey: workspaceDirectoryKey });
     },
+    meta: { errorHandled: true },
     onError: (err) => {
+      const fallback = "Failed to update workspace";
+      // Only an answer from the server carries a reason worth showing.
       enqueueSnackbar(
-        err?.response?.data?.message || "Failed to update workspace",
+        err?.statusCode ? getRequestErrorMessage(err, fallback) : fallback,
         { variant: "error" },
       );
     },
@@ -408,9 +412,7 @@ export default function WorkspaceGeneral() {
           </Box>
         </Box>
 
-        {/* The policy only governs public dataset links, and the server's shared
-            links do not take a dataset yet. */}
-        <WorkspaceSharingCard workspaceId={workspaceId} policyServed={false} />
+        <WorkspaceSharingCard workspaceId={workspaceId} />
       </Box>
     </>
   );

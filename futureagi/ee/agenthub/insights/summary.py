@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import re
 
-from ee.agenthub.insights.llm import THINKING, Spend, chat_json
+from ee.agenthub.insights.llm import THINKING, THINKING_TOKENS, Spend, chat_json
 
 MAX_POINTS = 5
 MAX_HIGHLIGHTS = 6
@@ -266,7 +266,12 @@ def write_summary(
         "conversations: claim only what the examples show."
     )
     raw = chat_json(
-        _SYSTEM, prompt, tier=THINKING, max_tokens=2200, temperature=0.3, spend=spend
+        _SYSTEM,
+        prompt,
+        tier=THINKING,
+        max_tokens=2200 + THINKING_TOKENS,
+        temperature=0.3,
+        spend=spend,
     )
     numbers = allowed_numbers(result)
     ids = {c["id"] for c in categories}

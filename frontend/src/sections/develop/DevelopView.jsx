@@ -290,6 +290,17 @@ const DevelopView = () => {
           : undefined,
   });
   const folderInventory = useRealFolderInventory(caps.real && caps.listFolders);
+  // The Filter and Group by menus list the values and metadata keys of every
+  // dataset, so they are read when a menu first opens, not with each page.
+  const [valuesWanted, setValuesWanted] = useState(false);
+  const readValues = caps.real && serverListQuery && valuesWanted;
+  const valuesQ = useDatasetListQuery(
+    { pageSize: 1, includeFacets: true },
+    { enabled: readValues },
+  );
+  const allValues = readValues ? valuesQ.data : null;
+  const facets = allValues?.facets ?? data?.facets;
+  const metadataTypes = allValues?.metadataTypes ?? data?.metadataTypes;
   // A refused query (a stale link's condition) keeps the page: the chips
   // stay so the condition can be removed, and the sentence says why.
   const refused = queryErrorSentence(error);
@@ -333,8 +344,8 @@ const DevelopView = () => {
   });
 
   const fields = useMemo(
-    () => listFields(data?.facets, data?.metadataTypes),
-    [data?.facets, data?.metadataTypes],
+    () => listFields(facets, metadataTypes),
+    [facets, metadataTypes],
   );
   // Group by rides the list query whenever server-backed querying is active.
   const groupBy =
@@ -731,7 +742,7 @@ const DevelopView = () => {
         keywords: ["observe", "sessions", "import"],
         icon: "solar:plug-circle-linear",
         run: () => openAdd({ path: "fromProduction" }),
-        // L1: not offered on the real backend (imports are not traced).
+        // Offered with the sheet it opens (productionImportCaps).
         when: () => canCreate && caps.listFromTracesCommand,
       },
     ],
@@ -1108,11 +1119,21 @@ const DevelopView = () => {
             onFilters={setFilters}
             group={groupBy}
             onGroup={(group) => setView({ group, page: 0 })}
-            facets={data?.facets}
-            metadataTypes={data?.metadataTypes}
+            facets={facets}
+            metadataTypes={metadataTypes}
             items={data?.items}
             available={serverListQuery}
             disabled={listFailed}
+            onOpen={() => {
+              setValuesWanted(true);
+              if (valuesQ.isError) valuesQ.refetch();
+            }}
+            valuesLoading={readValues && valuesQ.isLoading}
+            valuesError={
+              readValues && valuesQ.isError
+                ? "Couldn't load the values. Close this and open it again to retry."
+                : null
+            }
           />
         )}
         {/* IT-R5 G2 S4: one `View` (columns and the hidden count inside),
@@ -1130,10 +1151,9 @@ const DevelopView = () => {
             caps.listSavedViews
               ? {
                   state: savedListState(view),
-                  onApply: (state) => setView(applySavedListState(state)),
-                  // The server keeps no views of this list (they stay in
-                  // this browser), so there they can't be shared.
-                  canShare: caps.real ? undefined : canEdit,
+                  onApply: (state) =>
+                    setView({ starred: false, ...applySavedListState(state) }),
+                  canShare: canEdit,
                 }
               : undefined
           }
@@ -1225,8 +1245,8 @@ const DevelopView = () => {
           <DatasetFilterChips
             filters={filters}
             onFilters={setFilters}
-            facets={data?.facets}
-            metadataTypes={data?.metadataTypes}
+            facets={facets}
+            metadataTypes={metadataTypes}
             leftOut={data?.leftOut}
           />
           {(refused || linkFilterError) && (

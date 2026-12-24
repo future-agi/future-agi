@@ -29,6 +29,10 @@ from tracer.services.observability_providers import (
     RetellCursorRejected,
     VapiConfigurationError,
 )
+from tracer.services.simulation_recordings import (
+    RecordingLookupUnavailable,
+    recording_lookups,
+)
 from tracer.services.simulation_visibility import (
     RESOURCE_MARK_KEY,
     SIMULATION_MARK_KEY,
@@ -974,6 +978,13 @@ def _poll_retell_provider(
                     "provider_pii_scrub_failed",
                     provider_id=str(provider_id),
                     error_type=type(exc).__name__,
+                )
+                o = StoreOutcome(0, 0, 1)
+            except RecordingLookupUnavailable:
+                # Whether this call's run keeps recordings is unknown. Nothing of
+                # it was exported, so it is retried the same way.
+                logger.warning(
+                    "provider_recording_lookup_failed", provider_id=str(provider_id)
                 )
                 o = StoreOutcome(0, 0, 1)
             counts[0] += o.stored
@@ -2293,21 +2304,27 @@ def _pulled_simulation_keeps_recordings(
     organization_id: str | None,
     memo: dict[Any, Any] | None = None,
 ) -> bool:
-    """Return True only when the pulled simulation call belongs to a run that
-    explicitly keeps call recordings (fail-closed otherwise)."""
-    if not matched_call_exec_id or not organization_id:
+    """Whether a pulled simulation call is stored with its recordings.
+
+    Only a call matched to a run that keeps none is stored without them. A call
+    not matched (inbound phone tests often never are) names no run that asked
+    for that, and a finished call is not fetched again, so what is removed here
+    is lost for good: it is stored whole, and the reads decide what they show.
+
+    A lookup that fails raises ``RecordingLookupUnavailable``: the poll then
+    fetches the same calls again later, instead of losing their recordings.
+    """
+    if not matched_call_exec_id:
+        return True
+    if not organization_id:
         return False
-    from django.db import DatabaseError
 
     from simulate.utils.recording_visibility import linked_call_recordings_kept
-    from tracer.services.simulation_recordings import RecordingLookupUnavailable
 
-    try:
+    with recording_lookups():
         return bool(
             linked_call_recordings_kept(matched_call_exec_id, organization_id, memo)
         )
-    except (DatabaseError, RecordingLookupUnavailable):
-        return False
 
 
 def _withhold_pulled_simulation_recordings(normalized_data: dict[str, Any]) -> None:

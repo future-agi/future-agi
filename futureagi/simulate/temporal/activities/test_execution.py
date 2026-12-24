@@ -568,12 +568,14 @@ async def create_call_execution_records(
                         return
                     if dataset_id:
                         yielded = False
+                        # Newest row first: the run lists its newest call
+                        # first, so it shows the calls in the rows' own order.
                         async for rid in (
                             Row.objects.filter(
                                 dataset_id=dataset_id,
                                 deleted=False,
                             )
-                            .order_by("id")
+                            .order_by("-created_at", "id")
                             .values_list("id", flat=True)
                             .aiterator()
                         ):

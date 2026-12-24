@@ -404,6 +404,9 @@ export function mapNodeDetailToNodeData(apiNode, existingNode) {
       ...existingNode?.data,
       label: apiNode.name || existingNode?.data?.label,
       ports: apiNode.ports || existingNode?.data?.ports || [],
+      // Changed only through the API, so the server's copy is the current one.
+      ...(nodeType === NODE_TYPES.API_STEP &&
+        apiNode.config && { config: apiNode.config }),
     },
   };
 }

@@ -45,6 +45,12 @@ describe("EvalFilterPanel option labels", () => {
     ]);
   });
 
+  it("does not offer a type the caller always leaves out", () => {
+    renderPanel({ lockedFilters: { eval_type_not: ["dag"] } });
+    const values = fieldOf("eval_type").options.map((option) => option.value);
+    expect(values).toEqual(["llm", "code", "agent", "remote"]);
+  });
+
   it("applies the raw API values of the picked options", () => {
     const onApply = vi.fn();
     renderPanel({ onApply });

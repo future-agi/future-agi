@@ -178,6 +178,20 @@ describe("ObserveTabBar — workspace roles", () => {
     },
   );
 
+  it("shows no tab for the trace drawer's display, which is no list view", () => {
+    mockSavedViewsList = [
+      ...mockSavedViewsList,
+      {
+        id: "drawer",
+        name: "Default trace drawer view",
+        tab_type: "trace_drawer",
+      },
+    ];
+    renderWithCtx();
+    expect(screen.getByText("Saved traces")).toBeVisible();
+    expect(screen.queryByText("Default trace drawer view")).toBeNull();
+  });
+
   it.each(["workspace_member", "workspace_admin"])(
     "offers Create view to role %s",
     (role) => {

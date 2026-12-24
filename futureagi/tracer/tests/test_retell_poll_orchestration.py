@@ -885,6 +885,42 @@ def test_a_call_that_cannot_be_redacted_counts_as_export_failed(
     } in cap
 
 
+def test_a_failed_recording_lookup_is_retried_and_does_not_end_the_poll(
+    fake_table, monkeypatch
+):
+    pid = uuid.uuid4()
+    row = _FakeRow(id=pid, poll_state={})
+    fake_table[pid] = row
+    _freeze_now(monkeypatch, _dt(2026, 1, 1, 12, 0, 0))
+    monkeypatch.setattr(
+        op.ObservabilityService, "fetch_retell_page", lambda *a, **k: _page(_calls(2))
+    )
+    seen = []
+
+    def store(logs, *args, **kwargs):
+        seen.append(logs)
+        if len(seen) == 1:
+            raise op.RecordingLookupUnavailable("recording lookup unavailable")
+        return op.StoreOutcome(1, 0, 0)
+
+    monkeypatch.setattr(op, "process_and_store_logs", store)
+
+    with capture_logs() as cap:
+        result = op._poll_retell_provider(_retell_provider(row))
+
+    # The call after it is still stored, and the page is retried next run.
+    assert len(seen) == 2
+    assert result is None
+    retell_state = fake_table[pid].poll_state["retell"]
+    assert retell_state["failed_runs"] == 1
+    assert "bootstrapped" not in retell_state
+    assert {
+        "event": "provider_recording_lookup_failed",
+        "log_level": "warning",
+        "provider_id": str(pid),
+    } in cap
+
+
 # --------------------------------------------------------------------------
 # Bootstrap paging / checkpointing (amendment v1.14: B1-B3)
 # --------------------------------------------------------------------------

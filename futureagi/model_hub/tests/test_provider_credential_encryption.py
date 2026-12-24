@@ -198,9 +198,10 @@ def test_rolling_deploy_reads_legacy_b64_and_plaintext(ctx, settings):
     rk, rr = ApiKey.objects.get(id=kb.id), ApiKey.objects.get(id=kr.id)
     assert rk.actual_key == "sk-legacy-b64" and rk.actual_json == exp
     assert not rk.is_encrypted_key(rk.key)
-    # Discovery keys are kept in config_json but are not credentials.
+    # Discovery keys are kept in config_json but are not credentials. No release
+    # wrote them under this older name, so it is not read as a listing.
     assert rr.actual_key == rp and rr.actual_json == {"api_key": "plain"}
-    assert _extract_models_list_from_api_key(rr) == (["m1"], False)
+    assert _extract_models_list_from_api_key(rr) == ([], False)
     assert SecretModel.objects.get(id=sb.id).actual_key == "legacy-b64-secret"
     assert SecretModel.objects.get(id=sr.id).actual_key == "raw-legacy-secret"
     assert CustomAIModel.objects.get(id=mb.id).actual_json == exp

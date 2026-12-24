@@ -14,12 +14,22 @@ import Iconify from "src/components/iconify";
 import { fToNowStrict } from "src/utils/format-time";
 import { getRunStatus } from "src/sections/common/Runs/runStatus";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
-import { createUploadedResultsRun } from "src/api/develop/external-runs";
+import {
+  createUploadedResultsRun,
+  newRunUuid,
+} from "src/api/develop/external-runs";
+import { resolveUploadedRows } from "src/api/develop/upload-rows";
+import { getRequestErrorMessage } from "src/utils/errorUtils";
+import OpenRunLink from "./OpenRunLink";
 import RunCardShell from "./RunCardShell";
 import { useExperimentForm } from "./ExperimentFormContext";
 import { PROMPT_CONFIG_TYPE } from "./constants";
-import { UPLOAD_LINE_FORMAT } from "./sdkRunner";
+import { fullestVersion } from "./datasetVersionChoice";
 import { parseUploadedResults } from "./uploadResultsModel";
+
+/** What a line of the file holds, as this card reads it. */
+export const UPLOAD_CARD_LINE =
+  "One JSON object per line. Each line names its row by number (1 is the dataset's first row), row id or example_id, and may carry trial, output, error, latency_ms, cost_usd and trace_id.";
 
 /**
  * L7b G2 (legacy:r2-run-cards): a kept run's name is what it ran as, shown
@@ -216,43 +226,65 @@ MyCodeCard.propTypes = {
  */
 const UploadResultsCard = ({
   control,
+  setValue,
   fieldPrefix,
   letters = [],
   onRemove,
   showErrors = false,
   error,
 }) => {
-  const { rows = [], savedVersions = [], versions = [] } = useExperimentForm();
+  const { datasetId, savedVersions = [], versions = [] } = useExperimentForm();
   const runName = useWatch({ control, name: `${fieldPrefix}.runName` });
-  const watchedVersionId = useWatch({ control, name: "datasetVersionId" });
+  const uploaded = useWatch({ control, name: `${fieldPrefix}.uploadedRun` });
+  const pickedVersionId = useWatch({ control, name: "datasetVersionId" });
   const evals = useWatch({ control, name: "userEvalMetrics" });
-  const evaluatorMetricIds = (evals ?? []).map((m) => m?.id).filter(Boolean);
-  const resolvedVersionId =
-    watchedVersionId || savedVersions?.[0]?.id || versions?.[0]?.id || null;
+  // Only the dataset's own evaluations can be pinned to a run of the dataset.
+  const evaluatorMetricIds = (evals ?? [])
+    .map((m) => m?.datasetEvalId)
+    .filter(Boolean);
 
   const [rawText, setRawText] = useState("");
   const [fileName, setFileName] = useState(null);
   const [readError, setReadError] = useState(null);
   const fileInputRef = useRef(null);
+  // One file is one run: Upload again after a lost connection goes on with it.
+  const attempt = useRef(null);
 
-  const parsed = useMemo(
-    () => parseUploadedResults(rawText, { rows }),
-    [rawText, rows],
-  );
+  const parsed = useMemo(() => parseUploadedResults(rawText), [rawText]);
 
   const uploadRun = useMutation({
-    mutationFn: () =>
-      createUploadedResultsRun({
-        datasetVersionId: resolvedVersionId,
-        runName,
-        evaluatorMetricIds,
-        items: parsed.items,
-      }),
+    mutationFn: async () => {
+      const key = JSON.stringify([rawText, pickedVersionId, runName]);
+      if (attempt.current?.key !== key)
+        attempt.current = {
+          key,
+          runId: newRunUuid(),
+          evaluatorMetricIds,
+          ...(await resolveUploadedRows({
+            datasetId,
+            datasetVersionId: pickedVersionId || null,
+            fullVersionId:
+              fullestVersion(savedVersions?.length ? savedVersions : versions)
+                ?.id ?? null,
+            items: parsed.items,
+          })),
+        };
+      const { key: _key, ...upload } = attempt.current;
+      return createUploadedResultsRun({ ...upload, runName });
+    },
+    // The card keeps its run (steps unmount it), and Run leaves the card out:
+    // its results are in.
+    onSuccess: ({ run, uploadedCount }) =>
+      setValue?.(
+        `${fieldPrefix}.uploadedRun`,
+        { id: run.id, label: run.label ?? null, count: uploadedCount },
+        { shouldDirty: true },
+      ),
   });
 
-  const created = uploadRun.data ?? null;
+  const created = uploaded ?? null;
   const canSubmit =
-    Boolean(resolvedVersionId) &&
+    Boolean(datasetId) &&
     parsed.items.length > 0 &&
     !parsed.error &&
     !readError &&
@@ -295,7 +327,7 @@ const UploadResultsCard = ({
           />
         </Box>
         <Typography typography="s2" color="text.secondary">
-          {UPLOAD_LINE_FORMAT}
+          {UPLOAD_CARD_LINE}
         </Typography>
         <Stack direction="row" alignItems="center" gap={1}>
           <input
@@ -328,7 +360,7 @@ const UploadResultsCard = ({
           size="small"
           fullWidth
           label="Results (JSONL or JSON)"
-          placeholder='{"example_id": "00000000-0000-4000-8000-000000000001", "output": "Answer", "trial": 1}'
+          placeholder='{"number": 1, "output": "Answer", "trial": 1}'
           value={rawText}
           disabled={uploadRun.isPending || Boolean(created)}
           inputProps={{ "data-testid": "upload-results-text" }}
@@ -377,9 +409,12 @@ const UploadResultsCard = ({
           </Button>
           {created ? (
             <Typography typography="s2" data-testid="upload-results-created">
-              {`Run ${created.run?.label ?? created.run?.id} created · ${created.uploadedCount.toLocaleString("en-US")} ${
-                created.uploadedCount === 1 ? "result" : "results"
-              } uploaded.`}
+              {`Run ${created.label ?? created.id} created · ${created.count.toLocaleString("en-US")} ${
+                created.count === 1 ? "result" : "results"
+              } uploaded. It is a run of its own: `}
+              <OpenRunLink datasetId={datasetId} runId={created.id}>
+                Open run
+              </OpenRunLink>
             </Typography>
           ) : uploadRun.isError ? (
             <Typography
@@ -387,11 +422,10 @@ const UploadResultsCard = ({
               color="error.main"
               data-testid="upload-results-api-error"
             >
-              {uploadRun.error?.message || "Could not create the upload run."}
-            </Typography>
-          ) : !resolvedVersionId ? (
-            <Typography typography="s2" color="text.secondary">
-              Choose a dataset version to upload results against.
+              {getRequestErrorMessage(
+                uploadRun.error,
+                "Could not create the upload run.",
+              )}
             </Typography>
           ) : null}
         </Stack>

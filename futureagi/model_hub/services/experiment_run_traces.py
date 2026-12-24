@@ -12,7 +12,10 @@ page size), and lists a trace only when its root span names THIS run.
 
 A trace whose root names another run, or names none, is never listed as this
 run's; it is reported in ``not_joined`` with the reason, as is a trace the
-span store does not hold (yet). Reads never write.
+span store does not hold (yet). A run made from traces that already existed
+(``trace_run_source``) is the exception: its spans were sent before the run was
+made, so its traces are listed when they are in the project it was made from.
+Reads never write.
 """
 
 from __future__ import annotations
@@ -526,6 +529,10 @@ def list_run_traces(
                 raise
     else:
         stored = {}
+    source = (run.metadata or {}).get("trace_source")
+    picked_from = (
+        str(source.get("project_id") or "") if isinstance(source, dict) else ""
+    )
     traces: list[dict[str, Any]] = []
     not_joined: list[dict[str, Any]] = []
     for item, (trace_id, _) in zip(page, wanted, strict=True):
@@ -567,7 +574,9 @@ def list_run_traces(
         attrs = _attributes(root)
         trace_run_id = attrs.get(RUN_ID_ATTRIBUTE)
         trace_run_id = str(trace_run_id) if trace_run_id not in (None, "") else None
-        if trace_run_id != run_id:
+        # The spans of a picked trace are older than the run and can't name it.
+        picked = bool(picked_from) and str(found.project_id or "") == picked_from
+        if trace_run_id != run_id and not picked:
             not_joined.append(
                 {
                     **base,

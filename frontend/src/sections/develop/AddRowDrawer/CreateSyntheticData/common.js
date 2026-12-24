@@ -98,6 +98,9 @@ export const getSyntheticActionErrorMessage = (error, fallback) => {
 export const SYNTHETIC_REQUEST_CANCELED_MESSAGE =
   "Request cancelled. If the dataset was already created, generation may still be running; check the datasets list.";
 
+export const SYNTHETIC_APPEND_CANCELED_MESSAGE =
+  "Request cancelled. If the rows were already added, they may still be generated; check the dataset.";
+
 export const isSyntheticGenerationCanceled = (error) =>
   Boolean(
     error &&

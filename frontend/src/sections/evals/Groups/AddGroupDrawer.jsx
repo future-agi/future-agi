@@ -74,6 +74,8 @@ const AddGroupDrawer = ({
         page: 0,
         page_size: PAGE_SIZE,
         search: debouncedSearch,
+        // The server refuses a decision tree in a group.
+        filters: { eval_type_not: ["dag"] },
         sort_by: "name",
         sort_order: "asc",
       })

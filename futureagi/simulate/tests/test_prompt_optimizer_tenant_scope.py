@@ -1,6 +1,6 @@
 """W11: immutable creation lineage is independent of mutable worker links."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from unittest.mock import Mock
 
 import pytest
@@ -17,9 +17,16 @@ from simulate.models import (
 from simulate.serializers.agent_prompt_optimiser import (
     AgentPromptOptimiserRunSerializer,
 )
+from simulate.utils.prompt_optimizer_scope import LINEAGE_MIGRATION, ROLLOUT_GRACE
 from tfc.middleware.workspace_context import clear_workspace_context
+from tfc.utils.upgrade_time import migration_applied_at
 
 pytestmark = pytest.mark.django_db
+
+
+def after_the_migration(delay):
+    """A creation time counted from when this database got the lineage column."""
+    return migration_applied_at(*LINEAGE_MIGRATION) + delay
 
 
 def make_run(org, ws, label):
@@ -177,7 +184,7 @@ def test_unanchored_historical_run_fails_closed(monkeypatch, runs):
     # explicitly recreate this historical state without trusting its current FKs.
     if any(field.name == "tenant_lineage" for field in own._meta.fields):
         AgentPromptOptimiserRun.no_workspace_objects.filter(pk=own.pk).update(
-            tenant_lineage=None
+            tenant_lineage=None, created_at=after_the_migration(ROLLOUT_GRACE)
         )
     reader = Mock()
     monkeypatch.setattr(tasks, "run_agent_prompt_optimiser", reader)
@@ -291,7 +298,7 @@ def test_scope_refusal_uses_write_alias_not_replica_object(monkeypatch, runs):
 
     own = runs["own"]
     AgentPromptOptimiserRun.no_workspace_objects.filter(pk=own.pk).update(
-        tenant_lineage=None
+        tenant_lineage=None, created_at=after_the_migration(ROLLOUT_GRACE)
     )
     # A caller may hold stale replica state. Only its scalar ID may be passed on.
     own._state.db = "replica"
@@ -330,9 +337,27 @@ def test_scope_refusal_uses_write_alias_not_replica_object(monkeypatch, runs):
 
 def _make_run_from_before_the_upgrade(run, **fields):
     """Give a run the state the previous version left it in."""
+    fields.setdefault("created_at", datetime(2020, 1, 1, tzinfo=UTC))
     AgentPromptOptimiserRun.no_workspace_objects.filter(pk=run.pk).update(
-        tenant_lineage=None, created_at=datetime(2020, 1, 1, tzinfo=UTC), **fields
+        tenant_lineage=None, **fields
     )
+
+
+# The previous version still answers requests after the migration has run.
+@pytest.mark.parametrize("status", ["pending", "running"])
+def test_a_run_created_during_the_rollout_continues(runs, status):
+    from simulate.utils.prompt_optimizer_scope import load_scoped_prompt_run
+
+    own = runs["own"]
+    _make_run_from_before_the_upgrade(
+        own, status=status, created_at=after_the_migration(timedelta(minutes=10))
+    )
+
+    loaded = load_scoped_prompt_run(str(own.pk))
+
+    assert loaded.test_execution.run_test_id == own.test_execution.run_test_id
+    own.refresh_from_db()
+    assert own.status == status and own.error_message is None
 
 
 @pytest.mark.parametrize("status", ["pending", "running"])
@@ -376,7 +401,8 @@ def test_a_run_active_at_the_upgrade_can_finish(monkeypatch, runs):
 @pytest.mark.parametrize(
     "field", ["test_execution", "agent_optimiser_run", "agent_optimiser"]
 )
-def test_a_run_active_at_the_upgrade_needs_matching_links(runs, field):
+@pytest.mark.parametrize("delay", [timedelta(days=-1), timedelta(minutes=10)])
+def test_a_run_active_at_the_upgrade_needs_matching_links(runs, field, delay):
     from simulate.utils.prompt_optimizer_scope import (
         PromptOptimiserScopeError,
         load_scoped_prompt_run,
@@ -386,6 +412,7 @@ def test_a_run_active_at_the_upgrade_needs_matching_links(runs, field):
     _make_run_from_before_the_upgrade(
         own,
         status="running",
+        created_at=after_the_migration(delay),
         **{field + "_id": getattr(runs["foreign"], field + "_id")},
     )
 

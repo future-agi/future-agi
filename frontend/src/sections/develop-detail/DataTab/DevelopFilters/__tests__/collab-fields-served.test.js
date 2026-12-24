@@ -26,7 +26,7 @@ describe("the assigned / comments / language filters", () => {
     expect(collabFieldsServed()).toBe(false);
   });
 
-  it("are not offered while the table read ignores system filters", () => {
+  it("are not offered when the system filters are hidden", () => {
     h.pills = false;
     expect(collabFieldsServed()).toBe(false);
   });

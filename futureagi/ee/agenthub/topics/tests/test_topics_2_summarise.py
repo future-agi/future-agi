@@ -148,10 +148,24 @@ class TestFeelingAndBrokeTurn:
         assert reading["feeling"] == "" and reading["broke_turn"] is None
 
     def test_the_reading_returns_both(self, monkeypatch):
-        _stub(monkeypatch, REPLY)
+        reply = {
+            **REPLY,
+            "failure_present": True,
+            "failure_basis": "shown",
+            "failure_mode": "said done while pending",
+            "evidence": [
+                {"quote": "Your refund is done.", "supports": "failure"},
+                {"quote": "It is not in my account.", "supports": "failure"},
+            ],
+        }
+        _stub(monkeypatch, reply)
         reading = summarise.summarise(CONTENT, ["want"], key="s1")
         assert reading["feeling"] == "frustrated"
         assert reading["broke_turn"] == 1
+        # Nothing broke where no failure stands.
+        _stub(monkeypatch, REPLY)
+        reading = summarise.summarise(CONTENT, ["want"], key="s1")
+        assert reading["broke_turn"] is None
 
 
 class TestReadingModel:

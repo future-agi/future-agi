@@ -123,12 +123,93 @@ const bigQuery = [
   ["Service account JSON", '{"type": "service_account"}'],
 ];
 
-it.each([true, false])(
-  "offers one-off exports and the list but no new schedule, canManage=%s",
-  (canManage) => {
-    access.canManage = canManage;
+it("creates a schedule from the export menu for a role that may", async () => {
+  get.mockResolvedValue({ data: { fields: columns } });
+  post.mockResolvedValueOnce({ data: daily });
+  const filters = [
+    {
+      column_id: "created_at",
+      filter_config: {
+        filter_type: "datetime",
+        filter_op: "between",
+        filter_value: ["2026-11-01T00:00:00Z", "2026-11-08T00:00:00Z"],
+      },
+    },
+  ];
+  render(
+    <BulkExportButton
+      projectId="project"
+      rowType="traces"
+      filters={filters}
+      attributeKeys={["customer_tier"]}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Schedule export" }));
+  await screen.findByLabelText("Trace Name");
+  const hint = screen.getByText(/the first full day from now/);
+  expect(hint).toHaveTextContent(
+    "no run goes back further than that range (at least two days)",
+  );
+  fireEvent.mouseDown(screen.getByRole("combobox", { name: "File format" }));
+  fireEvent.click(await screen.findByRole("option", { name: "Parquet" }));
+  fill([
+    ["Bucket", "export-bucket"],
+    ["Region", "eu-west-1"],
+    ["Access key ID", "key-id"],
+    ["Secret access key", "key-value"],
+  ]);
+  fireEvent.click(screen.getByRole("button", { name: "Create schedule" }));
+  await waitFor(() =>
+    expect(post).toHaveBeenCalledWith("/tracer/export-schedules/", {
+      project_id: "project",
+      row_type: "traces",
+      filters: { filters, attribute_keys: ["customer_tier"] },
+      format: "parquet",
+      fields: [],
+      compression: "none",
+      interval: "daily",
+      destination: { bucket: "export-bucket", region: "eu-west-1", prefix: "" },
+      credentials: {
+        aws_access_key_id: "key-id",
+        aws_secret_access_key: "key-value",
+      },
+    }),
+  );
+  await waitFor(() =>
+    expect(enqueueSnackbar).toHaveBeenCalledWith("Export schedule created", {
+      variant: "success",
+    }),
+  );
+});
+
+it("shows why the server did not accept a new schedule", async () => {
+  renderScheduleDialog();
+  await screen.findByLabelText("Trace Name");
+  fill([
+    ["Bucket", "export-bucket"],
+    ["Region", "eu-west-1"],
+    ["Access key ID", "key-id"],
+    ["Secret access key", "key-value"],
+  ]);
+  post.mockRejectedValueOnce({
+    statusCode: 400,
+    detail: "Export credential encryption is not configured.",
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Create schedule" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Export credential encryption is not configured.",
+  );
+  expect(enqueueSnackbar).not.toHaveBeenCalled();
+});
+
+describe("scheduled exports for a role that cannot change them", () => {
+  it("disables Schedule export and keeps one-off exports and the list open", () => {
+    access.canManage = false;
     renderButton();
-    expect(screen.queryByText("Schedule export")).toBeNull();
+    const schedule = screen.getByRole("button", { name: "Schedule export" });
+    expect(schedule).toBeDisabled();
+    fireEvent.click(schedule);
+    expect(screen.queryByRole("dialog")).toBeNull();
     expect(
       screen.getByRole("button", { name: "Export all rows" }),
     ).toBeEnabled();
@@ -138,10 +219,8 @@ it.each([true, false])(
     expect(
       screen.getByRole("button", { name: "Manage schedules" }),
     ).toBeEnabled();
-  },
-);
+  });
 
-describe("scheduled exports for a role that cannot change them", () => {
   it("keeps Export options usable", async () => {
     access.canManage = false;
     get.mockResolvedValue({ data: { fields: columns } });

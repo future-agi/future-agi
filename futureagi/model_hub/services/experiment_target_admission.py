@@ -399,9 +399,9 @@ def ensure_agent_worker_admitted(
     the owning experiment instead; an empty ID alone grants nothing. Ambiguous
     bindings cannot safely select a per-variant budget and are refused.
     """
-    from django.conf import settings
+    from tfc.utils.default_on import on_unless_turned_off
 
-    if getattr(settings, "DSX_CONSOLE_AGENT_EXPERIMENTS_ENABLED", True) is False:
+    if not on_unless_turned_off("DSX_CONSOLE_AGENT_EXPERIMENTS_ENABLED"):
         raise AgentTargetNotQualified()
     experiment, context = _experiment_context(
         experiment_id, dataset_id=dataset_id, check_creator=False

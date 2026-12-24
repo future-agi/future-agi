@@ -316,3 +316,35 @@ def test_the_observe_media_purge_jobs_are_registered_with_the_worker():
     short_queue = registry.get_activities_for_queue("tasks_s")
     assert _ACTIVITY_WRAPPERS[purge_observe_media._activity_name] in short_queue
     assert _ACTIVITY_WRAPPERS[sweep_observe_media_prefix._activity_name] in short_queue
+
+
+def test_the_export_schedules_run_every_minute_on_a_registered_worker():
+    from tfc.temporal.drop_in.decorator import _ACTIVITY_WRAPPERS
+    from tfc.temporal.schedules import get_all_schedules
+    from tfc.temporal.schedules.manager import _build_schedule_for_config
+    from tracer.tasks.bulk_export import process_bulk_export
+    from tracer.tasks.export_schedule import dispatch_export_schedules
+
+    [schedule] = [
+        item
+        for item in get_all_schedules()
+        if item.schedule_id == "dispatch-export-schedules"
+    ]
+    assert schedule.activity_name == dispatch_export_schedules.name
+    assert schedule.interval_seconds == 60
+    assert schedule.queue == "tasks_s"
+    assert schedule.paused is False
+    run_input = _build_schedule_for_config(schedule).action.args[0]
+    # The next tick is the retry: two passes must not run side by side.
+    assert (run_input.time_limit, run_input.max_retries) == (300, 0)
+
+    assert {
+        "tracer.tasks.bulk_export",
+        "tracer.tasks.export_schedule",
+    } <= set(registry.TEMPORAL_ACTIVITY_MODULES)
+    # The worker's wrappers are built when a queue's activities are first
+    # asked for, so ask before looking them up.
+    short_queue = registry.get_activities_for_queue("tasks_s")
+    long_queue = registry.get_activities_for_queue("tasks_l")
+    assert _ACTIVITY_WRAPPERS[dispatch_export_schedules.name] in short_queue
+    assert _ACTIVITY_WRAPPERS[process_bulk_export.name] in long_queue

@@ -16,7 +16,10 @@ import axios, { endpoints } from "src/utils/axios";
 import { useCanManageIntegrations } from "src/sections/settings/integrations/access";
 import BulkExportOptions from "./BulkExportOptions";
 import { fetchExportColumns } from "./bulkExportCatalog";
-import { SCHEDULE_ADMIN_NOTICE, refusalMessage } from "./exportScheduleAccess";
+import {
+  SCHEDULE_ADMIN_NOTICE,
+  requestErrorMessage,
+} from "./exportScheduleAccess";
 
 // Non-secret settings per destination type, sent as `destination`.
 const DESTINATION_FIELDS = {
@@ -55,6 +58,14 @@ const SECRET_FIELDS = {
   ],
 };
 const OPTIONAL_SECRETS = new Set(["private_key_passphrase"]);
+// The rows of one run; the 15 minutes and the two intervals are the server's
+// SETTLE_DELAY and window_start (futureagi/tracer/services/export_schedule.py).
+const WINDOW_HINTS = {
+  hourly:
+    "Each run exports the rows that started since the last run, up to 15 minutes before it starts. The first run covers the first full hour from now. If this view has a date range, no run goes back further than that range (at least two hours), so rows can be left out after failed runs or a pause.",
+  daily:
+    "Each run exports the rows that started since the last run, up to 15 minutes before it starts. The first run covers the first full day from now. If this view has a date range, no run goes back further than that range (at least two days), so rows can be left out after failed runs or a pause.",
+};
 
 // Mounted only while open, so cancelled changes and destination secrets are discarded.
 export default function BulkExportScheduleDialog({
@@ -83,6 +94,7 @@ export default function BulkExportScheduleDialog({
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
   const [interval, setInterval] = useState("daily");
+  const [fileFormat, setFileFormat] = useState(format);
   const [destinationType, setDestinationType] = useState("s3");
   const [destination, setDestination] = useState({});
   const [credentials, setCredentials] = useState({});
@@ -166,7 +178,7 @@ export default function BulkExportScheduleDialog({
     } catch (requestError) {
       setConnection({
         ok: false,
-        message: refusalMessage(
+        message: requestErrorMessage(
           requestError,
           "Could not test the connection. Check the settings and retry.",
         ),
@@ -177,7 +189,12 @@ export default function BulkExportScheduleDialog({
   };
 
   const submit = async () => {
-    if (savingRef.current || readOnly || (fields !== null && fields.length === 0)) return;
+    if (
+      savingRef.current ||
+      readOnly ||
+      (fields !== null && fields.length === 0)
+    )
+      return;
     if (!schedule) {
       onApply(fields || [], compression);
       onClose();
@@ -192,7 +209,7 @@ export default function BulkExportScheduleDialog({
         row_type: rowType,
         filters,
         // Warehouses load uncompressed Parquet only.
-        format: warehouse ? "parquet" : format,
+        format: warehouse ? "parquet" : fileFormat,
         fields: fields || [],
         compression: warehouse ? "none" : compression,
         interval,
@@ -204,7 +221,7 @@ export default function BulkExportScheduleDialog({
       onClose();
     } catch (requestError) {
       setError(
-        refusalMessage(
+        requestErrorMessage(
           requestError,
           "Could not create export schedule. Check the destination and retry.",
         ),
@@ -270,6 +287,9 @@ export default function BulkExportScheduleDialog({
                 <MenuItem value="hourly">Hourly</MenuItem>
                 <MenuItem value="daily">Daily</MenuItem>
               </TextField>
+              <Typography variant="body2" color="text.secondary">
+                {WINDOW_HINTS[interval]}
+              </Typography>
               <TextField
                 select
                 size="small"
@@ -281,6 +301,18 @@ export default function BulkExportScheduleDialog({
                 <MenuItem value="bigquery">BigQuery</MenuItem>
                 <MenuItem value="snowflake">Snowflake</MenuItem>
               </TextField>
+              {!warehouse && (
+                <TextField
+                  select
+                  size="small"
+                  label="File format"
+                  value={fileFormat}
+                  onChange={(event) => setFileFormat(event.target.value)}
+                >
+                  <MenuItem value="csv">CSV</MenuItem>
+                  <MenuItem value="parquet">Parquet</MenuItem>
+                </TextField>
+              )}
               {warehouse && (
                 <Typography variant="body2" color="text.secondary">
                   Rows are appended as uncompressed Parquet. The table is

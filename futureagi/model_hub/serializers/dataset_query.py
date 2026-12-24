@@ -32,6 +32,14 @@ class DatasetQueryParamsSerializer(_StrictSerializer):
         max_length=128,
     )
     starred_first = serializers.BooleanField(required=False, default=True)
+    include_facets = serializers.BooleanField(
+        required=False,
+        default=True,
+        help_text=(
+            "False leaves out the filter values, which are read from every "
+            "matching dataset; the list page asks for them only when it needs them."
+        ),
+    )
 
 
 class DatasetAgentSerializer(serializers.Serializer):

@@ -24,6 +24,8 @@ const h = vi.hoisted(() => ({
   // What the page's toolbar is handed, and the page's columns.
   toolbars: [],
   columns: { columns: [], visibleIds: [] },
+  // The keys the page binds.
+  keys: null,
 }));
 vi.mock("src/api/develop/run-results", async () => {
   const actual = await vi.importActual("src/api/develop/run-results");
@@ -68,7 +70,9 @@ vi.mock("src/sections/common/ux/toast", async () => ({
 }));
 vi.mock("src/sections/common/ux/useShortcuts", async () => ({
   ...(await vi.importActual("src/sections/common/ux/useShortcuts")),
-  default: h.noop,
+  default: (surface, handlers) => {
+    if (surface === "results") h.keys = handlers;
+  },
 }));
 vi.mock("src/sections/common/CommandPalette/commandRegistry", () => ({
   useRegisterCommands: () => {},
@@ -382,6 +386,21 @@ describe("The review queue's next show with Hide rows with no output off", () =>
     open();
     expect(h.toolbars.at(-1).showCounts).toEqual(COUNTED);
   });
+});
+
+describe("The page's keys that an open row panel also has", () => {
+  it.each(["next", "prev", "density", "reviewTab"])(
+    "%s works on the grid and leaves its key to the open panel",
+    (action) => {
+      open();
+      expect(h.keys[action].when()).toBe(true);
+      cleanup();
+      h.url = { ...h.url, row: "row-0" };
+      open();
+      expect(h.keys[action].when()).toBe(false);
+      expect(h.keys[action].reason).toMatch(/open row panel/);
+    },
+  );
 });
 
 describe("The review queue's next show with Hide rows with no output on", () => {

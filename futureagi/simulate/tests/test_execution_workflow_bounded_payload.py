@@ -381,7 +381,7 @@ def test_create_call_execution_records_bounded_streams_dataset_rows_without_retu
             self._items = list(items)
             self._it = iter(self._items)
 
-        def order_by(self, _field: str) -> _RowQS:
+        def order_by(self, *_fields: str) -> _RowQS:
             return self
 
         def values_list(self, _field: str, flat: bool = False) -> _RowQS:

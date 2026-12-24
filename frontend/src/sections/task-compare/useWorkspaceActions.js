@@ -12,6 +12,7 @@ import { copyText } from "src/sections/common/ux/CopyButton";
 import notify from "src/sections/common/ux/toast";
 import { matrixHref } from "src/sections/common/Analysis/analysisLinks";
 import { inAppPath } from "src/sections/experiment-detail-classic/dsxOnlyRoute";
+import { useIterateStore } from "src/sections/experiment-detail/iterate/iterateStore";
 import {
   legacyCompareBackHref,
   linkToast,
@@ -270,6 +271,31 @@ export default function useWorkspaceActions({
     return undefined;
   };
 
+  const stepBack = () => {
+    // Esc closes an open menu, popover or field first; only then goes back.
+    const el = document.activeElement;
+    const typing =
+      el &&
+      (el.tagName === "INPUT" ||
+        el.tagName === "TEXTAREA" ||
+        el.isContentEditable);
+    const overlay = document.querySelector(
+      ".MuiPopover-root, .MuiMenu-root, .MuiDialog-root, .MuiDrawer-root",
+    );
+    if (typing || overlay) return;
+    // Then the Inspect panel, then open steps; only with nothing open,
+    // back to the Matrix.
+    if (ui.inspectOpen) {
+      ui.closeInspect?.();
+      return;
+    }
+    if (ui.anyOpen) {
+      ui.collapseAll?.();
+      return;
+    }
+    goBack();
+  };
+
   const handlers = {
     next: () => move(1),
     prev: () => move(-1),
@@ -295,29 +321,11 @@ export default function useWorkspaceActions({
     },
     copyLink,
     search: focusSearch,
-    escape: () => {
-      // Esc closes an open menu, popover or field first; only then goes back.
-      const el = document.activeElement;
-      const typing =
-        el &&
-        (el.tagName === "INPUT" ||
-          el.tagName === "TEXTAREA" ||
-          el.isContentEditable);
-      const overlay = document.querySelector(
-        ".MuiPopover-root, .MuiMenu-root, .MuiDialog-root, .MuiDrawer-root",
-      );
-      if (typing || overlay) return;
-      // Then the Inspect panel, then open steps; only with nothing open,
-      // back to the Matrix.
-      if (ui.inspectOpen) {
-        ui.closeInspect?.();
-        return;
-      }
-      if (ui.anyOpen) {
-        ui.collapseAll?.();
-        return;
-      }
-      goBack();
+    // The Test a fix panel over this page folds first (IterateDock).
+    escape: {
+      run: stepBack,
+      when: () => !useIterateStore.getState().expanded,
+      reason: "Folds the Test a fix panel first",
     },
   };
   Object.entries(VERDICT_CHOICES).forEach(([action, choice]) => {

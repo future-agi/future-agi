@@ -312,6 +312,11 @@ empty is no storageClassName (the cluster default), "-" is storageClassName
 {{- if and (eq (toString $v.global.airgap) "true") $v.serving.enabled (not $v.serving.persistence.enabled) -}}
 {{- $errors = append $errors "global.airgap with serving.enabled needs serving.persistence.enabled=true and the models pre-seeded on that volume (serving cannot download them offline; see examples/airgap.yaml), or serving.enabled=false" -}}
 {{- end -}}
+{{- /* Up to v1.68 localFallback ran code evals in the worker pods. An upgrade
+would otherwise succeed and leave every one of them failing. */ -}}
+{{- if and $v.codeExecutor.localFallback (not $v.codeExecutor.enabled) (not (hasKey ($v.config.extraEnv | default dict) "CODE_EXECUTOR_URL")) -}}
+{{- $errors = append $errors "codeExecutor.localFallback=true no longer runs code evals in the worker pods: set codeExecutor.enabled=true (with codeExecutor.confinement=relaxed where you cannot place node files), or set codeExecutor.localFallback=false to accept that every code eval fails, including built-in ones such as is_json, equals and regex" -}}
+{{- end -}}
 {{- range $provider, $_ := include "futureagi.sso.envNames" . | fromYaml -}}
 {{- $p := dig $provider dict ($v.auth | default dict) -}}
 {{- if and (not $p.existingSecret) (ne (empty $p.clientId) (empty $p.clientSecret)) -}}

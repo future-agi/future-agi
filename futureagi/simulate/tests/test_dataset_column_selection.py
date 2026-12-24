@@ -2,10 +2,12 @@ import uuid
 from unittest.mock import patch
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from rest_framework import status
 
-from model_hub.models.choices import DataTypeChoices, SourceChoices
+from model_hub.models.choices import CellStatus, DataTypeChoices, SourceChoices
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from simulate.models import AgentDefinition, Scenarios
 from simulate.models.simulator_agent import SimulatorAgent
@@ -349,6 +351,72 @@ class TestDatasetColumnSelection:
         assert str(col_a.id) in column_id_mapping
         assert str(col_b.id) in column_id_mapping
         assert str(col_eval.id) not in column_id_mapping
+
+    def _copy_first_column(self, dataset_with_columns):
+        source, col_a, _col_b, _col_eval = dataset_with_columns
+        copy = Dataset.no_workspace_objects.create(
+            name="Scenario copy",
+            organization=source.organization,
+            workspace=source.workspace,
+            user=source.user,
+        )
+        column = Column.objects.create(
+            name=col_a.name,
+            data_type=col_a.data_type,
+            source=col_a.source,
+            dataset=copy,
+        )
+        ids = _copy_rows_and_cells(source, copy, {str(col_a.id): str(column.id)})
+        cells = {cell.row_id: cell for cell in Cell.objects.filter(dataset=copy)}
+        assert Row.objects.filter(dataset=copy).count() == len(ids) == len(cells)
+        return [cells[row_id] for row_id in ids]
+
+    def test_copy_leaves_archived_rows_out_and_keeps_a_failed_cell_failed(
+        self, dataset_with_columns
+    ):
+        source, col_a, _col_b, _col_eval = dataset_with_columns
+        rows = list(Row.objects.filter(dataset=source).order_by("order"))
+        Row.objects.filter(id=rows[0].id).update(metadata={"status": "archived"})
+        cells = Cell.objects.filter(dataset=source, column=col_a)
+        cells.filter(row=rows[1]).update(
+            value="RateLimitError", status=CellStatus.ERROR.value
+        )
+        # Nothing finishes a running cell in the copy.
+        cells.filter(row=rows[2]).update(status=CellStatus.RUNNING.value)
+
+        copied = self._copy_first_column(dataset_with_columns)
+
+        assert [(cell.value, cell.status) for cell in copied] == [
+            ("RateLimitError", CellStatus.ERROR.value),
+            *((f"query-{n}", CellStatus.PASS.value) for n in range(2, 10)),
+        ]
+
+    def test_copy_reads_a_large_dataset_once_and_in_batches(self, dataset_with_columns):
+        source, col_a, _col_b, _col_eval = dataset_with_columns
+        # Rows of an import may share an order.
+        rows = Row.objects.bulk_create(
+            [Row(dataset=source, order=10) for _ in range(1000)]
+        )
+        Cell.objects.bulk_create(
+            [
+                Cell(dataset=source, row=row, column=col_a, value=str(row.id))
+                for row in rows
+            ]
+        )
+
+        with CaptureQueriesContext(connection) as queries:
+            copied = self._copy_first_column(dataset_with_columns)
+
+        assert [cell.value for cell in copied] == [
+            *(f"query-{n}" for n in range(10)),
+            *(str(row_id) for row_id in sorted(row.id for row in rows)),
+        ]
+        sql = [query["sql"] for query in queries]
+        # The SQL log writes an id without its dashes.
+        assert len([text for text in sql if source.id.hex in text]) == 1
+        assert not [text for text in sql if "OFFSET" in text]
+        # Not a query for each cell.
+        assert len(sql) < 60
 
     def test_get_column_detail_for_scenario_returns_all_eligible_with_source(
         self, signed_in_client, dataset_with_columns

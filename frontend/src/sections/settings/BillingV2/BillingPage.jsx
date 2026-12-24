@@ -845,15 +845,18 @@ export default function BillingPageV2() {
 
       {/* Usage budgets */}
       <Box mt={4}>
-        {/* A contract organization may still record usage on the older
-            meters, so its form is left as it is. The Startup Plan is a
-            contract too, but always records on the current ones. */}
+        {/* Budgets on the older meters go on counting for a contract
+            organization, so its form is left as it is. The Startup Plan is a
+            contract too: next to a paid subscription they no longer count. */}
         <BudgetManager
           isPricingV2={
             billingData?.is_pricing_v2 === true &&
-            (!billingData.is_custom_contract || billingData.plan === "startup")
+            (!billingData.is_custom_contract ||
+              (billingData.plan === "startup" &&
+                billingData.is_v2_subscription === true))
           }
           isV2Subscription={billingData?.is_v2_subscription === true}
+          keepsOldFreePlan={billingData?.keeps_old_free_plan === true}
         />
       </Box>
 

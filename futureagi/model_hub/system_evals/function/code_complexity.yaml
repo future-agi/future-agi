@@ -30,7 +30,7 @@ config:
         try:
             tree = ast.parse(text)
         except SyntaxError as e:
-            raise ValueError(f"Cannot parse code: {e}") from e
+            return {"score": 0.0, "reason": f"Cannot parse: {e}"}
         cc = 1
         for node in ast.walk(tree):
             if isinstance(node, (ast.If, ast.IfExp)):

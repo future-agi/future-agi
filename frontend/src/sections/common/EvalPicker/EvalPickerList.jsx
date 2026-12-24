@@ -45,6 +45,7 @@ import { useCompositeDetail } from "src/sections/evals/hooks/useCompositeEval";
 import { usesWeights } from "src/sections/common/EvalTypes/compositeModel";
 import { typedEvalLabel } from "src/sections/common/EvalTypes/typedEvalTypes";
 import TypedEvalPickerSummary from "src/sections/common/EvalTypes/TypedEvalPickerSummary";
+import { isSurfaceShown } from "src/launch/launchSwitch";
 
 function getInitials(name) {
   if (!name) return "?";
@@ -694,6 +695,18 @@ const EvalPickerList = ({ onSelectEval }) => {
     formatEvalName,
   } = useEvalPickerContext();
   const useScopedEvals = source === "dataset" || source === "experiment";
+  // No host of this picker can run a decision tree: the runs of datasets,
+  // experiments, tasks and simulations have no evaluator for it, so an added
+  // tree would fail on every row. It runs from its own page.
+  const listFilters = useMemo(
+    () => ({
+      ...lockedFilters,
+      eval_type_not: [
+        ...new Set([...(lockedFilters?.eval_type_not ?? []), "dag"]),
+      ],
+    }),
+    [lockedFilters],
+  );
   const {
     items,
     total,
@@ -712,7 +725,7 @@ const EvalPickerList = ({ onSelectEval }) => {
   } = useEvalPickerData({
     sourceId: useScopedEvals ? sourceId : null,
     enabled: true,
-    lockedFilters,
+    lockedFilters: listFilters,
   });
 
   const [filterAnchorEl, setFilterAnchorEl] = useState(null);
@@ -1008,6 +1021,19 @@ const EvalPickerList = ({ onSelectEval }) => {
                   {items.length > 0
                     ? "Every matching evaluation on this page is already added."
                     : "No evaluations found"}
+                  {/* Someone who looks for their own tree learns why. */}
+                  {items.length === 0 &&
+                  searchQuery.trim() &&
+                  isSurfaceShown("evals.dag") ? (
+                    <Typography
+                      variant="caption"
+                      color="text.secondary"
+                      sx={{ display: "block", mt: 0.5 }}
+                    >
+                      Decision trees can&apos;t be added here. Open the tree in
+                      Evals to run it on a dataset.
+                    </Typography>
+                  ) : null}
                 </TableCell>
               </TableRow>
             ) : (
@@ -1224,7 +1250,7 @@ const EvalPickerList = ({ onSelectEval }) => {
         open={Boolean(filterAnchorEl)}
         onClose={() => setFilterAnchorEl(null)}
         currentFilters={filters}
-        lockedFilters={lockedFilters}
+        lockedFilters={listFilters}
         onApply={(newFilters) => {
           setFilters(newFilters);
           setPage(0);

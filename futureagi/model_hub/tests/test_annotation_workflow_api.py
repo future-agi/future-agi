@@ -6649,6 +6649,108 @@ class TestRoundRobinAssignment:
         # Second item should go to the other annotator
         assert second_item.assigned_to_id != first_assignee
 
+    def test_round_robin_item_shows_its_person_and_is_closed_to_others(
+        self, auth_client, rr_queue, dataset_rows, user, second_user, label
+    ):
+        """The list and the workspace name the person; nobody else may submit."""
+        queue_id, _ = rr_queue
+        _, rows = dataset_rows
+        items = [
+            {"source_type": "dataset_row", "source_id": str(r.id)} for r in rows[:2]
+        ]
+        auth_client.post(add_items_url(queue_id), {"items": items}, format="json")
+        item_of = {
+            item.assigned_to_id: str(item.id)
+            for item in QueueItem.objects.filter(queue_id=queue_id)
+        }
+        assert set(item_of) == {user.id, second_user.id}
+
+        listed = {
+            row["id"]: row["assigned_users"]
+            for row in auth_client.get(items_url(queue_id)).data["results"]
+        }
+        for person in (user, second_user):
+            item_id = item_of[person.id]
+            assert listed[item_id] == [
+                {"id": str(person.id), "name": person.name, "email": person.email}
+            ]
+            detail = _result(auth_client.get(annotate_detail_url(queue_id, item_id)))
+            assert detail["item"]["assigned_users"] == [
+                {"id": str(person.id), "name": person.name}
+            ]
+
+        answer = {"annotations": [{"label_id": str(label.id), "value": "positive"}]}
+        refused = auth_client.post(
+            submit_annotations_url(queue_id, item_of[second_user.id]),
+            answer,
+            format="json",
+        )
+        assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.data
+        assert "assigned to another annotator" in _result(refused)
+        own = auth_client.post(
+            submit_annotations_url(queue_id, item_of[user.id]), answer, format="json"
+        )
+        assert own.status_code == status.HTTP_200_OK, own.data
+
+    def test_adding_a_person_keeps_the_round_robin_one(
+        self, auth_client, rr_queue, dataset_rows, user, second_user
+    ):
+        queue_id, _ = rr_queue
+        _, rows = dataset_rows
+        items = [{"source_type": "dataset_row", "source_id": str(rows[0].id)}]
+        auth_client.post(add_items_url(queue_id), {"items": items}, format="json")
+        item = QueueItem.objects.get(queue_id=queue_id)
+        other = second_user if item.assigned_to_id == user.id else user
+
+        resp = auth_client.post(
+            assign_url(queue_id),
+            {
+                "item_ids": [str(item.id)],
+                "user_ids": [str(other.id)],
+                "action": "add",
+            },
+            format="json",
+        )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        row = auth_client.get(items_url(queue_id)).data["results"][0]
+        assert {person["id"] for person in row["assigned_users"]} == {
+            str(user.id),
+            str(second_user.id),
+        }
+
+    @pytest.mark.parametrize("strategy", ["round_robin", "load_balanced"])
+    def test_switch_from_manual_assigns_waiting_items_in_batches(
+        self, auth_client, queue_with_items, second_user, user, monkeypatch, strategy
+    ):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        from model_hub.views import annotation_queues as queue_views
+
+        queue_id, item_ids, _ = queue_with_items
+        AnnotationQueueAnnotator.objects.get_or_create(
+            queue_id=queue_id, user=second_user
+        )
+        monkeypatch.setattr(queue_views, "_BULK_ADD_BATCH_SIZE", 2)
+        assert len(item_ids) == 3
+
+        with CaptureQueriesContext(connection) as ctx:
+            resp = auth_client.patch(
+                f"{QUEUE_URL}{queue_id}/",
+                {"assignment_strategy": strategy},
+                format="json",
+            )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        assert _queries_by_table(ctx)[("UPDATE", "model_hub_queueitem")] == 2
+        people = list(
+            QueueItem.objects.filter(queue_id=queue_id).values_list(
+                "assigned_to_id", flat=True
+            )
+        )
+        assert sorted(people.count(p) for p in (user.id, second_user.id)) == [1, 2]
+
     def test_manual_strategy_does_not_assign(
         self, auth_client, queue_id, dataset_rows, user, label
     ):

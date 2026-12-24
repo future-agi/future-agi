@@ -40,7 +40,7 @@ from __future__ import annotations
 import asyncio
 import math
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import timedelta
 from types import ModuleType
 
 from temporalio import activity, workflow
@@ -333,14 +333,10 @@ def _distance(vector, centroid) -> float | None:
 
 
 def _parse_time(value):
-    if isinstance(value, datetime):
-        return value
-    if not value:
-        return None
-    try:
-        return datetime.fromisoformat(str(value))
-    except ValueError:
-        return None
+    """The time with its zone; a stored span time without one is UTC."""
+    from tracer.services.analysis_retention import source_time
+
+    return source_time(value)
 
 
 def _quotes(reading: dict) -> list[dict]:
@@ -653,7 +649,7 @@ def run_enable_discover(input: dict) -> dict:
             if readings:
                 config.reading_mode = (
                     "basic"
-                    if any(r.get("reading_mode") == "basic" for r in readings.values())
+                    if all(r.get("reading_mode") == "basic" for r in readings.values())
                     else "model"
                 )
                 config.save(update_fields=["reading_mode", "updated_at"])
@@ -685,13 +681,16 @@ def _write_facts(
     *,
     merge_only: bool,
     source_data: tuple,
-    held: dict,
+    held: dict | None = None,
 ) -> int:
     """A fact per read unit and its assignment per lens. On a new lens of a
     live project (``merge_only``) only that lens's reading and vector are
     merged into the stored fact. A unit that has lost the fact ``held`` names
-    (``_held_facts``) is left out, so what was removed does not come back."""
+    (``_held_facts``) is left out, so what was removed does not come back.
+    None, like an empty ``held``, says that no unit had a fact before it was
+    read: none can have lost one, and every reading is stored."""
     try:
+        from ee.agenthub.insights.facets import says_nothing
         from tracer.services.topics import store
     except ImportError:
         raise _failure("store_unavailable", retry=True) from None
@@ -703,6 +702,7 @@ def _write_facts(
         for fact in store.facts(project, unit=unit, unit_ids=set(unit_ids))
     }
     attrs, metrics, evals = source_data
+    held = held or {}
     now = _now()
     written = 0
     for unit_id, reading in readings.items():
@@ -736,9 +736,9 @@ def _write_facts(
                 "sentiment": reading.get("sentiment"),
                 "feeling": str(reading.get("feeling") or ""),
                 "failure_present": bool(reading.get("failure_present")),
-                "failure_mode": str(reading.get("failure_mode") or "")[:255]
-                if reading.get("failure_mode") not in (None, "none")
-                else "",
+                "failure_mode": ""
+                if says_nothing(reading.get("failure_mode"))
+                else str(reading["failure_mode"])[:255],
                 "signals": _signals(reading),
                 "no_tool": bool(reading.get("no_tool")),
                 "silent_failure": bool(reading.get("silent_failure")),

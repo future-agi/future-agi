@@ -60,5 +60,9 @@ export function anomalyStateNote(alert) {
     return `Last check: not enough history yet. At least ${ANOMALY_MIN_HISTORY_PERIODS} past evaluation periods with data are needed, so no alert can be sent.`;
   if (state === "normal") return "Last check: inside the expected range.";
   if (state === "anomaly") return "Last check: outside the expected range.";
-  return "";
+  // Judged once, and outside: the worker keeps quiet then (it only learns) and
+  // sends if the next check is outside too.
+  if (alert?.lastEvaluationAt ?? alert?.last_evaluation_at)
+    return "First check: outside the expected range. An alert is sent if the next check is outside too.";
+  return "Not judged yet: the first check only learns the usual range.";
 }

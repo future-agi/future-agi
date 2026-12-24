@@ -167,19 +167,8 @@ export const CLAIM_REQUIRED_SURFACES = new Set([
 ]);
 
 // Independent pin (the registry's requiresClaim): these ship shown, yet a
-// launch build hides them until their claim, because the latest dataset table
-// read answers none of them.
-export const LAUNCH_CLAIM_SURFACES = new Set([
-  "dataset.splits",
-  "dataset.filtersSystem.pills",
-  "dataset.filtersSystem.expressions",
-  "exp.new.splitScope",
-  // The server never reports the capabilities stars and metadata wait for,
-  // and it keeps no agent attachment.
-  "list.organize.star",
-  "list.organize.metadata",
-  "list.organize.agents",
-]);
+// launch build hides them until their claim. None does today.
+export const LAUNCH_CLAIM_SURFACES = new Set([]);
 
 export function expectedShown(id, state, claims) {
   if (CLAIM_REQUIRED_SURFACES.has(id) && !claims.has(id)) return false;
