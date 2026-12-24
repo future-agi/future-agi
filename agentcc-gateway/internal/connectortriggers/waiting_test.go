@@ -33,11 +33,17 @@ type bodyMemory struct {
 	*subscriptionMemory
 	bodies map[string]string
 	fail   bool
+	// onPut runs once, before the first body is written.
+	onPut func()
 }
 
 func (m *bodyMemory) PutBody(_ context.Context, org, id, sealed string, ttl time.Duration) error {
 	if m.fail || ttl <= 0 {
 		return errors.New("synthetic body failure")
+	}
+	if run := m.onPut; run != nil {
+		m.onPut = nil
+		run()
 	}
 	m.bodies[org+"/"+id] = sealed
 	return nil
@@ -677,6 +683,18 @@ func TestTriggerSwitchedOffLeavesTheSnapshot(t *testing.T) {
 			t.Fatalf("%d of %d bodies moved", len(o.store.bodies), kept)
 		}
 	})
+	t.Run("deleted at the same moment", func(t *testing.T) {
+		o, _, _ := flooded(t)
+		o.store.onPut = func() {
+			if err := o.Service.Delete(context.Background(), o.scope, o.sub.ID); err != nil {
+				t.Error(err)
+			}
+		}
+		o.patch(`{"enabled":false}`)
+		if len(o.state().Jobs) != 0 || len(o.store.bodies) != 0 {
+			t.Fatalf("%d events and %d bodies are left", len(o.state().Jobs), len(o.store.bodies))
+		}
+	})
 	// In the last quick attempt the worker moves the body as well.
 	for name, last := range map[string]int{"during the first attempt": 0, "during the last quick attempt": len(quickAttempts) - 1} {
 		t.Run(name, func(t *testing.T) {
@@ -718,16 +736,22 @@ func TestTriggerSwitchedOffDoesNotCount(t *testing.T) {
 		o.fresh(off[len(off)-1].ID, maxNewEvents)
 		o.switched(off[len(off)-1].ID, false)
 	}
+	sent := 0
 	for hour := range 24 {
 		*o.now = o.start.Add(time.Duration(hour) * time.Hour)
-		for i := range 10 {
+		burst := 10
+		if hour == 1 {
+			burst = 2 * firstWaitingEvents
+		}
+		for i := range burst {
 			o.mustAccept(fmt.Sprintf("works-%d-%d", hour, i), `{"team":"beta"}`)
 		}
-		for range 10 {
+		for range burst {
 			workerStep(t, o.Worker, o.scope.Org, true)
 		}
+		sent += burst
 	}
-	if page := o.pageOf(good.ID); page.WaitingCount != 0 || page.TurnedAway != nil || len(o.sent) != 240 {
+	if page := o.pageOf(good.ID); page.WaitingCount != 0 || page.TurnedAway != nil || len(o.sent) != sent {
 		t.Fatalf("%d sent, page=%+v", len(o.sent), page.TurnedAway)
 	}
 	for _, sub := range off {
