@@ -30,7 +30,7 @@ from __future__ import annotations
 import math
 from typing import Any
 
-from django.db.models import Case, Count, F, IntegerField, Q, Sum, Value, When
+from django.db.models import Case, Count, F, IntegerField, Sum, Value, When
 from django.db.models.fields.json import KeyTextTransform
 
 from tracer.services.why import explain, lanes, topic_series
@@ -258,8 +258,8 @@ def lane_cells(project, metric, asked, window, key) -> dict | None:
     group = fact_key(split["key"])
     from tracer.services.why import topic_compare
 
-    in_a = Q(attrs__contains={group: split["a"]})
-    in_b = Q(attrs__contains={group: split["b"]})
+    in_a = topic_series.in_group(group, split["a"])
+    in_b = topic_series.in_group(group, split["b"])
     start, end = window
     rows = (
         topic_series._facts(project, metric, start, end)
