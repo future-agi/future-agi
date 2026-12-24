@@ -100,7 +100,7 @@ match the new ones.
   both listings. Before, a finished batch was gone after an hour, and nothing
   said so.
 - With Redis, finished batches are now kept for 24 hours. In the memory of a
-  gateway without Redis it is still 1 hour.
+  gateway without Redis and without a state folder it is still 1 hour.
 - `batches.result_retention`, or `AGENTCC_BATCH_RESULT_RETENTION`, sets another
   time, from `1m` to `720h`. With another value in the environment the gateway
   does not start, and says why. A change needs a restart. `GET /-/config` shows
@@ -1660,6 +1660,50 @@ Proof: `TestStreamLongerThanShutdownTimeoutLogsCostAndEmitsErrorEvent`,
 **Who notices:** a client with a request open while the gateway restarts, and
 whoever runs the gateway. **What to do:** retry a request that got the 503, and
 check the stop time of the container.
+
+### Batches survive a restart without Redis
+
+- A gateway with a state folder (`AGENTCC_STATE_DIR`, set on the Standalone
+  install) now keeps its batches there. Before, they were in memory, and a
+  restart or an update lost them, finished or not.
+- A finished batch is kept for 24 hours there, not for one. A retry with its
+  idempotency key gets it also after a restart, and nothing runs twice.
+- A batch that is running when the gateway stops is `failed` with the code
+  `owner_lost` after the restart, and has the results of the items that had
+  finished. The gateway does not run the others again, but those it was running
+  at that moment may have run to their end, and have been charged. The answer
+  says so in `error`, and the console shows it. Before, such a batch answered
+  404.
+- While the gateway is stopping, a new batch answers 503. Before, it was
+  accepted and lost.
+- Batches may take a tenth of `AGENTCC_STATE_DIR_MAX_MB`, and one organization's,
+  or those of one key without an organization, half of that. One that does not
+  fit is kept in memory only, for an hour, and the gateway's log says so.
+- A batch is bound to the value of the key that submitted it. In the state folder
+  a key in `config.yaml` keeps its batches when others are added before it, and
+  loses them when its value is changed. With Redis, a batch that was submitted
+  under an idempotency key may no longer be found after the list of keys has
+  changed, and a retry can then run it again.
+- `GET /-/config` shows `batch.storage` as `disk`.
+- `DELETE /-/orgs/{org_id}/stored-content` does not remove batches. They go at
+  their `expires_at`, wherever they are kept, and the answer now names them
+  under `expiring`.
+
+Proof: `TestAFinishedBatchReadsTheSameAfterAKill`,
+`TestABatchThatAKillCutKeepsTheResultsItHad`,
+`TestANormalStopStoresTheItemsThatWereRunning`,
+`TestARetryUnderAKeyAfterARestartRunsNothing`, `TestExpiredBatchesLeaveTheDisk`,
+`TestABatchThatDoesNotFitIsInMemoryOnly`, `TestOneOwnerLeavesOthersRoom`,
+`TestEveryCancelOfAListedBatchStopsIt`, `TestAFileThatCannotBeReadGoesAtItsTime`,
+`TestAStoredBatchStaysWithItsKeyWhenTheKeyListChanges`,
+`TestAReplicatedBatchBelongsToTheValueOfItsKey`,
+`TestStateDirKeepsBatchesOverARestart`,
+`TestStateDirKeepsFilesWithoutItsBatchFolder`.
+
+**Who notices:** a client that read a batch of before the restart: it now gets
+an answer, not 404. **What to do:** when a batch has the
+code `owner_lost`, submit the items without a result again, under a new
+idempotency key, if it is no problem that some of them run twice.
 
 ### Tool capabilities are on by default
 

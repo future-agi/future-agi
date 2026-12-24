@@ -32,8 +32,9 @@ type removedContentView struct {
 	// DamagedLeft counts the damaged records in the state folder that do not
 	// say whose they are.
 	DamagedLeft int `json:"damaged_left"`
-	// Expiring names what stays until it expires, within 24 hours.
-	Expiring []string `json:"expiring,omitempty"`
+	// Expiring names what stays until it expires: batches at their expires_at,
+	// responses in Redis within 24 hours.
+	Expiring []string `json:"expiring"`
 }
 
 // handleRemoveStoredContent serves DELETE /-/orgs/{org_id}/stored-content
@@ -70,9 +71,9 @@ func (s *Server) handleRemoveStoredContent(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	slog.Info("removed the stored content of an organization", "org_id", orgID, "files", files, "responses", responses)
-	view := removedContentView{OrgID: orgID, Files: files, Responses: responses, DamagedLeft: damaged + damagedFiles + damagedResponses}
+	view := removedContentView{OrgID: orgID, Files: files, Responses: responses, DamagedLeft: damaged + damagedFiles + damagedResponses, Expiring: []string{"batches"}}
 	if s.handlers.responsesStore.Shared() {
-		view.Expiring = []string{"responses"}
+		view.Expiring = append(view.Expiring, "responses")
 	}
 	writeJSON(w, http.StatusOK, view)
 }

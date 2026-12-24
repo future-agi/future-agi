@@ -91,8 +91,8 @@ func TestRemoveStoredContentOfOneOrganization(t *testing.T) {
 
 func TestRemoveStoredContentWithoutAFolder(t *testing.T) {
 	for name, want := range map[string]removedContentView{
-		"memory": {OrgID: "alpha", Files: 1, Responses: 1},
-		"redis":  {OrgID: "alpha", Files: 1, Expiring: []string{"responses"}},
+		"memory": {OrgID: "alpha", Files: 1, Responses: 1, Expiring: []string{"batches"}},
+		"redis":  {OrgID: "alpha", Files: 1, Expiring: []string{"batches", "responses"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			client, prefix := (*redisstate.Client)(nil), "test:stored-content:"

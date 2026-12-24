@@ -287,6 +287,7 @@ func (s *repMemStore) List(_ context.Context, owner string) ([]ListRow, error) {
 			Total:       b.meta.Total,
 			CreatedAt:   b.meta.CreatedAt,
 			CompletedAt: b.meta.CompletedAt,
+			keyPrint:    b.meta.KeyPrint,
 		}
 		for _, r := range b.results {
 			switch r.Status {
