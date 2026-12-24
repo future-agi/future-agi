@@ -47,8 +47,13 @@ const ENDED_EARLY = new Set(["failed", "cancelled"]);
 function shownStatus(deployment, revision) {
   const hold = holdOf(deployment)?.kind;
   const current = hold ? deployment.liveRevision : servingRevision(deployment);
-  if (revision.revision === current) return hold ?? "live";
-  return revision.status === "live" ? "superseded" : revision.status;
+  if (revision.revision === current)
+    return deployment.stopped?.closing === true && hold === "stopped"
+      ? "closing"
+      : hold ?? "live";
+  if (revision.status !== "live") return revision.status;
+  // No other version replaced it when nothing is live.
+  return deployment.liveRevision === null ? "idle" : "superseded";
 }
 
 function RevisionRow({
@@ -140,10 +145,9 @@ function RevisionRow({
               color="text.secondary"
               sx={{ overflowWrap: "anywhere" }}
             >
-              {/* Written when it failed: "Revision 1 is still live" in it is
-                  no longer so once the deployment is held. */}
-              {holdOf(deployment) ? "Reason at that time: " : ""}
-              {revision.message}
+              {/* Written when it failed: "Revision 1 is still live" in it
+                  need not be so any more. */}
+              Reason at that time: {revision.message}
             </Typography>
           )}
         </Box>
@@ -239,7 +243,8 @@ function History({ history }) {
               sx={{ minWidth: 0 }}
             >
               {actionLabel(entry.action)}: revision {entry.revision}
-              {entry.previousRevision
+              {entry.previousRevision &&
+              entry.previousRevision !== entry.revision
                 ? ` (from ${entry.previousRevision})`
                 : ""}{" "}
               <Box

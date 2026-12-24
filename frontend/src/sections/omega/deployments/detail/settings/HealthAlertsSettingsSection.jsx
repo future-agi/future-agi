@@ -597,7 +597,7 @@ function VerifiedImagesAndVulnCard({ deployment, canManage, onUpdated }) {
                   </Typography>
                   {canManage ? (
                     <DangerButton
-                      title={`Remove the waiver for ${w.advisory}?`}
+                      title={`Remove the waiver for ${w.advisory} in ${w.package}?`}
                       description="The next deploy can be stopped by this advisory again."
                       disabled={pending}
                       onConfirm={() => handleDeleteWaiver(w.id)}
@@ -820,7 +820,7 @@ function DeploymentAlertsCard({ deployment, canManage }) {
                   {canManage ? (
                     <DangerButton
                       title="Delete this alert?"
-                      description={`${alertName(rule)}. Nobody is told any more when this happens.`}
+                      description={`${alertName(rule)}. This alert tells nobody any more when it happens.`}
                       disabled={pending}
                       onConfirm={() => handleDelete(rule.id)}
                       testId={`alert-delete-${rule.id}`}

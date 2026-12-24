@@ -1131,6 +1131,10 @@ server to a new install or to one that runs already, Standalone or Distributed.
    OMEGA_EE_ARGS=--backend openai --model <model>
    OPENAI_API_KEY=<your key>
    ```
+
+   The model has to be one your Omega EE build knows. With another one its
+   server stops at the start with `invalid_agent_loop` in its log, and the
+   installer says that `omega-ee` keeps stopping.
 3. **Address.** If people open Future AGI on anything but
    `http://localhost:3000`, set `OMEGA_ALLOWED_ORIGINS` to that address, for
    example `https://futureagi.example.com`. For a plain `http` address of this
@@ -1152,8 +1156,9 @@ its profiles in `COMPOSE_FILE` and `COMPOSE_PROFILES`, so plain
 answers `{"ready":true}` on `/omega/api/readyz`, or names the service that does
 not run and exits with 1; Future AGI keeps running.
 
-- **Your own Omega EE elsewhere:** set `OMEGA_REMOTE_BASE_URL` to its address
-  before step 4. The installer then adds the gateway and the Console only.
+- **Your own Omega EE on another machine:** first do steps 1 to 4 of
+  [Connect Omega to Future AGI](CONNECT-OMEGA.md). With `OMEGA_REMOTE_BASE_URL`
+  set, the installer adds the gateway and the Console only.
 - **`docker-compose.override.yml`:** Compose does not load it by itself once
   `COMPOSE_FILE` is set. When `.env` has no such setting yet, the installer
   adds a file that is there, as the last one. If you make the file later, or
