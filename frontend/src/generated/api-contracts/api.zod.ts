@@ -84166,6 +84166,12 @@ export const OmegaHubInternalCheckerJobsContextCreateBody = zod.object({
   name: zod.string().optional(),
   version: zod.string().optional(),
   remixOf: zod.string().optional(),
+  fileHashes: zod
+    .array(zod.string())
+    .optional()
+    .describe(
+      "The SHA-256 of each code file of the upload. codeHashes then names only the listed entries that hold one of them. It is empty for a new version of an entry, which is not compared.",
+    ),
 });
 
 export const OmegaHubInternalCheckerJobsHeartbeatCreateParams = zod.object({
