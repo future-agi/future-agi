@@ -162,6 +162,10 @@ export function unpack(raw, { tier }) {
     if (tier !== "official") fail("source", "source/", "only Official entries may carry a source folder", "put every file in the entry");
     else if (typeof manifest.source !== "string" || !SOURCE.test(manifest.source)) fail("source", "omega.hub.json", "`source` must be one folder name", "set source to a single folder name");
     else out.source = manifest.source;
+    // One path names one file, here and on the entry's pages.
+    for (const rel of out.sourceFiles.keys()) {
+      if (out.entry.has(`source/${rel}`)) fail("duplicate", `source/${rel}`, "the entry and its source folder both have this path", "rename the file or its folder in the entry");
+    }
   }
   checkLimits(out.entry, ENTRY_LIMITS, "", fail);
   checkLimits(out.sourceFiles, SOURCE_LIMITS, "source/", fail);
