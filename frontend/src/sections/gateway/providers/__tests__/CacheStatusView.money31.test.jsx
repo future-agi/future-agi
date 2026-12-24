@@ -50,7 +50,7 @@ describe("MONEY31 r2 cache exact savings", () => {
     ).toBe("Est. savings\u2248\u00a0$0.03");
     expect(
       screen.getByText(
-        "Est. savings: 1 cache hit \u00d7 $0.10 total cost / 3 requests that a model answered.",
+        "Est. savings: 1 cache hit \u00d7 $0.10 total cost / 3 requests not served from the cache.",
       ),
     ).toBeInTheDocument();
   });

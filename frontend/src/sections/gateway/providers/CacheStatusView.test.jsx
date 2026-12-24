@@ -198,7 +198,7 @@ describe("CacheStatusView", () => {
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        "Est. savings: 256 cache hits \u00d7 $1.20 total cost / 352 requests that a model answered.",
+        "Est. savings: 256 cache hits \u00d7 $1.20 total cost / 352 requests not served from the cache.",
       ),
     ).toBeInTheDocument();
   });
@@ -241,35 +241,47 @@ describe("CacheStatusView", () => {
     expect(figure.textContent).toBe("Est. savings\u2248\u00a0$0.01");
     expect(
       screen.getByText(
-        "Est. savings: 8 cache hits \u00d7 $0.011208 total cost / 9 requests that a model answered.",
+        "Est. savings: 8 cache hits \u00d7 $0.011208 total cost / 9 requests not served from the cache.",
       ),
     ).toBeInTheDocument();
   });
 
-  // The average was taken over every request that was no cache hit: 60 refused
-  // ones made the savings six times smaller, and were said to have called a model.
-  it("leaves requests that failed or were refused out of the average", () => {
-    overview.data = {
-      total_requests: 80,
-      cache_hits: 8,
-      error_rate: { value: 75, trend: null },
-      total_cost: "0.0108",
-    };
-    const { unmount } = render(
-      <CacheStatusView config={CONFIG} gatewayId="default" />,
-    );
-    const figure = () => screen.getByText("Est. savings").parentElement;
-    expect(figure().textContent).toBe("Est. savings\u2248\u00a0$0.0072");
-    expect(
-      screen.getByText(/ \/ 12 requests that a model answered\.$/),
-    ).toBeInTheDocument();
-    unmount();
-
-    // Every other request failed: nothing to take an average of.
-    overview.data = { ...overview.data, error_rate: 90 };
-    render(<CacheStatusView config={CONFIG} gatewayId="default" />);
-    expect(figure().textContent).toBe("Est. savings\u2014");
-  });
+  // The API gives failed, refused and withheld requests as one share. An answer
+  // that a guardrail withheld was paid for, so this share is not taken off: it
+  // made the savings too high. The line says only what is known of the requests.
+  it.each([
+    [
+      "30 of 60 answers withheld by a guardrail",
+      68,
+      8,
+      44.12,
+      "0.045",
+      "0.006",
+      60,
+    ],
+    ["10 cache hits refused by a check", 25, 10, 40, "0.01125", "0.0075", 15],
+    ["60 callers that hung up", 76, 4, 0, "0.018", "0.001", 72],
+    ["every other request failed", 80, 8, 90, "0.0108", "0.0012", 72],
+  ])(
+    "divides by the requests that were not served from the cache: %s",
+    (_, total, hits, errorRate, cost, shown, divisor) => {
+      overview.data = {
+        total_requests: total,
+        cache_hits: hits,
+        error_rate: { value: errorRate, trend: null },
+        total_cost: cost,
+      };
+      render(<CacheStatusView config={CONFIG} gatewayId="default" />);
+      expect(screen.getByText("Est. savings").parentElement.textContent).toBe(
+        `Est. savings\u2248\u00a0$${shown}`,
+      );
+      expect(
+        screen.getByText(
+          `Est. savings: ${hits} cache hits \u00d7 $${cost} total cost / ${divisor} requests not served from the cache.`,
+        ),
+      ).toBeInTheDocument();
+    },
+  );
 
   it("does not say that nothing was served from cache while the figures load", () => {
     overview.data = undefined;
