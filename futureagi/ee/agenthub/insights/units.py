@@ -473,7 +473,7 @@ def _call_steps(call: list[tuple[str, str, dict]]) -> list[list[dict]]:
         for _, _, message in call
         for result in held(message, "tool_results")
     }
-    steps = []
+    steps: list[list[dict]] = []
     for _, _, message in call:
         steps.append([])
         for made in held(message, "tool_calls"):
