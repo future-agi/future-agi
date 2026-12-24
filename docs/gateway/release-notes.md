@@ -755,6 +755,17 @@ Proof: `agentcc/tests/test_control_plane_values.py`.
 **Who notices:** a script that saves one of these values. **What to do:**
 correct the value that the message names.
 
+### Two edits of one key at the same time both stay
+
+- When one person changed the IP addresses of a gateway key while another
+  changed its metadata, both got an answer that their edit was saved, and the
+  stored key had only one of them. The key now has both. This happened through
+  the API only: Edit in the dashboard does not send metadata.
+
+Proof: `test_api_key_edits_at_one_moment.py`.
+
+**Who notices:** scripts that change keys. **What to do:** nothing.
+
 ### Provider lock and data policy: a call goes to a provider they allow
 
 - When several providers list a model and the organization's rules refuse one
@@ -2013,6 +2024,21 @@ Proof: `TestStoreAloneRecoversFromAnOutage`,
 Redis came back without its data, calls on prepaid keys are still refused until
 the gateway restarts. That is the same as before.
 
+### A caller's own time limit no longer counts as a Redis failure
+
+When Redis fails, the gateway stops calling it for a while. A call to Redis that
+its own caller ended, because the client went away or its time limit passed, no
+longer counts as such a failure. A Redis that does not answer in time still does.
+
+When Redis does not answer, the gateway can now stop calling it a little later
+than before.
+
+Proof: `TestCommandEndedByItsCallerDoesNotCount`, `TestTheStoresOwnLimitCounts`,
+`TestSilentRedisOpensTheBreaker`,
+`TestProbeEndedByItsCallerStillClosesTheBreaker`.
+
+**Who notices:** operators of a gateway with Redis. **What to do:** nothing.
+
 ### Revoking a key holds when the gateway breaks the connection
 
 When the gateway closed or reset the connection in the middle of its answer,
@@ -2772,6 +2798,34 @@ call. The first start after the
 upgrade does not use the saved price list of the earlier version. It uses the
 bundled list until the first refresh.
 
+### A call through a model alias is held once against a budget in the config file
+
+This is about hard budgets in the gateway's config file (`budgets:`) and chat
+calls that `routing` sends to another model than the one they name.
+
+- **The estimate of such a call is held once** against the total limit of each
+  org, team, user, key and tag budget. Before, it was held twice, so a call
+  needed twice its estimate left, and other calls had less room while it ran.
+- **The limits of both models are still checked.** The call is held against the
+  limit that its cost will be booked against.
+- **A model named with its provider,** as in `openai/gpt-4o`, is now held against
+  that model's limit while the call runs. Before, only its recorded cost counted.
+  With a hard per-model limit in the config file, two such calls at once near the
+  limit can now get a refusal where both passed before.
+- **The refusal names the model that the caller asked for** also when `routing`
+  gives the other model with its provider.
+
+Proof: `TestRoutedCallIsHeldOnceAgainstTheTotal`,
+`TestRoutedCallIsHeldToTheLimitsOfBothModels`,
+`TestRoutedCallIsHeldUnderTheModelItIsBookedUnder`,
+`TestNameWithProviderIsHeldAgainstTheModelsLimit`,
+`TestLimitHoldAndCostUseOneName`, `TestRoutedHoldIsGivenBackAtEveryEnd`,
+`TestRoutedRefusalDoesNotNameTheModelSent`,
+`TestRoutedCallsAtOnceStayInsideTheLimits`.
+
+**Who notices:** operators with `budgets:` in the config file, whose callers use
+a model alias or name the provider in the model. **What to do:** nothing.
+
 ### A budget that refuses a call for its estimate says so
 
 A budget with money left can refuse a call, because the estimated cost of the
@@ -2791,10 +2845,9 @@ cost $24.30 exceeds the $15.00 left`. Before, it named only the money spent.
 - The strict caps still give no amounts.
 - `error.cause` no longer says that the budget is used up when money is
   left.
-- When several limits in the config file refuse a call for one model, a limit
-  that is reached is named before one that only the estimate would pass. A call
-  through a model alias is checked for two models, and the first refusal is
-  given.
+- When several limits in the config file refuse a call, a limit that is reached
+  is named before one that only the estimate would pass. For a call through a
+  model alias this includes the limits of both models.
 - The status, the codes and `remedy_hint` stay as they are.
 
 Proof: `TestBudgetRefusalsOnTheEstimateSayWhy`,
@@ -2808,7 +2861,7 @@ Proof: `TestBudgetRefusalsOnTheEstimateSayWhy`,
 
 **Who notices:** callers whose request a budget refuses, and operators who read
 the budget webhook, the alert mail or the audit log. For budgets in the config
-file, when a reached limit and the estimate refuse the same call for one model,
+file, when a reached limit and the estimate refuse the same call,
 these now name the reached limit and its period. Before, they could name the
 other one. **What to do:** nothing, unless a client compares the text of
 `error.message`. Use `error.code` instead.

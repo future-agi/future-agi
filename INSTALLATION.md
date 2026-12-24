@@ -2107,6 +2107,22 @@ never `FUTURE_AGI_VERSION`; see [Verifying an image](https://docs.futureagi.com/
   AI Gateway at 0% default markup), newly created organizations start with
   managed models enabled while existing organizations keep their current
   setting.
+- **Omega Hub search.** The migration `omega_hub.0003_entry_search_vector`
+  rewrites the table of Hub entries. Until it ends, every page and command that
+  reads an entry waits: one to two and a half milliseconds per entry, so about a
+  minute with 50,000 entries. Upgrade a large Hub in quiet hours.
+  - A long query or a running `pg_dump` that holds this table for more than 20
+    seconds stops the migration with `canceling statement due to lock timeout`.
+    Nothing is changed then. Let the query or the dump end and start the upgrade
+    again. `PG_MIGRATION_LOCK_TIMEOUT_MS` (default `20000`) sets the limit.
+  - The migration drops the index that earlier releases (v1.68.1 and older)
+    search with. On the migrated database they still find the right entries, but
+    a search takes seconds instead of milliseconds in a Hub with several
+    thousand entries. This concerns servers of the earlier release that go on
+    answering while the upgrade runs, and every rollback that leaves the
+    database as it is. To have the old index back, reverse the migration before
+    you roll back: see
+    [Omega Hub search after a rollback](deploy/update/README.md#omega-hub-search-after-a-rollback).
 
 Changing only the image version (keeping an earlier `docker-compose.yml` and
 bumping `FUTURE_AGI_VERSION` alone, or using a retained-layout automatic update)

@@ -66,13 +66,17 @@ const CodeBlock = ({
   wrap = true,
   maxHeight = 480,
   bare = false,
+  showAll,
 }) => {
   const [all, setAll] = useState(false);
+  const controlled = showAll !== undefined;
+  const expanded = controlled ? Boolean(showAll) : all;
   const long = text.length > PREVIEW_CHARS;
-  const shown = long && !all ? `${text.slice(0, PREVIEW_CHARS)}…` : text;
+  const shown = long && !expanded ? `${text.slice(0, PREVIEW_CHARS)}…` : text;
+  const highlighted = language === "json" && shown.length <= MAX_HIGHLIGHT;
   const content = useMemo(
-    () => (language === "json" ? highlightJson(shown) : shown),
-    [shown, language],
+    () => (highlighted ? highlightJson(shown) : shown),
+    [shown, highlighted],
   );
   return (
     <Box>
@@ -93,9 +97,13 @@ const CodeBlock = ({
           overflowY: maxHeight ? "auto" : "visible",
         }}
       >
-        {content}
+        {highlighted ? (
+          <code className="language-json">{content}</code>
+        ) : (
+          content
+        )}
       </Box>
-      {long && (
+      {long && !controlled && (
         <Button
           size="small"
           variant="text"
@@ -117,6 +125,7 @@ CodeBlock.propTypes = {
   wrap: PropTypes.bool,
   maxHeight: PropTypes.number,
   bare: PropTypes.bool,
+  showAll: PropTypes.bool,
 };
 
 export default CodeBlock;
