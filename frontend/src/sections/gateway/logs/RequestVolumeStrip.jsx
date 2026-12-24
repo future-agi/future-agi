@@ -17,6 +17,7 @@ import {
 import { READ_TIMEOUT_CODE } from "../analytics/analyticsPageError";
 import EventTime from "../components/EventTime";
 import {
+  drawnVolume,
   volumeSeries,
   volumeTitle,
   volumeTitleParts,
@@ -40,6 +41,8 @@ import {
 // read is one quiet line, never a toast next to the table.
 
 const CHART_HEIGHT = 88;
+// The smallest part a bar draws, of the tallest bar: about 2 px of the plot.
+const SMALLEST_PART = 0.04;
 
 function LegendItem({ color, label }) {
   return (
@@ -114,6 +117,7 @@ export default function RequestVolumeStrip({ filters, now }) {
   const displayed = data ?? retained?.data;
   const displayedRange = data != null ? range : retained?.range || range;
   const volume = useMemo(() => volumeSeries(displayed?.series), [displayed]);
+  const drawn = useMemo(() => drawnVolume(volume, SMALLEST_PART), [volume]);
   const title = volumeTitle(displayedRange, displayed);
   const titleParts = volumeTitleParts(displayedRange, displayed);
   const okColor = theme.palette.info.main;
@@ -146,13 +150,9 @@ export default function RequestVolumeStrip({ filters, now }) {
           borderRadiusWhenStacked: "last",
         },
       },
-      // A 2 px gap in the surface colour between stacked segments. The gap is
-      // drawn over the bar, and many bars are narrower than it.
-      stroke: {
-        show: wideBars,
-        width: wideBars ? 2 : 0,
-        colors: [theme.palette.background.paper],
-      },
+      // No gap between the parts of a bar: it is drawn over them, and hides a
+      // part that is no higher than the gap.
+      stroke: { show: false, width: 0 },
       dataLabels: { enabled: false },
       legend: { show: false },
       grid: {
@@ -182,6 +182,13 @@ export default function RequestVolumeStrip({ filters, now }) {
         shared: true,
         intersect: false,
         x: localTimeTooltip({ day, utc }),
+        // The counts, not the heights the bars are drawn with.
+        y: {
+          formatter: (_, { seriesIndex, dataPointIndex, w }) =>
+            w.config.series[seriesIndex].data[
+              dataPointIndex
+            ].count.toLocaleString(),
+        },
       },
     }),
     [theme, okColor, errorColor, refusedColor, hasRefused, wideBars, day, utc],
@@ -236,9 +243,9 @@ export default function RequestVolumeStrip({ filters, now }) {
           height={CHART_HEIGHT}
           options={options}
           series={[
-            { name: "OK", data: volume.ok },
-            { name: "Errors", data: volume.errors },
-            ...(hasRefused ? [{ name: "Refused", data: volume.refused }] : []),
+            { name: "OK", data: drawn.ok },
+            { name: "Errors", data: drawn.errors },
+            ...(hasRefused ? [{ name: "Refused", data: drawn.refused }] : []),
           ]}
         />
       </Box>
@@ -274,11 +281,16 @@ export default function RequestVolumeStrip({ filters, now }) {
       >
         <Typography typography="s2" color="text.primary">
           {titleParts.text}
-          {titleParts.from && <EventTime value={titleParts.from} />}
+          {titleParts.from && (
+            <EventTime
+              value={titleParts.from}
+              showDate={Boolean(titleParts.to)}
+            />
+          )}
           {titleParts.to && (
             <>
               {" to "}
-              <EventTime value={titleParts.to} />
+              <EventTime value={titleParts.to} showDate />
             </>
           )}
           {utc && (
