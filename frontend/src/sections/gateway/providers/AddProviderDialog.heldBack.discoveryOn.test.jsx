@@ -114,6 +114,11 @@ describe("AddProviderDialog with discovery on: every saved model held back", () 
     );
     await waitFor(() => expect(saveButton()).toBeEnabled());
     fireEvent.click(saveButton());
+    // The provider refused the key, so Save asks first.
+    expect(updateMutate).not.toHaveBeenCalled();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Save this key anyway" }),
+    );
 
     expect(updateMutate).toHaveBeenCalledOnce();
     const { config } = updateMutate.mock.calls[0][0];

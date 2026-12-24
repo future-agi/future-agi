@@ -23,6 +23,7 @@ import { isoToLocalInput, timeZoneLabel } from "../logs/explorerFilters";
 import { useCreateApiKey } from "./hooks/useApiKeys";
 import AccessListField from "./AccessListField";
 import AllowedProvidersField from "./AllowedProvidersField";
+import MetadataEnforcementField from "./MetadataEnforcementField";
 import { LABEL_ABOVE_STYLE } from "./labelAbove";
 import { useKeyAccessOptions } from "./useKeyAccessOptions";
 import { smallFieldSx } from "../components/frame/fieldRow";
@@ -39,6 +40,7 @@ const CreateKeyDialog = ({
   const [name, setName] = useState("");
   const [nameTouched, setNameTouched] = useState(false);
   const [showNameRejection, setShowNameRejection] = useState(false);
+  const [metadataEnforcement, setMetadataEnforcement] = useState("off");
   const [allowedModels, setAllowedModels] = useState([]);
   const [allowedProviders, setAllowedProviders] = useState([]);
   const [expiry, setExpiry] = useState("");
@@ -66,6 +68,7 @@ const CreateKeyDialog = ({
     setName("");
     setNameTouched(false);
     setShowNameRejection(false);
+    setMetadataEnforcement("off");
     setAllowedModels([]);
     setAllowedProviders([]);
     setExpiry("");
@@ -133,6 +136,7 @@ const CreateKeyDialog = ({
     const payload = {
       gateway_id: gatewayId,
       name: keyName,
+      metadata_enforcement: metadataEnforcement,
       allowed_models: allowedModels,
       allowed_providers: allowedProviders,
       ...(expiryDate ? { expires_at: expiryDate.toISOString() } : {}),
@@ -264,6 +268,11 @@ const CreateKeyDialog = ({
           <Typography typography="s2" color="text.secondary">
             This personal key belongs to your signed-in account.
           </Typography>
+          <MetadataEnforcementField
+            value={metadataEnforcement}
+            onChange={(next) => changeDraft(setMetadataEnforcement, next)}
+            disabled={creating}
+          />
           <AccessListField
             label="Allowed models"
             value={allowedModels}

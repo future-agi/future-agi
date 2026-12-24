@@ -135,10 +135,12 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 		// an upstream status, or that its caller stopped before any answer,
 		// stays void. Read before finish, which
 		// releases the attempt's context.
-		unanswered := err != nil && usage.NeedsTokenEstimate() && !callerStoppedStream(ctx, false) && sent.unanswered(beginCtx, err)
+		// The gateway's own shutdown stops a start as its caller does.
+		stopped := callerStoppedStream(ctx, false) || isServerShutdown(ctx)
+		unanswered := err != nil && usage.NeedsTokenEstimate() && !stopped && sent.unanswered(beginCtx, err)
 		// Why a start that was sent ended before its first chunk, including
 		// a caller's stop (not charged at the hold, but still why it ended).
-		if err != nil && (unanswered || (sent.written.Load() && callerStoppedStream(ctx, false))) {
+		if err != nil && (unanswered || (sent.written.Load() && stopped)) {
 			markCallEnd(rc, callEndAfter(err, attemptCtx, beginCtx))
 		}
 		finish(chunk, usage, err)
@@ -368,5 +370,6 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 		}
 		return nil, err
 	}
+	models.StreamStarted(ctx)
 	return &routedStream{chunks: chunks, errors: errCh, first: firstChunk, prefixes: streamPrefixes, provider: servingProvider, lease: servingLease, ctx: upstreamStreamCtx, cancel: upstreamStreamCancel, firstChunkLatency: firstChunkLatency}, nil
 }

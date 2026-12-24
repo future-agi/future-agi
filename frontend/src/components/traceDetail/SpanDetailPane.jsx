@@ -5,9 +5,11 @@ import React, {
   useSyncExternalStore,
   useId,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
 } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { SegmentedTabs } from "src/components/tabs/tabs";
 import PropTypes from "prop-types";
 import {
@@ -42,6 +44,7 @@ import {
 import "react-json-view-lite/dist/index.css";
 import CodeBlock, {
   MAX_HIGHLIGHT,
+  PREVIEW_CHARS,
 } from "src/sections/common/Values/CodeBlock";
 import { useDebounce } from "src/hooks/use-debounce";
 import { enqueueSnackbar } from "notistack";
@@ -181,7 +184,14 @@ Highlight.propTypes = { text: PropTypes.string, query: PropTypes.string };
 
 const collapseLargeNodes = (level) => level < 1;
 
-const ContentCard = ({ title, content, viewMode = "markdown" }) => {
+const ContentCard = ({
+  title,
+  content,
+  viewMode = "markdown",
+  previewLimit,
+  showAll = false,
+  onShowAll,
+}) => {
   const [expanded, setExpanded] = useState(true);
   const [localViewMode, setLocalViewMode] = useState(null); // null = use parent viewMode
   const effectiveViewMode = localViewMode || viewMode;
@@ -238,6 +248,8 @@ const ContentCard = ({ title, content, viewMode = "markdown" }) => {
 
   const displayText = isJson ? jsonPretty : textContent;
   if (!displayText) return null;
+  const isTruncated =
+    previewLimit != null && displayText.length > previewLimit && !showAll;
 
   return (
     <Box
@@ -317,7 +329,7 @@ const ContentCard = ({ title, content, viewMode = "markdown" }) => {
         <Box
           sx={{
             mx: 1.5,
-            mb: 1.5,
+            mb: isTruncated && onShowAll ? 0.5 : 1.5,
             p: 1,
             bgcolor: "background.neutral",
             border: "1px solid",
@@ -333,8 +345,10 @@ const ContentCard = ({ title, content, viewMode = "markdown" }) => {
             lineHeight: "16px",
           }}
         >
-          {effectiveViewMode === "json" ||
-          (isJson && effectiveViewMode !== "markdown") ? (
+          {isTruncated ? (
+            `${displayText.slice(0, previewLimit)}…`
+          ) : effectiveViewMode === "json" ||
+            (isJson && effectiveViewMode !== "markdown") ? (
             /* JSON/Raw — clamped preview + plain-text fallback above MAX_HIGHLIGHT */
             <CodeBlock text={jsonPretty} language="json" bare maxHeight={0} />
           ) : (
@@ -369,6 +383,18 @@ const ContentCard = ({ title, content, viewMode = "markdown" }) => {
             </Box>
           )}
         </Box>
+        {isTruncated && onShowAll && (
+          <Box sx={{ px: 1.5, pb: 1 }}>
+            <Button
+              size="small"
+              variant="text"
+              onClick={onShowAll}
+              sx={{ px: 0, minWidth: 0 }}
+            >
+              {`Show all (${displayText.length.toLocaleString("en-US")} chars)`}
+            </Button>
+          </Box>
+        )}
       </Collapse>
     </Box>
   );
@@ -378,6 +404,9 @@ ContentCard.propTypes = {
   title: PropTypes.string.isRequired,
   content: PropTypes.any,
   viewMode: PropTypes.string,
+  previewLimit: PropTypes.number,
+  showAll: PropTypes.bool,
+  onShowAll: PropTypes.func,
 };
 
 /* ── FormatToggle (Markdown/JSON pill) ────────────────── */
@@ -650,6 +679,8 @@ const LogViewRow = ({
   onToggle,
   viewMode = "markdown",
   drawerOpen = true,
+  expandedCards,
+  onShowAllCard,
 }) => {
   const { span, depth, entry } = item;
   const type = (span.observation_type || "unknown").toLowerCase();
@@ -877,11 +908,29 @@ const LogViewRow = ({
 
           {hasAnyContent ? (
             <Stack spacing={1}>
-              <ContentCard title="Input" content={input} viewMode={viewMode} />
+              <ContentCard
+                title="Input"
+                content={input}
+                viewMode={viewMode}
+                previewLimit={PREVIEW_CHARS}
+                showAll={Boolean(expandedCards?.has(`${span?.id}:input`))}
+                onShowAll={
+                  onShowAllCard
+                    ? () => onShowAllCard(`${span?.id}:input`)
+                    : undefined
+                }
+              />
               <ContentCard
                 title="Output"
                 content={output}
                 viewMode={viewMode}
+                previewLimit={PREVIEW_CHARS}
+                showAll={Boolean(expandedCards?.has(`${span?.id}:output`))}
+                onShowAll={
+                  onShowAllCard
+                    ? () => onShowAllCard(`${span?.id}:output`)
+                    : undefined
+                }
               />
               {Object.keys(attributes).length > 0 && (
                 <AttributesCard
@@ -917,7 +966,14 @@ LogViewRow.propTypes = {
   onToggle: PropTypes.func,
   viewMode: PropTypes.string,
   drawerOpen: PropTypes.bool,
+  expandedCards: PropTypes.instanceOf(Set),
+  onShowAllCard: PropTypes.func,
 };
+
+const LOG_ROW_HEIGHT = 32; // collapsed row
+const LOG_EXPANDED_ROW_HEIGHT = 420; // estimate; measured after mount
+const LOG_VIRTUAL_OVERSCAN = 6;
+const LOG_INITIAL_VIEWPORT = { width: 600, height: 600 };
 
 const LOG_COLUMNS = [
   { key: "observation", label: "Observation", flex: 1 },
@@ -931,7 +987,11 @@ const LOG_COLUMNS = [
 const LogViewTable = ({ allSpans, traceStartTime, drawerOpen = true }) => {
   const [logSearch, setLogSearch] = useState("");
   const [expandedRows, setExpandedRows] = useState(new Set());
+  const [expandedCards, setExpandedCards] = useState(() => new Set());
   const [logViewMode, setLogViewMode] = useState("markdown"); // "markdown" | "json"
+  const [remeasureEpoch, setRemeasureEpoch] = useState(0);
+  const rowsRef = useRef(null);
+  const pendingRemeasureRef = useRef(false);
 
   const flatList = useMemo(
     () => flattenSpansChronological(allSpans),
@@ -961,13 +1021,90 @@ const LogViewTable = ({ allSpans, traceStartTime, drawerOpen = true }) => {
     });
   }, []);
 
+  const handleShowAllCard = useCallback((cardKey) => {
+    setExpandedCards((prev) => {
+      if (prev.has(cardKey)) return prev;
+      const next = new Set(prev);
+      next.add(cardKey);
+      return next;
+    });
+  }, []);
+
   const handleExpandAll = useCallback(() => {
     if (allExpanded) {
       setExpandedRows(new Set());
     } else {
       setExpandedRows(new Set(filtered.map((item) => item.span.id)));
     }
+    setRemeasureEpoch((n) => n + 1);
   }, [allExpanded, filtered]);
+
+  const estimateRowSize = useCallback(
+    (i) =>
+      expandedRows.has(filtered[i]?.span.id)
+        ? LOG_EXPANDED_ROW_HEIGHT
+        : LOG_ROW_HEIGHT,
+    [expandedRows, filtered],
+  );
+
+  // Never cache a 0 height (e.g. hidden/animating drawer or jsdom).
+  const measureRowElement = useCallback(
+    (el) => {
+      const h = el.getBoundingClientRect().height;
+      return h > 0 ? h : estimateRowSize(Number(el.getAttribute("data-index")));
+    },
+    [estimateRowSize],
+  );
+
+  // Never report a 0 viewport so virtualization stays active without layout.
+  const observeRowsRect = useCallback((instance, cb) => {
+    const el = instance.scrollElement;
+    if (!el) return undefined;
+    const notify = () => {
+      const r = el.getBoundingClientRect();
+      cb({
+        width: r.width > 0 ? r.width : LOG_INITIAL_VIEWPORT.width,
+        height: r.height > 0 ? r.height : LOG_INITIAL_VIEWPORT.height,
+      });
+    };
+    notify();
+    if (typeof ResizeObserver === "undefined") return undefined;
+    const ro = new ResizeObserver(notify);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const virtualizer = useVirtualizer({
+    count: filtered.length,
+    getScrollElement: () => rowsRef.current,
+    getItemKey: (i) => filtered[i].span.id,
+    estimateSize: estimateRowSize,
+    measureElement: measureRowElement,
+    observeElementRect: observeRowsRect,
+    overscan: LOG_VIRTUAL_OVERSCAN,
+    initialRect: LOG_INITIAL_VIEWPORT,
+  });
+
+  const remeasureMounted = () =>
+    rowsRef.current
+      ?.querySelectorAll("[data-index]")
+      .forEach((el) => virtualizer.measureElement(el));
+
+  useLayoutEffect(() => {
+    if (!remeasureEpoch) return;
+    virtualizer.measure();
+    // Rebuild measurementsCache from estimates so unchanged-height rows are
+    // still re-cached by measureElement instead of skipping with delta 0.
+    virtualizer.getMeasurements();
+    if (virtualizer.isScrolling) pendingRemeasureRef.current = true;
+    else remeasureMounted();
+  }, [remeasureEpoch]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useLayoutEffect(() => {
+    if (virtualizer.isScrolling || !pendingRemeasureRef.current) return;
+    pendingRemeasureRef.current = false;
+    remeasureMounted();
+  }, [virtualizer.isScrolling]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleCopyAll = useCallback(() => {
     const data = filtered.map((item) => {
@@ -1061,7 +1198,12 @@ const LogViewTable = ({ allSpans, traceStartTime, drawerOpen = true }) => {
           {["markdown", "json"].map((mode) => (
             <Box
               key={mode}
-              onClick={() => setLogViewMode(mode)}
+              onClick={() => {
+                if (logViewMode !== mode) {
+                  setLogViewMode(mode);
+                  setRemeasureEpoch((n) => n + 1);
+                }
+              }}
               sx={{
                 px: 1,
                 py: 0.25,
@@ -1240,7 +1382,11 @@ const LogViewTable = ({ allSpans, traceStartTime, drawerOpen = true }) => {
       </Box>
 
       {/* Rows */}
-      <Box sx={{ flex: 1, overflow: "auto" }}>
+      <Box
+        ref={rowsRef}
+        data-testid="log-view-rows"
+        sx={{ flex: 1, minHeight: 0, overflow: "auto" }}
+      >
         {filtered.length === 0 ? (
           <Box sx={{ p: 3, textAlign: "center" }}>
             <Typography sx={{ fontSize: 11, color: "text.disabled" }}>
@@ -1248,17 +1394,42 @@ const LogViewTable = ({ allSpans, traceStartTime, drawerOpen = true }) => {
             </Typography>
           </Box>
         ) : (
-          filtered.map((item) => (
-            <LogViewRow
-              key={item.span.id}
-              item={item}
-              traceStartTime={traceStartTime}
-              isExpanded={expandedRows.has(item.span.id)}
-              onToggle={() => handleToggle(item.span.id)}
-              viewMode={logViewMode}
-              drawerOpen={drawerOpen}
-            />
-          ))
+          <Box
+            data-testid="log-view-rows-inner"
+            sx={{ position: "relative" }}
+            style={{ height: virtualizer.getTotalSize() }}
+          >
+            {virtualizer.getVirtualItems().map((v) => {
+              const item = filtered[v.index];
+              return (
+                <Box
+                  key={v.key}
+                  data-index={v.index}
+                  ref={virtualizer.measureElement}
+                  sx={{
+                    position: "absolute",
+                    top: 0,
+                    left: 0,
+                    width: "100%",
+                  }}
+                  style={{
+                    transform: `translateY(${v.start}px)`,
+                  }}
+                >
+                  <LogViewRow
+                    item={item}
+                    traceStartTime={traceStartTime}
+                    isExpanded={expandedRows.has(item.span.id)}
+                    onToggle={() => handleToggle(item.span.id)}
+                    viewMode={logViewMode}
+                    drawerOpen={drawerOpen}
+                    expandedCards={expandedCards}
+                    onShowAllCard={handleShowAllCard}
+                  />
+                </Box>
+              );
+            })}
+          </Box>
         )}
       </Box>
     </Box>
@@ -2405,7 +2576,10 @@ const SpanDetailPane = ({
         aria-labelledby={`${tabId}-${activeTab}`}
         sx={{
           flex: 1,
-          overflow: "auto",
+          minHeight: 0,
+          ...(activeTab === "log"
+            ? { display: "flex", flexDirection: "column", overflow: "hidden" }
+            : { overflow: "auto" }),
           // The Preview tab's sticky search bar overlaps the top of this
           // scroll container. Reserve that space so scroll-to-match
           // (useSearchHighlight) doesn't park an active match behind it.

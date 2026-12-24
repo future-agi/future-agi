@@ -31,6 +31,8 @@ import WhyDisabled from "../../components/WhyDisabled";
 import { useGatewayAdmin } from "../../hooks/useGatewayAdmin";
 import { GUARDRAILS_OFF_REASON } from "../../utils/guardrailPipeline";
 import { useGatewayConfig } from "../../providers/hooks/useGatewayConfig";
+import { useAccountPoolModels } from "../../providers/hooks/useAccountPools";
+import { normalizeConnectedModels } from "../../providers/hooks/useConnectedAccountModels";
 import { useGuardrailsOff } from "../hooks/useGuardrailsOff";
 import {
   gatewayTestBody,
@@ -149,6 +151,7 @@ export default function GuardrailTestTab({
   const providers = useModelProviders(gatewayId, scope);
   const access = providerReadState(providers);
   const providerList = providers.data?.providers;
+  const accountModels = useAccountPoolModels({ silent: true });
   const models = useMemo(() => {
     const routes = new Map();
     (providerList || []).forEach((provider) => {
@@ -163,8 +166,23 @@ export default function GuardrailTestTab({
         }
       });
     });
+    normalizeConnectedModels(accountModels.data).forEach(
+      ({ modelId, provider, displayName }) => {
+        const servedByProviderKey = [
+          modelId,
+          `${provider}/${displayName}`,
+        ].some((route) => routes.get(route)?.pushed);
+        if (!servedByProviderKey) {
+          routes.set(modelId, {
+            route: modelId,
+            pushed: true,
+            fromAccount: true,
+          });
+        }
+      },
+    );
     return [...routes.values()];
-  }, [providerList]);
+  }, [providerList, accountModels.data]);
   const [prompt, setPrompt] = useState("");
   const [system, setSystem] = useState("");
   const [selection, setSelection] = useState(null);
@@ -252,7 +270,7 @@ export default function GuardrailTestTab({
   const modelReady =
     isDefaultModel ||
     (isCustomModel && Boolean(customModel.trim())) ||
-    Boolean(selected?.pushed && access === "ready");
+    Boolean(selected?.fromAccount || (selected?.pushed && access === "ready"));
   const canRun = Boolean(
     gatewayId &&
       canEdit &&
@@ -370,7 +388,8 @@ export default function GuardrailTestTab({
               Could not load configured models. Try again before running a test;
               previously loaded routes may be stale.
             </Alert>
-          ) : access === "pending" ? (
+          ) : access === "pending" ||
+            (models.length === 0 && accountModels.isLoading) ? (
             <Typography typography="s2" color="text.secondary" role="status">
               Loading configured models…
             </Typography>
@@ -401,7 +420,7 @@ export default function GuardrailTestTab({
             }
             SelectProps={{ displayEmpty: true }}
             InputLabelProps={{ shrink: true }}
-            helperText="Choose Gateway default, a configured provider/model route, or a custom model route."
+            helperText="Choose Gateway default, a configured provider/model route, a connected account's model, or a custom model route."
           >
             <MenuItem value="" disabled>
               Choose a model
