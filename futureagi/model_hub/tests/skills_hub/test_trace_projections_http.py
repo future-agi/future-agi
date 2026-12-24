@@ -817,19 +817,190 @@ def test_archived_skill_load_keeps_its_name_and_digest_status(
     assert {row["span_ids"][0]: row for row in page_skills} == by_span
 
 
-def test_cohort_catalogue_stays_live_only_for_archived_skills(http, seeded):
-    # Deliberately unchanged: cohort aggregates count live versions only, so an
-    # archived load is not a verified witness even though the trace view names it.
-    from model_hub.models.skills_hub import HubSkill
+def cohort(http, *filters):
+    response = http(
+        projection="cohort",
+        filters=list(filters),
+        **{"from": START.isoformat(), "to": (START + timedelta(hours=1)).isoformat()},
+    )
+    assert response.status_code == 200, response.data
+    return response.data["result"]["summary"]
 
-    HubSkill._base_manager.filter(pk=seeded.skill.pk).update(deleted=True)
+
+def test_cohort_counts_loads_of_archived_skills(http, seeded, hub_actor):
+    from model_hub.services.skills_hub.versions import archive_skill
+
+    by_version = skill("version_id", str(seeded.version.pk))
+    live = cohort(http, by_version)
+    assert live["traces"] == 1
+    archive_skill(skill=seeded.skill, actor=hub_actor)
+    assert cohort(http, by_version) == live
+    assert cohort(http, skill("id", str(seeded.skill.pk)))["traces"] == 1
+
+
+def test_cohort_exclusion_on_archived_skill_excludes_its_traces(
+    http, seeded, ch, hub_actor
+):
+    from model_hub.services.skills_hub.versions import archive_skill
+
+    unloaded = str(uuid4())
+    seed_ch_spans(
+        [seeded.span("unloaded-root", trace_id=unloaded, parent_span_id="", cost=5)],
+        client=ch,
+        version_from_created_at=True,
+    )
+    archive_skill(skill=seeded.skill, actor=hub_actor)
+    summary = cohort(http, skill("id", str(seeded.skill.pk), "not_equals"))
+    assert summary["traces"] == 1 and summary["cost"]["per_trace_mean"] == 5
+
+
+def test_cohort_cap_counts_archived_versions(http, seeded, hub_actor):
+    from model_hub.models.skills_hub import HubSkillVersion
+    from model_hub.services.skills_hub.versions import archive_skill
+
+    HubSkillVersion.objects.bulk_create(
+        HubSkillVersion(
+            skill=seeded.skill,
+            number=seeded.version.number + i,
+            digest=f"sha256:{i:064x}",
+            file_count=1,
+            total_bytes=1,
+            frontmatter={},
+            checks={},
+        )
+        for i in range(1, 10001)
+    )
+    archive_skill(skill=seeded.skill, actor=hub_actor)
     response = http(
         projection="cohort",
         filters=[skill("version_id", str(seeded.version.pk))],
         **{"from": START.isoformat(), "to": (START + timedelta(hours=1)).isoformat()},
     )
-    assert response.status_code == 200, response.data
-    assert response.data["result"]["summary"]["traces"] == 0
+    assert response.status_code == 503, response.data
+    assert response.data["code"] == "runtime_read_too_large"
+
+
+def test_cohort_strip_and_skill_graph_agree_for_archived_skill(http, seeded, hub_actor):
+    from model_hub.services.skills_hub.versions import archive_skill
+
+    archive_skill(skill=seeded.skill, actor=hub_actor)
+    strip = cohort(http, skill("version_id", str(seeded.version.pk)))
+    body = graph_body(seeded, "traffic")
+    graph = http(_url="/tracer/trace/get_graph_methods/", **body)
+    assert graph.status_code == 200, graph.data
+    [series] = graph.data["result"]["series"]
+    assert series["version_id"] == str(seeded.version.pk)
+    assert strip["traces"] == series["data"][0]["value"] == 1
+
+
+def test_skill_file_cohort_and_labels_keep_archived_skill(
+    http, seeded, ch, project, hub_actor
+):
+    from model_hub.services.skills_hub.versions import archive_skill
+    from tracer.services.clickhouse.query_builders.filters import (
+        skill_file_cohort_labels,
+    )
+
+    seed_ch_spans(
+        [
+            seeded.span(
+                "file-load",
+                name="skill.load",
+                span_attributes={**seeded.attrs, "fi.skill.files_read.ordinal": [0]},
+            )
+        ],
+        client=ch,
+        version_from_created_at=True,
+    )
+    key = f"{seeded.version.pk}:0"
+    by_file = skill("file", key)
+    live = cohort(http, by_file)
+    assert live["traces"] == 1
+    archive_skill(skill=seeded.skill, actor=hub_actor)
+    assert cohort(http, by_file) == live
+    assert skill_file_cohort_labels([str(project.pk)], {key}) == {
+        key: f"{seeded.skill.name} v{seeded.version.number} / SKILL.md"
+    }
+
+
+def test_cohort_catalog_cap_counts_archived_versions(
+    project, hub_skill, publish_skill, hub_actor
+):
+    from model_hub.models.skills_hub import HubSkillVersion
+    from model_hub.services.skills_hub.versions import archive_skill
+    from tracer.services.clickhouse.query_builders.filters import (
+        resolve_skill_cohort_catalog,
+    )
+    from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
+        UnsupportedFilterShapeError,
+    )
+
+    first = publish_skill(hub_skill).version
+
+    def version(i):
+        return HubSkillVersion(
+            skill=hub_skill,
+            number=first.number + i,
+            digest=f"sha256:{i:064x}",
+            file_count=1,
+            total_bytes=1,
+            frontmatter={},
+            checks={},
+        )
+
+    HubSkillVersion.objects.bulk_create(version(i) for i in range(1, 10000))
+    archive_skill(skill=hub_skill, actor=hub_actor)
+    catalog = resolve_skill_cohort_catalog([str(project.pk)])
+    assert len(catalog["skill_version"]) == 10000
+    version(10000).save()
+    with pytest.raises(UnsupportedFilterShapeError, match="too large"):
+        resolve_skill_cohort_catalog([str(project.pk)])
+
+
+def test_cohort_catalog_includes_archived_skills_of_own_workspace_only(
+    seeded, project, organization, user, hub_actor, publish_skill
+):
+    from model_hub.models.skills_hub import HubSkill
+    from model_hub.services.skills_hub.versions import archive_skill, create_skill
+    from tracer.services.clickhouse.query_builders.filters import (
+        resolve_skill_cohort_catalog,
+    )
+
+    def make(name):
+        made = create_skill(
+            organization=organization,
+            workspace=project.workspace,
+            actor=hub_actor,
+            name=name,
+            description="Cohort catalogue fixture",
+            tags=[],
+        )
+        return made, publish_skill(made).version
+
+    context, context_version = make("context-test")
+    HubSkill._base_manager.filter(pk=context.pk).update(kind="agent_context")
+    foreign, foreign_version = make("foreign-skill")
+    other = Workspace.objects.create(
+        organization=organization, name="Other", created_by=user
+    )
+    HubSkill._base_manager.filter(pk=foreign.pk).update(workspace=other, deleted=True)
+    archive_skill(skill=seeded.skill, actor=hub_actor)
+
+    catalog = resolve_skill_cohort_catalog([str(project.pk)])
+    assert catalog["identities"] == (
+        (
+            str(project.pk),
+            str(seeded.skill.pk),
+            str(seeded.version.pk),
+            seeded.version.digest,
+        ),
+    )
+    assert catalog["skill"] == {str(seeded.skill.pk): seeded.skill.name}
+    assert catalog["skill_version"] == {
+        str(seeded.version.pk): f"{seeded.skill.name} v{seeded.version.number}"
+    }
+    assert str(context_version.pk) not in catalog["skill_version"]
+    assert str(foreign_version.pk) not in catalog["skill_version"]
 
 
 def test_other_workspace_skill_stays_unknown_even_when_archived(
