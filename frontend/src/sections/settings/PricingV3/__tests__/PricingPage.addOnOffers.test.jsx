@@ -208,6 +208,23 @@ describe("add-ons on Plans & Pricing", () => {
     }
   });
 
+  it("does not call an add-on that is not on sale a part of the plan", async () => {
+    plan = "enterprise";
+    warmPoolOnSale = false;
+    await openPage();
+
+    const pool = card("sandbox_burst");
+    expect(
+      pool.getByRole("button", { name: "Temporarily unavailable" }),
+    ).toBeDisabled();
+    expect(pool.queryByText("Included in your plan")).not.toBeInTheDocument();
+    expect(
+      card("security_pack").getByRole("button", {
+        name: "Included in your plan",
+      }),
+    ).toBeDisabled();
+  });
+
   it("does not send people to another plan for an add-on that is not on sale", async () => {
     plan = "developer";
     warmPoolOnSale = false;
@@ -242,12 +259,12 @@ describe("packs of our team on Plans & Pricing", () => {
     expect(
       screen.queryByTestId("addon-card-early-access"),
     ).not.toBeInTheDocument();
-    expect(packCard().getByText("Free")).toBeVisible();
     expect(packCard().getByText("Beta reports")).toBeVisible();
 
     const add = await packCard().findByRole("button", {
       name: "Add Early access",
     });
+    expect(packCard().getByText("Free")).toBeVisible();
     packStatus = { ...PACK_STATUS, attached: true, enabled: true };
     fireEvent.click(add);
 
@@ -331,6 +348,70 @@ describe("packs of our team on Plans & Pricing", () => {
     expect(packCard().queryByRole("button")).not.toBeInTheDocument();
   });
 
+  it("does not ask for a second try that would be refused again", async () => {
+    packStatus = { ...PACK_STATUS, attached: true, enabled: true };
+    mockPost.mockRejectedValue({ statusCode: 409 });
+    await openPage();
+
+    fireEvent.click(
+      await packCard().findByRole("button", { name: "Remove Early access" }),
+    );
+    const dialog = within(await screen.findByRole("dialog"));
+    fireEvent.click(dialog.getByRole("button", { name: "Remove" }));
+    await waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "Early access was not removed. Contact support to remove this pack.",
+        { variant: "error" },
+      ),
+    );
+  });
+
+  it("calls no pack free while its price is not known", async () => {
+    packStatus = { ...PACK_STATUS, stripe_price_env: "PACK_PRICE" };
+    await openPage();
+
+    expect(packCard().queryByText("Free")).not.toBeInTheDocument();
+    expect(
+      await packCard().findByText("Contact support to add this pack."),
+    ).toBeVisible();
+    expect(packCard().queryByText(/Free|\/mo/)).not.toBeInTheDocument();
+  });
+
+  it("names the way out of a paid pack that stopped working", async () => {
+    packStatus = {
+      ...PACK_STATUS,
+      monthly_price_usd: 5,
+      attached: true,
+      eligible: false,
+    };
+    await openPage();
+
+    expect(
+      await packCard().findByText(
+        "You have this pack, but it does not work on your plan. Contact support to remove this pack.",
+      ),
+    ).toBeVisible();
+  });
+
+  it("says before a pack is removed that it cannot be added again", async () => {
+    packStatus = {
+      ...PACK_STATUS,
+      attached: true,
+      enabled: true,
+      eligible: false,
+    };
+    await openPage();
+
+    fireEvent.click(
+      await packCard().findByRole("button", { name: "Remove Early access" }),
+    );
+    expect(
+      within(await screen.findByRole("dialog")).getByText(
+        /turns off .* You cannot add it again yourself on your plan\./,
+      ),
+    ).toBeVisible();
+  });
+
   it("lets a pack that stopped working after a change of plan be removed", async () => {
     packStatus = { ...PACK_STATUS, attached: true, eligible: false };
     await openPage();
@@ -341,9 +422,14 @@ describe("packs of our team on Plans & Pricing", () => {
       ),
     ).toBeVisible();
     expect(packCard().queryByText("Active")).not.toBeInTheDocument();
-    expect(
+    fireEvent.click(
       packCard().getByRole("button", { name: "Remove Early access" }),
-    ).toBeEnabled();
+    );
+    expect(
+      within(await screen.findByRole("dialog")).getByText(
+        "The pack ends at once. You cannot add it again yourself on your plan.",
+      ),
+    ).toBeVisible();
   });
 
   it("tells a Member who can add a pack", async () => {

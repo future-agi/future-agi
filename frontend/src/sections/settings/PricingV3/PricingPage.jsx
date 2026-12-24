@@ -53,6 +53,7 @@ import ConfirmDowngrade from "src/pages/dashboard/settings/ConfirmDowngrade";
 import { enqueueSnackbar } from "notistack";
 import axios, { endpoints } from "src/utils/axios";
 import { fCurrency } from "src/utils/format-number";
+import lazyWithRetry from "src/utils/lazyWithRetry";
 import { canonicalEntries } from "src/utils/utils";
 import CustomContractAndCreditsCard from "src/sections/settings/BillingV2/CustomContractAndCreditsCard";
 import { useCustomBillingSummary } from "src/sections/settings/BillingV2/useCustomBillingSummary";
@@ -412,7 +413,7 @@ V2PlanCard.propTypes = {
 // ── Add-on Card (Boost / Scale / Enterprise) ───────────────────────────────
 
 // Loaded only when our team has set up a pack.
-const PackCards = React.lazy(() => import("./PackCards"));
+const PackCards = lazyWithRetry(() => import("./PackCards"));
 
 const ADDON_ELIGIBLE_PLANS = [
   "payg",
@@ -576,7 +577,7 @@ function AddonCard({
               Remove add-on
             </Button>
           )
-        ) : isIncluded ? (
+        ) : isIncluded && purchaseEnabled ? (
           <Button variant="outlined" size="small" fullWidth disabled>
             Included in your plan
           </Button>

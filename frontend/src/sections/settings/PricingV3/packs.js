@@ -1,3 +1,4 @@
+import { fCurrency } from "src/utils/format-number";
 import { SECURITY_PACK_FEATURE_LABELS } from "./constants";
 
 // The plans reply puts the packs that our team sets up next to the built-in
@@ -35,6 +36,35 @@ export function planNames(keys, plans) {
   );
 }
 
+const ASK_TO_REMOVE = "Contact support to remove this pack.";
+
+// The pack's price for the card, or null when it is not known: some packs have
+// their price only at the payment provider.
+export function packPrice(pack, status) {
+  const listed = Number(pack.platform_fee_monthly);
+  if (listed > 0) return `${fCurrency(listed)}/mo`;
+  return status && !isPaidPack(status) ? "Free" : null;
+}
+
+// What to do after the server refused. It refuses to remove a pack that has a
+// line on the bill, and a second try would end the same way.
+export function packErrorHint(kind, error) {
+  return kind === "detach" && error?.statusCode === 409
+    ? ASK_TO_REMOVE
+    : "Try again, or contact support.";
+}
+
+// What ends when the pack is removed.
+export function packRemovalText({ features, active, eligible }) {
+  const ends =
+    active && features.length > 0
+      ? `This turns off ${listWithAnd(features)} at once, unless your plan or another pack includes it.`
+      : "The pack ends at once.";
+  return eligible
+    ? ends
+    : `${ends} You cannot add it again yourself on your plan.`;
+}
+
 // What the card says and offers. `status` is the pack in the reply of the packs
 // route; without it nothing is offered.
 export function packAvailability({ pack, plans, status, paid }) {
@@ -50,7 +80,7 @@ export function packAvailability({ pack, plans, status, paid }) {
     return paid
       ? {
           active,
-          note: paused || "Contact support to remove this pack.",
+          note: [paused, ASK_TO_REMOVE].filter(Boolean).join(" "),
           action: null,
         }
       : { active, note: paused, action: "detach" };

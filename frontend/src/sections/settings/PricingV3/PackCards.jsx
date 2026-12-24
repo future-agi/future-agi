@@ -9,12 +9,13 @@ import Section from "src/components/section";
 import { PLANS_QUERY_KEY } from "src/hooks/use-plans-and-addons";
 import { useGatewayAdmin } from "src/sections/gateway/hooks/useGatewayAdmin";
 import axios, { endpoints } from "src/utils/axios";
-import { fCurrency } from "src/utils/format-number";
 import {
   isPaidPack,
-  listWithAnd,
   packAvailability,
+  packErrorHint,
   packFeatureLabels,
+  packPrice,
+  packRemovalText,
 } from "./packs";
 
 const PACKS_QUERY_KEY = ["v2-packs"];
@@ -26,6 +27,7 @@ function PackCard({ pack, plans, status, statusFailed, onRetry, canEdit }) {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const features = packFeatureLabels(pack);
   const paid = isPaidPack(status) || Number(pack.platform_fee_monthly) > 0;
+  const price = packPrice(pack, status);
   const { active, note, action } = packAvailability({
     pack,
     plans,
@@ -47,9 +49,9 @@ function PackCard({ pack, plans, status, statusFailed, onRetry, canEdit }) {
         `${pack.display_name} was ${kind === "attach" ? "added" : "removed"}.`,
         { variant: "success" },
       ),
-    onError: (_, kind) =>
+    onError: (error, kind) =>
       enqueueSnackbar(
-        `${pack.display_name} was not ${kind === "attach" ? "added" : "removed"}. Try again, or contact support.`,
+        `${pack.display_name} was not ${kind === "attach" ? "added" : "removed"}. ${packErrorHint(kind, error)}`,
         { variant: "error" },
       ),
     onSettled: () => {
@@ -85,9 +87,11 @@ function PackCard({ pack, plans, status, statusFailed, onRetry, canEdit }) {
       <Typography variant="subtitle1" fontWeight={600} sx={{ pr: 8 }}>
         {pack.display_name}
       </Typography>
-      <Typography variant="h5" fontWeight={600}>
-        {paid ? `${fCurrency(pack.platform_fee_monthly)}/mo` : "Free"}
-      </Typography>
+      {price && (
+        <Typography variant="h5" fontWeight={600}>
+          {price}
+        </Typography>
+      )}
       {pack.description && (
         <Typography variant="body2" color="text.secondary" mt={1}>
           {pack.description}
@@ -160,11 +164,11 @@ function PackCard({ pack, plans, status, statusFailed, onRetry, canEdit }) {
         open={confirmOpen}
         onClose={() => setConfirmOpen(false)}
         title={`Remove ${pack.display_name}?`}
-        content={
-          features.length > 0
-            ? `This turns off ${listWithAnd(features)} at once, unless your plan or another pack includes it.`
-            : "The pack ends at once."
-        }
+        content={packRemovalText({
+          features,
+          active,
+          eligible: status?.eligible,
+        })}
         action={
           <Button
             size="small"
