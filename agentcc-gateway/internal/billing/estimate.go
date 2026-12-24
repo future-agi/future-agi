@@ -79,8 +79,8 @@ func (s chatSize) worstCase(price models.PriceCard, markupBps int) int64 {
 }
 
 // EstimateInputTokens is the request's prompt size in tokens: its messages
-// (tokenizer.EstimateTokens) and its tool definitions, about four bytes of
-// JSON to a token.
+// (tokenizer.EstimateTokens) and its tool definitions (tools, and the legacy
+// functions), about four bytes of JSON to a token.
 func EstimateInputTokens(req *models.ChatCompletionRequest) int {
 	if req == nil {
 		return 0
@@ -90,6 +90,9 @@ func EstimateInputTokens(req *models.ChatCompletionRequest) int {
 		if b, err := json.Marshal(req.Tools); err == nil {
 			n += (len(b) + 3) / 4
 		}
+	}
+	if functions := req.Extra["functions"]; len(functions) > 0 {
+		n += (len(functions) + 3) / 4
 	}
 	if req.ResponseFormat != nil {
 		if b, err := json.Marshal(req.ResponseFormat); err == nil {

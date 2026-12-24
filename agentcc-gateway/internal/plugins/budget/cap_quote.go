@@ -26,7 +26,7 @@ func QualifyCapChat(rc *models.RequestContext, prices models.PriceLookup, manage
 	}
 	for _, msg := range req.Messages {
 		var text string
-		if json.Unmarshal(msg.Content, &text) != nil || len(msg.ToolCalls) != 0 || msg.Audio != nil || len(msg.Images) != 0 {
+		if json.Unmarshal(msg.Content, &text) != nil || len(msg.ToolCalls) != 0 || msg.FunctionCall != nil || msg.Audio != nil || len(msg.Images) != 0 {
 			return CapUnenforceable("strict caps do not support multimodal or tool-dependent prompt dimensions")
 		}
 	}
