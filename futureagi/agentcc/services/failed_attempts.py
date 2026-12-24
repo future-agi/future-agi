@@ -48,7 +48,7 @@ def failed_provider_matches(
         outcome__in=_FAILED_OUTCOMES,
         provider__icontains=text,
     )
-    if since:
+    if since and since.year > datetime.min.year:  # year 1 has no hour before it
         attempts = attempts.filter(created_at__gte=since - _CLOCK_DIFFERENCE)
     return Q(attempt_count__gt=1) & Q(Exists(attempts))
 

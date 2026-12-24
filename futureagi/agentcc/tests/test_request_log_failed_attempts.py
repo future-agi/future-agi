@@ -75,6 +75,13 @@ def test_search_finds_a_request_by_the_provider_that_failed(auth_client, organiz
     assert _found(auth_client, "nobody") == set()
 
 
+def test_search_from_the_first_day_of_the_calendar(auth_client, organization):
+    _log(organization, "req-saved", "proxy", SAVED)
+
+    found = _found(auth_client, "spare-line", started_after="0001-01-01T00:00:00Z")
+    assert found == {"req-saved"}
+
+
 def test_search_reads_the_attempts_of_the_searched_time_only(auth_client, organization):
     now = timezone.now()
     _log(organization, "req-now", "proxy", SAVED)
