@@ -257,6 +257,16 @@ export function effectiveMaxActiveCeiling(view) {
   };
 }
 
+/**
+ * Whether sandboxes here may have the network on. A workspace that has stored
+ * nothing gets what the server makes of that: off, or on with an older one.
+ */
+const networkOn = ({ operator, settings, caps }) =>
+  Boolean(
+    operator.allowNetwork &&
+      (settings?.allowNetwork ?? caps?.networkModes?.includes("full")),
+  );
+
 export function settingsFormFrom(view) {
   const { settings = {}, operator, caps } = view;
   const sizeIds = ids(sizeChoices(view));
@@ -288,7 +298,7 @@ export function settingsFormFrom(view) {
       ],
       defaults,
     ),
-    allowNetwork: operator.allowNetwork && settings.allowNetwork !== false,
+    allowNetwork: networkOn(view),
     maxActive: String(
       settings.maxActive ?? effectiveMaxActiveCeiling(view).maxActiveCeiling,
     ),
@@ -426,15 +436,15 @@ const SHOWN = new Set([
 ]);
 
 /**
- * How long this workspace lets a command run, or null when it set no limit. One
- * above what the operator now allows has no effect, and a save with it would be
- * refused, so it counts as none.
+ * How long this workspace lets a command run, or null when it set no limit.
+ * `stored` is above `seconds` when the operator now allows less: that is what
+ * applies, and a save with more would be refused.
  */
-export function commandLimitSeconds({ operator, settings }) {
-  const limit = settings?.execMaxTimeoutSeconds;
-  if (!Number.isFinite(limit) || limit > operator.execMaxTimeoutSeconds)
-    return null;
-  return limit;
+export function commandLimit({ operator, settings }) {
+  const stored = settings?.execMaxTimeoutSeconds;
+  if (!Number.isFinite(stored)) return null;
+  const most = operator.execMaxTimeoutSeconds;
+  return { stored, seconds: stored > most ? most : stored };
 }
 
 /**
@@ -447,19 +457,110 @@ const SAVED_ELSEWHERE = "previewRunInteractive";
 /**
  * The stored settings this form does not show, for example a limit on how long
  * commands may run. A save replaces the whole record, so they go back as they
- * are: left out, they would be gone without a word.
+ * are: left out, they would be gone without a word. `without` names those that
+ * the admin has decided to drop.
  */
-function notShown(view) {
-  const { execMaxTimeoutSeconds: _limit, ...rest } = view.settings ?? {};
-  const limit = commandLimitSeconds(view);
-  return {
-    ...Object.fromEntries(
-      Object.entries(rest).filter(
-        ([key]) => !SHOWN.has(key) && key !== SAVED_ELSEWHERE,
-      ),
+function notShown(view, without) {
+  const kept = Object.fromEntries(
+    Object.entries(view.settings ?? {}).filter(
+      ([key]) =>
+        !SHOWN.has(key) && key !== SAVED_ELSEWHERE && !without.includes(key),
     ),
-    ...(limit === null ? {} : { execMaxTimeoutSeconds: limit }),
-  };
+  );
+  if (kept.execMaxTimeoutSeconds !== undefined)
+    kept.execMaxTimeoutSeconds =
+      commandLimit(view)?.seconds ?? kept.execMaxTimeoutSeconds;
+  return kept;
+}
+
+/** What an admin calls a setting that this form does not show. */
+const HIDDEN_NAMES = {
+  agentAccessProfiles: "The list of access profiles of agents",
+  agentEgressHosts: "The list of hosts that agents may reach",
+  execMaxTimeoutSeconds: "The limit on how long a command may run",
+  runtime: "The container runtime",
+};
+
+export const hiddenText = (names) =>
+  names
+    .map(
+      (name) =>
+        `${HIDDEN_NAMES[name] ?? `The setting "${name}"`} was set through the API, not on this page. Without it, this deployment's own setting applies.`,
+    )
+    .join(" ");
+
+/** Settings this form does not show that the server names in its refusal. */
+export function refusedHidden(error, payload) {
+  const { field, fields } = error?.detail ?? {};
+  const named = [field, ...(Array.isArray(fields) ? fields : [])]
+    .filter((name) => typeof name === "string")
+    .map((name) => name.split(/[.[]/)[0]);
+  return [...new Set(named)].filter(
+    (name) => Object.hasOwn(payload, name) && !SHOWN.has(name),
+  );
+}
+
+const LISTS = ["sizes", "templates", "images"];
+
+/** What `form` took away from and added to a list of `initial`, done to `now`. */
+const sameChanges = (now, initial, form) => [
+  ...now.filter((id) => form.includes(id) || !initial.includes(id)),
+  ...form.filter((id) => !initial.includes(id) && !now.includes(id)),
+];
+
+/** The fields of the form that were changed since it was read. */
+const changedIn = (form, initial) =>
+  Object.keys(form).filter((field) =>
+    LISTS.includes(field)
+      ? !sameSet(form[field], initial[field])
+      : form[field] !== initial[field],
+  );
+
+/**
+ * The form over the settings as they are `now`: what was changed in it since it
+ * was read (`initial`), and for the rest what is stored now. So a save doesn't
+ * undo what somebody else changed while the page was open.
+ */
+export function formOver(now, initial, form) {
+  const changed = changedIn(form, initial);
+  const next = settingsFormFrom(now);
+  for (const field of changed)
+    next[field] = LISTS.includes(field)
+      ? sameChanges(next[field], initial[field], form[field])
+      : form[field];
+  const fitting = reconcileDefaults(
+    { ...next, sizes: orderSizes(next.sizes) },
+    now,
+  );
+  // A default that was picked here is never swapped for another without a word.
+  for (const field of ["defaultSize", "defaultTemplate"])
+    if (changed.includes(field) && form[field]) fitting[field] = form[field];
+  return fitting;
+}
+
+const FIELD_NAMES = {
+  sizes: "Sizes",
+  defaultSize: "Default size",
+  templates: "Templates",
+  defaultTemplate: "Default template",
+  maxActive: "Running sandboxes limit",
+};
+
+// These depend on each other: a change to one can make another one not fit.
+const OFFER = new Set(["sizes", "defaultSize", "templates", "defaultTemplate"]);
+
+/** Why `next` (from `formOver`) can't be saved over the settings now, or null. */
+export function clashText(next, now, initial, form) {
+  const [clash] = Object.entries(validateSettings(next, now));
+  if (!clash) return null;
+  const [field, reason] = clash;
+  const why = `${FIELD_NAMES[field]}: ${reason.replace(/\.$/, "")}`;
+  const isMine = changedIn(form, initial).some(
+    (one) => one === field || (OFFER.has(one) && OFFER.has(field)),
+  );
+  return isMine
+    ? `your change no longer fits them. ${why}`
+    : `they have to be put right first. ${why}`;
 }
 
 /**
@@ -471,9 +572,9 @@ function notShown(view) {
  * then follows the operator. Defaults are only ever sizes and templates that
  * can run.
  */
-export function buildSettingsPayload(form, view) {
+export function buildSettingsPayload(form, view, { without = [] } = {}) {
   const { operator, settings = {} } = view;
-  const body = notShown(view);
+  const body = notShown(view, without);
   const sizeIds = ids(sizeChoices(view));
   const keptS = keptSizes(view);
   if (
@@ -513,13 +614,22 @@ export function buildSettingsPayload(form, view) {
   if (operator.images.length > 0 && !sameSet(form.images, operator.images)) {
     body.images = form.images;
   }
-  if (operator.allowNetwork && !form.allowNetwork) body.allowNetwork = false;
+  if (
+    operator.allowNetwork &&
+    (settings.allowNetwork !== undefined ||
+      form.allowNetwork !== networkOn(view))
+  )
+    body.allowNetwork = form.allowNetwork;
   const { maxActiveCeiling, clampedByDeployment } =
     effectiveMaxActiveCeiling(view);
   const max = Number(form.maxActive);
   if (
     max !== operator.maxActivePerWorkspace &&
-    !(clampedByDeployment && max === maxActiveCeiling && settings.maxActive === undefined)
+    !(
+      clampedByDeployment &&
+      max === maxActiveCeiling &&
+      settings.maxActive === undefined
+    )
   ) {
     body.maxActive = max;
   }

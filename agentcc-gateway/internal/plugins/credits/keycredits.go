@@ -158,9 +158,13 @@ func (p *Plugin) lookupRedisBalance(keyID string) (balance int64, exists bool, r
 // estimateKeyHoldMicros computes the pre-flight hold amount in micro-dollars for
 // a managed-key request so concurrent bursts cannot drive the balance negative.
 func (p *Plugin) estimateKeyHoldMicros(rc *models.RequestContext) int64 {
-	if p.prices != nil && (rc.Request != nil || rc.Model != "") {
-		if est, priced := p.primaryEstimate(rc); priced && est > 0 {
-			return est
+	prices := p.prices
+	if p.ownKeyPrices != nil && rc.Metadata["billing_mode"] != models.BillingModeManaged {
+		prices = p.ownKeyPrices
+	}
+	if prices != nil && (rc.Request != nil || rc.Model != "") {
+		if est := p.estimateAt(rc, rc.Provider, modelOf(rc), prices); est.Priced && est.Micros > 0 {
+			return est.Micros
 		}
 	}
 	if rc.Billing.HoldMicros > 0 {

@@ -1058,6 +1058,94 @@ class TestAddToExistingDatasetAPI:
         )
         assert response.status_code == status.HTTP_400_BAD_REQUEST
 
+    @pytest.mark.parametrize(
+        "selection_payload",
+        [
+            {"trace_ids": ["00000000-0000-4000-8000-000000000001"]},
+            {"span_ids": ["00000000-0000-4000-8000-000000000002"]},
+            {"select_all": True, "project": None},
+        ],
+    )
+    def test_empty_resolved_selection_adds_no_columns(
+        self,
+        auth_client,
+        dataset,
+        dataset_columns,
+        observe_project,
+        selection_payload,
+    ):
+        before_count = Column.no_workspace_objects.filter(
+            dataset=dataset, deleted=False
+        ).count()
+        before_order = list(dataset.column_order or [])
+
+        payload = {
+            "dataset_id": str(dataset.id),
+            "project": str(observe_project.id),
+            "mapping_config": [{"col_name": "input", "span_field": "input"}],
+            "new_mapping_config": [
+                {"col_name": "zz_new", "span_field": "input", "data_type": "text"}
+            ],
+            **selection_payload,
+        }
+        if payload.get("project") is None:
+            payload.pop("project", None)
+
+        response = auth_client.post(
+            "/tracer/dataset/add_to_existing_dataset/",
+            payload,
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "No rows match the selection." in str(response.json())
+        assert (
+            Column.no_workspace_objects.filter(dataset=dataset, deleted=False).count()
+            == before_count
+        )
+        assert not Column.no_workspace_objects.filter(
+            dataset=dataset, name="zz_new", deleted=False
+        ).exists()
+        dataset.refresh_from_db()
+        assert list(dataset.column_order or []) == before_order
+
+    def test_add_to_new_dataset_empty_selection_creates_no_dataset(
+        self,
+        auth_client,
+        organization,
+        observe_project,
+    ):
+        before_count = Dataset.no_workspace_objects.filter(
+            organization=organization, deleted=False
+        ).count()
+
+        response = auth_client.post(
+            "/tracer/dataset/add_to_new_dataset/",
+            {
+                "new_dataset_name": "Empty Selection Orphan Check",
+                "project": str(observe_project.id),
+                "trace_ids": ["00000000-0000-4000-8000-000000000003"],
+                "mapping_config": [
+                    {"col_name": "input", "span_field": "input", "data_type": "text"}
+                ],
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "No rows match the selection." in str(response.json())
+        assert (
+            Dataset.no_workspace_objects.filter(
+                organization=organization, deleted=False
+            ).count()
+            == before_count
+        )
+        assert not Dataset.no_workspace_objects.filter(
+            organization=organization,
+            name="Empty Selection Orphan Check",
+            deleted=False,
+        ).exists()
+
     def test_column_not_found(self, auth_client, dataset, observe_spans):
         """Request with non-existent column name should return 400."""
         response = auth_client.post(
