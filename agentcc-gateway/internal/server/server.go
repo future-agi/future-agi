@@ -658,6 +658,9 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 			delete(rc.Metadata, "authorization")
 		}
 		rc.CustomMetadataKeys = append(rc.CustomMetadataKeys[:0], async.CallerMetadataKeysFromContext(ctx)...)
+		if routing := async.RoutingOptionsFromContext(ctx); routing != nil {
+			rc.Routing = *routing
+		}
 
 		handlers.peekKeyOrgID(rc)
 		orgID, orgCfg := handlers.resolveOrgConfig(rc)
@@ -716,6 +719,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		}
 
 		providerCall := func(callCtx context.Context, callRC *models.RequestContext) error {
+			handlers.rewriteUpstreamRouting(callRC, provider, callRC.Request)
 			noteRouteDrops(nil, callRC, provider, callRC.Request)
 			resp, err := provider.ChatCompletion(callCtx, callRC.Request)
 			if err != nil {
