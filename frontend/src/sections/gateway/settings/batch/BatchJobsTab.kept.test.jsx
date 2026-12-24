@@ -61,7 +61,8 @@ const ended = (fields) => ({
   ...fields,
 });
 
-const details = () => screen.findByRole("dialog", { name: "Batch details" });
+// The dialog's name holds the status too.
+const details = () => screen.findByRole("dialog", { name: /Batch details/ });
 
 beforeEach(() => get.mockReset());
 afterEach(cleanup);
@@ -85,7 +86,7 @@ describe("Batch jobs: how long results are kept", () => {
     ["a running batch", ended({ status: "processing", expires_at: UNTIL })],
   ])("says nothing about it for %s", async (_, batch) => {
     mount(batch);
-    await within(await details()).findByText("Completed");
+    await within(await details()).findByText("Total");
     expect(screen.queryByText(/Results can be read until/)).toBeNull();
   });
 
@@ -96,7 +97,7 @@ describe("Batch jobs: how long results are kept", () => {
     ["elsewhere", "elsewhere"],
     [undefined, "Not reported"],
   ])("names the storage %s in words", (storage, words) => {
-    mount(null, { storage, result_retention_s: 3600 });
+    mount(null, { storage, result_retention_s: 3600, max_body_bytes: 1024 });
     expect(screen.getByText(words)).toBeInTheDocument();
     expect(
       screen.getByText("At least 1 hour after a batch ends"),
@@ -104,7 +105,7 @@ describe("Batch jobs: how long results are kept", () => {
   });
 
   it("does not guess a time that an older gateway does not report", () => {
-    mount(null, { storage: "memory" });
+    mount(null, { storage: "memory", max_body_bytes: 1024 });
     expect(screen.queryByText(/after a batch ends/)).toBeNull();
     expect(screen.getByText("Not reported")).toBeInTheDocument();
   });
@@ -151,7 +152,7 @@ describe("Batch jobs: why a batch ended early", () => {
   it("shows no reason for a batch that a person cancelled", async () => {
     mount(ended({ status: "cancelled" }));
     const dialog = await details();
-    await within(dialog).findByText("Completed");
+    await within(dialog).findByText("Total");
     expect(within(dialog).queryByRole("alert")).toBeNull();
   });
 });
