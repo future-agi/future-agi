@@ -141,9 +141,9 @@ MAX_CARDS = 3
 # cards' one batch.
 SPARE_ATTRIBUTES = 2
 TOP_VALUES = 10
-# With this many values for each unit that has one, project-wide, an attribute
-# (an order id, a ticket number) names units, not groups of them.
-OWN_VALUE_SHARE = 0.9
+# A value with fewer units than this, project-wide, names those units (an order
+# id, a ticket number) and not a group of them.
+GROUP_MIN_UNITS = 3
 HIGH_CARDINALITY = 50
 NUMBER_SAMPLE = 50_000
 INCIDENCE_RATIO = 2.0
@@ -2699,12 +2699,13 @@ def _incidence_card(ctx, prop: dict, *, most: int | None = None) -> dict:
         present.sort(key=lambda k: (-topic_counts.get(k, 0), -named[k], k))
         kept = present[:TOP_VALUES]
         folded_keys = [k for k in named if k not in kept]
+        biggest = max((named[k] for k in kept), default=0)
+        if len(named) > TOP_VALUES and 0 < biggest < GROUP_MIN_UNITS:
+            # A bar of one or two sessions says nothing of the topic.
+            few = f"fewer than {GROUP_MIN_UNITS} {unit} each"
+            own = f"This topic's top values have {few}, too few to compare"
+            return _card("incidence", prop, note=own)
         if len(present) > TOP_VALUES:
-            if len(named) >= OWN_VALUE_SHARE * sum(named.values()):
-                # Ten bars of one session each would all read 100%.
-                one = ctx.unit_label["one"]
-                own = f"Nearly every value belongs to a single {one}"
-                return _card("incidence", prop, note=own)
             note = f"Top {TOP_VALUES} of {len(named):,} values · rest in Other"
         groups = [
             (
