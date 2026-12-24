@@ -689,6 +689,19 @@ func TestTriggerQuickAttemptsTakeTwoMinutes(t *testing.T) {
 	}
 }
 
+// Also when nothing else is due at that moment.
+func TestTriggerGivesUpALateEventWithoutAPlace(t *testing.T) {
+	o := newOutage(t, 0)
+	o.queued(o.sub.ID, ownWaitingEvents, 1, o.start.Add(3*time.Hour))
+	id := o.mustAccept("late", `{}`)
+	*o.now = o.start.Add(newFor + time.Second)
+	workerStep(t, o.Worker, o.scope.Org, false)
+	page := o.page()
+	if page.WaitingCount != ownWaitingEvents || len(page.Items) != 1 || page.Items[0].ID != id || page.Items[0].Status != "failed" {
+		t.Fatalf("page=%+v", page)
+	}
+}
+
 // One event that always fails is not sent again after every other one.
 func TestTriggerSuccessBringsTheOthersForwardOnce(t *testing.T) {
 	o := newOutage(t, 0)
