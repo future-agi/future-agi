@@ -13,6 +13,16 @@ export const EXEC_IDLE = Object.freeze({
 
 const MAX_CHUNKS = 5000;
 
+/** Why the page stopped waiting for the end of a command. */
+export const GAVE_UP = {
+  silent:
+    "The connection to the sandbox was lost without a word, so this page stopped waiting. The command may still run.",
+  stop: "The sandbox did not say that this command has ended, so this page stopped waiting. The command may still run.",
+  over: "The command does not run any more, but how it ended did not arrive here.",
+};
+/** The end of a command that is over may still be on its way. */
+export const END_WAIT_MS = 3000;
+
 /**
  * A command on its way to the sandbox. `waking`: the sandbox is hibernated, so
  * EE resumes it before the command starts; `runningLimit` is the workspace's
