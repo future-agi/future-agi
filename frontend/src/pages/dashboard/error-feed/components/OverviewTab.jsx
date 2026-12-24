@@ -2,7 +2,7 @@ import EmptyState from "src/components/empty-state";
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { SegmentedTabs } from "src/components/tabs/tabs";
 import ApexCharts from "apexcharts";
-import { format } from "date-fns";
+import { format, parseISO } from "date-fns";
 import {
   Box,
   Button,
@@ -354,11 +354,11 @@ function EventsUsersChart({
   const deployMarkers = deployMarkersProp ?? [];
 
   const evtSeries = eventsData.map((d) => ({
-    x: new Date(d.date).getTime(),
+    x: parseISO(d.date).getTime(),
     y: d.errors,
   }));
   const usersSeries = eventsData.map((d) => ({
-    x: new Date(d.date).getTime(),
+    x: parseISO(d.date).getTime(),
     y: d.users ?? Math.round(d.errors * 0.37),
   }));
   const totalEvents = eventsData.reduce((s, d) => s + d.errors, 0);
