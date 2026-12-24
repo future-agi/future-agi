@@ -295,6 +295,11 @@ def test_every_trace_of_a_topic_past_the_lists_cap_is_drawn(
         drawn = Counter(_an_hour([_started(i) for i in IN_TOPIC], each))
         drawn.update(_an_hour(_call_start(i) for i in CALLS_IN_TOPIC))
         assert _drawn(chart) == dict(drawn)
+    assert _spans_in_agent_graph(param) == {
+        "root": len(IN_TOPIC),
+        "child": 2 * len(IN_TOPIC),
+        "call": len(CALLS_IN_TOPIC),
+    }
 
 
 def test_a_topic_that_is_gone_draws_nothing(store, worker, monkeypatch, refunds):
@@ -338,6 +343,68 @@ def test_the_agent_graph_is_of_the_topics_traces(store, worker, monkeypatch, ref
         "call": len(CALLS_IN_TOPIC),
     }
     assert len(ran) == 1
+
+
+def _spans_in_agent_graph(param, *more, until=HI):
+    graph = fetch_agent_graph_ch(
+        project_id=PROJECT_ID,
+        filters=[_window(until), _topic_filter(param), *more],
+        organization_id=ORGANIZATION_ID,
+        workspace_id=_inline.WORKSPACE_ID,
+    )
+    assert graph["query_status"] == "complete", graph
+    return {node["name"]: node["span_count"] for node in graph["nodes"]}
+
+
+def test_the_agent_graph_of_a_topic_keeps_the_lists_other_filters(
+    store, worker, monkeypatch, refunds
+):
+    """Of the topic's traces, those with a child: no call has one."""
+    _inline._enqueue_runs_the_worker(worker, monkeypatch)
+    has_a_child = {
+        "column_id": "span_name",
+        "filter_config": {
+            "col_type": "SYSTEM_METRIC",
+            "filter_type": "text",
+            "filter_op": "equals",
+            "filter_value": "child",
+        },
+    }
+
+    drawn = _spans_in_agent_graph(f"want:{refunds.id}", has_a_child)
+
+    assert drawn == {"root": len(IN_TOPIC), "child": 2 * len(IN_TOPIC)}
+
+
+def test_the_agent_graph_of_sessions_draws_spans_that_name_none(
+    store, worker, monkeypatch, seeded_project
+):
+    """A session's id may be on a trace's root alone: its other spans in the
+    period are drawn all the same."""
+    _inline._enqueue_runs_the_worker(worker, monkeypatch)
+    live(seeded_project)
+    owner = topic(seeded_project, "Refunds")
+    until = HI - timedelta(hours=9)
+    rows = []
+    for index in range(4):
+        start = until - timedelta(minutes=10 * (index + 1))
+        session, root = _uid("lone session", index), _uid("lone root", index)
+        _reading(seeded_project, owner, "sessions", session, start)
+        for kind, span, parent, name, begins, sid in (
+            ("chain", root, "", "lone root", start, uuid.UUID(session)),
+            ("llm", _uid("near", index), root, "near", start, None),
+            ("llm", _uid("late", index), root, "late", until, None),
+        ):
+            ends = begins + timedelta(seconds=1)
+            rows.append(
+                (uuid.UUID(PROJECT_ID), kind, begins, ends, _uid("lone", index))
+                + (span, parent, name, 1000, "OK", sid, 0, 1)
+            )
+    store.client.execute(f"INSERT INTO spans ({', '.join(_COLUMNS)}) VALUES", rows)
+
+    drawn = _spans_in_agent_graph(f"want:{owner.id}", until=until)
+
+    assert drawn == {"lone root": 4, "near": 4}
 
 
 class _Handed(Exception):

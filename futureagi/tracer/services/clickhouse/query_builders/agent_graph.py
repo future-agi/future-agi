@@ -68,10 +68,15 @@ class AgentGraphQueryBuilder(BaseQueryBuilder):
         project_id: str,
         filters: list[dict] | None = None,
         annotation_label_ids: list[str] | tuple[str, ...] | None = None,
+        topic_units: list[dict] | None = None,
         **kwargs: Any,
     ) -> None:
+        """``topic_units`` are the id filters of the topic the graph is of
+        (``topics.observe_filter``): the trace or session ids of its units."""
         super().__init__(project_id, **kwargs)
-        self.filters = list(filters or [])
+        self.topic_units = list(topic_units or [])
+        # Last, so that their predicates are the plan's last.
+        self.filters = [*(filters or []), *self.topic_units]
         self.annotation_label_ids = (
             None if annotation_label_ids is None else tuple(annotation_label_ids)
         )
@@ -246,13 +251,26 @@ class AgentGraphQueryBuilder(BaseQueryBuilder):
         # must then replay candidate membership across all child timestamps;
         # ``groupArrayIf`` below still prevents those remote witnesses from
         # becoming graph nodes or edges.
+        #
+        # A topic's units ask for no such replay: a unit is of the topic by its
+        # root (a trace's own id, or the session its root is in), and the root
+        # is in the window. Their predicates are the plan's last.
+        others = len(plan.predicates) - len(self.topic_units)
         physical_window = ""
-        if not plan.predicates:
+        if not others:
             physical_window = (
                 "\n                  AND toStartOfHour(start_time) >= "
                 f"toStartOfHour(toDateTime64({start_bound}, 6, 'UTC'))"
                 f"\n                  AND toStartOfHour(start_time) < toDateTime64({end_bound}, 6, 'UTC')"
             )
+        for item, predicate in zip(
+            self.topic_units, plan.predicates[others:], strict=True
+        ):
+            # Every span carries its trace's id and no later version changes
+            # it, so the first read can keep to the topic's traces. A session
+            # id may be on the root alone, and can change.
+            if item["column_id"] == "trace_id":
+                physical_window += f"\n                  AND ({predicate})"
 
         monetary_rows = graph_monetary_rows_sql(
             source="graph_latest_spans",

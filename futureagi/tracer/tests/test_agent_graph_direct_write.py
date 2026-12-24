@@ -257,6 +257,62 @@ def test_agent_graph_membership_is_global_but_unfiltered_scan_stays_bounded():
     )
 
 
+def _topic_units(column_id):
+    return {
+        "column_id": column_id,
+        "filter_config": {
+            "filter_type": "text",
+            "filter_op": "in",
+            "filter_value": [
+                "44444444-4444-4444-8444-444444444444",
+                "55555555-5555-4555-8555-555555555555",
+            ],
+        },
+    }
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("column_id", ["trace_id", "session_id"])
+def test_agent_graph_of_a_topic_reads_only_its_period(column_id):
+    """A topic's units are of the traces whose root is in the window, so the
+    read keeps the window. Trace ids narrow it too: every span has its own
+    trace's. A session's may be on the root alone, and stays a match."""
+
+    def prewhere(filters):
+        query, params = AgentGraphQueryBuilderV2(
+            project_id=PROJECT_ID, filters=filters, topic_units=[units]
+        ).build()
+        # The plan names a filter's ids by its place; the topic's is last.
+        ids = f"%(graph_filter_{len(filters)}_col_1)s"
+        assert list(params[ids[2:-2]]) == units["filter_config"]["filter_value"]
+        assert query.count("FROM spans") == 1
+        assert ids in query.split("PREWHERE", 1)[0]
+        return query.split("PREWHERE", 1)[1].split("GROUP BY", 1)[0], ids
+
+    start = datetime(2026, 8, 1, tzinfo=UTC)
+    window = {
+        "column_id": "created_at",
+        "filter_config": {
+            "filter_type": "datetime",
+            "filter_op": "between",
+            "filter_value": [start, start + timedelta(hours=1)],
+        },
+    }
+    units = _topic_units(column_id)
+    by_trace = column_id == "trace_id"
+
+    read, ids = prewhere([window])
+    assert "toStartOfHour(start_time) >= " in read
+    assert "toStartOfHour(start_time) < " in read
+    assert (f"trace_id IN {ids}" in read) is by_trace
+    assert "trace_session_id" not in read
+
+    # Another filter's match may be a span outside the window.
+    read, ids = prewhere([window, FINAL_STATUS_FILTER])
+    assert "start_time" not in read
+    assert (f"trace_id IN {ids}" in read) is by_trace
+
+
 @pytest.mark.unit
 def test_agent_graph_formatter_never_relabels_parent_edges_as_path_edges():
     builder = AgentGraphQueryBuilderV2(project_id=PROJECT_ID, filters=[])

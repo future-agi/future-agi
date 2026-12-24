@@ -2135,15 +2135,23 @@ def read_exact_agent_graph(
     The builder emits one direct-write statement.  Keeping execution here,
     behind the shared exact-snapshot worker, prevents HTTP retries from
     multiplying a long full-window read and guarantees that only a completely
-    formatted graph can replace the previous snapshot.
+    formatted graph can replace the previous snapshot. A topic's units go to
+    the builder apart: it reads no more for them than for the whole project.
     """
 
     started = monotonic()
-    filters = _with_topic_units(project_id, list(filters or []), started)
+    named = list(filters or [])
+    read = _with_topic_units(project_id, named, started)
+    topic_units: list[dict[str, Any]] = []
+    filters = []
+    for item, found in zip(named, read, strict=True):
+        of_topic = item.get("column_id") == TOPIC_FILTER_COL
+        (topic_units if of_topic else filters).append(found)
     builder = AgentGraphQueryBuilderV2(
         project_id=str(project_id),
         filters=filters,
         annotation_label_ids=_annotation_label_ids_for_filters(project_id, filters),
+        topic_units=topic_units,
     )
     if builder.empty_window:
         return _finalize_exact_graph_payload(
