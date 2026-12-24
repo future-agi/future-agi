@@ -73,6 +73,9 @@ var cancelCensus = map[string]int{
 	// the Django control plane and never call provider record sites.
 	"server/routes_account_pools.go Server.initAccountPools time limit":                     1,
 	"server/routes_account_pools.go pushRefreshedOAuthCredentialsToControlPlane time limit": 1,
+	// The background removal of expired stored responses, stopped at the
+	// shutdown. It only deletes files of the state folder.
+	"server/state_dir.go Server.startCleaningResponses cancel": 1,
 	// The Assistants API proxy: one time limit per call, cancelled when the
 	// call returns; it records nothing about a provider.
 	"server/handlers_assistants.go Handlers.CancelRun time limit":       1,

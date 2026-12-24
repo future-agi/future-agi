@@ -1,0 +1,323 @@
+{
+  "cancelledFirst": {
+    "schemaVersion": "omega-workspace-deployments/v1",
+    "id": "dep-0000000000000005",
+    "name": "never-live",
+    "revision": 1,
+    "status": "failed",
+    "url": null,
+    "studioUrl": null,
+    "message": "Revision 1 was cancelled; nothing it started is running.",
+    "urlReach": null,
+    "urlNote": null,
+    "kind": "project",
+    "latestOutcome": "cancelled",
+    "type": "prod",
+    "liveRevision": null,
+    "revisionCount": 1,
+    "createdAt": "2026-12-23T16:20:29.908Z",
+    "updatedAt": "2026-12-23T16:20:30.109Z",
+    "observe": null,
+    "operation": {
+      "seq": 1,
+      "action": "deploy",
+      "revision": 1,
+      "by": "acc_1",
+      "startedAt": "2026-12-23T16:20:29.922Z",
+      "status": "failed",
+      "message": "Revision 1 was cancelled; nothing it started is running.",
+      "endedAt": "2026-12-23T16:20:30.106Z"
+    },
+    "revisions": [
+      {
+        "revision": 1,
+        "status": "cancelled",
+        "message": "Revision 1 was cancelled; nothing it started is running.",
+        "createdAt": "2026-12-23T16:20:29.922Z",
+        "bundle": {
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "contentSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1110,
+          "files": 3
+        },
+        "env": {},
+        "secretRefs": [],
+        "studio": false,
+        "image": null
+      }
+    ],
+    "history": [
+      {
+        "seq": 1,
+        "at": "2026-12-23T16:20:30.106Z",
+        "action": "deploy",
+        "revision": 1,
+        "previousRevision": null,
+        "outcome": "cancelled",
+        "by": "acc_1",
+        "message": "Revision 1 was cancelled; nothing it started is running."
+      }
+    ],
+    "scale": {"min": 1, "max": 1, "generation": 0},
+    "replicas": [{"index": 0, "state": "failed", "revision": null, "since": "2026-12-23T16:20:30.109Z"}]
+  },
+  "cancelledUpdate": {
+    "schemaVersion": "omega-workspace-deployments/v1",
+    "id": "dep-0000000000000006",
+    "name": "greeter",
+    "revision": 2,
+    "status": "failed",
+    "url": "http://127.0.0.1:55408",
+    "studioUrl": null,
+    "message": "Revision 2 was cancelled; nothing it started is running.",
+    "urlReach": "deployment-host",
+    "urlNote": "Reachable from the deployment host only.",
+    "kind": "project",
+    "latestOutcome": "cancelled",
+    "type": "prod",
+    "liveRevision": 1,
+    "revisionCount": 2,
+    "createdAt": "2026-12-23T16:20:30.151Z",
+    "updatedAt": "2026-12-23T16:20:30.437Z",
+    "observe": null,
+    "operation": {
+      "seq": 2,
+      "action": "deploy",
+      "revision": 2,
+      "by": "acc_1",
+      "startedAt": "2026-12-23T16:20:30.381Z",
+      "status": "failed",
+      "message": "Revision 2 was cancelled; nothing it started is running.",
+      "endedAt": "2026-12-23T16:20:30.430Z"
+    },
+    "revisions": [
+      {
+        "revision": 2,
+        "status": "cancelled",
+        "message": "Revision 2 was cancelled; nothing it started is running.",
+        "createdAt": "2026-12-23T16:20:30.381Z",
+        "bundle": {
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "contentSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1110,
+          "files": 3
+        },
+        "env": {},
+        "secretRefs": [],
+        "studio": false,
+        "image": null
+      },
+      {
+        "revision": 1,
+        "status": "live",
+        "message": null,
+        "createdAt": "2026-12-23T16:20:30.161Z",
+        "builtAt": "2026-12-23T16:20:30.243Z",
+        "liveAt": "2026-12-23T16:20:30.349Z",
+        "bundle": {
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "contentSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1110,
+          "files": 3
+        },
+        "env": {},
+        "secretRefs": [],
+        "studio": false,
+        "image": "deploy-dep-0000000000000006:r1"
+      }
+    ],
+    "history": [
+      {
+        "seq": 1,
+        "at": "2026-12-23T16:20:30.349Z",
+        "action": "deploy",
+        "revision": 1,
+        "previousRevision": null,
+        "outcome": "live",
+        "by": "acc_1"
+      },
+      {
+        "seq": 2,
+        "at": "2026-12-23T16:20:30.430Z",
+        "action": "deploy",
+        "revision": 2,
+        "previousRevision": 1,
+        "outcome": "cancelled",
+        "by": "acc_1",
+        "message": "Revision 2 was cancelled; nothing it started is running."
+      }
+    ],
+    "health": {"status": "ok", "httpStatus": 200, "revision": 1, "checkedAt": "2026-12-23T16:20:30.461Z"},
+    "scale": {"min": 1, "max": 1, "generation": 0},
+    "replicas": [{"index": 0, "state": "serving", "revision": 1, "since": "2026-12-23T16:20:30.437Z"}]
+  },
+  "startAgainFailed": {
+    "schemaVersion": "omega-workspace-deployments/v1",
+    "id": "dep-0000000000000007",
+    "name": "greeter",
+    "revision": 1,
+    "status": "failed",
+    "url": "http://127.0.0.1:55408",
+    "studioUrl": null,
+    "message": "Revision 1 could not start.",
+    "urlReach": "deployment-host",
+    "urlNote": "Reachable from the deployment host only.",
+    "kind": "project",
+    "latestOutcome": "failed",
+    "type": "prod",
+    "liveRevision": 1,
+    "revisionCount": 1,
+    "createdAt": "2026-12-23T16:20:30.772Z",
+    "updatedAt": "2026-12-23T16:20:31.113Z",
+    "suspended": {"at": "2026-12-23T16:20:30.966Z"},
+    "observe": null,
+    "operation": {
+      "seq": 3,
+      "action": "unsuspend",
+      "revision": 1,
+      "by": "acc_1",
+      "startedAt": "2026-12-23T16:20:31.042Z",
+      "status": "failed",
+      "message": "Revision 1 could not start.",
+      "endedAt": "2026-12-23T16:20:31.079Z"
+    },
+    "revisions": [
+      {
+        "revision": 1,
+        "status": "live",
+        "message": null,
+        "createdAt": "2026-12-23T16:20:30.791Z",
+        "builtAt": "2026-12-23T16:20:30.890Z",
+        "liveAt": "2026-12-23T16:20:30.911Z",
+        "bundle": {
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "contentSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1110,
+          "files": 3
+        },
+        "env": {},
+        "secretRefs": [],
+        "studio": false,
+        "image": "deploy-dep-0000000000000007:r1"
+      }
+    ],
+    "history": [
+      {
+        "seq": 1,
+        "at": "2026-12-23T16:20:30.911Z",
+        "action": "deploy",
+        "revision": 1,
+        "previousRevision": null,
+        "outcome": "live",
+        "by": "acc_1"
+      },
+      {
+        "seq": 2,
+        "at": "2026-12-23T16:20:30.986Z",
+        "action": "suspend",
+        "revision": 1,
+        "previousRevision": 1,
+        "outcome": "live",
+        "by": "acc_1"
+      },
+      {
+        "seq": 3,
+        "at": "2026-12-23T16:20:31.079Z",
+        "action": "unsuspend",
+        "revision": 1,
+        "previousRevision": 1,
+        "outcome": "failed",
+        "by": "acc_1",
+        "message": "Revision 1 could not start."
+      }
+    ],
+    "health": {
+      "status": "unreachable",
+      "httpStatus": null,
+      "revision": null,
+      "checkedAt": "2026-12-23T16:20:31.136Z"
+    },
+    "scale": {"min": 1, "max": 1, "generation": 0},
+    "replicas": [{"index": 0, "state": "failed", "revision": 1, "since": "2026-12-23T16:20:31.113Z"}]
+  },
+  "asleepBuilding": {
+    "schemaVersion": "omega-workspace-deployments/v1",
+    "id": "dep-0000000000000008",
+    "name": "sleeper",
+    "revision": 2,
+    "status": "building",
+    "url": "http://127.0.0.1:55408",
+    "studioUrl": null,
+    "message": "Building revision 2.",
+    "urlReach": "deployment-host",
+    "urlNote": "Reachable from the deployment host only.",
+    "kind": "project",
+    "latestOutcome": "building",
+    "type": "prod",
+    "liveRevision": 1,
+    "revisionCount": 2,
+    "createdAt": "2026-12-23T16:20:31.188Z",
+    "updatedAt": "2026-12-23T16:20:31.507Z",
+    "observe": null,
+    "operation": {
+      "seq": 2,
+      "action": "deploy",
+      "revision": 2,
+      "by": "acc_1",
+      "startedAt": "2026-12-23T16:20:31.482Z",
+      "status": "building",
+      "message": "Building revision 2."
+    },
+    "revisions": [
+      {
+        "revision": 2,
+        "status": "building",
+        "message": null,
+        "createdAt": "2026-12-23T16:20:31.482Z",
+        "bundle": {
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "contentSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1110,
+          "files": 3
+        },
+        "env": {},
+        "secretRefs": [],
+        "studio": false,
+        "image": null
+      },
+      {
+        "revision": 1,
+        "status": "live",
+        "message": null,
+        "createdAt": "2026-12-23T16:20:31.193Z",
+        "builtAt": "2026-12-23T16:20:31.267Z",
+        "liveAt": "2026-12-23T16:20:31.352Z",
+        "bundle": {
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "contentSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1110,
+          "files": 3
+        },
+        "env": {},
+        "secretRefs": [],
+        "studio": false,
+        "image": "deploy-dep-0000000000000008:r1"
+      }
+    ],
+    "history": [
+      {
+        "seq": 1,
+        "at": "2026-12-23T16:20:31.352Z",
+        "action": "deploy",
+        "revision": 1,
+        "previousRevision": null,
+        "outcome": "live",
+        "by": "acc_1"
+      }
+    ],
+    "health": {"status": "ok", "httpStatus": 200, "revision": 1, "checkedAt": "2026-12-23T16:20:31.523Z"},
+    "scale": {"min": 0, "max": 2, "generation": 0},
+    "replicas": [{"index": 0, "state": "stopped", "revision": 1, "since": "2026-12-23T16:20:31.395Z"}]
+  },
+  "stopped": {"at": "2026-12-23T16:20:30.724Z", "reason": "Incident"}
+}
