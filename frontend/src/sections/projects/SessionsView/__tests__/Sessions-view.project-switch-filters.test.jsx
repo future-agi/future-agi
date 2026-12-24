@@ -124,19 +124,6 @@ vi.mock("src/sections/projects/LLMTracing/common", () => ({
   useGetFilterColumns: () => ({ data: { result: [] } }),
   useGetEvalTagList: () => ({ data: { result: [] } }),
 }));
-vi.mock("src/sections/projects/LLMTracing/hooks/useTopicList", () => ({
-  useTopicList: () => ({ topics: [] }),
-}));
-vi.mock("src/sections/projects/LLMTracing/hooks/useSessionColumns", () => ({
-  useSessionColumns: () => ({ columns: [], isLoading: false }),
-}));
-vi.mock("src/hooks/use-simulation-access", () => ({
-  useSimulationAccess: () => ({ canEdit: true }),
-}));
-vi.mock("src/utils/local-storage", () => ({
-  getStorage: () => null,
-  setStorage: vi.fn(),
-}));
 
 const aliceFilter = {
   column_id: "user_id",
