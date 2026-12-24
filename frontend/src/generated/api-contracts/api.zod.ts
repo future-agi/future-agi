@@ -9274,6 +9274,7 @@ export const AgentccGatewaysMcpStatusResponse = zod.object({
         catalog: zod.boolean().optional(),
         credential_vault: zod.boolean().optional(),
         client_oauth: zod.boolean().optional(),
+        siem_export: zod.boolean().optional(),
       })
       .optional(),
   }),
@@ -112486,6 +112487,15 @@ export const SimulateApiHarnessEnvironmentsDraftsParams = zod.object({
   id: zod.string(),
 });
 
+export const simulateApiHarnessEnvironmentsDraftsResponseEnvironmentHandEditsItemIdRegExp =
+  new RegExp("^[0-9a-f]{32}$");
+
+export const simulateApiHarnessEnvironmentsDraftsResponseSuiteHandEditsItemIdRegExp =
+  new RegExp("^[0-9a-f]{32}$");
+
+export const simulateApiHarnessEnvironmentsDraftsResponseSetAsideItemHandEditsItemIdRegExp =
+  new RegExp("^[0-9a-f]{32}$");
+
 export const SimulateApiHarnessEnvironmentsDraftsResponse = zod.object({
   environment: zod
     .object({
@@ -112637,6 +112647,33 @@ export const SimulateApiHarnessEnvironmentsDraftsResponse = zod.object({
         .record(zod.string(), zod.number())
         .describe(
           "Counts against the parent: added, removed and changed for the suite; actors, tools, rules, sub_goals and world_files for the environment.",
+        ),
+      hand_edits: zod
+        .array(
+          zod
+            .object({
+              id: zod
+                .string()
+                .min(1)
+                .regex(
+                  simulateApiHarnessEnvironmentsDraftsResponseEnvironmentHandEditsItemIdRegExp,
+                )
+                .describe("Send it to undo the edit."),
+              kind: zod.enum(["rule", "use_case", "objective", "tool"]),
+              op: zod.enum(["add", "edit", "remove"]),
+              summary: zod.string().min(1).describe("The edit in words."),
+              at: zod.iso.datetime({ offset: true }),
+              by: zod.object({
+                id: zod.string().min(1),
+                name: zod.string(),
+              }),
+            })
+            .describe(
+              "The environment draft's hand edits, oldest first; always empty for the suite and a set-aside draft. An undo answers whether one still applies.",
+            ),
+        )
+        .describe(
+          "The environment draft's hand edits, oldest first; always empty for the suite and a set-aside draft. An undo answers whether one still applies.",
         ),
     })
     .nullable(),
@@ -112791,6 +112828,33 @@ export const SimulateApiHarnessEnvironmentsDraftsResponse = zod.object({
         .describe(
           "Counts against the parent: added, removed and changed for the suite; actors, tools, rules, sub_goals and world_files for the environment.",
         ),
+      hand_edits: zod
+        .array(
+          zod
+            .object({
+              id: zod
+                .string()
+                .min(1)
+                .regex(
+                  simulateApiHarnessEnvironmentsDraftsResponseSuiteHandEditsItemIdRegExp,
+                )
+                .describe("Send it to undo the edit."),
+              kind: zod.enum(["rule", "use_case", "objective", "tool"]),
+              op: zod.enum(["add", "edit", "remove"]),
+              summary: zod.string().min(1).describe("The edit in words."),
+              at: zod.iso.datetime({ offset: true }),
+              by: zod.object({
+                id: zod.string().min(1),
+                name: zod.string(),
+              }),
+            })
+            .describe(
+              "The environment draft's hand edits, oldest first; always empty for the suite and a set-aside draft. An undo answers whether one still applies.",
+            ),
+        )
+        .describe(
+          "The environment draft's hand edits, oldest first; always empty for the suite and a set-aside draft. An undo answers whether one still applies.",
+        ),
     })
     .nullable(),
   set_aside: zod.array(
@@ -112944,6 +113008,33 @@ export const SimulateApiHarnessEnvironmentsDraftsResponse = zod.object({
         .describe(
           "Counts against the parent: added, removed and changed for the suite; actors, tools, rules, sub_goals and world_files for the environment.",
         ),
+      hand_edits: zod
+        .array(
+          zod
+            .object({
+              id: zod
+                .string()
+                .min(1)
+                .regex(
+                  simulateApiHarnessEnvironmentsDraftsResponseSetAsideItemHandEditsItemIdRegExp,
+                )
+                .describe("Send it to undo the edit."),
+              kind: zod.enum(["rule", "use_case", "objective", "tool"]),
+              op: zod.enum(["add", "edit", "remove"]),
+              summary: zod.string().min(1).describe("The edit in words."),
+              at: zod.iso.datetime({ offset: true }),
+              by: zod.object({
+                id: zod.string().min(1),
+                name: zod.string(),
+              }),
+            })
+            .describe(
+              "The environment draft's hand edits, oldest first; always empty for the suite and a set-aside draft. An undo answers whether one still applies.",
+            ),
+        )
+        .describe(
+          "The environment draft's hand edits, oldest first; always empty for the suite and a set-aside draft. An undo answers whether one still applies.",
+        ),
     }),
   ),
   validation: zod
@@ -113024,6 +113115,1205 @@ export const SimulateApiHarnessEnvironmentsDraftsResponse = zod.object({
       "The versions Validate built; send them to Save once validation is ready.",
     )
     .nullable(),
+  validation_required: zod
+    .boolean()
+    .optional()
+    .describe(
+      "A Save of these drafts must go through Validate first; a plain Save is refused. Always sent by this release; read as false when absent (a server from before it, during a rolling deploy).",
+    ),
+});
+
+/**
+ * Change a rule, a use case, the objective or a tool's text by hand, in the environment's draft; returns the
+drafts. Makes no model call and no usage.
+ */
+export const SimulateApiHarnessEnvironmentsHandEditParams = zod.object({
+  id: zod.string(),
+});
+
+export const simulateApiHarnessEnvironmentsHandEditBodyExpectedRevisionMin = 0;
+
+export const simulateApiHarnessEnvironmentsHandEditBodyKeyMax = 2000;
+
+export const simulateApiHarnessEnvironmentsHandEditBodyTextMax = 2000;
+
+export const simulateApiHarnessEnvironmentsHandEditBodyToolFieldsDescriptionMax = 2000;
+
+export const simulateApiHarnessEnvironmentsHandEditBodyToolFieldsEffectsMax = 2000;
+
+export const simulateApiHarnessEnvironmentsHandEditBodyToolFieldsRefusesMax = 2000;
+
+export const SimulateApiHarnessEnvironmentsHandEditBody = zod.object({
+  expected_revision: zod
+    .number()
+    .min(simulateApiHarnessEnvironmentsHandEditBodyExpectedRevisionMin)
+    .describe(
+      "The environment draft's revision the edit was made on; 0 when no draft is open.",
+    ),
+  kind: zod.enum(["rule", "use_case", "objective", "tool"]),
+  op: zod.enum(["add", "edit", "remove"]),
+  key: zod
+    .string()
+    .min(1)
+    .max(simulateApiHarnessEnvironmentsHandEditBodyKeyMax)
+    .optional()
+    .describe(
+      "The target by its current text (a rule or a use case) or name (a tool); never a position.",
+    ),
+  text: zod
+    .string()
+    .min(1)
+    .max(simulateApiHarnessEnvironmentsHandEditBodyTextMax)
+    .optional()
+    .describe("The new text of a rule, a use case or the objective."),
+  tool_fields: zod
+    .object({
+      description: zod
+        .string()
+        .max(simulateApiHarnessEnvironmentsHandEditBodyToolFieldsDescriptionMax)
+        .optional(),
+      effects: zod
+        .string()
+        .max(simulateApiHarnessEnvironmentsHandEditBodyToolFieldsEffectsMax)
+        .optional(),
+      refuses: zod
+        .string()
+        .max(simulateApiHarnessEnvironmentsHandEditBodyToolFieldsRefusesMax)
+        .optional(),
+    })
+    .optional()
+    .describe("A tool's text fields to change."),
+});
+
+export const simulateApiHarnessEnvironmentsHandEditResponseEnvironmentHandEditsItemIdRegExp =
+  new RegExp("^[0-9a-f]{32}$");
+
+export const simulateApiHarnessEnvironmentsHandEditResponseSuiteHandEditsItemIdRegExp =
+  new RegExp("^[0-9a-f]{32}$");
+
+export const simulateApiHarnessEnvironmentsHandEditResponseSetAsideItemHandEditsItemIdRegExp =
+  new RegExp("^[0-9a-f]{32}$");
+
+export const SimulateApiHarnessEnvironmentsHandEditResponse = zod.object({
+  environment: zod.object({
+    id: zod.guid(),
+    label: zod.string().min(1),
+    name: zod
+      .string()
+      .min(1)
+      .describe("The name a person gave the version, if any."),
+    status: zod.enum(["draft", "candidate", "active", "discarded"]),
+    is_default: zod.boolean(),
+    created_at: zod.iso.datetime({ offset: true }),
+    created_by: zod.object({
+      id: zod.string().min(1),
+      name: zod.string(),
+    }),
+    origin: zod.string().min(1),
+    source_kind: zod.enum(["bundle", "platform"]).optional(),
+    bundle_digest: zod.string().min(1).optional(),
+    built_at: zod.iso.datetime({ offset: true }).optional(),
+    summary: zod.string(),
+    hash: zod.string().min(1),
+    parent_id: zod.guid(),
+    derived_from_agent_version_id: zod.guid(),
+    scenario_count: zod.number(),
+    source: zod
+      .looseObject({})
+      .describe("An agent version's non-secret source facts."),
+    prompt: zod
+      .string()
+      .describe(
+        "The default agent version's prompt; null on every other item.",
+      ),
+    preflight_status: zod.string().min(1),
+    preflight_report: zod
+      .looseObject({})
+      .describe(
+        "An agent version's last check: check statuses and names only.",
+      ),
+    preflighted_at: zod.iso.datetime({ offset: true }),
+    check_started_at: zod.iso
+      .datetime({ offset: true })
+      .describe("When an agent version's latest check was asked for."),
+    credential_names: zod
+      .array(zod.string().min(1))
+      .describe("An agent version's credential names, provider keys included."),
+    required_variable_names: zod
+      .array(zod.string().min(1))
+      .describe("The variables an agent version's source reads, when known."),
+    activation_outcome: zod
+      .string()
+      .min(1)
+      .describe(
+        "Why a passed agent version is or isn't this environment's default, as last recorded.",
+      ),
+    requested_here: zod
+      .boolean()
+      .describe("Whether this environment asked for an agent version."),
+    pickable: zod
+      .boolean()
+      .describe(
+        "Whether an agent version can be picked for a run of this environment or made its default.",
+      ),
+    discardable: zod
+      .boolean()
+      .describe("Whether this environment can discard an agent version."),
+    release_checks: zod
+      .object({
+        status: zod
+          .enum(["ready", "checks_pending", "failed"])
+          .describe(
+            "checks_pending until every release check has passed (a not-applicable reset counts).",
+          ),
+        checks: zod.object({
+          starts: zod.enum(["passed", "failed", "pending"]),
+          resets: zod
+            .enum(["passed", "failed", "pending", "not_applicable"])
+            .describe(
+              "not_applicable when the world's reset cannot be checked (compose and external-provider worlds); counts as passed for status.",
+            ),
+          reference_passes: zod.enum(["passed", "failed", "pending"]),
+          wrong_answer_fails: zod.enum(["passed", "failed", "pending"]),
+          hidden_checks_kept: zod.enum(["passed", "failed", "pending"]),
+        }),
+      })
+      .optional()
+      .describe(
+        "An environment version's five release checks; null for other versions. Ready only once all five passed (resets may be not_applicable); a pairing still needs its own readiness.",
+      ),
+    candidate_state: zod
+      .enum([
+        "validating",
+        "retry",
+        "ready",
+        "failed",
+        "check_unavailable",
+        "superseded",
+        "expired",
+      ])
+      .describe(
+        "A version built by Validate: its validation while it waits to be saved, or why it was set aside; null for every other version.",
+      ),
+    saved_without_check: zod
+      .boolean()
+      .optional()
+      .describe(
+        "Saved while the check was unavailable; its pairings read Untested until checked. Read as false when absent.",
+      ),
+    stale: zod
+      .boolean()
+      .describe(
+        "Whether the default moved since the draft started; Save refuses it.",
+      ),
+    revision: zod.number().describe("Bumped on every edit to the draft."),
+    last_edited_by: zod.object({
+      id: zod.string().min(1),
+      name: zod.string(),
+    }),
+    updated_at: zod.iso.datetime({ offset: true }),
+    parent_label: zod
+      .string()
+      .min(1)
+      .describe("The version the draft started from."),
+    default_label: zod.string().min(1).describe("The piece's default now."),
+    changes: zod
+      .record(zod.string(), zod.number())
+      .describe(
+        "Counts against the parent: added, removed and changed for the suite; actors, tools, rules, sub_goals and world_files for the environment.",
+      ),
+    hand_edits: zod
+      .array(
+        zod
+          .object({
+            id: zod
+              .string()
+              .min(1)
+              .regex(
+                simulateApiHarnessEnvironmentsHandEditResponseEnvironmentHandEditsItemIdRegExp,
+              )
+              .describe("Send it to undo the edit."),
+            kind: zod.enum(["rule", "use_case", "objective", "tool"]),
+            op: zod.enum(["add", "edit", "remove"]),
+            summary: zod.string().min(1).describe("The edit in words."),
+            at: zod.iso.datetime({ offset: true }),
+            by: zod.object({
+              id: zod.string().min(1),
+              name: zod.string(),
+            }),
+          })
+          .describe(
+            "The environment draft's hand edits, oldest first; always empty for the suite and a set-aside draft. An undo answers whether one still applies.",
+          ),
+      )
+      .describe(
+        "The environment draft's hand edits, oldest first; always empty for the suite and a set-aside draft. An undo answers whether one still applies.",
+      ),
+  }),
+  suite: zod.object({
+    id: zod.guid(),
+    label: zod.string().min(1),
+    name: zod
+      .string()
+      .min(1)
+      .describe("The name a person gave the version, if any."),
+    status: zod.enum(["draft", "candidate", "active", "discarded"]),
+    is_default: zod.boolean(),
+    created_at: zod.iso.datetime({ offset: true }),
+    created_by: zod.object({
+      id: zod.string().min(1),
+      name: zod.string(),
+    }),
+    origin: zod.string().min(1),
+    source_kind: zod.enum(["bundle", "platform"]).optional(),
+    bundle_digest: zod.string().min(1).optional(),
+    built_at: zod.iso.datetime({ offset: true }).optional(),
+    summary: zod.string(),
+    hash: zod.string().min(1),
+    parent_id: zod.guid(),
+    derived_from_agent_version_id: zod.guid(),
+    scenario_count: zod.number(),
+    source: zod
+      .looseObject({})
+      .describe("An agent version's non-secret source facts."),
+    prompt: zod
+      .string()
+      .describe(
+        "The default agent version's prompt; null on every other item.",
+      ),
+    preflight_status: zod.string().min(1),
+    preflight_report: zod
+      .looseObject({})
+      .describe(
+        "An agent version's last check: check statuses and names only.",
+      ),
+    preflighted_at: zod.iso.datetime({ offset: true }),
+    check_started_at: zod.iso
+      .datetime({ offset: true })
+      .describe("When an agent version's latest check was asked for."),
+    credential_names: zod
+      .array(zod.string().min(1))
+      .describe("An agent version's credential names, provider keys included."),
+    required_variable_names: zod
+      .array(zod.string().min(1))
+      .describe("The variables an agent version's source reads, when known."),
+    activation_outcome: zod
+      .string()
+      .min(1)
+      .describe(
+        "Why a passed agent version is or isn't this environment's default, as last recorded.",
+      ),
+    requested_here: zod
+      .boolean()
+      .describe("Whether this environment asked for an agent version."),
+    pickable: zod
+      .boolean()
+      .describe(
+        "Whether an agent version can be picked for a run of this environment or made its default.",
+      ),
+    discardable: zod
+      .boolean()
+      .describe("Whether this environment can discard an agent version."),
+    release_checks: zod
+      .object({
+        status: zod
+          .enum(["ready", "checks_pending", "failed"])
+          .describe(
+            "checks_pending until every release check has passed (a not-applicable reset counts).",
+          ),
+        checks: zod.object({
+          starts: zod.enum(["passed", "failed", "pending"]),
+          resets: zod
+            .enum(["passed", "failed", "pending", "not_applicable"])
+            .describe(
+              "not_applicable when the world's reset cannot be checked (compose and external-provider worlds); counts as passed for status.",
+            ),
+          reference_passes: zod.enum(["passed", "failed", "pending"]),
+          wrong_answer_fails: zod.enum(["passed", "failed", "pending"]),
+          hidden_checks_kept: zod.enum(["passed", "failed", "pending"]),
+        }),
+      })
+      .optional()
+      .describe(
+        "An environment version's five release checks; null for other versions. Ready only once all five passed (resets may be not_applicable); a pairing still needs its own readiness.",
+      ),
+    candidate_state: zod
+      .enum([
+        "validating",
+        "retry",
+        "ready",
+        "failed",
+        "check_unavailable",
+        "superseded",
+        "expired",
+      ])
+      .describe(
+        "A version built by Validate: its validation while it waits to be saved, or why it was set aside; null for every other version.",
+      ),
+    saved_without_check: zod
+      .boolean()
+      .optional()
+      .describe(
+        "Saved while the check was unavailable; its pairings read Untested until checked. Read as false when absent.",
+      ),
+    stale: zod
+      .boolean()
+      .describe(
+        "Whether the default moved since the draft started; Save refuses it.",
+      ),
+    revision: zod.number().describe("Bumped on every edit to the draft."),
+    last_edited_by: zod.object({
+      id: zod.string().min(1),
+      name: zod.string(),
+    }),
+    updated_at: zod.iso.datetime({ offset: true }),
+    parent_label: zod
+      .string()
+      .min(1)
+      .describe("The version the draft started from."),
+    default_label: zod.string().min(1).describe("The piece's default now."),
+    changes: zod
+      .record(zod.string(), zod.number())
+      .describe(
+        "Counts against the parent: added, removed and changed for the suite; actors, tools, rules, sub_goals and world_files for the environment.",
+      ),
+    hand_edits: zod
+      .array(
+        zod
+          .object({
+            id: zod
+              .string()
+              .min(1)
+              .regex(
+                simulateApiHarnessEnvironmentsHandEditResponseSuiteHandEditsItemIdRegExp,
+              )
+              .describe("Send it to undo the edit."),
+            kind: zod.enum(["rule", "use_case", "objective", "tool"]),
+            op: zod.enum(["add", "edit", "remove"]),
+            summary: zod.string().min(1).describe("The edit in words."),
+            at: zod.iso.datetime({ offset: true }),
+            by: zod.object({
+              id: zod.string().min(1),
+              name: zod.string(),
+            }),
+          })
+          .describe(
+            "The environment draft's hand edits, oldest first; always empty for the suite and a set-aside draft. An undo answers whether one still applies.",
+          ),
+      )
+      .describe(
+        "The environment draft's hand edits, oldest first; always empty for the suite and a set-aside draft. An undo answers whether one still applies.",
+      ),
+  }),
+  set_aside: zod.array(
+    zod.object({
+      id: zod.guid(),
+      label: zod.string().min(1),
+      name: zod
+        .string()
+        .min(1)
+        .describe("The name a person gave the version, if any."),
+      status: zod.enum(["draft", "candidate", "active", "discarded"]),
+      is_default: zod.boolean(),
+      created_at: zod.iso.datetime({ offset: true }),
+      created_by: zod.object({
+        id: zod.string().min(1),
+        name: zod.string(),
+      }),
+      origin: zod.string().min(1),
+      source_kind: zod.enum(["bundle", "platform"]).optional(),
+      bundle_digest: zod.string().min(1).optional(),
+      built_at: zod.iso.datetime({ offset: true }).optional(),
+      summary: zod.string(),
+      hash: zod.string().min(1),
+      parent_id: zod.guid(),
+      derived_from_agent_version_id: zod.guid(),
+      scenario_count: zod.number(),
+      source: zod
+        .looseObject({})
+        .describe("An agent version's non-secret source facts."),
+      prompt: zod
+        .string()
+        .describe(
+          "The default agent version's prompt; null on every other item.",
+        ),
+      preflight_status: zod.string().min(1),
+      preflight_report: zod
+        .looseObject({})
+        .describe(
+          "An agent version's last check: check statuses and names only.",
+        ),
+      preflighted_at: zod.iso.datetime({ offset: true }),
+      check_started_at: zod.iso
+        .datetime({ offset: true })
+        .describe("When an agent version's latest check was asked for."),
+      credential_names: zod
+        .array(zod.string().min(1))
+        .describe(
+          "An agent version's credential names, provider keys included.",
+        ),
+      required_variable_names: zod
+        .array(zod.string().min(1))
+        .describe("The variables an agent version's source reads, when known."),
+      activation_outcome: zod
+        .string()
+        .min(1)
+        .describe(
+          "Why a passed agent version is or isn't this environment's default, as last recorded.",
+        ),
+      requested_here: zod
+        .boolean()
+        .describe("Whether this environment asked for an agent version."),
+      pickable: zod
+        .boolean()
+        .describe(
+          "Whether an agent version can be picked for a run of this environment or made its default.",
+        ),
+      discardable: zod
+        .boolean()
+        .describe("Whether this environment can discard an agent version."),
+      release_checks: zod
+        .object({
+          status: zod
+            .enum(["ready", "checks_pending", "failed"])
+            .describe(
+              "checks_pending until every release check has passed (a not-applicable reset counts).",
+            ),
+          checks: zod.object({
+            starts: zod.enum(["passed", "failed", "pending"]),
+            resets: zod
+              .enum(["passed", "failed", "pending", "not_applicable"])
+              .describe(
+                "not_applicable when the world's reset cannot be checked (compose and external-provider worlds); counts as passed for status.",
+              ),
+            reference_passes: zod.enum(["passed", "failed", "pending"]),
+            wrong_answer_fails: zod.enum(["passed", "failed", "pending"]),
+            hidden_checks_kept: zod.enum(["passed", "failed", "pending"]),
+          }),
+        })
+        .optional()
+        .describe(
+          "An environment version's five release checks; null for other versions. Ready only once all five passed (resets may be not_applicable); a pairing still needs its own readiness.",
+        ),
+      candidate_state: zod
+        .enum([
+          "validating",
+          "retry",
+          "ready",
+          "failed",
+          "check_unavailable",
+          "superseded",
+          "expired",
+        ])
+        .describe(
+          "A version built by Validate: its validation while it waits to be saved, or why it was set aside; null for every other version.",
+        ),
+      saved_without_check: zod
+        .boolean()
+        .optional()
+        .describe(
+          "Saved while the check was unavailable; its pairings read Untested until checked. Read as false when absent.",
+        ),
+      stale: zod
+        .boolean()
+        .describe(
+          "Whether the default moved since the draft started; Save refuses it.",
+        ),
+      revision: zod.number().describe("Bumped on every edit to the draft."),
+      last_edited_by: zod.object({
+        id: zod.string().min(1),
+        name: zod.string(),
+      }),
+      updated_at: zod.iso.datetime({ offset: true }),
+      parent_label: zod
+        .string()
+        .min(1)
+        .describe("The version the draft started from."),
+      default_label: zod.string().min(1).describe("The piece's default now."),
+      changes: zod
+        .record(zod.string(), zod.number())
+        .describe(
+          "Counts against the parent: added, removed and changed for the suite; actors, tools, rules, sub_goals and world_files for the environment.",
+        ),
+      hand_edits: zod
+        .array(
+          zod
+            .object({
+              id: zod
+                .string()
+                .min(1)
+                .regex(
+                  simulateApiHarnessEnvironmentsHandEditResponseSetAsideItemHandEditsItemIdRegExp,
+                )
+                .describe("Send it to undo the edit."),
+              kind: zod.enum(["rule", "use_case", "objective", "tool"]),
+              op: zod.enum(["add", "edit", "remove"]),
+              summary: zod.string().min(1).describe("The edit in words."),
+              at: zod.iso.datetime({ offset: true }),
+              by: zod.object({
+                id: zod.string().min(1),
+                name: zod.string(),
+              }),
+            })
+            .describe(
+              "The environment draft's hand edits, oldest first; always empty for the suite and a set-aside draft. An undo answers whether one still applies.",
+            ),
+        )
+        .describe(
+          "The environment draft's hand edits, oldest first; always empty for the suite and a set-aside draft. An undo answers whether one still applies.",
+        ),
+    }),
+  ),
+  validation: zod.object({
+    state: zod
+      .enum([
+        "validating",
+        "retry",
+        "ready",
+        "failed",
+        "check_unavailable",
+        "superseded",
+        "outdated",
+        "unavailable",
+      ])
+      .describe(
+        "ready: certified, Save may go ahead; check_unavailable: the check failed on our side for a cause that repeats, so Save may go ahead uncertified, as a run may; failed: the agent failed the check; outdated: the changes or their decisions moved since they were validated, so Validate again.",
+      ),
+    job_id: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe("The validation job, while one runs."),
+    error: zod
+      .object({
+        code: zod.string(),
+        message: zod.string(),
+        failed_actions: zod
+          .array(zod.record(zod.string(), zod.string()))
+          .describe("Each action whose check failed, with the reason."),
+      })
+      .optional(),
+    affected_scenarios: zod
+      .array(zod.string().min(1))
+      .optional()
+      .describe("Scenarios that need a failed action on every path."),
+    dropped_scenarios: zod
+      .array(zod.string().min(1))
+      .optional()
+      .describe("Scenarios certifying left out of the suite."),
+    kept_as_written_scenarios: zod
+      .array(
+        zod
+          .object({
+            key: zod.string().min(1).describe("Scenario key kept as written."),
+            warning: zod
+              .string()
+              .min(1)
+              .describe(
+                "Warning code explaining why validation kept this scenario as written.",
+              ),
+            warning_text: zod
+              .string()
+              .min(1)
+              .describe(
+                "Human-readable warning shown before saving the validated version.",
+              ),
+          })
+          .describe(
+            "Scenarios kept as written with a validation warning (such as a judged rule conflict).",
+          ),
+      )
+      .optional()
+      .describe(
+        "Scenarios kept as written with a validation warning (such as a judged rule conflict).",
+      ),
+  }),
+  candidates: zod
+    .object({
+      environment_version_id: zod.guid(),
+      suite_version_id: zod.guid(),
+    })
+    .describe(
+      "The versions Validate built; send them to Save once validation is ready.",
+    ),
+  validation_required: zod
+    .boolean()
+    .optional()
+    .describe(
+      "A Save of these drafts must go through Validate first; a plain Save is refused. Always sent by this release; read as false when absent (a server from before it, during a rolling deploy).",
+    ),
+});
+
+/**
+ * Undo one hand edit: what it replaced comes back where it was; returns the drafts.
+ */
+export const SimulateApiHarnessEnvironmentsUndoHandEditParams = zod.object({
+  id: zod.string(),
+  edit_id: zod.string(),
+});
+
+export const simulateApiHarnessEnvironmentsUndoHandEditBodyExpectedRevisionMin = 0;
+
+export const SimulateApiHarnessEnvironmentsUndoHandEditBody = zod.object({
+  expected_revision: zod
+    .number()
+    .min(simulateApiHarnessEnvironmentsUndoHandEditBodyExpectedRevisionMin)
+    .describe(
+      "The environment draft's revision the edit was made on; 0 when no draft is open.",
+    ),
+});
+
+export const simulateApiHarnessEnvironmentsUndoHandEditResponseEnvironmentHandEditsItemIdRegExp =
+  new RegExp("^[0-9a-f]{32}$");
+
+export const simulateApiHarnessEnvironmentsUndoHandEditResponseSuiteHandEditsItemIdRegExp =
+  new RegExp("^[0-9a-f]{32}$");
+
+export const simulateApiHarnessEnvironmentsUndoHandEditResponseSetAsideItemHandEditsItemIdRegExp =
+  new RegExp("^[0-9a-f]{32}$");
+
+export const SimulateApiHarnessEnvironmentsUndoHandEditResponse = zod.object({
+  environment: zod.object({
+    id: zod.guid(),
+    label: zod.string().min(1),
+    name: zod
+      .string()
+      .min(1)
+      .describe("The name a person gave the version, if any."),
+    status: zod.enum(["draft", "candidate", "active", "discarded"]),
+    is_default: zod.boolean(),
+    created_at: zod.iso.datetime({ offset: true }),
+    created_by: zod.object({
+      id: zod.string().min(1),
+      name: zod.string(),
+    }),
+    origin: zod.string().min(1),
+    source_kind: zod.enum(["bundle", "platform"]).optional(),
+    bundle_digest: zod.string().min(1).optional(),
+    built_at: zod.iso.datetime({ offset: true }).optional(),
+    summary: zod.string(),
+    hash: zod.string().min(1),
+    parent_id: zod.guid(),
+    derived_from_agent_version_id: zod.guid(),
+    scenario_count: zod.number(),
+    source: zod
+      .looseObject({})
+      .describe("An agent version's non-secret source facts."),
+    prompt: zod
+      .string()
+      .describe(
+        "The default agent version's prompt; null on every other item.",
+      ),
+    preflight_status: zod.string().min(1),
+    preflight_report: zod
+      .looseObject({})
+      .describe(
+        "An agent version's last check: check statuses and names only.",
+      ),
+    preflighted_at: zod.iso.datetime({ offset: true }),
+    check_started_at: zod.iso
+      .datetime({ offset: true })
+      .describe("When an agent version's latest check was asked for."),
+    credential_names: zod
+      .array(zod.string().min(1))
+      .describe("An agent version's credential names, provider keys included."),
+    required_variable_names: zod
+      .array(zod.string().min(1))
+      .describe("The variables an agent version's source reads, when known."),
+    activation_outcome: zod
+      .string()
+      .min(1)
+      .describe(
+        "Why a passed agent version is or isn't this environment's default, as last recorded.",
+      ),
+    requested_here: zod
+      .boolean()
+      .describe("Whether this environment asked for an agent version."),
+    pickable: zod
+      .boolean()
+      .describe(
+        "Whether an agent version can be picked for a run of this environment or made its default.",
+      ),
+    discardable: zod
+      .boolean()
+      .describe("Whether this environment can discard an agent version."),
+    release_checks: zod
+      .object({
+        status: zod
+          .enum(["ready", "checks_pending", "failed"])
+          .describe(
+            "checks_pending until every release check has passed (a not-applicable reset counts).",
+          ),
+        checks: zod.object({
+          starts: zod.enum(["passed", "failed", "pending"]),
+          resets: zod
+            .enum(["passed", "failed", "pending", "not_applicable"])
+            .describe(
+              "not_applicable when the world's reset cannot be checked (compose and external-provider worlds); counts as passed for status.",
+            ),
+          reference_passes: zod.enum(["passed", "failed", "pending"]),
+          wrong_answer_fails: zod.enum(["passed", "failed", "pending"]),
+          hidden_checks_kept: zod.enum(["passed", "failed", "pending"]),
+        }),
+      })
+      .optional()
+      .describe(
+        "An environment version's five release checks; null for other versions. Ready only once all five passed (resets may be not_applicable); a pairing still needs its own readiness.",
+      ),
+    candidate_state: zod
+      .enum([
+        "validating",
+        "retry",
+        "ready",
+        "failed",
+        "check_unavailable",
+        "superseded",
+        "expired",
+      ])
+      .describe(
+        "A version built by Validate: its validation while it waits to be saved, or why it was set aside; null for every other version.",
+      ),
+    saved_without_check: zod
+      .boolean()
+      .optional()
+      .describe(
+        "Saved while the check was unavailable; its pairings read Untested until checked. Read as false when absent.",
+      ),
+    stale: zod
+      .boolean()
+      .describe(
+        "Whether the default moved since the draft started; Save refuses it.",
+      ),
+    revision: zod.number().describe("Bumped on every edit to the draft."),
+    last_edited_by: zod.object({
+      id: zod.string().min(1),
+      name: zod.string(),
+    }),
+    updated_at: zod.iso.datetime({ offset: true }),
+    parent_label: zod
+      .string()
+      .min(1)
+      .describe("The version the draft started from."),
+    default_label: zod.string().min(1).describe("The piece's default now."),
+    changes: zod
+      .record(zod.string(), zod.number())
+      .describe(
+        "Counts against the parent: added, removed and changed for the suite; actors, tools, rules, sub_goals and world_files for the environment.",
+      ),
+    hand_edits: zod
+      .array(
+        zod
+          .object({
+            id: zod
+              .string()
+              .min(1)
+              .regex(
+                simulateApiHarnessEnvironmentsUndoHandEditResponseEnvironmentHandEditsItemIdRegExp,
+              )
+              .describe("Send it to undo the edit."),
+            kind: zod.enum(["rule", "use_case", "objective", "tool"]),
+            op: zod.enum(["add", "edit", "remove"]),
+            summary: zod.string().min(1).describe("The edit in words."),
+            at: zod.iso.datetime({ offset: true }),
+            by: zod.object({
+              id: zod.string().min(1),
+              name: zod.string(),
+            }),
+          })
+          .describe(
+            "The environment draft's hand edits, oldest first; always empty for the suite and a set-aside draft. An undo answers whether one still applies.",
+          ),
+      )
+      .describe(
+        "The environment draft's hand edits, oldest first; always empty for the suite and a set-aside draft. An undo answers whether one still applies.",
+      ),
+  }),
+  suite: zod.object({
+    id: zod.guid(),
+    label: zod.string().min(1),
+    name: zod
+      .string()
+      .min(1)
+      .describe("The name a person gave the version, if any."),
+    status: zod.enum(["draft", "candidate", "active", "discarded"]),
+    is_default: zod.boolean(),
+    created_at: zod.iso.datetime({ offset: true }),
+    created_by: zod.object({
+      id: zod.string().min(1),
+      name: zod.string(),
+    }),
+    origin: zod.string().min(1),
+    source_kind: zod.enum(["bundle", "platform"]).optional(),
+    bundle_digest: zod.string().min(1).optional(),
+    built_at: zod.iso.datetime({ offset: true }).optional(),
+    summary: zod.string(),
+    hash: zod.string().min(1),
+    parent_id: zod.guid(),
+    derived_from_agent_version_id: zod.guid(),
+    scenario_count: zod.number(),
+    source: zod
+      .looseObject({})
+      .describe("An agent version's non-secret source facts."),
+    prompt: zod
+      .string()
+      .describe(
+        "The default agent version's prompt; null on every other item.",
+      ),
+    preflight_status: zod.string().min(1),
+    preflight_report: zod
+      .looseObject({})
+      .describe(
+        "An agent version's last check: check statuses and names only.",
+      ),
+    preflighted_at: zod.iso.datetime({ offset: true }),
+    check_started_at: zod.iso
+      .datetime({ offset: true })
+      .describe("When an agent version's latest check was asked for."),
+    credential_names: zod
+      .array(zod.string().min(1))
+      .describe("An agent version's credential names, provider keys included."),
+    required_variable_names: zod
+      .array(zod.string().min(1))
+      .describe("The variables an agent version's source reads, when known."),
+    activation_outcome: zod
+      .string()
+      .min(1)
+      .describe(
+        "Why a passed agent version is or isn't this environment's default, as last recorded.",
+      ),
+    requested_here: zod
+      .boolean()
+      .describe("Whether this environment asked for an agent version."),
+    pickable: zod
+      .boolean()
+      .describe(
+        "Whether an agent version can be picked for a run of this environment or made its default.",
+      ),
+    discardable: zod
+      .boolean()
+      .describe("Whether this environment can discard an agent version."),
+    release_checks: zod
+      .object({
+        status: zod
+          .enum(["ready", "checks_pending", "failed"])
+          .describe(
+            "checks_pending until every release check has passed (a not-applicable reset counts).",
+          ),
+        checks: zod.object({
+          starts: zod.enum(["passed", "failed", "pending"]),
+          resets: zod
+            .enum(["passed", "failed", "pending", "not_applicable"])
+            .describe(
+              "not_applicable when the world's reset cannot be checked (compose and external-provider worlds); counts as passed for status.",
+            ),
+          reference_passes: zod.enum(["passed", "failed", "pending"]),
+          wrong_answer_fails: zod.enum(["passed", "failed", "pending"]),
+          hidden_checks_kept: zod.enum(["passed", "failed", "pending"]),
+        }),
+      })
+      .optional()
+      .describe(
+        "An environment version's five release checks; null for other versions. Ready only once all five passed (resets may be not_applicable); a pairing still needs its own readiness.",
+      ),
+    candidate_state: zod
+      .enum([
+        "validating",
+        "retry",
+        "ready",
+        "failed",
+        "check_unavailable",
+        "superseded",
+        "expired",
+      ])
+      .describe(
+        "A version built by Validate: its validation while it waits to be saved, or why it was set aside; null for every other version.",
+      ),
+    saved_without_check: zod
+      .boolean()
+      .optional()
+      .describe(
+        "Saved while the check was unavailable; its pairings read Untested until checked. Read as false when absent.",
+      ),
+    stale: zod
+      .boolean()
+      .describe(
+        "Whether the default moved since the draft started; Save refuses it.",
+      ),
+    revision: zod.number().describe("Bumped on every edit to the draft."),
+    last_edited_by: zod.object({
+      id: zod.string().min(1),
+      name: zod.string(),
+    }),
+    updated_at: zod.iso.datetime({ offset: true }),
+    parent_label: zod
+      .string()
+      .min(1)
+      .describe("The version the draft started from."),
+    default_label: zod.string().min(1).describe("The piece's default now."),
+    changes: zod
+      .record(zod.string(), zod.number())
+      .describe(
+        "Counts against the parent: added, removed and changed for the suite; actors, tools, rules, sub_goals and world_files for the environment.",
+      ),
+    hand_edits: zod
+      .array(
+        zod
+          .object({
+            id: zod
+              .string()
+              .min(1)
+              .regex(
+                simulateApiHarnessEnvironmentsUndoHandEditResponseSuiteHandEditsItemIdRegExp,
+              )
+              .describe("Send it to undo the edit."),
+            kind: zod.enum(["rule", "use_case", "objective", "tool"]),
+            op: zod.enum(["add", "edit", "remove"]),
+            summary: zod.string().min(1).describe("The edit in words."),
+            at: zod.iso.datetime({ offset: true }),
+            by: zod.object({
+              id: zod.string().min(1),
+              name: zod.string(),
+            }),
+          })
+          .describe(
+            "The environment draft's hand edits, oldest first; always empty for the suite and a set-aside draft. An undo answers whether one still applies.",
+          ),
+      )
+      .describe(
+        "The environment draft's hand edits, oldest first; always empty for the suite and a set-aside draft. An undo answers whether one still applies.",
+      ),
+  }),
+  set_aside: zod.array(
+    zod.object({
+      id: zod.guid(),
+      label: zod.string().min(1),
+      name: zod
+        .string()
+        .min(1)
+        .describe("The name a person gave the version, if any."),
+      status: zod.enum(["draft", "candidate", "active", "discarded"]),
+      is_default: zod.boolean(),
+      created_at: zod.iso.datetime({ offset: true }),
+      created_by: zod.object({
+        id: zod.string().min(1),
+        name: zod.string(),
+      }),
+      origin: zod.string().min(1),
+      source_kind: zod.enum(["bundle", "platform"]).optional(),
+      bundle_digest: zod.string().min(1).optional(),
+      built_at: zod.iso.datetime({ offset: true }).optional(),
+      summary: zod.string(),
+      hash: zod.string().min(1),
+      parent_id: zod.guid(),
+      derived_from_agent_version_id: zod.guid(),
+      scenario_count: zod.number(),
+      source: zod
+        .looseObject({})
+        .describe("An agent version's non-secret source facts."),
+      prompt: zod
+        .string()
+        .describe(
+          "The default agent version's prompt; null on every other item.",
+        ),
+      preflight_status: zod.string().min(1),
+      preflight_report: zod
+        .looseObject({})
+        .describe(
+          "An agent version's last check: check statuses and names only.",
+        ),
+      preflighted_at: zod.iso.datetime({ offset: true }),
+      check_started_at: zod.iso
+        .datetime({ offset: true })
+        .describe("When an agent version's latest check was asked for."),
+      credential_names: zod
+        .array(zod.string().min(1))
+        .describe(
+          "An agent version's credential names, provider keys included.",
+        ),
+      required_variable_names: zod
+        .array(zod.string().min(1))
+        .describe("The variables an agent version's source reads, when known."),
+      activation_outcome: zod
+        .string()
+        .min(1)
+        .describe(
+          "Why a passed agent version is or isn't this environment's default, as last recorded.",
+        ),
+      requested_here: zod
+        .boolean()
+        .describe("Whether this environment asked for an agent version."),
+      pickable: zod
+        .boolean()
+        .describe(
+          "Whether an agent version can be picked for a run of this environment or made its default.",
+        ),
+      discardable: zod
+        .boolean()
+        .describe("Whether this environment can discard an agent version."),
+      release_checks: zod
+        .object({
+          status: zod
+            .enum(["ready", "checks_pending", "failed"])
+            .describe(
+              "checks_pending until every release check has passed (a not-applicable reset counts).",
+            ),
+          checks: zod.object({
+            starts: zod.enum(["passed", "failed", "pending"]),
+            resets: zod
+              .enum(["passed", "failed", "pending", "not_applicable"])
+              .describe(
+                "not_applicable when the world's reset cannot be checked (compose and external-provider worlds); counts as passed for status.",
+              ),
+            reference_passes: zod.enum(["passed", "failed", "pending"]),
+            wrong_answer_fails: zod.enum(["passed", "failed", "pending"]),
+            hidden_checks_kept: zod.enum(["passed", "failed", "pending"]),
+          }),
+        })
+        .optional()
+        .describe(
+          "An environment version's five release checks; null for other versions. Ready only once all five passed (resets may be not_applicable); a pairing still needs its own readiness.",
+        ),
+      candidate_state: zod
+        .enum([
+          "validating",
+          "retry",
+          "ready",
+          "failed",
+          "check_unavailable",
+          "superseded",
+          "expired",
+        ])
+        .describe(
+          "A version built by Validate: its validation while it waits to be saved, or why it was set aside; null for every other version.",
+        ),
+      saved_without_check: zod
+        .boolean()
+        .optional()
+        .describe(
+          "Saved while the check was unavailable; its pairings read Untested until checked. Read as false when absent.",
+        ),
+      stale: zod
+        .boolean()
+        .describe(
+          "Whether the default moved since the draft started; Save refuses it.",
+        ),
+      revision: zod.number().describe("Bumped on every edit to the draft."),
+      last_edited_by: zod.object({
+        id: zod.string().min(1),
+        name: zod.string(),
+      }),
+      updated_at: zod.iso.datetime({ offset: true }),
+      parent_label: zod
+        .string()
+        .min(1)
+        .describe("The version the draft started from."),
+      default_label: zod.string().min(1).describe("The piece's default now."),
+      changes: zod
+        .record(zod.string(), zod.number())
+        .describe(
+          "Counts against the parent: added, removed and changed for the suite; actors, tools, rules, sub_goals and world_files for the environment.",
+        ),
+      hand_edits: zod
+        .array(
+          zod
+            .object({
+              id: zod
+                .string()
+                .min(1)
+                .regex(
+                  simulateApiHarnessEnvironmentsUndoHandEditResponseSetAsideItemHandEditsItemIdRegExp,
+                )
+                .describe("Send it to undo the edit."),
+              kind: zod.enum(["rule", "use_case", "objective", "tool"]),
+              op: zod.enum(["add", "edit", "remove"]),
+              summary: zod.string().min(1).describe("The edit in words."),
+              at: zod.iso.datetime({ offset: true }),
+              by: zod.object({
+                id: zod.string().min(1),
+                name: zod.string(),
+              }),
+            })
+            .describe(
+              "The environment draft's hand edits, oldest first; always empty for the suite and a set-aside draft. An undo answers whether one still applies.",
+            ),
+        )
+        .describe(
+          "The environment draft's hand edits, oldest first; always empty for the suite and a set-aside draft. An undo answers whether one still applies.",
+        ),
+    }),
+  ),
+  validation: zod.object({
+    state: zod
+      .enum([
+        "validating",
+        "retry",
+        "ready",
+        "failed",
+        "check_unavailable",
+        "superseded",
+        "outdated",
+        "unavailable",
+      ])
+      .describe(
+        "ready: certified, Save may go ahead; check_unavailable: the check failed on our side for a cause that repeats, so Save may go ahead uncertified, as a run may; failed: the agent failed the check; outdated: the changes or their decisions moved since they were validated, so Validate again.",
+      ),
+    job_id: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe("The validation job, while one runs."),
+    error: zod
+      .object({
+        code: zod.string(),
+        message: zod.string(),
+        failed_actions: zod
+          .array(zod.record(zod.string(), zod.string()))
+          .describe("Each action whose check failed, with the reason."),
+      })
+      .optional(),
+    affected_scenarios: zod
+      .array(zod.string().min(1))
+      .optional()
+      .describe("Scenarios that need a failed action on every path."),
+    dropped_scenarios: zod
+      .array(zod.string().min(1))
+      .optional()
+      .describe("Scenarios certifying left out of the suite."),
+    kept_as_written_scenarios: zod
+      .array(
+        zod
+          .object({
+            key: zod.string().min(1).describe("Scenario key kept as written."),
+            warning: zod
+              .string()
+              .min(1)
+              .describe(
+                "Warning code explaining why validation kept this scenario as written.",
+              ),
+            warning_text: zod
+              .string()
+              .min(1)
+              .describe(
+                "Human-readable warning shown before saving the validated version.",
+              ),
+          })
+          .describe(
+            "Scenarios kept as written with a validation warning (such as a judged rule conflict).",
+          ),
+      )
+      .optional()
+      .describe(
+        "Scenarios kept as written with a validation warning (such as a judged rule conflict).",
+      ),
+  }),
+  candidates: zod
+    .object({
+      environment_version_id: zod.guid(),
+      suite_version_id: zod.guid(),
+    })
+    .describe(
+      "The versions Validate built; send them to Save once validation is ready.",
+    ),
   validation_required: zod
     .boolean()
     .optional()
@@ -159027,6 +160317,9 @@ export const tracerDashboardQueryBodyBreakdownsItemSourceDefault = `traces`;
 export const tracerDashboardQueryBodyBreakdownsItemAttributeTypeDefault = `string`;
 export const tracerDashboardQueryBodyBreakdownsItemDataTypeDefault = `string`;
 export const tracerDashboardQueryBodyBreakdownsDefault = [];
+export const tracerDashboardQueryBodyGroupByLimitDefault = 5;
+export const tracerDashboardQueryBodyGroupByLimitMax = 10;
+
 export const tracerDashboardQueryBodyAllowSampledDefault = false;
 
 export const TracerDashboardQueryBody = zod.object({
@@ -159331,6 +160624,17 @@ export const TracerDashboardQueryBody = zod.object({
       }),
     )
     .default(tracerDashboardQueryBodyBreakdownsDefault),
+  group_by: zod
+    .object({
+      type: zod.enum(["attribute", "tag"]),
+      key: zod.string().min(1),
+      limit: zod
+        .number()
+        .min(1)
+        .max(tracerDashboardQueryBodyGroupByLimitMax)
+        .default(tracerDashboardQueryBodyGroupByLimitDefault),
+    })
+    .optional(),
   allow_sampled: zod
     .boolean()
     .default(tracerDashboardQueryBodyAllowSampledDefault)
@@ -160155,6 +161459,9 @@ export const tracerDashboardWidgetsPreviewQueryBodyQueryConfigBreakdownsItemAttr
 export const tracerDashboardWidgetsPreviewQueryBodyQueryConfigBreakdownsItemDataTypeDefault = `string`;
 export const tracerDashboardWidgetsPreviewQueryBodyQueryConfigBreakdownsDefault =
   [];
+export const tracerDashboardWidgetsPreviewQueryBodyQueryConfigGroupByLimitDefault = 5;
+export const tracerDashboardWidgetsPreviewQueryBodyQueryConfigGroupByLimitMax = 10;
+
 export const tracerDashboardWidgetsPreviewQueryBodyQueryConfigAllowSampledDefault =
   false;
 export const tracerDashboardWidgetsPreviewQueryBodyAllowSampledDefault = false;
@@ -160504,6 +161811,19 @@ export const TracerDashboardWidgetsPreviewQueryBody = zod.object({
       .default(
         tracerDashboardWidgetsPreviewQueryBodyQueryConfigBreakdownsDefault,
       ),
+    group_by: zod
+      .object({
+        type: zod.enum(["attribute", "tag"]),
+        key: zod.string().min(1),
+        limit: zod
+          .number()
+          .min(1)
+          .max(tracerDashboardWidgetsPreviewQueryBodyQueryConfigGroupByLimitMax)
+          .default(
+            tracerDashboardWidgetsPreviewQueryBodyQueryConfigGroupByLimitDefault,
+          ),
+      })
+      .optional(),
     allow_sampled: zod
       .boolean()
       .default(
@@ -205757,6 +207077,225 @@ export const TracerUserAlertsPreviewGraphResponse = zod.object({
     ),
 });
 
+/**
+ * Preview an unsaved definition over at most seven days / 168 intervals.
+ */
+
+export const tracerUserAlertsPreviewBodySlackWebhookUrlMax = 200;
+
+export const tracerUserAlertsPreviewBodyWebhookUrlMax = 200;
+
+export const tracerUserAlertsPreviewBodyPagerdutyRoutingKeyMax = 255;
+
+export const tracerUserAlertsPreviewBodyDynatraceApiTokenMax = 255;
+
+export const tracerUserAlertsPreviewBodyMetricMax = 2556;
+
+export const tracerUserAlertsPreviewBodyThresholdMetricValueMax = 255;
+
+export const tracerUserAlertsPreviewBodyCriticalThresholdValueMin = 0;
+
+export const tracerUserAlertsPreviewBodyWarningThresholdValueMin = 0;
+
+export const tracerUserAlertsPreviewBodyAlertFrequencyMin = 5;
+export const tracerUserAlertsPreviewBodyAlertFrequencyMax = 2147483647;
+
+export const tracerUserAlertsPreviewBodyAutoThresholdTimeWindowMin = 0;
+export const tracerUserAlertsPreviewBodyAutoThresholdTimeWindowMax = 2147483647;
+
+export const tracerUserAlertsPreviewBodyAnomalyHistoryPeriodsMin = 0;
+export const tracerUserAlertsPreviewBodyAnomalyHistoryPeriodsMax = 2147483647;
+
+export const tracerUserAlertsPreviewBodyLastEvaluationStateMax = 32;
+
+export const tracerUserAlertsPreviewBodyDynatraceEnvironmentUrlMax = 200;
+
+export const TracerUserAlertsPreviewBody = zod.object({
+  project: zod.guid(),
+  name: zod.string().min(1),
+  notification_emails: zod.array(zod.email().min(1)).optional(),
+  slack_webhook_url: zod
+    .url()
+    .max(tracerUserAlertsPreviewBodySlackWebhookUrlMax)
+    .optional(),
+  webhook_url: zod
+    .url()
+    .max(tracerUserAlertsPreviewBodyWebhookUrlMax)
+    .optional(),
+  pagerduty_routing_key: zod
+    .string()
+    .max(tracerUserAlertsPreviewBodyPagerdutyRoutingKeyMax)
+    .optional(),
+  dynatrace_api_token: zod
+    .string()
+    .max(tracerUserAlertsPreviewBodyDynatraceApiTokenMax)
+    .optional(),
+  metric_type: zod.enum([
+    "count_of_errors",
+    "error_rates_for_function_calling",
+    "error_free_session_rates",
+    "service_provider_error_rates",
+    "llm_api_failure_rates",
+    "span_response_time",
+    "llm_response_time",
+    "token_usage",
+    "daily_tokens_spent",
+    "monthly_tokens_spent",
+    "daily_cost",
+    "evaluation_metrics",
+    "derived_metric",
+    "annotation_score",
+    "topic_measure",
+    "topic_volume",
+    "topic_new",
+  ]),
+  metric: zod
+    .string()
+    .max(tracerUserAlertsPreviewBodyMetricMax)
+    .optional()
+    .describe("Id of the evaluation template."),
+  alert_when: zod.enum(["point", "confident"]).optional(),
+  threshold_operator: zod.enum(["greater_than", "less_than"]),
+  threshold_type: zod
+    .enum(["static", "percentage_change", "anomaly_detection"])
+    .optional()
+    .describe(
+      "Method to set the threshold for the monitor (Static, Percentage change or Anomaly detection).",
+    ),
+  threshold_metric_value: zod
+    .string()
+    .max(tracerUserAlertsPreviewBodyThresholdMetricValueMax)
+    .optional()
+    .describe(
+      "For choice and pass/fail evals, the specific metric value to monitor.",
+    ),
+  critical_threshold_value: zod
+    .number()
+    .min(tracerUserAlertsPreviewBodyCriticalThresholdValueMin)
+    .optional(),
+  warning_threshold_value: zod
+    .number()
+    .min(tracerUserAlertsPreviewBodyWarningThresholdValueMin)
+    .optional(),
+  alert_frequency: zod
+    .number()
+    .min(tracerUserAlertsPreviewBodyAlertFrequencyMin)
+    .max(tracerUserAlertsPreviewBodyAlertFrequencyMax)
+    .optional()
+    .describe("Frequency of alert checks in minutes."),
+  auto_threshold_time_window: zod
+    .number()
+    .min(tracerUserAlertsPreviewBodyAutoThresholdTimeWindowMin)
+    .max(tracerUserAlertsPreviewBodyAutoThresholdTimeWindowMax)
+    .optional()
+    .describe(
+      "For auto-thresholding. The time window in minutes to calculate the historical mean",
+    ),
+  threshold_rule: zod
+    .enum(["earlier", "current"])
+    .optional()
+    .describe(
+      "How the saved thresholds are judged: earlier for monitors saved before the threshold update and not edited since, current otherwise.",
+    ),
+  anomaly_std_multiplier: zod
+    .number()
+    .optional()
+    .describe(
+      "Anomaly detection: how many standard deviations from the mean count as an anomaly.",
+    ),
+  anomaly_history_periods: zod
+    .number()
+    .min(tracerUserAlertsPreviewBodyAnomalyHistoryPeriodsMin)
+    .max(tracerUserAlertsPreviewBodyAnomalyHistoryPeriodsMax)
+    .optional()
+    .describe(
+      "Anomaly detection: how many past evaluation periods form the baseline.",
+    ),
+  last_evaluation_state: zod
+    .string()
+    .max(tracerUserAlertsPreviewBodyLastEvaluationStateMax)
+    .optional()
+    .describe(
+      "Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check.",
+    ),
+  last_evaluation_at: zod.iso
+    .datetime({ offset: true })
+    .optional()
+    .describe("Anomaly detection: when the last check ran."),
+  slack_notes: zod.string().optional(),
+  dynatrace_environment_url: zod
+    .url()
+    .max(tracerUserAlertsPreviewBodyDynatraceEnvironmentUrlMax)
+    .optional(),
+  is_mute: zod.boolean().optional(),
+  filters: zod.looseObject({}).optional(),
+  organization: zod.guid(),
+  workspace: zod.guid().optional(),
+  created_by: zod.guid().optional(),
+});
+
+export const tracerUserAlertsPreviewResponseResultFireCountMin = 0;
+
+export const tracerUserAlertsPreviewResponseResultBucketCountMin = 0;
+
+export const tracerUserAlertsPreviewResponseResultEvaluatedCountMin = 0;
+
+export const tracerUserAlertsPreviewResponseResultIntervalMinutesMin = 5;
+
+export const TracerUserAlertsPreviewResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    series: zod.array(
+      zod.object({
+        timestamp: zod.iso.datetime({ offset: true }),
+        end_timestamp: zod.iso.datetime({ offset: true }),
+        value: zod.number(),
+        critical_threshold: zod.number(),
+        warning_threshold: zod.number(),
+        status: zod.enum([
+          "healthy",
+          "warning",
+          "critical",
+          "insufficient_data",
+        ]),
+      }),
+    ),
+    fired_buckets: zod.array(
+      zod.object({
+        timestamp: zod.iso.datetime({ offset: true }),
+        end_timestamp: zod.iso.datetime({ offset: true }),
+        value: zod.number(),
+        critical_threshold: zod.number(),
+        warning_threshold: zod.number(),
+        status: zod.enum([
+          "healthy",
+          "warning",
+          "critical",
+          "insufficient_data",
+        ]),
+      }),
+    ),
+    fire_count: zod
+      .number()
+      .min(tracerUserAlertsPreviewResponseResultFireCountMin),
+    bucket_count: zod
+      .number()
+      .min(tracerUserAlertsPreviewResponseResultBucketCountMin),
+    evaluated_count: zod
+      .number()
+      .min(tracerUserAlertsPreviewResponseResultEvaluatedCountMin),
+    window_start: zod.iso.datetime({ offset: true }),
+    window_end: zod.iso.datetime({ offset: true }),
+    window_limited: zod.boolean(),
+    interval_minutes: zod
+      .number()
+      .min(tracerUserAlertsPreviewResponseResultIntervalMinutesMin),
+    reason: zod
+      .enum(["anomaly_not_supported", "interval_exceeds_window"])
+      .optional(),
+  }),
+});
+
 export const TracerUserAlertsReadParams = zod.object({
   id: zod.string(),
 });
@@ -206796,6 +208335,228 @@ export const TracerUserAlertsGraphDataResponse = zod.object({
     .describe(
       "Static monitors return an array of graph points; percentage-change monitors return graph_data and alert_bar_data arrays.",
     ),
+});
+
+/**
+ * Preview unsaved edits without changing the saved monitor.
+ */
+export const TracerUserAlertsPreviewEditParams = zod.object({
+  id: zod.string(),
+});
+
+export const tracerUserAlertsPreviewEditBodySlackWebhookUrlMax = 200;
+
+export const tracerUserAlertsPreviewEditBodyWebhookUrlMax = 200;
+
+export const tracerUserAlertsPreviewEditBodyPagerdutyRoutingKeyMax = 255;
+
+export const tracerUserAlertsPreviewEditBodyDynatraceApiTokenMax = 255;
+
+export const tracerUserAlertsPreviewEditBodyMetricMax = 2556;
+
+export const tracerUserAlertsPreviewEditBodyThresholdMetricValueMax = 255;
+
+export const tracerUserAlertsPreviewEditBodyCriticalThresholdValueMin = 0;
+
+export const tracerUserAlertsPreviewEditBodyWarningThresholdValueMin = 0;
+
+export const tracerUserAlertsPreviewEditBodyAlertFrequencyMin = 5;
+export const tracerUserAlertsPreviewEditBodyAlertFrequencyMax = 2147483647;
+
+export const tracerUserAlertsPreviewEditBodyAutoThresholdTimeWindowMin = 0;
+export const tracerUserAlertsPreviewEditBodyAutoThresholdTimeWindowMax = 2147483647;
+
+export const tracerUserAlertsPreviewEditBodyAnomalyHistoryPeriodsMin = 0;
+export const tracerUserAlertsPreviewEditBodyAnomalyHistoryPeriodsMax = 2147483647;
+
+export const tracerUserAlertsPreviewEditBodyLastEvaluationStateMax = 32;
+
+export const tracerUserAlertsPreviewEditBodyDynatraceEnvironmentUrlMax = 200;
+
+export const TracerUserAlertsPreviewEditBody = zod.object({
+  project: zod.guid(),
+  name: zod.string().min(1),
+  notification_emails: zod.array(zod.email().min(1)).optional(),
+  slack_webhook_url: zod
+    .url()
+    .max(tracerUserAlertsPreviewEditBodySlackWebhookUrlMax)
+    .optional(),
+  webhook_url: zod
+    .url()
+    .max(tracerUserAlertsPreviewEditBodyWebhookUrlMax)
+    .optional(),
+  pagerduty_routing_key: zod
+    .string()
+    .max(tracerUserAlertsPreviewEditBodyPagerdutyRoutingKeyMax)
+    .optional(),
+  dynatrace_api_token: zod
+    .string()
+    .max(tracerUserAlertsPreviewEditBodyDynatraceApiTokenMax)
+    .optional(),
+  metric_type: zod.enum([
+    "count_of_errors",
+    "error_rates_for_function_calling",
+    "error_free_session_rates",
+    "service_provider_error_rates",
+    "llm_api_failure_rates",
+    "span_response_time",
+    "llm_response_time",
+    "token_usage",
+    "daily_tokens_spent",
+    "monthly_tokens_spent",
+    "daily_cost",
+    "evaluation_metrics",
+    "derived_metric",
+    "annotation_score",
+    "topic_measure",
+    "topic_volume",
+    "topic_new",
+  ]),
+  metric: zod
+    .string()
+    .max(tracerUserAlertsPreviewEditBodyMetricMax)
+    .optional()
+    .describe("Id of the evaluation template."),
+  alert_when: zod.enum(["point", "confident"]).optional(),
+  threshold_operator: zod.enum(["greater_than", "less_than"]),
+  threshold_type: zod
+    .enum(["static", "percentage_change", "anomaly_detection"])
+    .optional()
+    .describe(
+      "Method to set the threshold for the monitor (Static, Percentage change or Anomaly detection).",
+    ),
+  threshold_metric_value: zod
+    .string()
+    .max(tracerUserAlertsPreviewEditBodyThresholdMetricValueMax)
+    .optional()
+    .describe(
+      "For choice and pass/fail evals, the specific metric value to monitor.",
+    ),
+  critical_threshold_value: zod
+    .number()
+    .min(tracerUserAlertsPreviewEditBodyCriticalThresholdValueMin)
+    .optional(),
+  warning_threshold_value: zod
+    .number()
+    .min(tracerUserAlertsPreviewEditBodyWarningThresholdValueMin)
+    .optional(),
+  alert_frequency: zod
+    .number()
+    .min(tracerUserAlertsPreviewEditBodyAlertFrequencyMin)
+    .max(tracerUserAlertsPreviewEditBodyAlertFrequencyMax)
+    .optional()
+    .describe("Frequency of alert checks in minutes."),
+  auto_threshold_time_window: zod
+    .number()
+    .min(tracerUserAlertsPreviewEditBodyAutoThresholdTimeWindowMin)
+    .max(tracerUserAlertsPreviewEditBodyAutoThresholdTimeWindowMax)
+    .optional()
+    .describe(
+      "For auto-thresholding. The time window in minutes to calculate the historical mean",
+    ),
+  threshold_rule: zod
+    .enum(["earlier", "current"])
+    .optional()
+    .describe(
+      "How the saved thresholds are judged: earlier for monitors saved before the threshold update and not edited since, current otherwise.",
+    ),
+  anomaly_std_multiplier: zod
+    .number()
+    .optional()
+    .describe(
+      "Anomaly detection: how many standard deviations from the mean count as an anomaly.",
+    ),
+  anomaly_history_periods: zod
+    .number()
+    .min(tracerUserAlertsPreviewEditBodyAnomalyHistoryPeriodsMin)
+    .max(tracerUserAlertsPreviewEditBodyAnomalyHistoryPeriodsMax)
+    .optional()
+    .describe(
+      "Anomaly detection: how many past evaluation periods form the baseline.",
+    ),
+  last_evaluation_state: zod
+    .string()
+    .max(tracerUserAlertsPreviewEditBodyLastEvaluationStateMax)
+    .optional()
+    .describe(
+      "Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check.",
+    ),
+  last_evaluation_at: zod.iso
+    .datetime({ offset: true })
+    .optional()
+    .describe("Anomaly detection: when the last check ran."),
+  slack_notes: zod.string().optional(),
+  dynatrace_environment_url: zod
+    .url()
+    .max(tracerUserAlertsPreviewEditBodyDynatraceEnvironmentUrlMax)
+    .optional(),
+  is_mute: zod.boolean().optional(),
+  filters: zod.looseObject({}).optional(),
+  organization: zod.guid(),
+  workspace: zod.guid().optional(),
+  created_by: zod.guid().optional(),
+});
+
+export const tracerUserAlertsPreviewEditResponseResultFireCountMin = 0;
+
+export const tracerUserAlertsPreviewEditResponseResultBucketCountMin = 0;
+
+export const tracerUserAlertsPreviewEditResponseResultEvaluatedCountMin = 0;
+
+export const tracerUserAlertsPreviewEditResponseResultIntervalMinutesMin = 5;
+
+export const TracerUserAlertsPreviewEditResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    series: zod.array(
+      zod.object({
+        timestamp: zod.iso.datetime({ offset: true }),
+        end_timestamp: zod.iso.datetime({ offset: true }),
+        value: zod.number(),
+        critical_threshold: zod.number(),
+        warning_threshold: zod.number(),
+        status: zod.enum([
+          "healthy",
+          "warning",
+          "critical",
+          "insufficient_data",
+        ]),
+      }),
+    ),
+    fired_buckets: zod.array(
+      zod.object({
+        timestamp: zod.iso.datetime({ offset: true }),
+        end_timestamp: zod.iso.datetime({ offset: true }),
+        value: zod.number(),
+        critical_threshold: zod.number(),
+        warning_threshold: zod.number(),
+        status: zod.enum([
+          "healthy",
+          "warning",
+          "critical",
+          "insufficient_data",
+        ]),
+      }),
+    ),
+    fire_count: zod
+      .number()
+      .min(tracerUserAlertsPreviewEditResponseResultFireCountMin),
+    bucket_count: zod
+      .number()
+      .min(tracerUserAlertsPreviewEditResponseResultBucketCountMin),
+    evaluated_count: zod
+      .number()
+      .min(tracerUserAlertsPreviewEditResponseResultEvaluatedCountMin),
+    window_start: zod.iso.datetime({ offset: true }),
+    window_end: zod.iso.datetime({ offset: true }),
+    window_limited: zod.boolean(),
+    interval_minutes: zod
+      .number()
+      .min(tracerUserAlertsPreviewEditResponseResultIntervalMinutesMin),
+    reason: zod
+      .enum(["anomaly_not_supported", "interval_exceeds_window"])
+      .optional(),
+  }),
 });
 
 /**

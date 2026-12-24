@@ -10,6 +10,7 @@
 
 import EmptyState from "src/components/empty-state";
 import ErrorState from "src/components/error-state";
+import LoadFailedState from "src/components/load-failed-state";
 import PageHeader from "src/components/page-header";
 import { useState } from "react";
 import PropTypes from "prop-types";
@@ -45,6 +46,7 @@ import DataRetentionSection from "./DataRetentionSection";
 import PaymentMethods from "./PaymentMethods";
 import SpendLimitCard from "./SpendLimitCard";
 import GatewayCreditsSection from "./gateway-credits/GatewayCreditsSection";
+import PendingCancelNotice from "./PendingCancelNotice";
 import { useCentralBilling } from "./useCentralBilling";
 import { useCustomBillingSummary } from "./useCustomBillingSummary";
 
@@ -67,7 +69,18 @@ const STATUS_CONFIG = {
     label: "Failed",
   },
   void: { color: "default", icon: "solar:danger-circle-linear", label: "Void" },
+  // Stripe's own statuses, on invoices read from Stripe: issued and not paid
+  // yet, and given up on after the retries.
+  open: { color: "warning", icon: "solar:danger-circle-linear", label: "Due" },
+  uncollectible: {
+    color: "error",
+    icon: "solar:danger-circle-linear",
+    label: "Uncollectible",
+  },
 };
+
+// Invoices nobody can or needs to pay.
+const NOT_PAYABLE = new Set(["paid", "void", "draft"]);
 
 export function formatBillingPeriod(period) {
   if (typeof period !== "string") return period ?? "";
@@ -156,7 +169,7 @@ export function billingPlanPriceLabel(data) {
 }
 
 function CurrentPeriodSummary({ data }) {
-  if (!data || data.plan === "free") {
+  if (data.plan === "free") {
     return (
       <Section variant="panel">
         <Typography variant="subtitle1" fontWeight={600} mb={1}>
@@ -292,7 +305,7 @@ CurrentPeriodSummary.propTypes = {
         amount: PropTypes.number,
       }),
     ),
-  }),
+  }).isRequired,
 };
 
 // ── Invoice History ────────────────────────────────────────────────────────
@@ -340,6 +353,9 @@ function formatInvoicePlans(inv, detail = null) {
 function InvoiceRow({ inv }) {
   const [expanded, setExpanded] = useState(false);
   const status = STATUS_CONFIG[inv.status] || STATUS_CONFIG.draft;
+  // Paid invoices keep their Stripe page too (it is the receipt), so the
+  // status decides, not the address.
+  const payUrl = NOT_PAYABLE.has(inv.status) ? null : inv.hosted_invoice_url;
 
   const { data: detail, isFetching } = useQuery({
     queryKey: ["v2-invoice-detail", inv.id],
@@ -404,8 +420,22 @@ function InvoiceRow({ inv }) {
           />
         </TableCell>
         <TableCell sx={{ fontVariantNumeric: "tabular-nums" }} align="right">
-          {/* The link holds the invoice's own address, so replay records it
+          {/* Each link holds the invoice's own address, so replay records it
               as a blocked box. */}
+          {payUrl && (
+            <Button
+              {...replayBlockProps()}
+              size="small"
+              variant="outlined"
+              href={payUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              sx={{ whiteSpace: "nowrap" }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              Pay invoice
+            </Button>
+          )}
           {inv.stripe_pdf_url && (
             <IconButton
               {...replayBlockProps("row-hover-action")}
@@ -536,22 +566,42 @@ InvoiceRow.propTypes = {
     plans: PropTypes.arrayOf(PropTypes.string),
     total: PropTypes.number,
     status: PropTypes.string,
+    hosted_invoice_url: PropTypes.string,
     stripe_pdf_url: PropTypes.string,
   }).isRequired,
 };
 
 function InvoiceHistory() {
-  const { data: invoiceData, isLoading } = useQuery({
+  const {
+    data: history,
+    isLoading,
+    refetch,
+    isRefetching,
+  } = useQuery({
     queryKey: ["v2-invoices"],
     queryFn: () => axios.get(endpoints.settings.v2.invoices),
-    select: (res) => res.data?.result?.invoices || [],
+    select: (res) => res.data?.result ?? {},
+    meta: { errorHandled: true },
   });
 
   if (isLoading) {
     return <Skeleton variant="rounded" height={200} />;
   }
 
-  const invoices = invoiceData || [];
+  const invoices = history?.invoices || [];
+  // The payment provider's own invoices are missing from the list.
+  const incomplete = !history || history.incomplete === true;
+
+  // A list that could not be read must not say "No invoices yet".
+  if (incomplete && invoices.length === 0) {
+    return (
+      <LoadFailedState
+        title="Invoices couldn't be loaded"
+        onRetry={refetch}
+        retrying={isRefetching}
+      />
+    );
+  }
 
   if (invoices.length === 0) {
     return (
@@ -572,6 +622,23 @@ function InvoiceHistory() {
       variant="outlined"
       sx={{ borderRadius: 2 }}
     >
+      {incomplete && (
+        <Alert
+          severity="warning"
+          action={
+            <Button
+              color="inherit"
+              size="small"
+              onClick={() => refetch()}
+              disabled={isRefetching}
+            >
+              Retry
+            </Button>
+          }
+        >
+          Some invoices couldn&apos;t be loaded.
+        </Alert>
+      )}
       <Table size="small">
         <TableHead>
           <TableRow>
@@ -655,11 +722,22 @@ export function shouldShowOutOfCreditBanner(
 // ── Main Page ──────────────────────────────────────────────────────────────
 
 export default function BillingPageV2() {
-  const { platformWalletAvailable, creditsError } = useCentralBilling();
-  const { data: billingData, isLoading } = useQuery({
+  const {
+    platformWalletAvailable,
+    creditsError,
+    retryCredits,
+    creditsRetrying,
+  } = useCentralBilling();
+  const {
+    data: billingData,
+    isLoading,
+    refetch: refetchOverview,
+    isRefetching: isRefetchingOverview,
+  } = useQuery({
     queryKey: ["v2-billing-overview"],
     queryFn: () => axios.get(endpoints.settings.v2.billingOverview),
     select: (res) => res.data?.result,
+    meta: { errorHandled: true },
   });
 
   const { data: notifications } = useQuery({
@@ -746,17 +824,7 @@ export default function BillingPageV2() {
         </Stack>
       )}
 
-      {/* Pending add-on cancellation notice */}
-      {billingData?.pending_cancel && (
-        <Alert severity="warning" sx={{ mb: 3 }}>
-          You&apos;ve requested to cancel your add-on. Your plan will become
-          inactive
-          {billingData.cancel_at
-            ? ` on ${new Date(billingData.cancel_at).toLocaleDateString()}`
-            : " at the end of the current billing cycle"}
-          .
-        </Alert>
-      )}
+      <PendingCancelNotice overview={billingData} sx={{ mb: 3 }} />
 
       {/* Custom contract & category-scoped monthly credits */}
       {hasCustomContractOrCredits ? (
@@ -776,8 +844,17 @@ export default function BillingPageV2() {
         </Box>
       ) : null}
 
-      {/* Current period cost breakdown */}
-      <CurrentPeriodSummary data={billingData} />
+      {/* Current period cost breakdown. Without its amounts neither a plan
+          nor a total is named. */}
+      {billingData && billingData.amounts_unavailable !== true ? (
+        <CurrentPeriodSummary data={billingData} />
+      ) : (
+        <LoadFailedState
+          title="Current period couldn't be loaded"
+          onRetry={refetchOverview}
+          retrying={isRefetchingOverview}
+        />
+      )}
 
       {/* AI Gateway credits are served by the managed-credits API. The
           central billing availability check keeps this section out of builds
@@ -786,6 +863,14 @@ export default function BillingPageV2() {
         <Box mt={4}>
           <GatewayCreditsSection />
         </Box>
+      )}
+      {creditsError && (
+        <LoadFailedState
+          title="AI Gateway credits couldn't be loaded"
+          onRetry={retryCredits}
+          retrying={creditsRetrying}
+          sx={{ mt: 4 }}
+        />
       )}
 
       {/* Automatic credit reload */}
@@ -809,7 +894,13 @@ export default function BillingPageV2() {
       </Box>
 
       {/* Invoice history */}
-      <Typography variant="subtitle1" fontWeight={600} mt={4} mb={2}>
+      <Typography
+        id="billing-invoices"
+        variant="subtitle1"
+        fontWeight={600}
+        mt={4}
+        mb={2}
+      >
         Invoice History
       </Typography>
       <InvoiceHistory />

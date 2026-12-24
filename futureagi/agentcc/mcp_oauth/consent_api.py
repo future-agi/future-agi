@@ -11,15 +11,17 @@ Admin requests ``scope=organization``. ``DELETE /agentcc/mcp-oauth/consents/<id>
 revokes only the person's own consent in that organization and its refresh
 tokens, so the client's access ends within 15 minutes. List and revoke require
 active membership in the selected organization.
-All endpoints need the person's own console sign-in (the platform's bearer
-authentication); the first person to open a sign-in request owns it, and anyone
-else gets 404.
+Reading and deciding a sign-in request needs the person's own console sign-in:
+an API key, a connected app's call, a SAML-scoped session or a session support
+started gets 403. The first person to open a sign-in request owns it, and
+anyone else gets 404.
 """
 
 from rest_framework import serializers
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
+from accounts.permissions import RequiresIndependentAuth, RequiresUserSignIn
 from agentcc.mcp_oauth import authorize, resources, revocation
 from agentcc.permissions import require_gateway_admin
 from agentcc.serializers.contracts import AgentccErrorResponseSerializer
@@ -102,6 +104,10 @@ class _ConsoleConsentView(APIView):
 
 
 class ConsentRequestView(_ConsoleConsentView):
+    # Approving grants a client new access in any organization the person belongs
+    # to, so an API key, bound to one organization, may not decide it.
+    permission_classes = [IsAuthenticated, RequiresIndependentAuth, RequiresUserSignIn]
+
     @validated_request(
         responses={200: ConsentRequestResponseSerializer, **_ERRORS},
         request_methods=["GET"],

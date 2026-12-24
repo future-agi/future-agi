@@ -1,0 +1,178 @@
+"""The Logs export holds every column the Logs table can show."""
+
+import csv
+import io
+import json
+from datetime import timedelta
+
+import pytest
+from django.utils import timezone
+from rest_framework import status
+
+from accounts.models.organization import Organization
+from agentcc.models import AgentccCustomPropertySchema, AgentccRequestLog
+from agentcc.services.export import CSV_COLUMNS
+
+pytestmark = [pytest.mark.django_db, pytest.mark.integration, pytest.mark.api]
+
+# The file's first columns, in the order a reader by position relies on.
+FIRST_COLUMNS = [
+    "started_at",
+    "request_id",
+    "model",
+    "provider",
+    "status_code",
+    "latency_ms",
+    "input_tokens",
+    "output_tokens",
+    "total_tokens",
+    "cost",
+    "cost_source",
+    "is_error",
+    "error_message",
+    "cache_hit",
+    "fallback_used",
+    "guardrail_triggered",
+    "user_id",
+    "session_id",
+    "routing_strategy",
+]
+
+
+def _export(client, export_format):
+    response = client.get(
+        f"/agentcc/request-logs/export/?export_format={export_format}"
+        "&ordering=-started_at"
+    )
+    assert response.status_code == status.HTTP_200_OK
+    return b"".join(response.streaming_content).decode()
+
+
+def _csv_rows(client):
+    return list(csv.DictReader(io.StringIO(_export(client, "csv"))))
+
+
+def _json_rows(client):
+    return json.loads(_export(client, "json"))
+
+
+@pytest.fixture
+def logs(organization, workspace):
+    now = timezone.now()
+    AgentccRequestLog.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        request_id="req-agent",
+        started_at=now,
+        status_code=200,
+        api_key_id="key_support",
+        agent_id="support-bot",
+        agent_step="plan",
+        agent_run_id="run-7",
+        attempt_count=2,
+        metadata={
+            "application": "checkout",
+            "service": "refunds",
+            "auth_key_name": "support key",
+            "team": "growth",
+            "seats": {"used": 3},
+            "undeclared": "stays out",
+        },
+    )
+    AgentccRequestLog.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        request_id="req-plain",
+        started_at=now - timedelta(minutes=1),
+        status_code=200,
+        metadata={},
+    )
+
+
+@pytest.fixture
+def custom_properties(organization):
+    for name in ("team", "seats", "application"):
+        AgentccCustomPropertySchema.no_workspace_objects.create(
+            organization=organization, name=name
+        )
+    foreign = Organization.objects.create(name="Export columns foreign org")
+    AgentccCustomPropertySchema.no_workspace_objects.create(
+        organization=foreign, name="foreign_property"
+    )
+
+
+def test_csv_holds_the_agent_the_key_and_the_custom_properties(
+    auth_client, logs, custom_properties
+):
+    agent_row, plain_row = _csv_rows(auth_client)
+
+    wanted = {
+        "request_id": "req-agent",
+        "application": "checkout",
+        "service": "refunds",
+        "agent_id": "support-bot",
+        "agent_step": "plan",
+        "agent_run_id": "run-7",
+        "api_key_id": "key_support",
+        "api_key_name": "support key",
+        "attempt_count": "2",
+        "metadata.seats": '{"used": 3}',
+        "metadata.team": "growth",
+    }
+    assert {name: agent_row[name] for name in wanted} == wanted
+    empty = ("application", "agent_id", "agent_run_id", "api_key_name", "metadata.team")
+    assert {name: plain_row[name] for name in empty} == dict.fromkeys(empty, "")
+
+
+def test_csv_keeps_its_first_columns_and_adds_only_declared_properties(
+    auth_client, logs, custom_properties
+):
+    header = next(csv.reader(io.StringIO(_export(auth_client, "csv"))))
+
+    assert header[: len(FIRST_COLUMNS)] == FIRST_COLUMNS
+    assert header == [*CSV_COLUMNS, "metadata.seats", "metadata.team"]
+    assert "stays out" not in _export(auth_client, "csv")
+
+
+def test_json_holds_the_agent_the_key_and_the_custom_properties(
+    auth_client, logs, custom_properties
+):
+    agent_row, plain_row = _json_rows(auth_client)
+
+    wanted = {
+        "request_id": "req-agent",
+        "application": "checkout",
+        "agent_id": "support-bot",
+        "agent_step": "plan",
+        "agent_run_id": "run-7",
+        "api_key_name": "support key",
+        "attempt_count": 2,
+        "metadata": {"seats": {"used": 3}, "team": "growth"},
+    }
+    assert {name: agent_row[name] for name in wanted} == wanted
+    assert plain_row["agent_id"] is None
+    assert plain_row["metadata"] == {"seats": None, "team": None}
+
+
+def test_export_without_custom_properties(auth_client, logs):
+    header = next(csv.reader(io.StringIO(_export(auth_client, "csv"))))
+
+    assert header == CSV_COLUMNS
+    assert _json_rows(auth_client)[0]["metadata"] == {}
+
+
+def test_a_formula_in_a_custom_property_is_not_run_by_a_spreadsheet(
+    auth_client, organization, workspace, custom_properties
+):
+    AgentccRequestLog.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        request_id="req-formula",
+        started_at=timezone.now(),
+        metadata={"team": "=1+1", "auth_key_name": "@key"},
+    )
+
+    (row,) = _csv_rows(auth_client)
+
+    assert row["metadata.team"] == "'=1+1"
+    assert row["api_key_name"] == "'@key"

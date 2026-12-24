@@ -38,6 +38,10 @@ vi.mock("src/utils/axios", () => ({
   },
 }));
 
+vi.mock("src/contexts/OrganizationContext", () => ({
+  useOrganization: () => ({ orgLevel: 15 }),
+}));
+
 vi.mock("notistack", () => ({
   enqueueSnackbar: vi.fn(),
 }));
@@ -229,6 +233,40 @@ describe("CustomContractAndCreditsCard", () => {
     expect(within(limits).getByText("365 days")).toBeInTheDocument();
     expect(within(limits).getByText("250 GB")).toBeInTheDocument();
     expect(within(limits).getByText("$25,000.00")).toBeInTheDocument();
+  });
+
+  it.each([false, true])(
+    "does not promise that the contract spend cap stops usage (compact: %s)",
+    (compact) => {
+      render(
+        <CustomContractAndCreditsCard
+          customContract={ENTERPRISE_MERCURY_CONTRACT}
+          compact={compact}
+        />,
+      );
+
+      const limits = screen.getByTestId("custom-limits-grid");
+      expect(limits).toHaveTextContent("Contract spend cap");
+      expect(limits).not.toHaveTextContent(/hard/i);
+      expect(limits).toHaveTextContent(
+        "Don't rely on it to pause usage. To stop at an amount, save a Monthly Spend Limit on the Billing page.",
+      );
+    },
+  );
+
+  it("says nothing about a spend cap when the contract has none", () => {
+    render(
+      <CustomContractAndCreditsCard
+        customContract={{
+          ...ENTERPRISE_MERCURY_CONTRACT,
+          custom_limits: { workspaces_limit: 50 },
+        }}
+      />,
+    );
+
+    expect(screen.getByTestId("custom-limits-grid")).not.toHaveTextContent(
+      /spend/i,
+    );
   });
 });
 

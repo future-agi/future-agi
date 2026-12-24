@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Alert,
@@ -10,12 +10,23 @@ import {
   Typography,
 } from "@mui/material";
 import { enqueueSnackbar } from "notistack";
+import LoadFailedState from "src/components/load-failed-state";
 import Section from "src/components/section";
 import axios from "src/utils/axios";
 import { fCurrency } from "src/utils/format-number";
-import { getBillingV2Endpoint } from "./retentionConstants";
+import { useGatewayAdmin } from "src/sections/gateway/hooks/useGatewayAdmin";
+import { getBillingV2Endpoint, getHttpStatus } from "./retentionConstants";
 
 const SPEND_LIMIT_ENDPOINT = () => getBillingV2Endpoint("spendLimit");
+
+const LIMIT_QUERY = {
+  queryKey: ["v2-spend-limit"],
+  queryFn: () => axios.get(SPEND_LIMIT_ENDPOINT()),
+};
+const BUDGETS_QUERY = {
+  queryKey: ["v2-budgets"],
+  queryFn: () => axios.get(getBillingV2Endpoint("budgets")),
+};
 
 function parseSuggestedHardCap() {
   if (typeof window === "undefined") return null;
@@ -26,15 +37,51 @@ function parseSuggestedHardCap() {
   return Number.isFinite(num) && num > 0 ? num : null;
 }
 
+// 100% is the limit itself, so only the percents below it are warnings.
+const warningPercents = (thresholds) =>
+  Array.isArray(thresholds) ? thresholds.filter((pct) => pct < 100) : [];
+
+const percentList = (percents) =>
+  new Intl.ListFormat("en").format(percents.map((pct) => `${pct}%`));
+
+// A contract's cap is not a limit that somebody saved on this card.
+const isOwnLimit = (limit) =>
+  limit?.hard_cap_usd != null && limit.source !== "contract";
+
+const readLimit = (res) => res?.data?.result ?? null;
+
+// The billing service stores the limit as the budget of this name. Its owner can
+// set it to notices only, under Usage budgets.
+const limitPausesUsage = (res) =>
+  Boolean(
+    res?.data?.result?.budgets?.some(
+      (budget) =>
+        budget.name === "Spend limit (hard cap)" &&
+        budget.is_active &&
+        budget.action === "pause",
+    ),
+  );
+
 export default function SpendLimitCard() {
   const queryClient = useQueryClient();
   const suggestedHardCap = parseSuggestedHardCap();
 
-  const { data, isLoading, isError } = useQuery({
-    queryKey: ["v2-spend-limit"],
-    queryFn: () => axios.get(SPEND_LIMIT_ENDPOINT()),
-    select: (res) => res?.data?.result ?? null,
+  const { data, isLoading, error, refetch, isRefetching } = useQuery({
+    ...LIMIT_QUERY,
+    select: readLimit,
     retry: false,
+    meta: { errorHandled: true },
+  });
+  const { data: pausesUsage = false } = useQuery({
+    ...BUDGETS_QUERY,
+    select: limitPausesUsage,
+  });
+  const { canEdit } = useGatewayAdmin();
+  const { data: billingPackage } = useQuery({
+    queryKey: ["deployment-info"],
+    queryFn: () => axios.get(getBillingV2Endpoint("deploymentInfo")),
+    select: (res) => res?.data?.result,
+    staleTime: Infinity,
   });
 
   const [hardCapInput, setHardCapInput] = useState(() =>
@@ -52,42 +99,104 @@ export default function SpendLimitCard() {
     );
   }, [data?.hard_cap_usd, suggestedHardCap]);
 
+  const readAgain = () => {
+    queryClient.invalidateQueries({ queryKey: LIMIT_QUERY.queryKey });
+    queryClient.invalidateQueries({ queryKey: BUDGETS_QUERY.queryKey });
+  };
+  const showError = (err) => {
+    const msg =
+      err?.response?.data?.result ||
+      err?.response?.data?.message ||
+      err?.message ||
+      "Could not update monthly spend limit.";
+    setErrorMessage(typeof msg === "string" ? msg : "Validation failed.");
+    // The limit may have been changed or removed since this page read it.
+    readAgain();
+  };
+
   const saveMutation = useMutation({
     mutationFn: (payload) => axios.put(SPEND_LIMIT_ENDPOINT(), payload),
     onSuccess: (res, variables) => {
       setErrorMessage("");
-      if (variables?.hard_cap_usd == null) {
+      if (variables?.hard_cap_usd === null) {
         setHardCapInput("");
       }
-      queryClient.setQueryData(["v2-spend-limit"], res);
-      queryClient.invalidateQueries({ queryKey: ["v2-spend-limit"] });
-      queryClient.invalidateQueries({ queryKey: ["v2-budgets"] });
+      queryClient.setQueryData(LIMIT_QUERY.queryKey, res);
+      readAgain();
       enqueueSnackbar(
-        variables?.hard_cap_usd == null
+        variables?.hard_cap_usd === null
           ? "Monthly spend limit removed"
           : "Monthly spend limit updated",
         { variant: "success" },
       );
     },
-    onError: (err) => {
-      const msg =
-        err?.response?.data?.result ||
-        err?.response?.data?.message ||
-        err?.message ||
-        "Could not update monthly spend limit.";
-      setErrorMessage(typeof msg === "string" ? msg : "Validation failed.");
+    onError: showError,
+  });
+
+  const addingWarnings = useRef(false);
+  const warningsMutation = useMutation({
+    mutationFn: async (thresholds) => {
+      // Read both again: since this page did, somebody may have removed the
+      // limit, chosen other warnings, or set the limit to notices only. Saving
+      // warnings makes the limit pause usage, so it is done only where it does.
+      const fresh = { staleTime: 0, meta: { errorHandled: true } };
+      const [limit, budgets] = await Promise.all([
+        queryClient.fetchQuery({ ...LIMIT_QUERY, ...fresh }),
+        queryClient.fetchQuery({ ...BUDGETS_QUERY, ...fresh }),
+      ]);
+      const saved = readLimit(limit);
+      const unchanged =
+        isOwnLimit(saved) &&
+        limitPausesUsage(budgets) &&
+        !warningPercents(saved.alert_thresholds).length;
+      // Without the amount: the saved one must stay as it is.
+      return unchanged
+        ? axios.put(SPEND_LIMIT_ENDPOINT(), { alert_thresholds: thresholds })
+        : null;
+    },
+    onSuccess: (res) => {
+      setErrorMessage("");
+      if (!res) {
+        enqueueSnackbar(
+          "The limit was changed after this page was opened. No warnings were added.",
+          { variant: "info" },
+        );
+        return;
+      }
+      queryClient.setQueryData(LIMIT_QUERY.queryKey, res);
+      readAgain();
+      enqueueSnackbar("Early warnings added", { variant: "success" });
+    },
+    onError: showError,
+    onSettled: () => {
+      addingWarnings.current = false;
     },
   });
+  const isSaving = saveMutation.isPending || warningsMutation.isPending;
 
   if (isLoading && suggestedHardCap == null) {
     return <Skeleton variant="rounded" height={120} />;
   }
 
-  if ((isError || !data) && suggestedHardCap == null) {
-    return null;
+  if (!data && suggestedHardCap == null) {
+    // Not served here, or not for this person: no card. Any other failure has
+    // to say so, or it reads as "nothing is set".
+    if (!error || [403, 404, 501].includes(getHttpStatus(error))) return null;
+    return (
+      <LoadFailedState
+        title="Monthly spend limit couldn't be loaded"
+        onRetry={refetch}
+        retrying={isRefetching}
+      />
+    );
   }
 
   const currentHardCap = data?.hard_cap_usd ?? null;
+  // Where no notices are sent, the rows under Usage budgets say so.
+  const canWarn =
+    isOwnLimit(data) && billingPackage?.budget_notices_delivered !== false;
+  const warnings = warningPercents(data?.alert_thresholds);
+  const usualWarnings = warningPercents(data?.default?.alert_thresholds);
   const trimmedInput = hardCapInput.trim();
   const canClearViaSave = trimmedInput === "" && currentHardCap != null;
 
@@ -108,9 +217,15 @@ export default function SpendLimitCard() {
   };
 
   const handleRemove = () => {
-    if (currentHardCap == null || saveMutation.isPending) return;
+    if (currentHardCap == null || isSaving) return;
     setErrorMessage("");
     saveMutation.mutate({ hard_cap_usd: null });
+  };
+
+  const handleAddWarnings = () => {
+    if (addingWarnings.current) return;
+    addingWarnings.current = true;
+    warningsMutation.mutate(data.default.alert_thresholds);
   };
 
   return (
@@ -141,6 +256,30 @@ export default function SpendLimitCard() {
 
         {errorMessage && <Alert severity="error">{errorMessage}</Alert>}
 
+        {canWarn && warnings.length > 0 && (
+          <Typography variant="body2" color="text.secondary">
+            {`Early warnings are set at ${percentList(warnings)} of this limit.`}
+          </Typography>
+        )}
+        {canWarn && !warnings.length && usualWarnings.length > 0 && (
+          <Stack direction="row" spacing={1} alignItems="center">
+            <Typography variant="body2" color="text.secondary">
+              No early warning is set for this limit.
+            </Typography>
+            {canEdit && pausesUsage && (
+              <Button
+                variant="outlined"
+                color="inherit"
+                size="small"
+                disabled={isSaving}
+                onClick={handleAddWarnings}
+              >
+                {`Warn at ${percentList(usualWarnings)}`}
+              </Button>
+            )}
+          </Stack>
+        )}
+
         <Stack
           direction={{ xs: "column", sm: "row" }}
           spacing={1.5}
@@ -163,9 +302,7 @@ export default function SpendLimitCard() {
             variant="contained"
             size="small"
             onClick={handleSave}
-            disabled={
-              saveMutation.isPending || (!trimmedInput && !canClearViaSave)
-            }
+            disabled={isSaving || (!trimmedInput && !canClearViaSave)}
             sx={{ whiteSpace: "nowrap" }}
           >
             {saveMutation.isPending ? "Saving..." : "Save spend limit"}
@@ -176,7 +313,7 @@ export default function SpendLimitCard() {
               color="inherit"
               size="small"
               onClick={handleRemove}
-              disabled={saveMutation.isPending}
+              disabled={isSaving}
               sx={{ whiteSpace: "nowrap" }}
             >
               Remove limit

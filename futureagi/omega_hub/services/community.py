@@ -20,7 +20,14 @@ from omega_hub.models import (
     Submission,
     Version,
 )
-from omega_hub.services import audit, cache_keys, email_verification, moderation, notify
+from omega_hub.services import (
+    audit,
+    cache_keys,
+    email_verification,
+    moderation,
+    notify,
+    waiting,
+)
 
 RESOLUTIONS = (
     "dismiss",
@@ -101,6 +108,29 @@ def open_report(user, entry: Entry, *, version=None, reason, details) -> Report:
     return report
 
 
+def _ask_publisher(user, report: Report, note: str) -> Report:
+    """Ask, and keep the report open: nothing is decided until a maintainer picks an outcome.
+    The reporter hears of the first time only."""
+    first = str(report.pk) not in waiting.asked_at([report.pk])
+    notify.moderation(
+        "a maintainer asks you to look at a problem",
+        publisher=report.entry.publisher,
+        ref=report.entry.ref,
+        note=note,
+    )
+    audit.record(
+        waiting.ASKED,
+        target_type="report",
+        target_id=report.pk,
+        actor=user,
+        publisher=report.entry.publisher,
+        data={"ref": report.entry.ref},
+    )
+    if first and report.reporter_id:
+        notify.report_asked(report)
+    return report
+
+
 @transaction.atomic
 def resolve_report(
     user, report: Report, *, action, note, category=None, reason=None, version=None
@@ -119,13 +149,8 @@ def resolve_report(
     note = moderation.text(note, "note")
     entry = report.entry
     if action == "ask_publisher":
-        notify.moderation(
-            "a maintainer asks you to look at a problem",
-            publisher=entry.publisher,
-            ref=entry.ref,
-            note=note,
-        )
-    elif action == "unrank_entry":
+        return _ask_publisher(user, report, note)
+    if action == "unrank_entry":
         moderation.unrank(user, entry, reason or "under investigation", note)
     elif action == "yank_version":
         target = report.version or (
@@ -231,7 +256,13 @@ def add_pick(user, entry: Entry, *, week, why) -> Pick:
         raise HubError("OMEGA_HUB_PICKS_FULL", 409)
     if Pick.objects.filter(entry=entry, week=week_date).exists():
         raise HubError("OMEGA_HUB_INVALID", 409, "already picked that week")
-    pick = Pick.objects.create(entry=entry, week=week_date, why=why, picked_by=user)
+    # A removed pick keeps its row, and an entry has one row a week: take that row back into use.
+    pick = Pick.all_objects.filter(entry=entry, week=week_date).first() or Pick(
+        entry=entry, week=week_date
+    )
+    pick.deleted, pick.deleted_at = False, None
+    pick.why, pick.picked_by = why, user
+    pick.save()
     audit.record(
         "pick.added",
         target_type="pick",

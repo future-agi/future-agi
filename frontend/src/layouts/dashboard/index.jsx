@@ -43,6 +43,7 @@ import { isPrototypeMode } from "src/utils/prototype";
 import TwoFactorBanner from "src/components/two-factor-enforcement/TwoFactorBanner";
 import NoWorkspaceAccessBanner from "src/components/no-workspace-access/NoWorkspaceAccessBanner";
 import HostUpdateNotice from "src/components/host-update-status/HostUpdateNotice";
+import PaymentNotice from "src/components/payment-notice/PaymentNotice";
 import OmegaMobileBar from "src/sections/omega/shell/OmegaMobileBar";
 import { ShowComponent } from "../../components/show";
 import { useFeatureAllowed } from "src/hooks/useCapabilities";
@@ -210,7 +211,11 @@ export default function DashboardLayout({ children }) {
         tabIndex={-1}
         sx={{ height: 0, flexShrink: 0, outline: "none" }}
       />
+      {/* Notices scroll with the page: above this region, whose height is the
+          window's, they would push its end out of reach. */}
+      <TwoFactorBanner />
       <HostUpdateNotice />
+      <PaymentNotice />
       {children}
     </Main>
   );
@@ -251,7 +256,6 @@ export default function DashboardLayout({ children }) {
             }
           />
         )}
-        <TwoFactorBanner />
         <NoWorkspaceAccessBanner />
         {!isPrototypeMode() && <CreateWorkspaceModal />}
         <ShowComponent condition={isSOSMode}>

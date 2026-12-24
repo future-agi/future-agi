@@ -242,6 +242,20 @@ func (h *Handlers) orgPolicyRefusal(rc *models.RequestContext, orgCfg *tenant.Or
 	return nil
 }
 
+// ownKeyPolicyRefusal is orgPolicyRefusal for a call that goes out on a
+// provider key whatever the request was billed as so far: a mirror copy, or a
+// pick among the org's own providers.
+func (h *Handlers) ownKeyPolicyRefusal(rc *models.RequestContext, orgCfg *tenant.OrgConfig, providerID, model string, p providers.Provider) *models.APIError {
+	if !orgCfg.RestrictsProviders() {
+		return nil
+	}
+	if mode := rc.Metadata["billing_mode"]; mode == billingManaged {
+		rc.Metadata["billing_mode"] = billingBYOK
+		defer func() { rc.Metadata["billing_mode"] = mode }()
+	}
+	return h.orgPolicyRefusal(rc, orgCfg, providerID, model, p)
+}
+
 // deprecationHost is providerID's host in the model shutdown calendar
 // the provider's type, never its gateway ID. An
 // org's own provider is judged by its own config when it names a base URL or
