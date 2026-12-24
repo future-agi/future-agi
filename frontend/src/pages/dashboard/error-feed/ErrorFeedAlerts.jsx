@@ -39,6 +39,7 @@ import StatusBadge from "src/components/status-badge/StatusBadge";
 import { ROW_HEIGHT } from "src/theme/sizes";
 import { useAuthContext } from "src/auth/hooks";
 import { paths } from "src/routes/paths";
+import { useCanTriageErrorFeed } from "src/utils/errorFeedPermissions";
 import { getErrorMessage } from "src/sections/settings/integrations/utils";
 import {
   useIntegrationConnections,
@@ -1568,10 +1569,11 @@ export default function ErrorFeedAlerts() {
   const visibleRules = rules.slice(page * pageSize, (page + 1) * pageSize);
   const [editing, setEditing] = useState(null);
   const [createOpen, setCreateOpen] = useState(Boolean(returningDraft));
+  const canWrite = useCanTriageErrorFeed();
   const save = useSaveErrorFeedAlert();
   const remove = useDeleteErrorFeedAlert();
   const test = useTestErrorFeedAlert();
-  const ruleDrawerOpen = createOpen || Boolean(editing);
+  const ruleDrawerOpen = canWrite && (createOpen || Boolean(editing));
   const ruleDrawerCovered = useDrawerCovered(ruleDrawerOpen);
 
   return (
@@ -1616,14 +1618,16 @@ export default function ErrorFeedAlerts() {
             Notify Slack or email when an issue matches your rule.
           </Typography>
         </Box>
-        <Button
-          size="small"
-          variant="contained"
-          startIcon={<Iconify icon="solar:add-linear" width={18} />}
-          onClick={() => setCreateOpen(true)}
-        >
-          Create alert
-        </Button>
+        {canWrite && (
+          <Button
+            size="small"
+            variant="contained"
+            startIcon={<Iconify icon="solar:add-linear" width={18} />}
+            onClick={() => setCreateOpen(true)}
+          >
+            Create alert
+          </Button>
+        )}
       </Stack>
       <Box
         sx={{
@@ -1645,16 +1649,22 @@ export default function ErrorFeedAlerts() {
             <EmptyState
               icon="solar:bell-linear"
               title="No Error Feed alerts yet"
-              description="Create a rule to send matching issue notifications to Slack or email."
+              description={
+                canWrite
+                  ? "Create a rule to send matching issue notifications to Slack or email."
+                  : "Alert rules for this workspace will show here."
+              }
               action={
-                <Button
-                  variant="contained"
-                  color="primary"
-                  size="small"
-                  onClick={() => setCreateOpen(true)}
-                >
-                  Create alert
-                </Button>
+                canWrite ? (
+                  <Button
+                    variant="contained"
+                    color="primary"
+                    size="small"
+                    onClick={() => setCreateOpen(true)}
+                  >
+                    Create alert
+                  </Button>
+                ) : undefined
               }
               sx={{ pt: 6, pb: 6 }}
             />
@@ -1755,7 +1765,8 @@ export default function ErrorFeedAlerts() {
                       </TableCell>
                       <TableCell>
                         <Typography typography="s1">
-                          {rule.project_scope ||
+                          {rule.project_name ||
+                            rule.project_scope ||
                             (rule.project_id
                               ? "Selected project"
                               : "All projects")}
@@ -1805,16 +1816,18 @@ export default function ErrorFeedAlerts() {
                         <Stack direction="row" alignItems="center" gap={0.5}>
                           <Switch
                             size="small"
+                            disabled={!canWrite}
                             checked={rule.enabled !== false}
                             inputProps={{
                               "aria-label": `Toggle ${rule.name || "alert"}`,
                             }}
-                            onChange={(e) =>
+                            onChange={(e) => {
+                              if (!canWrite) return;
                               save.mutate({
                                 id: rule.id,
                                 enabled: e.target.checked,
-                              })
-                            }
+                              });
+                            }}
                           />
                           <StatusBadge
                             status={
@@ -1825,57 +1838,59 @@ export default function ErrorFeedAlerts() {
                         </Stack>
                       </TableCell>
                       <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>
-                        <Stack
-                          direction="row"
-                          alignItems="center"
-                          justifyContent="flex-end"
-                          gap={0.5}
-                        >
-                          <LoadingButton
-                            size="small"
-                            variant="outlined"
-                            loading={
-                              test.isPending &&
-                              String(test.variables) === String(rule.id)
-                            }
-                            onClick={() => test.mutate(rule.id)}
-                            startIcon={
-                              <Iconify
-                                icon="solar:play-circle-linear"
-                                width={14}
+                        {canWrite && (
+                          <Stack
+                            direction="row"
+                            alignItems="center"
+                            justifyContent="flex-end"
+                            gap={0.5}
+                          >
+                            <LoadingButton
+                              size="small"
+                              variant="outlined"
+                              loading={
+                                test.isPending &&
+                                String(test.variables) === String(rule.id)
+                              }
+                              onClick={() => test.mutate(rule.id)}
+                              startIcon={
+                                <Iconify
+                                  icon="solar:play-circle-linear"
+                                  width={14}
+                                />
+                              }
+                            >
+                              Test
+                            </LoadingButton>
+                            <IconButton
+                              size="small"
+                              aria-label={`Edit ${rule.name || "alert"}`}
+                              onClick={() => setEditing(rule)}
+                            >
+                              <SvgColor
+                                src="/assets/icons/ic_edit.svg"
+                                sx={{ width: 16, height: 16 }}
                               />
-                            }
-                          >
-                            Test
-                          </LoadingButton>
-                          <IconButton
-                            size="small"
-                            aria-label={`Edit ${rule.name || "alert"}`}
-                            onClick={() => setEditing(rule)}
-                          >
-                            <SvgColor
-                              src="/assets/icons/ic_edit.svg"
-                              sx={{ width: 16, height: 16 }}
-                            />
-                          </IconButton>
-                          <IconButton
-                            size="small"
-                            aria-label={`Delete ${rule.name || "alert"}`}
-                            onClick={() => {
-                              if (
-                                window.confirm(
-                                  `Delete “${rule.name || "this alert"}”?`,
+                            </IconButton>
+                            <IconButton
+                              size="small"
+                              aria-label={`Delete ${rule.name || "alert"}`}
+                              onClick={() => {
+                                if (
+                                  window.confirm(
+                                    `Delete “${rule.name || "this alert"}”?`,
+                                  )
                                 )
-                              )
-                                remove.mutate(rule.id);
-                            }}
-                          >
-                            <SvgColor
-                              src="/assets/icons/ic_delete.svg"
-                              sx={{ width: 16, height: 16 }}
-                            />
-                          </IconButton>
-                        </Stack>
+                                  remove.mutate(rule.id);
+                              }}
+                            >
+                              <SvgColor
+                                src="/assets/icons/ic_delete.svg"
+                                sx={{ width: 16, height: 16 }}
+                              />
+                            </IconButton>
+                          </Stack>
+                        )}
                       </TableCell>
                     </TableRow>
                     );
@@ -1968,7 +1983,7 @@ export default function ErrorFeedAlerts() {
           sx: { width: 560, maxWidth: "100vw", overflow: "hidden" },
         }}
       >
-        {(createOpen || editing) && (
+        {ruleDrawerOpen && (
           <AlertRuleForm
             rule={editing}
             draft={editing ? null : returningDraft}

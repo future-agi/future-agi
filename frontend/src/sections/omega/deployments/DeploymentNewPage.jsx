@@ -165,6 +165,7 @@ function Wizard({ linked = null, initialBundle = null }) {
     [bundle, settings, checks],
   );
   const [key, renewKey] = useRequestKey(input);
+  const replicaFiles = base?.replicaFiles ?? newLimits.replicaFiles;
 
   const create = useDeploymentMutation(
     (api) => api.create(input, { idempotencyKey: key }),
@@ -260,6 +261,7 @@ function Wizard({ linked = null, initialBundle = null }) {
             plan={workspacePlan}
             replicaLimit={replicaLimit}
             grandfatheredMaxReplicas={existingMaxReplicas}
+            replicaFiles={replicaFiles}
             nameLocked={Boolean(linked)}
             existing={existing}
             lookup={lookup}
@@ -285,6 +287,7 @@ function Wizard({ linked = null, initialBundle = null }) {
                 bundle={bundle}
                 settings={settings}
                 checks={checks}
+                replicaFiles={replicaFiles}
               />
               {outdated && (
                 <Alert severity="warning" data-testid="review-outdated">

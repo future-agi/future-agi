@@ -617,6 +617,7 @@ def test_alert_email_button_links_to_this_deployment(user_alert_monitor) -> None
         alternative.content if hasattr(alternative, "content") else alternative[0]
     )
     assert 'href="https://app.eu.futureagi.com/dashboard/alerts"' in html_body
+    assert "Open monitor" in html_body
     assert 'href="/dashboard/alerts"' not in html_body
     assert "app.futureagi.com" not in html_body.replace("app.eu.futureagi.com", "")
 
@@ -642,6 +643,7 @@ def test_interval_kind_mapping(
 def test_graph_static_formats_ch_series(user_alert_monitor) -> None:
     from tracer.utils import monitor_graphs as graphs_mod
 
+    user_alert_monitor.metric_type = "span_response_time"
     instance = mock.MagicMock()
     ts = timezone.now()
     instance.execute_ch_query.return_value = _ch_result(
@@ -996,3 +998,32 @@ def test_content_filter_monitor_under_the_kill_switch_waits_for_the_next_check(
     ch = _run_with_read_state(user_alert_monitor, TrajectoryReadState.KILLED, [])
     ch.execute_ch_query.assert_not_called()
     assert UserAlertMonitorLog.objects.count() == 0
+
+
+@pytest.mark.parametrize(
+    "metric_type,alert_frequency,expected_window",
+    [
+        (MonitorMetricTypeChoices.DAILY_COST, 60, timedelta(days=1)),
+        (MonitorMetricTypeChoices.DAILY_TOKENS_SPENT, 60, timedelta(days=1)),
+        (MonitorMetricTypeChoices.MONTHLY_TOKENS_SPENT, 60, timedelta(days=30)),
+        (MonitorMetricTypeChoices.COUNT_OF_ERRORS, 15, timedelta(minutes=15)),
+    ],
+)
+def test_alert_log_records_measured_metric_window(
+    user_alert_monitor,
+    metric_type: str,
+    alert_frequency: int,
+    expected_window: timedelta,
+) -> None:
+    """Daily/monthly monitors record their trailing 1d/30d window on the log."""
+    user_alert_monitor.metric_type = metric_type
+    user_alert_monitor.alert_frequency = alert_frequency
+    user_alert_monitor.save()
+
+    now = timezone.now()
+    with _patch_ch([_ch_result([{"value": 5.0}])]):
+        _process_monitor(user_alert_monitor, now)
+
+    log = UserAlertMonitorLog.objects.get(alert=user_alert_monitor)
+    assert log.time_window_end == now
+    assert log.time_window_start == now - expected_window
