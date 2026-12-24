@@ -87,7 +87,7 @@ func (h *Handlers) Search(w http.ResponseWriter, r *http.Request) {
 	h.applyOrgModelMapOverrides(orgCfg, rc)
 
 	// Resolve provider using search_provider as the provider key.
-	provider, _, err := h.resolveProvider(ctx, rc, req.SearchProvider)
+	provider, _, err := h.resolveProvider(ctx, rc, orgCfg, req.SearchProvider)
 	if err != nil {
 		if orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
 			if orgP, providerID, _ := h.resolveOrgProvider(rc, orgID, orgCfg, req.SearchProvider); orgP != nil {

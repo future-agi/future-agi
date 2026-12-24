@@ -50,13 +50,14 @@ const TracesDrawer = ({
   open,
   onClose,
   rowData,
+  projectId: projectIdProp,
   userIdForUserMode,
   navigationContext,
   topic,
 }) => {
   const theme = useTheme();
   const { projectId, observeId } = useParams();
-  const projectIdToUse = projectId || observeId;
+  const projectIdToUse = projectIdProp || projectId || observeId;
   const sessionId = rowData?.session_id;
   const [currentSessionId, setCurrentSessionId] = React.useState(null);
   const [navigationDirection, setNavigationDirection] = React.useState(null);
@@ -576,6 +577,7 @@ TracesDrawer.propTypes = {
   open: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,
   rowData: PropTypes.object,
+  projectId: PropTypes.string,
   userIdForUserMode: PropTypes.string,
   navigationContext: PropTypes.object,
   // The conversation's topic, shown as a chip leading to it: {name, href}.

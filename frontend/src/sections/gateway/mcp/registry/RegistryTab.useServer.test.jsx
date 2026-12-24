@@ -141,13 +141,13 @@ function Probe() {
   return null;
 }
 
-function renderPage() {
+function renderPage(search = "?tab=registry") {
   return renderMcp(
     <>
       <McpTabs />
       <Probe />
     </>,
-    { route: "/dashboard/gateway/mcp?tab=registry" },
+    { route: `/dashboard/gateway/mcp${search}` },
   );
 }
 
@@ -203,6 +203,16 @@ describe("Registry Use this server, Owner or Admin", () => {
       serverId: "weather",
       config: { transport: "http", url: "https://mcp.acme.com/weather" },
     });
+  });
+
+  it("leaves the hub page's Registry address, which would win over the Servers tab", async () => {
+    renderPage("?hub=mcp&sub=registry");
+    const menu = await openRowMenu("io.github.acme/weather");
+    fireEvent.click(
+      within(menu).getByRole("menuitem", { name: "Use this server" }),
+    );
+    await screen.findByRole("dialog", { name: "Add MCP server" });
+    await waitFor(() => expect(seen.search).toBe("?tab=servers"));
   });
 
   it("carries an SSE entry as an SSE server", async () => {

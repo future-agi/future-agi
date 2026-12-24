@@ -1,26 +1,25 @@
 // "Use this" targets (SPEC §7.4). An item shows only when the version's
 // checker capability is true AND the receiving product has shipped, which a
-// Vite flag signals. The Omega CLI item shows only once a customer can
+// VITE_ flag signals. The flags are read as the receiving pages read theirs
+// (console/console-landing.js): the value the server was started with first,
+// then the build's. The Omega CLI item shows only once a customer can
 // install a CLI with `omega hub` (`flags.cli`, the server's OMEGA_PART
 // HUB_CLI); with nothing to offer, there is no "Use this" at all.
+
+import { readLandingFlag } from "src/sections/omega/console/console-landing";
 
 import { hubCommand } from "./registry";
 import { parsePinnedHubRef, pinnedHubRef } from "./pinnedRef";
 import { admittedHandoffFlags } from "./useHandoffAdmission";
 
-const envFlag = (key) => {
-  try {
-    return import.meta.env?.[key] === "1" || import.meta.env?.[key] === "true";
-  } catch {
-    return false;
-  }
-};
-
 export function handoffFlags() {
+  const runtime =
+    (typeof window !== "undefined" && window.__FUTURE_AGI_CONFIG__) || {};
+  const flag = (name) => readLandingFlag(name, runtime, import.meta.env);
   return {
-    openInStudio: envFlag("VITE_OMEGA_HUB_OPEN_STUDIO"),
-    deploy: envFlag("VITE_OMEGA_HUB_DEPLOY"),
-    consoleTemplate: envFlag("VITE_OMEGA_HUB_CONSOLE"),
+    openInStudio: flag("VITE_OMEGA_HUB_OPEN_STUDIO"),
+    deploy: flag("VITE_OMEGA_HUB_DEPLOY"),
+    consoleTemplate: flag("VITE_OMEGA_HUB_CONSOLE"),
   };
 }
 

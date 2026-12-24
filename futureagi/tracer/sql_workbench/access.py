@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from uuid import UUID
 
 from accounts.models.organization_membership import OrganizationMembership
-from accounts.models.workspace import WorkspaceMembership
+from accounts.models.workspace import WorkspaceMembership, effective_seat_level
 from tfc.constants.levels import Level
 from tracer.models.project import Project
 
@@ -41,7 +41,7 @@ def authorize(actor: Actor, project_id: UUID | None, *, write: bool = False) -> 
         ).first()
         if membership is None:
             raise AccessDenied("Project not available.")
-        workspace_level = membership.level_or_legacy
+        workspace_level = effective_seat_level(membership)
     required = Level.MEMBER if write else Level.VIEWER
     # An organization viewer cannot gain write access from a stale workspace role.
     if min(org.level_or_legacy, workspace_level) < required:
@@ -70,10 +70,16 @@ def authorization_fingerprint(actor: Actor):
     def describe(row):
         if row is None:
             return None
+        effective = (
+            effective_seat_level(row)
+            if isinstance(row, WorkspaceMembership)
+            else row.level_or_legacy
+        )
         return [
             str(row.id),
             row.level,
-            row.level_or_legacy,
+            row.role,
+            effective,
             bool(row.is_active),
             row.updated_at.isoformat() if row.updated_at else None,
         ]
