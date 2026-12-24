@@ -157,6 +157,26 @@ def test_a_move_starts_the_question_the_page_asks(now):
     # number inside the window.
     for before in (None, now - timedelta(days=61)):
         assert "split_at" not in body(against=before)
+    assert "before_end" not in asked
+    # A day against the same day last week, as its page asks it: by the hour,
+    # with the days between in neither.
+    day = {
+        "start": now - timedelta(days=1),
+        "against": now - timedelta(days=8),
+        "against_end": now - timedelta(days=7),
+    }
+    asked = body(**day)
+    assert (asked["start"], asked["before_end"], asked["split_at"]) == (
+        day["against"].isoformat(),
+        day["against_end"].isoformat(),
+        day["start"].isoformat(),
+    )
+    assert asked["bucket"] == "hour"
+    keys = {
+        lookup._cache_key(project, lookup._query({**raw, **day, "against_end": end}))
+        for end in (day["against_end"], None)
+    }
+    assert len(keys) == 2
 
 
 def test_a_change_too_small_to_tell_is_not_called_ups_and_downs(window):
@@ -186,7 +206,7 @@ def test_why_refs_says_which_way_a_row_moved_and_from_which_days(monkeypatch, no
         (week, "release:x", None),
         # Today against the same day last week, with days between that the page
         # does not compare; against the 30 days up to today, with none.
-        (day, "prev7", None),
+        (day, "prev7", (now - timedelta(days=8)).isoformat()),
         (day, "prev30", (now - timedelta(days=31)).isoformat()),
     ):
         asked.clear()
@@ -200,6 +220,9 @@ def test_why_refs_says_which_way_a_row_moved_and_from_which_days(monkeypatch, no
         )
         assert asked["up"]["moved"] == "up" and asked["down"]["moved"] == "down"
         assert asked["up"]["against"] == before
+        ends = asked["up"].get("against_end")
+        same_day = window is day and compare == "prev7"
+        assert ends == ((now - timedelta(days=7)).isoformat() if same_day else None)
         assert "moved" not in asked["held"]
 
 

@@ -2026,25 +2026,24 @@ def why_refs(
     those, in the saved explanations only (its normal ups and downs), so the
     map's Why different? reaches it without reading a series.
 
-    A question sets the window against all of the days from there to its
-    start, so a compare that ends sooner (a day against the same day last
-    week) is not handed on: the question is then what moved the number."""
+    A compare that ends before the window starts (a day against the same day
+    last week) says where it does (``against_end``): the days between are in
+    neither, as on the topic's page."""
     try:
         from tracer.services.why.lookup import lookup
     except ImportError:
         return {}
     start, end = window
     prior = _previous(window, compare) if compare in COMPARE_DAYS else {}
-    before = prior["start"] if prior.get("end") == start else None
+    days: dict = {"against": _iso(prior["start"]) if prior else None}
+    if prior and prior["end"] < start:
+        days["against_end"] = _iso(prior["end"])
 
     def moved_from(row) -> dict:
         delta = row["measure"].get("delta")
         if not delta:
             return {}
-        return {
-            "moved": "up" if delta > 0 else "down",
-            "against": _iso(before) if before else None,
-        }
+        return {"moved": "up" if delta > 0 else "down", **days}
 
     def query(row, saved_only):
         return {

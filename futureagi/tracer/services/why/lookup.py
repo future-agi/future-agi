@@ -774,12 +774,17 @@ def _create(project, query: dict, plan: dict, topics: dict) -> dict:
     against = query["against"]
     if against is not None:
         del body["compare"]
+        length, whole = query["end"] - query["start"], query["end"] - against
+        # A day or two is read by the hour, as its page asks it.
+        by_hour = length < 3 * DAY and whole <= FIT_SPAN
         body.update(
             start=_iso(against),
             split_at=_iso(query["start"]),
             end=_iso(query["end"]),
-            bucket="day" if query["end"] - against >= 3 * DAY else "hour",
+            bucket="hour" if by_hour else "day",
         )
+        if query["against_end"] is not None:
+            body["before_end"] = _iso(query["against_end"])
     topic = topics.get(query["topic_id"]) if query["topic_id"] else None
     if topic is not None:
         body["metric"].update(
@@ -851,6 +856,10 @@ def _query(raw: object) -> dict | None:
     against = _utc(raw.get("against")) if kind == TOPIC_MEASURE else None
     if against is not None and not end - STRETCHES <= against < start:
         against = None
+    # Where those days end, when that is before the window starts.
+    against_end = _utc(raw.get("against_end")) if against is not None else None
+    if against_end is not None and not against < against_end < start:
+        against_end = None
     start = max(start, end - MAX_WINDOW)
     topic_id = raw.get("topic_id")
     moved = raw.get("moved")
@@ -865,6 +874,7 @@ def _query(raw: object) -> dict | None:
         # Which way the caller says the number moved, when it does.
         "moved": moved if moved in DIRECTIONS else None,
         "against": against,
+        "against_end": against_end,
         # Answered from the saved explanations alone: a number that held
         # can still have one (normal ups and downs), but no move to time.
         "saved_only": raw.get("saved_only") is True,
@@ -882,6 +892,8 @@ def _cache_key(project, query: dict) -> str:
         "moved": query["moved"],
         "against": _iso(_hour_floor(query["against"])) if query["against"] else None,
     }
+    if query["against_end"]:
+        asked["against_end"] = _iso(_hour_floor(query["against_end"]))
     # A saved-only miss is not the timed answer of the same number.
     if query.get("saved_only"):
         asked["saved_only"] = True
