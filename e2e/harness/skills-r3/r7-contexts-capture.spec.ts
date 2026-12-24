@@ -5,9 +5,14 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join } from 'node:path';
-import { test, expect } from '../../lib/scope-actors';
+import { test, expect as baseExpect } from '../../lib/scope-actors';
 import { E2E } from '../../lib/env';
 import { authInitScript } from '../../lib/auth';
+
+// One navigation's first paint on the CI stack (e2e/README.md "UI_READY"). page.setDefaultTimeout
+// covers actions and navigations only; an assertion after a page load needs the same budget.
+const UI_READY = 60_000;
+const expect = baseExpect.configure({ timeout: UI_READY });
 
 // Cloud-only screenshot fixture, not a catalogued flow or measured driver.
 test('R7 context surface states', async ({ browser, request, scopeActors }) => {
@@ -29,7 +34,7 @@ test('R7 context surface states', async ({ browser, request, scopeActors }) => {
   await context.addInitScript(id => sessionStorage.setItem('workspaceOrgId', id), actor.organizationId);
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   const page = await context.newPage();
-  page.setDefaultTimeout(60_000);
+  page.setDefaultTimeout(UI_READY);
   const output = `${process.cwd()}/r7-context-shots-critic-fix`;
   await mkdir(output, { recursive: true });
   const shot = async (name: string) => {
