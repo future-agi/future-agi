@@ -8,6 +8,11 @@ import SpendLimitCard from "../SpendLimitCard";
 const mocks = vi.hoisted(() => ({
   get: vi.fn(),
   put: vi.fn(),
+  orgLevel: 15,
+}));
+
+vi.mock("src/contexts/OrganizationContext", () => ({
+  useOrganization: () => ({ orgLevel: mocks.orgLevel }),
 }));
 
 vi.mock("src/utils/axios", () => ({
@@ -15,7 +20,14 @@ vi.mock("src/utils/axios", () => ({
     get: (...args) => mocks.get(...args),
     put: (...args) => mocks.put(...args),
   },
-  endpoints: {},
+  endpoints: {
+    settings: {
+      v2: {
+        deploymentInfo: "/usage/v2/deployment-info/",
+        budgets: "/usage/v2/budgets/",
+      },
+    },
+  },
 }));
 
 vi.mock("notistack", async (importOriginal) => {
@@ -42,6 +54,7 @@ function renderCard() {
 describe("SpendLimitCard", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.orgLevel = 15;
   });
 
   it("allows clearing an existing monthly spend limit by emptying the field and saving", async () => {
@@ -152,5 +165,237 @@ describe("SpendLimitCard", () => {
       "Monthly spend limit updated",
       { variant: "success" },
     );
+  });
+
+  const usual = { hard_cap_usd: null, alert_thresholds: [50, 80, 100] };
+
+  it("names the early warnings of the saved limit", async () => {
+    mocks.get.mockResolvedValue({
+      data: {
+        result: {
+          hard_cap_usd: 40,
+          alert_thresholds: [50, 80, 100],
+          default: usual,
+        },
+      },
+    });
+
+    renderCard();
+
+    expect(
+      await screen.findByText(
+        "Early warnings are set at 50% and 80% of this limit.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Warn at/ })).toBeNull();
+  });
+
+  const noWarning = {
+    hard_cap_usd: 40,
+    alert_thresholds: [100],
+    default: usual,
+  };
+
+  // What the server has now: the limit, and its row in the budgets list.
+  function serve(limit, { action = "pause", ...row } = {}) {
+    mocks.get.mockImplementation(async (url) => ({
+      data: {
+        result: url.includes("/budgets/")
+          ? {
+              budgets: [
+                { name: "My own", action: "pause", is_active: true },
+                ...(limit.hard_cap_usd == null
+                  ? []
+                  : [
+                      {
+                        name: "Spend limit (hard cap)",
+                        is_active: true,
+                        action,
+                        ...row,
+                      },
+                    ]),
+              ],
+            }
+          : limit,
+      },
+    }));
+    mocks.put.mockImplementation(async (_, body) => {
+      const saved = { ...limit, ...body };
+      serve(saved, { action });
+      return { data: { result: saved } };
+    });
+  }
+  const warnButton = () => screen.findByRole("button", { name: /^Warn at/ });
+  const noButton = () =>
+    expect(screen.queryByRole("button", { name: /^Warn at/ })).toBeNull();
+  const NOTHING_ADDED = [
+    "The limit was changed after this page was opened. No warnings were added.",
+    { variant: "info" },
+  ];
+
+  it("adds the usual warnings and keeps an amount that changed after the page was read", async () => {
+    serve(noWarning);
+    renderCard();
+    const button = await screen.findByRole("button", {
+      name: "Warn at 50% and 80%",
+    });
+    expect(
+      screen.getByText("No early warning is set for this limit."),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText("Monthly hard cap (USD)")).toHaveValue("40");
+
+    // Somebody raised the limit meanwhile. The server keeps what is left out.
+    serve({ ...noWarning, hard_cap_usd: 100 });
+    fireEvent.click(button);
+
+    expect(
+      await screen.findByText(
+        "Early warnings are set at 50% and 80% of this limit.",
+      ),
+    ).toBeInTheDocument();
+    expect(mocks.put.mock.calls).toEqual([
+      ["/usage/v2/spend-limit/", { alert_thresholds: [50, 80, 100] }],
+    ]);
+    expect(screen.getByLabelText("Monthly hard cap (USD)")).toHaveValue("100");
+    expect(enqueueSnackbar.mock.calls).toEqual([
+      ["Early warnings added", { variant: "success" }],
+    ]);
+  });
+
+  it.each([
+    ["is set to notices only", { action: "notify" }],
+    ["is switched off", { is_active: false }],
+  ])(
+    "offers no button for a limit that %s, which saving warnings would turn into a pause",
+    async (_, row) => {
+      serve(noWarning, row);
+      renderCard();
+
+      expect(
+        await screen.findByText("No early warning is set for this limit."),
+      ).toBeInTheDocument();
+      await waitFor(() =>
+        expect(mocks.get).toHaveBeenCalledWith("/usage/v2/budgets/"),
+      );
+      noButton();
+    },
+  );
+
+  it.each([
+    [
+      "set the limit to notices only",
+      () => serve(noWarning, { action: "notify" }),
+    ],
+    [
+      "chose other warnings",
+      () => serve({ ...noWarning, alert_thresholds: [25, 90, 100] }),
+    ],
+    [
+      "removed the limit",
+      () => serve({ ...usual, alert_thresholds: [], default: usual }),
+    ],
+  ])("saves nothing when somebody %s meanwhile", async (_, change) => {
+    serve(noWarning);
+    renderCard();
+    const button = await warnButton();
+
+    change();
+    fireEvent.click(button);
+
+    await waitFor(() =>
+      expect(enqueueSnackbar.mock.calls).toEqual([NOTHING_ADDED]),
+    );
+    expect(mocks.put).not.toHaveBeenCalled();
+    await waitFor(noButton);
+  });
+
+  it("sends one request for two presses", async () => {
+    serve(noWarning);
+    renderCard();
+    const button = await warnButton();
+
+    fireEvent.click(button);
+    fireEvent.click(button);
+
+    await waitFor(() => expect(enqueueSnackbar).toHaveBeenCalled());
+    expect(mocks.put).toHaveBeenCalledTimes(1);
+  });
+
+  it("saves nothing and shows the reason when the limit cannot be read again", async () => {
+    serve(noWarning);
+    renderCard();
+    const button = await warnButton();
+
+    mocks.get.mockRejectedValue(new Error("offline"));
+    fireEvent.click(button);
+
+    expect(await screen.findByText("offline")).toBeVisible();
+    expect(mocks.put).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Monthly hard cap (USD)")).toHaveValue("40");
+    await waitFor(() => expect(button).toBeEnabled());
+  });
+
+  it("shows why the server refused the warnings and reads the limit again", async () => {
+    serve(noWarning);
+    const { invalidateSpy } = renderCard();
+    const button = await warnButton();
+
+    mocks.put.mockRejectedValue({
+      response: { data: { result: "Set a hard cap first." } },
+    });
+    fireEvent.click(button);
+
+    expect(await screen.findByText("Set a hard cap first.")).toBeVisible();
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: ["v2-spend-limit"],
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["v2-budgets"] });
+  });
+
+  it("offers a member no button that the server refuses", async () => {
+    mocks.orgLevel = 3;
+    serve(noWarning);
+    renderCard();
+
+    expect(
+      await screen.findByText("No early warning is set for this limit."),
+    ).toBeInTheDocument();
+    noButton();
+  });
+
+  it.each([[[100]], [[50, 80, 100]]])(
+    "claims no warning where notices are not sent (%s)",
+    async (thresholds) => {
+      mocks.get.mockImplementation(async (url) => ({
+        data: {
+          result: url.includes("deployment-info")
+            ? { budget_notices_delivered: false }
+            : { ...noWarning, alert_thresholds: thresholds },
+        },
+      }));
+      renderCard();
+
+      await screen.findByLabelText("Monthly hard cap (USD)");
+      await waitFor(() =>
+        expect(screen.queryByText(/early warning/i)).toBeNull(),
+      );
+    },
+  );
+
+  it.each([
+    ["no limit", { hard_cap_usd: null, alert_thresholds: [] }],
+    [
+      "a contract's cap",
+      { hard_cap_usd: 40, alert_thresholds: [], source: "contract" },
+    ],
+  ])("says nothing about warnings for %s", async (_, limit) => {
+    mocks.get.mockResolvedValue({
+      data: { result: { ...limit, default: usual } },
+    });
+
+    renderCard();
+
+    await screen.findByLabelText("Monthly hard cap (USD)");
+    expect(screen.queryByText(/early warning/i)).toBeNull();
   });
 });

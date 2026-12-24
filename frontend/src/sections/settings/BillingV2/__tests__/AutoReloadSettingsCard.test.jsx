@@ -5,6 +5,11 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 const mockGet = vi.fn();
 const mockPut = vi.fn();
 const mockSnackbar = vi.fn();
+const org = vi.hoisted(() => ({ level: 15 }));
+
+vi.mock("src/contexts/OrganizationContext", () => ({
+  useOrganization: () => ({ orgLevel: org.level }),
+}));
 
 vi.mock("src/utils/axios", () => ({
   default: {
@@ -55,7 +60,53 @@ const MOCK_AUTO_RELOAD_OFF = {
 describe("AutoReloadSettingsCard", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    org.level = 15;
     mockGet.mockResolvedValue(MOCK_AUTO_RELOAD_OFF);
+  });
+
+  // The server refuses a change by a Member; the card says so from the start.
+  it.each([
+    [3, "shows a Member every control, disabled, with the reason"],
+    [8, "lets an Admin change it"],
+  ])("level %i: %s", async (level) => {
+    org.level = level;
+    mockGet.mockResolvedValue({
+      data: {
+        result: {
+          ...MOCK_AUTO_RELOAD_OFF.data.result,
+          enabled: true,
+          threshold_usd: 5,
+          amount_usd: 25,
+        },
+      },
+    });
+    const { default: AutoReloadSettingsCard } = await import(
+      "../AutoReloadSettingsCard"
+    );
+    renderWithQuery(<AutoReloadSettingsCard />);
+
+    const reason =
+      "Only an organization Owner or Admin can change automatic credit reload.";
+    const toggle = await screen.findByLabelText(
+      "Enable automatic credit reload",
+    );
+    const save = screen.getByRole("button", {
+      name: "Save auto-reload settings",
+    });
+    const controls = [
+      toggle,
+      save,
+      screen.getByLabelText("Reload when balance is at or below (USD)"),
+      screen.getByLabelText("Auto-reload amount (USD)"),
+      screen.getByLabelText("Authorize automatic credit reload"),
+    ];
+    expect(controls.map((control) => control.disabled)).toEqual(
+      controls.map(() => level === 3),
+    );
+    expect(screen.queryAllByText(reason)).toHaveLength(level === 3 ? 1 : 0);
+    if (level !== 3) return;
+    expect(toggle).toHaveAccessibleDescription(reason);
+    expect(save).toHaveAccessibleDescription(reason);
   });
 
   it("blocks saving enabled auto-reload until consent is checked, then persists via PUT", async () => {

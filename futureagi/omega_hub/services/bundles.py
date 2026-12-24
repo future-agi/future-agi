@@ -207,5 +207,8 @@ def readme_of(files: dict[str, dict[str, bytes]]) -> str:
 
 def file_bytes(files: dict[str, dict[str, bytes]], path: str) -> bytes | None:
     if path.startswith("source/"):
-        return files["source"].get(path[len("source/") :])
+        found = files["source"].get(path[len("source/") :])
+        if found is not None:
+            return found
+    # An entry may have a folder of its own that is named source/.
     return files["entry"].get(path)
