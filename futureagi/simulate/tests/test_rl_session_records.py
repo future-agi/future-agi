@@ -680,6 +680,7 @@ class TestRlAccessScreen:
         body = read()
         assert body["rl_available"] is True
         assert body["reason"] is None
+        assert body["unavailable_reason"] is None
         serializer = RlAccessResponseSerializer(data=body)
         assert serializer.is_valid(), serializer.errors
         assert set(serializer.validated_data["lock"]) >= {
@@ -698,6 +699,7 @@ class TestRlAccessScreen:
         voice = read()
         assert voice["rl_available"] is False
         assert voice["reason"] == rl_sessions._VOICE_RL_REFUSAL
+        assert voice["unavailable_reason"] == "voice"
         monkeypatch.undo()
 
         # Computer-use / live-site environment refused with cua_rl_refusal reason.
@@ -712,6 +714,16 @@ class TestRlAccessScreen:
         cua = read()
         assert cua["rl_available"] is False
         assert cua["reason"] == cua_msg
+        assert cua["unavailable_reason"] == "live_site"
+        monkeypatch.undo()
+        monkeypatch.setattr(
+            rl_sessions.rl_built,
+            "cua_rl_refusal",
+            lambda _env: HostedHarnessError(
+                "environment_cua_uncertified", "not certified", status_code=409
+            ),
+        )
+        assert read()["unavailable_reason"] == "cua_uncertified"
         monkeypatch.undo()
 
         # Built (TREE_V1) lock refusal surfaced, matching _built_locks/_built_playable.
@@ -737,9 +749,17 @@ class TestRlAccessScreen:
         unbuilt = read()
         assert unbuilt["rl_available"] is False
         assert unbuilt["reason"] == not_built.message
+        assert unbuilt["unavailable_reason"] == "not_built"
         # Second read hits cache instead of calling rl_built.refusal again.
-        assert read()["rl_available"] is False
+        assert read()["unavailable_reason"] == "not_built"
         assert calls == 1
+        cache.clear()
+        compose = HostedHarnessError(
+            "environment_compose_unsupported", "a compose app", status_code=422
+        )
+        monkeypatch.setattr(rl_sessions.rl_built, "refusal", lambda _lock: compose)
+        assert read()["unavailable_reason"] == "compose_unsupported"
+        assert RlAccessResponseSerializer(data=read()).is_valid()
         # Retryable refusal and unexpected storage error are skipped on rl-access GET.
         cache.clear()
         transient = HostedHarnessError(
@@ -765,6 +785,8 @@ class TestRlAccessScreen:
         assert no_lock["lock"] is None
         assert no_lock["rl_available"] is False
         assert no_lock["reason"] == rl_sessions._UNLOCKED_RL_REFUSAL
+        assert no_lock["unavailable_reason"] == "not_locked"
+        assert RlAccessResponseSerializer(data=no_lock).is_valid()
 
         # Nullable serializer contracts accept null values.
         unlocked = RlAccessResponseSerializer(
