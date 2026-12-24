@@ -94623,6 +94623,17 @@ export interface AddonPostResponseApi {
   result: AddonPostResultApi;
 }
 
+export type AddonPreviewV2RequestApiAddon =
+  (typeof AddonPreviewV2RequestApiAddon)[keyof typeof AddonPreviewV2RequestApiAddon];
+
+export const AddonPreviewV2RequestApiAddon = {
+  security_pack: "security_pack",
+} as const;
+
+export interface AddonPreviewV2RequestApi {
+  addon: AddonPreviewV2RequestApiAddon;
+}
+
 export interface AutoReloadSettingsV2RequestApi {
   enabled: boolean;
   threshold_usd?: string;

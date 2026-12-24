@@ -170383,6 +170383,41 @@
             },
             "parameters": []
         },
+        "/usage/v2/addon/preview/": {
+            "post": {
+                "operationId": "usage_v2_addon_preview_create",
+                "description": "POST /usage/v2/addon/preview/ {addon}: the exact charge of adding the\nSecurity Pack now, for the person to agree to before it is added. Reads",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/AddonPreviewV2Request"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AddonPreviewV2Request"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "usage"
+                ],
+                "x-runtime-request-validation": true
+            },
+            "parameters": []
+        },
         "/usage/v2/auto-reload/": {
             "get": {
                 "operationId": "usage_v2_auto-reload_list",
@@ -170936,7 +170971,7 @@
         "/usage/v2/invoices/": {
             "get": {
                 "operationId": "usage_v2_invoices_list",
-                "description": "Get invoice history for the billing page (local month-close rows merged\nwith Stripe subscription/proration invoices).",
+                "description": "Get invoice history for the billing page (local month-close rows merged\nwith Stripe subscription/proration invoices, and card payments for credits).",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -170997,7 +171032,7 @@
         "/usage/v2/invoices/{invoice_id}/": {
             "get": {
                 "operationId": "usage_v2_invoices_read",
-                "description": "Get invoice detail with line items (local UUID or Stripe ``in_...`` id).",
+                "description": "Get invoice detail with line items (local UUID, Stripe ``in_...`` id, or\nthe id of a card payment for credits).",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -417050,6 +417085,21 @@
                 },
                 "result": {
                     "$ref": "#/definitions/AddonPostResult"
+                }
+            }
+        },
+        "AddonPreviewV2Request": {
+            "required": [
+                "addon"
+            ],
+            "type": "object",
+            "properties": {
+                "addon": {
+                    "title": "Addon",
+                    "type": "string",
+                    "enum": [
+                        "security_pack"
+                    ]
                 }
             }
         },
