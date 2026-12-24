@@ -74,6 +74,8 @@ describe("a maintainer restores an entry on its page", () => {
     expect(await screen.findByTestId("hub-tombstone")).toHaveTextContent(
       "it breaks the Hub rules",
     );
+    expect(await screen.findByTestId("hub-restore-button")).toBeInTheDocument();
+    expect(screen.queryByTestId("hub-restore-for-publisher")).toBeNull();
     await restore();
     await waitFor(() =>
       expect(screen.queryByTestId("hub-tombstone")).toBeNull(),
@@ -85,13 +87,13 @@ describe("a maintainer restores an entry on its page", () => {
     serve("removed", "unlisted", "listed");
     open();
     await restore();
-    expect(await screen.findByTestId("hub-restore-unlisted")).toHaveTextContent(
-      "The removal is undone. The publisher had unlisted this entry before, so it is not public. Restore it once more to list it.",
+    expect(
+      await screen.findByTestId("hub-restore-for-publisher"),
+    ).toHaveTextContent(
+      "This entry is off the Hub because its publisher wanted that, not because it breaks a rule. Restore it only when they want it public again.",
     );
-    await waitFor(() =>
-      expect(screen.getByTestId("hub-tombstone")).toHaveTextContent(
-        "Removed at the publisher's request.",
-      ),
+    expect(screen.getByTestId("hub-tombstone")).toHaveTextContent(
+      "Removed at the publisher's request.",
     );
     await restore();
     expect(await screen.findByTestId("hub-more-button")).toBeInTheDocument();
