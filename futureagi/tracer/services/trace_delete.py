@@ -56,16 +56,16 @@ class DeleteUnavailable(Exception):
 def can_delete_traces(user, project) -> bool:
     """Whether ``user`` may delete ``project``'s traces from the Observe UI.
 
-    The person needs a live organization membership that is not Viewer and,
-    when the project belongs to a workspace, write access there (an
-    organization Owner or Admin, or a Workspace Admin or Member). Viewers
-    read traces but never delete them.
+    The person needs a live organization membership. For a project in a
+    workspace, the workspace write check decides: an organization Owner or
+    Admin, or a Workspace Admin or Member whatever the organization level, may
+    delete; a Workspace Viewer or a non-member may not. For a project with no
+    workspace, an organization Viewer is refused.
 
-    The organization role is read live, exactly as API-key admission reads it
-    (``api_key_policy.live_membership`` and ``membership_role``), so this rule
-    and the public API's write admission cannot drift apart. The workspace
-    level uses ``User.can_write_to_workspace``, the check session writes go
-    through; key admission has no workspace-level rule to share.
+    The organization membership and role are read live, exactly as API-key
+    admission reads them (``api_key_policy.live_membership`` and
+    ``membership_role``). The workspace level uses
+    ``User.can_write_to_workspace``, the check session writes go through.
     """
     try:
         from accounts.api_key_policy import live_membership, membership_role
@@ -96,10 +96,13 @@ def can_delete_traces(user, project) -> bool:
     membership = live_membership(user.pk, project.organization_id)
     if membership is None:
         return False
-    if membership_role(membership) == OrganizationRoles.MEMBER_VIEW_ONLY:
-        return False
     workspace = project.workspace
-    return workspace is None or user.can_write_to_workspace(workspace)
+    allowed: bool
+    if workspace is not None:
+        allowed = bool(user.can_write_to_workspace(workspace))
+    else:
+        allowed = membership_role(membership) != OrganizationRoles.MEMBER_VIEW_ONLY
+    return allowed
 
 
 def max_delete_spans() -> int:
