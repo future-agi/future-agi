@@ -30,6 +30,7 @@ test('GW-E2E-088: An ended batch job says until when its results can be read', {
     ],
     browserChecks: [
       'the job window says until when the results can be read, with that time',
+      'it says that the batch failed because every request in it failed',
       'the Batch API card says where batches are kept and for how long',
     ],
   }),
@@ -43,7 +44,7 @@ test('GW-E2E-088: An ended batch job says until when its results can be read', {
     extraHTTPHeaders: { Authorization: `Bearer ${key.key}` },
   });
   try {
-    // No provider is needed: a request that fails ends the batch as well.
+    // No provider is needed: a batch whose requests all fail ends as well.
     const submitted = await gateway.post(BATCHES, {
       data: { requests: [{ model: `${name}-model`, messages: [{ role: 'user', content: 'hello' }] }] },
     });
@@ -53,7 +54,7 @@ test('GW-E2E-088: An ended batch job says until when its results can be read', {
     await expect.poll(async () => {
       ended = (await (await gateway.get(`${BATCHES}/${id}`)).json()) as Batch;
       return ended.status;
-    }, POLL.ASYNC_JOB).toBe('completed');
+    }, POLL.ASYNC_JOB).toBe('failed');
     const until = Date.parse(ended?.expires_at ?? '');
     expect(until).toBeGreaterThan(Date.now());
 
@@ -65,6 +66,7 @@ test('GW-E2E-088: An ended batch job says until when its results can be read', {
     const job = page.getByRole('dialog', { name: /Batch details/ });
     const line = job.getByText(/^Results can be read until/);
     await expect(line).toBeVisible({ timeout: UI_READY });
+    await expect(job.getByText('Batch failed. Every request in it failed. The results below say why.')).toBeVisible();
     expect(Date.parse(await line.locator('time').getAttribute('datetime') ?? '')).toBe(until);
 
     await job.getByRole('button', { name: 'Close', exact: true }).click();

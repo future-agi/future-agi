@@ -133,6 +133,24 @@ describe("Batch jobs: why a batch ended early", () => {
     );
   });
 
+  it("says that every request failed, when that is the reason", async () => {
+    mount(
+      ended({
+        status: "failed",
+        summary: { completed: 0, failed: 2, cancelled: 0 },
+        results: [0, 1].map((index) => ({
+          index,
+          status: "error",
+          error: "Provider not reached",
+        })),
+      }),
+    );
+    const alert = await within(await details()).findByRole("alert");
+    expect(alert).toHaveTextContent(
+      "Batch failed. Every request in it failed. The results below say why.",
+    );
+  });
+
   it.each([
     ["delegation_member_removed", /no longer a member of the organization/],
     ["delegation_grant_revoked", /was withdrawn/],

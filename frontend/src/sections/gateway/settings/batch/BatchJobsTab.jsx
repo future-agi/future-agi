@@ -85,6 +85,9 @@ const BATCH_INTRO =
 const BATCH_SUBMIT_OFF =
   "Batch submission from the console is not available yet.";
 
+const ALL_FAILED =
+  "Every request in it failed. The results below say why.";
+
 const SAMPLE_REQUEST = {
   model: "gpt-5-mini",
   messages: [{ role: "user", content: "Say hello in one sentence." }],
@@ -849,6 +852,8 @@ const BatchDetailDialog = ({
     batch?.status === "failed";
   const hasProgress =
     batch?.total > 0 && summary?.completed != null && summary?.failed != null;
+  // The gateway gives no reason of its own when each request ended in an error.
+  const allFailed = batch?.total > 0 && summary?.failed === batch.total;
 
   return (
     <ClosableDialog
@@ -932,7 +937,9 @@ const BatchDetailDialog = ({
                 work.
               </Alert>
             ) : batch.status === "failed" ? (
-              <Alert severity="error">Batch failed. {reportedError}</Alert>
+              <Alert severity="error">
+                Batch failed. {reportedError || (allFailed && ALL_FAILED)}
+              </Alert>
             ) : reportedError ? (
               <Alert severity="warning">{reportedError}</Alert>
             ) : !batch.status ? (

@@ -78,7 +78,8 @@ match the new ones.
 - "Storage" is a sentence for each place, not only for memory: for Redis the card
   showed the bare word.
 - A batch that the gateway ended early says why, for example that the gateway
-  stopped while it ran. Before, it read "Batch failed." and nothing else.
+  stopped while it ran. One whose requests all failed says that. Before, both
+  read "Batch failed." and nothing else.
 - `GET /agentcc/gateways/{id}/config/` has `batch.result_retention_s`, and the
   API contract of `get-batch` names `expires_at` and `error_code`, which the
   gateway already sent.
