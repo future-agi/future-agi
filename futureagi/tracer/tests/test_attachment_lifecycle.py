@@ -257,9 +257,7 @@ def test_300_sequential_uploads_never_throttle_after_settle(
     total = 0
     while total < uploads_total:
         size = (
-            1
-            if total in (0, uploads_total - 1)
-            else min(16, uploads_total - 1 - total)
+            1 if total in (0, uploads_total - 1) else min(16, uploads_total - 1 - total)
         )
         batch = []
         shards = Counter()
