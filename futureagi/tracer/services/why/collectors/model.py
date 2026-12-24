@@ -92,19 +92,28 @@ def _speech_rows(project, start, end, run, partial=None) -> list[dict]:
 def _speech_events(rows, start) -> tuple[str, list[dict]]:
     """The origin of the first speech part any span names, and an event for
     each speech model new in the window, named by its model: "nova-3-medical"
-    (the provider shows in its ref and diff)."""
+    (the provider shows in its ref and diff), or by both when it took another
+    one's place, as an LLM model's switch is (``_changes``)."""
     origin, found = "", []
     for part, (_, _, part_origin, words) in SPEECH.items():
         key_of = _speech_key(part)
         if not any(key_of(row) for row in rows):
             continue
         origin = origin or part_origin
-        for key, first, ramp in lanes.appeared(rows, key_of, start):
-            model = key.split("/", 1)[-1]
+        new = lanes.appeared(rows, key_of, start)
+        stopped, _ = lanes.switched(rows, key_of, start - lanes.HANDOVER)
+        arrived = [(key, first) for key, first, _ in new]
+        took_over = lanes.handed_over(rows, key_of, arrived, stopped)
+        for key, first, ramp in new:
+            label, diff = key.split("/", 1)[-1], {"part": part, "words": words}
+            replaced = took_over.get((key, first))
+            if replaced is not None:
+                label = switch_name(replaced[0], key)
+                diff["replaces"] = replaced[0]
             event = lanes.event(
-                "model", f"{part}:{key}", first, model, part_origin, key, ramp
+                "model", f"{part}:{key}", first, label, part_origin, key, ramp
             )
-            event["diff"] = {"part": part, "words": words, "model": key}
+            event["diff"] = {**diff, "model": key}
             found.append(event)
     return origin, found
 

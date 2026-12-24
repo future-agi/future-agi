@@ -501,6 +501,37 @@ def test_a_new_speech_to_text_model_is_a_model_event():
     assert not explanations._named_version(event)
 
 
+def test_a_speech_model_that_takes_anothers_place_is_one_change():
+    """A voice agent moved from one speech-to-text model to another between
+    two hours: named by both, as an LLM model's switch is, so the charts mark
+    its day, and still never compared as one. The voice stayed."""
+    from tracer.services.why import explanations
+
+    first = H0 - timedelta(days=10)
+    speech = [
+        srow(
+            first + timedelta(hours=hour),
+            10,
+            stt="nova-2" if hour < 150 else "nova-3",
+            tts="aura-2",
+        )
+        for hour in range(240)
+    ]
+    start = first.replace(tzinfo=UTC)
+    _, [event] = model.collect(
+        Project(), start + 3 * DAY, start + 10 * DAY, speech_reads([], speech)
+    )
+    assert event["label"] == "nova-2 → nova-3"
+    assert event["at"] == start + timedelta(hours=150)
+    assert event["diff"] == {
+        "part": model.STT,
+        "words": "speech-to-text",
+        "replaces": "deepgram/nova-2",
+        "model": "deepgram/nova-3",
+    }
+    assert model.is_speech(event) and not explanations._comparable(event)
+
+
 def test_voice_calls_alone_connect_the_model_lane():
     speech = [srow(EARLIER, 5, tts="aura-2"), srow(H1, 5, tts="aura-2")]
     origin, found = model.collect(Project(), *window(), speech_reads([], speech))
