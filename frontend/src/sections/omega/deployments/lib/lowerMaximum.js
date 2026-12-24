@@ -14,6 +14,10 @@ export const cannotBeAsked = (error) =>
 
 const isCount = (value) => Number.isSafeInteger(value) && value >= 0;
 
+/** Whether the server could count what is stored; it says null when not. */
+const isCounted = ({ conversations, runs }) =>
+  isCount(conversations) && isCount(runs);
+
 const counted = (n, one) =>
   n ? `${n.toLocaleString("en-US")} ${one}${n === 1 ? "" : "s"}` : "";
 
@@ -37,7 +41,7 @@ export function noWayBack(replicaCap, from) {
  * counting what was deleted since.
  */
 function storedSentence({ conversations, runs }, to) {
-  const known = isCount(conversations) && isCount(runs);
+  const known = isCounted({ conversations, runs });
   if (known && conversations + runs === 0) return "";
   const started = [counted(conversations, "conversation"), counted(runs, "run")]
     .filter(Boolean)
@@ -49,16 +53,21 @@ function storedSentence({ conversations, runs }, to) {
   return `${what} What is stored there cannot be opened while the maximum is ${to}.`;
 }
 
-/** Whether, and how, it can be opened again. The page may not know every limit. */
-function laterSentence(stored, replicaCap, from) {
+/**
+ * Whether, and how, it can be opened again. The page says how only when it
+ * knows a limit that allows it and the server could count what is there.
+ */
+function laterSentence(stored, known, replicaCap, from) {
   const closed = noWayBack(replicaCap, from);
   if (closed)
     return stored
       ? `Nothing is deleted. ${closed}: what is stored on replicas above ${replicaCap.cap} cannot be opened again until that changes.`
       : `${closed}.`;
   if (!stored) return "";
+  if (!known || (replicaCap?.cap ?? null) === null)
+    return "Nothing is deleted.";
   const who =
-    replicaCap?.from === "plan"
+    replicaCap.from === "plan"
       ? "your plan and this server allow"
       : "this server allows";
   return `Nothing is deleted: it can be opened again with a maximum of ${from}, as long as ${who} that many.`;
@@ -81,7 +90,7 @@ function callsSentence({ calls }) {
 export function lowerMaximumQuestion({ name, from, to, detail, replicaCap }) {
   const numbers = detail ?? {};
   const stored = storedSentence(numbers, to);
-  const later = laterSentence(stored, replicaCap, from);
+  const later = laterSentence(stored, isCounted(numbers), replicaCap, from);
   const calls = callsSentence(numbers);
   const off = `Replicas above ${to} will be switched off.`;
   return {
