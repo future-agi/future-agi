@@ -1,7 +1,10 @@
 import React from "react";
+import PropTypes from "prop-types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useQueryClient } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -9,7 +12,10 @@ import {
   within,
 } from "src/utils/test-utils";
 import SecurityConfigTab from "./SecurityConfigTab";
-import { useGatewayConfig } from "../providers/hooks/useGatewayConfig";
+import {
+  GATEWAY_CONFIG_QUERY_KEY,
+  useGatewayConfig,
+} from "../providers/hooks/useGatewayConfig";
 
 const { get, post, access } = vi.hoisted(() => ({
   get: vi.fn(),
@@ -35,18 +41,31 @@ vi.mock("src/contexts/OrganizationContext", () => ({
   useOrganization: () => ({ orgLevel: access.level }),
 }));
 
-// As the editor renders the tab: with the gateway config it reads.
-function Tab() {
+// As the editor renders the tab: with the gateway config it reads. `kept` is a
+// config that the page read half a minute before.
+function Tab({ kept, onFindGateway }) {
+  const queryClient = useQueryClient();
+  React.useState(() => {
+    if (kept) {
+      queryClient.setQueryData(
+        [GATEWAY_CONFIG_QUERY_KEY, "gw-1"],
+        kept.data.result,
+        { updatedAt: Date.now() - 30000 },
+      );
+    }
+  });
   return (
     <SecurityConfigTab
       privacy={{}}
       onPrivacyChange={vi.fn()}
       onIpAclChange={vi.fn()}
       onToolPolicyChange={vi.fn()}
-      gatewayConfigQuery={useGatewayConfig("gw-1")}
+      gatewayConfigQuery={useGatewayConfig(onFindGateway ? null : "gw-1")}
+      onFindGateway={onFindGateway}
     />
   );
 }
+Tab.propTypes = { kept: PropTypes.object, onFindGateway: PropTypes.func };
 
 const applied = (mode, logging = { request_logging: mode !== "off" }) => ({
   data: { result: { gateway_log_storage_mode: mode, logging } },
@@ -58,6 +77,15 @@ const choose = (label) => {
   fireEvent.click(within(screen.getByRole("listbox")).getByText(label));
 };
 const OFF = "Off: do not store request logs";
+const NOTHING = /This gateway does not log requests/;
+// An answer that comes when `send` is called.
+const later = () => {
+  let send;
+  const answer = new Promise((resolve) => {
+    send = resolve;
+  });
+  return [answer, (value) => act(async () => send(value))];
+};
 
 describe("SecurityConfigTab gateway request log storage", () => {
   beforeEach(() => {
@@ -116,6 +144,85 @@ describe("SecurityConfigTab gateway request log storage", () => {
     expect(select()).toHaveTextContent("Raw gateway logs");
   });
 
+  it("asks again when it opens, and shows no mode before the answer", async () => {
+    const [answer, send] = later();
+    get.mockReturnValueOnce(answer);
+    render(<Tab kept={applied("off")} />);
+    expect(select()).not.toHaveTextContent(OFF);
+    expect(select()).toHaveAttribute("aria-disabled", "true");
+    expect(
+      section().getByText("Reading the mode that is applied."),
+    ).toBeInTheDocument();
+    await send(applied("raw_050"));
+    await waitFor(() => expect(select()).toHaveTextContent("Raw gateway logs"));
+    expect(select()).not.toHaveAttribute("aria-disabled", "true");
+    expect(get).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends the mode that is shown when it is chosen", async () => {
+    get.mockResolvedValue(applied("off"));
+    post.mockResolvedValue({ data: { status: true } });
+    render(<Tab />);
+    await waitFor(() => expect(select()).toHaveTextContent(OFF));
+    choose(OFF);
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith("/usage/v2/retention/update/", {
+        gateway_log_storage_mode: "off",
+      }),
+    );
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not say that nothing is stored while storage is turned on", async () => {
+    const [saved, answerSave] = later();
+    const [read, answerRead] = later();
+    get.mockResolvedValueOnce(applied("off"));
+    get.mockReturnValueOnce(read);
+    post.mockReturnValue(saved);
+    render(<Tab />);
+    await waitFor(() => expect(select()).toHaveTextContent(OFF));
+    choose("Raw gateway logs");
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    expect(select()).toHaveTextContent("Raw gateway logs");
+    expect(section().queryByText(NOTHING)).toBeNull();
+    await answerSave({ data: { status: true } });
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+    expect(section().queryByText(NOTHING)).toBeNull();
+    await answerRead(applied("raw_050"));
+    await waitFor(() =>
+      expect(select()).not.toHaveAttribute("aria-disabled", "true"),
+    );
+    expect(select()).toHaveTextContent("Raw gateway logs");
+    expect(section().queryByText(NOTHING)).toBeNull();
+  });
+
+  it("does not report a mode it could not read again as updated", async () => {
+    get.mockResolvedValueOnce(applied("off"));
+    get.mockRejectedValue(new Error("unavailable"));
+    post.mockResolvedValue({ data: { status: true } });
+    render(<Tab />);
+    await waitFor(() => expect(select()).toHaveTextContent(OFF));
+    choose("Raw gateway logs");
+    expect(
+      await section().findByText("The log storage mode could not be read."),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(enqueueSnackbar).toHaveBeenCalledTimes(1));
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "Gateway request log storage saved, but the applied mode could not be read again",
+      { variant: "warning" },
+    );
+  });
+
+  it("says so when there is no gateway to ask, and looks for it on request", () => {
+    const find = vi.fn();
+    render(<Tab onFindGateway={find} />);
+    expect(section().getByText(/No gateway was found/)).toBeInTheDocument();
+    expect(section().queryByRole("combobox")).toBeNull();
+    fireEvent.click(section().getByRole("button", { name: "Try again" }));
+    expect(find).toHaveBeenCalledTimes(1);
+    expect(get).not.toHaveBeenCalled();
+  });
+
   it("goes back to the applied mode when the save fails", async () => {
     get.mockResolvedValue(applied("raw_050"));
     post.mockRejectedValue(new Error("refused"));
@@ -149,9 +256,7 @@ describe("SecurityConfigTab gateway request log storage", () => {
   it("says when the gateway itself logs nothing", async () => {
     get.mockResolvedValue(applied("raw_050", { request_logging: false }));
     render(<Tab />);
-    expect(
-      await section().findByText(/This gateway does not log requests/),
-    ).toBeInTheDocument();
+    expect(await section().findByText(NOTHING)).toBeInTheDocument();
   });
 
   it("does not let a member change the mode", async () => {

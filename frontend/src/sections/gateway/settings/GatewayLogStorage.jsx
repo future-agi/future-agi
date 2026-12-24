@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
@@ -15,10 +15,14 @@ import {
   normalizeLogStorageMode,
 } from "src/sections/settings/BillingV2/retentionConstants";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
-import { refreshGatewayConfig } from "../providers/hooks/useGatewayConfig";
+import {
+  gatewayConfigRefreshFailed,
+  refreshGatewayConfig,
+} from "../providers/hooks/useGatewayConfig";
 
 const SAVES_NOW =
   "Saves now, separately from Save and activate. Applies to new requests.";
+const READING = "Reading the mode that is applied.";
 const GATEWAY_LOGS_NOTHING =
   "This gateway does not log requests, so nothing is stored in any mode.";
 
@@ -26,30 +30,63 @@ const GATEWAY_LOGS_NOTHING =
 // is applied, from the gateway config that the logging-off banner reads too:
 // the retention settings alone do not know a mode set in the organization's
 // config. A mode that could not be read is never shown as a choice.
-export default function GatewayLogStorage({ gatewayConfigQuery }) {
+//
+// The page keeps that config for a while, and the mode can have been changed
+// elsewhere since. So the box asks again each time it opens, and shows and takes
+// a mode only from that answer.
+export default function GatewayLogStorage({
+  gatewayConfigQuery,
+  onFindGateway = undefined,
+}) {
   const { canEdit } = useGatewayAdmin();
   const queryClient = useQueryClient();
   // The mode being saved, until the config is read again.
   const [savingMode, setSavingMode] = useState(null);
 
-  const { data: config, isError, isPending, refetch } = gatewayConfigQuery;
-  const applied = config?.gateway_log_storage_mode;
-  const unread = isError || (!isPending && !applied);
-  const mode = savingMode ?? (applied ? normalizeLogStorageMode(applied) : "");
-  const storesNothing =
-    config?.logging?.request_logging === false && mode !== "off";
+  const [openedAt] = useState(() => Date.now());
 
-  const save = async (event) => {
-    const nextMode = event.target.value;
+  const {
+    data: config,
+    dataUpdatedAt = 0,
+    errorUpdatedAt = 0,
+    isError,
+    isFetching,
+    isPending,
+    refetch,
+  } = gatewayConfigQuery;
+  const answered = Math.max(dataUpdatedAt, errorUpdatedAt) >= openedAt;
+  useEffect(() => {
+    if (!isPending && !answered) refetch();
+  }, [answered, isPending, refetch]);
+
+  const applied = answered ? config?.gateway_log_storage_mode : undefined;
+  const unread = answered && (isError || !applied);
+  const mode = savingMode ?? (applied ? normalizeLogStorageMode(applied) : "");
+  // Only what was read after the last save can say so.
+  const storesNothing =
+    answered &&
+    !isFetching &&
+    savingMode === null &&
+    config?.logging?.request_logging === false &&
+    mode !== "off";
+  let helperText = SAVES_NOW;
+  if (!answered) helperText = READING;
+  else if (storesNothing) helperText = GATEWAY_LOGS_NOTHING;
+
+  const save = async (nextMode) => {
     setSavingMode(nextMode);
     try {
       await axiosInstance.post(getBillingV2Endpoint("retentionUpdate"), {
         gateway_log_storage_mode: nextMode,
       });
       await refreshGatewayConfig(queryClient);
-      enqueueSnackbar("Gateway request log storage updated", {
-        variant: "success",
-      });
+      const readAgain = !gatewayConfigRefreshFailed(queryClient);
+      enqueueSnackbar(
+        readAgain
+          ? "Gateway request log storage updated"
+          : "Gateway request log storage saved, but the applied mode could not be read again",
+        { variant: readAgain ? "success" : "warning" },
+      );
     } catch {
       enqueueSnackbar("Failed to update gateway request log storage", {
         variant: "error",
@@ -69,18 +106,25 @@ export default function GatewayLogStorage({ gatewayConfigQuery }) {
       </Typography>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
         Control whether gateway requests are stored for Logs, Sessions, and
-        Analytics.
+        Analytics. When it is off, webhooks for requests, errors, guardrails and
+        budgets stop as well.
       </Typography>
-      {unread ? (
+      {onFindGateway || unread ? (
         <Alert
           severity="error"
           action={
-            <Button color="inherit" size="small" onClick={() => refetch()}>
+            <Button
+              color="inherit"
+              size="small"
+              onClick={() => (onFindGateway ? onFindGateway() : refetch())}
+            >
               Try again
             </Button>
           }
         >
-          The log storage mode could not be read.
+          {onFindGateway
+            ? "No gateway was found, so the log storage mode could not be read."
+            : "The log storage mode could not be read."}
         </Alert>
       ) : (
         <TextField
@@ -88,14 +132,20 @@ export default function GatewayLogStorage({ gatewayConfigQuery }) {
           size="small"
           label="Log storage mode"
           value={mode}
-          onChange={save}
-          disabled={!canEdit || isPending || savingMode !== null}
+          onChange={(event) => save(event.target.value)}
+          disabled={!canEdit || !answered || savingMode !== null}
           inputProps={{ "data-testid": "gateway-log-storage-mode-select" }}
-          helperText={storesNothing ? GATEWAY_LOGS_NOTHING : SAVES_NOW}
+          helperText={helperText}
           sx={{ minWidth: 320 }}
         >
           {DEFAULT_GATEWAY_LOG_STORAGE_OPTIONS.map((option) => (
-            <MenuItem key={option.key} value={option.key}>
+            <MenuItem
+              key={option.key}
+              value={option.key}
+              // The select reports no change for the mode it shows. That mode
+              // can have been changed elsewhere, so the choice is sent too.
+              onClick={option.key === mode ? () => save(option.key) : undefined}
+            >
               {option.key === "off"
                 ? "Off: do not store request logs"
                 : option.label}
@@ -110,8 +160,13 @@ export default function GatewayLogStorage({ gatewayConfigQuery }) {
 GatewayLogStorage.propTypes = {
   gatewayConfigQuery: PropTypes.shape({
     data: PropTypes.object,
+    dataUpdatedAt: PropTypes.number,
+    errorUpdatedAt: PropTypes.number,
     isError: PropTypes.bool,
+    isFetching: PropTypes.bool,
     isPending: PropTypes.bool,
     refetch: PropTypes.func,
   }).isRequired,
+  // Looks for the gateway again; set only when there is none to ask.
+  onFindGateway: PropTypes.func,
 };

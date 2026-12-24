@@ -19,15 +19,18 @@ test('GW-E2E-084: A gateway admin who reads that request logging is off finds th
     userGoal: 'A gateway admin who reads that request logging is off finds the setting showing Off and turns storage on there',
     steps: [
       'turn log storage off for the organization through the API',
-      'open Logs and follow the link in the "Request logging is off" notice',
-      'choose "Raw gateway logs" in the log storage setting',
+      'open Logs, where the "Request logging is off" notice stands',
+      'turn log storage on through the API, as another admin would',
+      'follow the link in the notice and choose Off in the log storage setting',
+      'choose "Raw gateway logs" there',
       'open Logs again',
     ],
     backendChecks: [
-      'the gateway config reports the mode off before, and a stored mode after the choice',
+      'the gateway config reports the mode off before and after Off is chosen, and a stored mode after the second choice',
     ],
     browserChecks: [
-      'the notice links to the log storage setting, which shows Off',
+      'the notice links to the log storage setting, which shows the mode the other admin applied, not the one the page read before',
+      'the setting shows Off after it is chosen',
       'the setting shows "Raw gateway logs" after the save, and the notice is gone from Logs',
     ],
   }),
@@ -44,9 +47,15 @@ test('GW-E2E-084: A gateway admin who reads that request logging is off finds th
     await page.goto(LOGS_ROUTE);
     const notice = page.getByTestId('request-logging-off-banner');
     await expect(notice).toBeVisible({ timeout: UI_READY });
+    await setMode('raw_050');
     await notice.getByRole('link').click();
 
     const setting = page.getByRole('combobox', { name: 'Log storage mode' });
+    await expect(setting).toContainText('Raw gateway logs', { timeout: UI_READY });
+    await setting.click();
+    await page.getByRole('option', { name: 'Off: do not store request logs' }).click();
+    await expect.poll(mode, { timeout: UI_READY }).toBe('off');
+    await expect(setting).toBeEnabled({ timeout: UI_READY });
     await expect(setting).toHaveText('Off: do not store request logs', { timeout: UI_READY });
     await setting.click();
     await page.getByRole('option', { name: /Raw gateway logs/ }).click();
