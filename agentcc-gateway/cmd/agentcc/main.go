@@ -760,6 +760,9 @@ func main() {
 	})
 
 	// The wiring that needs the running server, in wiringOrder.
+	if alertingPlugin != nil {
+		wiring.alertSender = alertingPlugin.Sender()
+	}
 	wiring.metrics = metricsRegistry
 	wiring.engine, wiring.server, wiring.handlers, wiring.ctx = engine, srv, srv.Handlers(), syncCtxBg
 	if err := wiring.startServerWiring(); err != nil {
@@ -851,6 +854,8 @@ func main() {
 		}
 		if alertingPlugin != nil {
 			targets.closeAlerts = alertingPlugin.Close
+		} else if wiring.alertSender != nil {
+			targets.closeAlerts = wiring.alertSender.Close
 		}
 		if auditPlugin != nil {
 			targets.closeAudit = auditPlugin.Close
