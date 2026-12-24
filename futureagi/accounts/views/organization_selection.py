@@ -29,7 +29,9 @@ logger = logging.getLogger(__name__)
 def _org_role_label(membership: OrganizationMembership) -> str | None:
     """Return the organization role label derived from the membership level."""
     if membership.level is not None:
-        label = Level.LEVEL_TO_ORG_STRING.get(membership.level, membership.role)
+        label = Level.LEVEL_TO_ORG_STRING.get(
+            membership.level_or_legacy, membership.role
+        )
         return str(label) if label is not None else None
     return str(membership.role) if membership.role is not None else None
 
@@ -163,20 +165,10 @@ class OrganizationSelectionView(APIView):
             seen_org_ids = set()
             user_organizations = []
 
-            # An already-open session never posts /accounts/token/ again.
-            # Loading the org list is the request that session already makes,
-            # so a pending invite is accepted here before the list is built.
-            # Only the person's own signed-in session accepts: an API key or
-            # another automated caller is not the user saying yes, and neither
-            # is a session support started for the user.
-            from accounts.authentication import (
-                is_browser_session,
-                is_support_session,
-            )
-            from accounts.services.token_service import accept_pending_invites
-
-            if is_browser_session(request) and not is_support_session(request):
-                accept_pending_invites(user)
+            # Pending organization invitations are never auto-accepted on
+            # a read-only GET /accounts/organizations/ request; the invited
+            # user must explicitly accept the invite via the invite-accept
+            # endpoint before membership becomes active.
 
             # Get all active memberships (primary source of truth)
             memberships = OrganizationMembership.no_workspace_objects.filter(

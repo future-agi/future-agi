@@ -100,10 +100,82 @@ def test_undoing_a_rename_restores_the_name(auth_client, observe_project):
     refunds.refresh_from_db()
     assert refunds.name == "Refunds"
     assert refunds.description == "Money back"
-    assert body["taxonomy_version"] == 2
+    # Undoing the newest change keeps its version: the list is back as it
+    # was, so a change and its undo count as one version, not two.
+    assert body["taxonomy_version"] == 1
     recorded = TopicEdit.objects.get(op="undo")
     assert recorded.payload["edit_id"] == change["edit_id"]
     assert recorded.payload["op"] == "rename"
+
+
+def test_an_undo_that_keeps_the_version_drops_the_kept_split_suggestion(
+    auth_client, observe_project
+):
+    from django.core.cache import cache
+
+    from tracer.views.topics.edit_tools import split_cache_key
+
+    refunds = topic(observe_project, "Refunds")
+    change = done(
+        auth_client, observe_project, "rename", topic_ids=ids(refunds), name="A"
+    )
+    key = split_cache_key(refunds.id, change["taxonomy_version"])
+    cache.set(key, {"suggestions": []}, timeout=60)
+
+    undone(auth_client, observe_project, change)
+
+    # Kept per topic and version, it was read for the list the undo left.
+    assert cache.get(key) is None
+
+
+def test_undoing_an_older_change_makes_a_new_version(auth_client, observe_project):
+    refunds = topic(observe_project, "Refunds")
+    orders = topic(observe_project, "Orders")
+    first = done(
+        auth_client, observe_project, "rename", topic_ids=ids(refunds), name="A"
+    )
+    done(auth_client, observe_project, "rename", topic_ids=ids(orders), name="B")
+
+    body = undone(auth_client, observe_project, first)
+
+    # The list is not back to any version it had, so the undo is a new one.
+    assert body["taxonomy_version"] == 3
+
+
+def test_undoing_while_a_topic_still_sorts_makes_a_new_version(
+    auth_client, observe_project
+):
+    refunds = topic(observe_project, "Refunds")
+    topic(observe_project, "New", sort_progress={"started_at": "2026-12-01"})
+    change = done(
+        auth_client, observe_project, "rename", topic_ids=ids(refunds), name="A"
+    )
+
+    body = undone(auth_client, observe_project, change)
+
+    # A re-sort stops when the version moves under it, so it must move.
+    assert body["taxonomy_version"] == 2
+
+
+def test_a_hidden_topic_still_marked_sorting_does_not_make_undo_a_new_version(
+    auth_client, observe_project
+):
+    refunds = topic(observe_project, "Refunds")
+    # A part of an undone split, left marked sorting before removals ended
+    # their sort: hidden, so nothing the version could stop sorts it.
+    topic(
+        observe_project,
+        "Old part",
+        status=TopicStatus.HIDDEN,
+        sort_progress={"started_at": "2026-12-01"},
+    )
+    change = done(
+        auth_client, observe_project, "rename", topic_ids=ids(refunds), name="A"
+    )
+
+    body = undone(auth_client, observe_project, change)
+
+    assert body["taxonomy_version"] == 1
 
 
 def test_undoing_a_hide_restores_the_status(auth_client, observe_project):
@@ -148,7 +220,8 @@ def test_undoing_a_merge_and_an_unmerge(auth_client, observe_project):
         topic_ids=ids(refunds),
         into=str(money.id),
     )
-    assert merged_again["taxonomy_version"] == 3
+    # The first merge and its undo made one version between them.
+    assert merged_again["taxonomy_version"] == 2
     unmerge = done(auth_client, observe_project, "unmerge", topic_ids=ids(refunds))
     undone(auth_client, observe_project, unmerge)
     refunds.refresh_from_db()
@@ -161,18 +234,51 @@ def test_undoing_an_add_removes_the_topic_and_sorts_again(
 ):
     change = done(auth_client, observe_project, "add", name="Price match")
     (made_id,) = change["topic_ids"]
+    assert Topic.objects.get(id=made_id).sort_progress.get("started_at")
 
     body = undone(auth_client, observe_project, change)
 
     made = Topic.objects.get(id=made_id)
     assert made.status == TopicStatus.HIDDEN
     assert made.origin_ref["removed"] is True
+    # A removed topic sorts nothing more: it never reads as sorting.
+    assert made.sort_progress.get("finished_at")
     assert body["resort"] == "queued"
     assert resorts.calls[-1]["topic_ids"] == [made_id]
 
 
+def _placed(project, topic_row, count, prefix):
+    """``count`` sessions sorted into ``topic_row`` (want)."""
+    from tracer.models.topics import TopicAssignment, TopicSessionFact
+
+    facts = TopicSessionFact.no_workspace_objects.bulk_create(
+        [
+            TopicSessionFact(project=project, unit="sessions", unit_id=f"{prefix}{i}")
+            for i in range(count)
+        ]
+    )
+    TopicAssignment.no_workspace_objects.bulk_create(
+        [
+            TopicAssignment(
+                project=project,
+                lens="want",
+                fact=fact,
+                unit_id=fact.unit_id,
+                started_at=fact.started_at,
+                topic=topic_row,
+                assigned_by="centroid",
+                taxonomy_version=1,
+            )
+            for fact in facts
+        ]
+    )
+
+
 def test_undoing_a_split_brings_the_source_back(auth_client, observe_project, resorts):
+    from tracer.models.topics import TopicAssignment
+
     source = topic(observe_project, "Refunds")
+    other = topic(observe_project, "Orders")
     change = done(
         auth_client,
         observe_project,
@@ -180,17 +286,30 @@ def test_undoing_a_split_brings_the_source_back(auth_client, observe_project, re
         topic_ids=ids(source),
         parts=[{"name": "Late"}, {"name": "Lost"}],
     )
+    late, lost = (Topic.objects.get(id=i) for i in change["topic_ids"])
+    # What the split's re-sort did: the source's sessions went to its parts.
+    _placed(observe_project, late, 3, "late-")
+    _placed(observe_project, lost, 2, "lost-")
+    _placed(observe_project, other, 4, "order-")
 
     body = undone(auth_client, observe_project, change)
 
     source.refresh_from_db()
     assert source.status == TopicStatus.ACTIVE
     assert "split_into" not in source.origin_ref
+    assert source.sort_progress["finished_at"]
     for part in Topic.objects.filter(id__in=change["topic_ids"]):
         assert part.status == TopicStatus.HIDDEN
         assert part.origin_ref["removed"] is True
+    # The parts' sessions are back in the source at once; nothing else moved.
+    held = TopicAssignment.no_workspace_objects.filter(project=observe_project)
+    assert held.filter(topic=source).count() == 5
+    assert held.filter(topic=other).count() == 4
+    assert not held.filter(topic_id__in=change["topic_ids"]).exists()
+    # The re-sort drops the parts' centroids; the source is not sorted again,
+    # so it never reads as sorting with no seed to sort by.
     assert body["resort"] == "queued"
-    assert str(source.id) in resorts.calls[-1]["topic_ids"]
+    assert set(resorts.calls[-1]["topic_ids"]) == set(change["topic_ids"])
 
 
 def test_undoing_a_move_puts_the_session_back_by_hand(

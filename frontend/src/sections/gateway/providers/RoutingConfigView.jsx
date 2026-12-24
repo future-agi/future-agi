@@ -246,7 +246,7 @@ const RoutingConfigView = ({ config, gatewayId }) => {
             <StatusCodeList
               testId="routing-failover-codes"
               label="Failover on status codes"
-              helper="Failures with these codes move a request to another of your providers, then down the model's fallback chain. Empty: 429, 500, 502, 503 and 504."
+              helper="Failures with these codes move a request to another of your providers, then down the model's fallback chain. Empty: 401 to 404, 429, 500, 502, 503 and 504."
               value={failoverCodes}
               onChange={handleChange(setFailoverCodes)}
               disabled={!canEdit || !failoverEnabled}

@@ -340,7 +340,7 @@
     {
       "pattern": "fi-collector/cmd/fi-dead-letter-replay/main_test.go",
       "reason": "Inspected testing.T fake ClickHouse server fixtures; the DROP TABLE text is a hostile _dead_letter_table value asserted to land in the remainder, never sent to ClickHouse.",
-      "sha256": "4b59e443bc526592c4ab0bfd66888a49ac83e1ca1eed7536532c368d4ee0adf2"
+      "sha256": "fefde21a40fd25cd175bca32452493c2f94aff97cb6559624d693c95df7a4a7c"
     },
     {
       "pattern": "fi-collector/cmd/fi-observed-catalog-backfill/postgres_integration_test.go",
@@ -566,6 +566,16 @@
       "pattern": "tests/slots/test_provisioning.py",
       "reason": "Inspected unit test suite for local developer-slot provisioning: asserts generated SQL/command strings for futureagi_slot_NN targets in memory; never executes SQL or touches shipping ClickHouse or PostgreSQL schema.",
       "sha256": "e54461327923c7a16ca81cf9843fdb7805a7150bc4a7186b59da7a99e05dc9ca"
+    },
+    {
+      "pattern": "scripts/omega-hub/dev-up.sh",
+      "reason": "Inspected local Omega Hub dev-stack launcher: CREATE DATABASE runs only via psycopg against the disposable local PostgreSQL test stack on localhost:${PG_PORT:-15432} (dbname test_tfc), never ClickHouse or production.",
+      "sha256": "ef9ad7bd62c20338b27c24fda0e24b4cc181f8554c086b879dcebc1f83db7aaf"
+    },
+    {
+      "pattern": "scripts/omega-hub/dev-down.sh",
+      "reason": "Inspected local Omega Hub dev-stack teardown script: DROP DATABASE IF EXISTS ... WITH (FORCE) runs only via psycopg against the disposable local PostgreSQL test stack on localhost:${PG_PORT:-15432} (dbname test_tfc), never ClickHouse or production.",
+      "sha256": "851bf679aa37f0da7748e88beb08b6e8c201275f667d07846eb3bf0de979de78"
     }
   ]
 }

@@ -1,7 +1,6 @@
 package catalog
 
 import (
-	"math"
 	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -52,24 +51,33 @@ func (e *Endpoint) ManagedBillable(model string) bool {
 }
 
 func supportedCard(p Prices, tiers []PriceTier, free bool) bool {
-	// PriceCard does not carry prompt tiers or per-input-image counts through
-	// reservation and interrupted-stream settlement. Those offers need a
-	// richer representation before they can be sold on Future AGI credits.
-	card := p.Card()
+	card := p.Card(tiers)
 	card.ExplicitFree = free
-	return len(tiers) == 0 && card.Billable()
+	return card.Billable()
 }
 
-// Card preserves every supported price dimension for reservation and settlement.
-func (p Prices) Card() models.PriceCard {
-	return models.PriceCard{Prompt: p.Prompt, Completion: p.Completion,
+// Card preserves every supported price dimension, and the steps, for
+// reservation and settlement.
+func (p Prices) Card(tiers []PriceTier) models.PriceCard {
+	card := models.PriceCard{Prompt: p.Prompt, Completion: p.Completion,
 		CacheRead: p.CacheRead, CacheWrite: p.CacheWrite, Request: p.Request,
-		Image: p.Image, WebSearch: p.WebSearch, Reasoning: p.Reasoning}
+		Image: p.Image, WebSearch: p.WebSearch, Reasoning: p.Reasoning,
+		CacheWrite1h: p.CacheWrite1h, Audio: p.Audio, AudioCache: p.AudioCache,
+		ImageToken: p.ImageToken, ImageOutput: p.ImageOutput, AudioOutput: p.AudioOutput, UnknownPrice: p.UnknownPrice}
+	if len(tiers) != 0 {
+		steps := make([]models.PriceStep, len(tiers))
+		for i, t := range tiers {
+			steps[i] = models.PriceStep{MinPromptTokens: t.MinPromptTokens, UTCStart: t.UTCStart, UTCEnd: t.UTCEnd,
+				UTCDays: t.UTCDays, UnknownCondition: t.UnknownCondition, Card: t.Prices.Card(nil)}
+		}
+		card.Steps = &models.PriceSteps{List: steps}
+	}
+	return card
 }
 
 // completePricing distinguishes an explicit zero quote from an omitted,
-// malformed, non-finite or unsupported price line. Unknown price dimensions
-// fail closed, including when familiar token lines are also present.
+// malformed or non-finite price line. A line the gateway does not know leaves
+// the quote complete only next to a known charge: alone it cannot be priced.
 func completePricing(raw map[string]any) bool {
 	if len(raw) == 0 {
 		return false
@@ -86,48 +94,39 @@ func completePricing(raw map[string]any) bool {
 	if !(prompt && completion) && !requestOnly {
 		return false
 	}
-	base, _, dynamic := parsePricing(raw)
-	if !dynamic && base == (Prices{}) && !(prompt && completion) {
+	if base, _, dynamic := parsePricing(raw); !dynamic && base.UnknownPrice && !base.BillsCall() {
 		return false
 	}
-	for key, value := range raw {
-		if key == "discount" {
-			continue
+	if !readableLines(raw) {
+		return false
+	}
+	overrides, listed := raw["overrides"]
+	if !listed {
+		return true
+	}
+	steps, ok := overrides.([]any)
+	if !ok {
+		return false
+	}
+	for _, step := range steps {
+		obj, ok := step.(map[string]any)
+		if !ok || !readableLines(obj) {
+			return false
 		}
-		if key == "overrides" {
-			tiers, ok := value.([]any)
-			if !ok {
+		if _, ok := stepConditions(obj); !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// readableLines reports whether every known price line in raw is a number.
+func readableLines(raw map[string]any) bool {
+	for line := range pricingKeys {
+		if v, listed := raw[line]; listed {
+			if _, ok := number(v); !ok {
 				return false
 			}
-			for _, tier := range tiers {
-				obj, ok := tier.(map[string]any)
-				if !ok {
-					return false
-				}
-				min, ok := number(obj["min_prompt_tokens"])
-				if !ok || min <= 0 || math.Trunc(min) != min {
-					return false
-				}
-				for line, price := range obj {
-					if line == "min_prompt_tokens" {
-						continue
-					}
-					if _, known := pricingKeys[line]; !known {
-						return false
-					}
-					if _, ok := number(price); !ok {
-						return false
-					}
-				}
-			}
-			continue
-		}
-		if _, known := pricingKeys[key]; !known {
-			return false
-		}
-		v, ok := number(value)
-		if !ok || math.IsNaN(v) || math.IsInf(v, 0) {
-			return false
 		}
 	}
 	return true

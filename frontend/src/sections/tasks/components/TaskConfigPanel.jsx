@@ -116,8 +116,27 @@ const EVAL_TYPE_META = {
   code: { icon: "solar:code-square-linear", label: "Code" },
 };
 
+export const formatEvalVersionLabel = (evalItem) => {
+  const raw =
+    evalItem?.config?.version_pin ??
+    evalItem?.config?.run_config?.version_pin ??
+    evalItem?.version_pin ??
+    evalItem?.versionPin ??
+    evalItem?.pinned_version_number ??
+    evalItem?.pinnedVersionNumber ??
+    null;
+  if (raw === null || raw === undefined || raw === "") return null;
+  if (typeof raw === "number") {
+    return Number.isInteger(raw) && raw > 0 ? `V${raw}` : null;
+  }
+  const str = String(raw).trim();
+  if (!str || str.toLowerCase() === "latest") return null;
+  const match = str.match(/^v?([1-9]\d*)$/i);
+  return match ? `V${match[1]}` : null;
+};
+
 // ── Configured Eval Card ──
-const ConfiguredEvalCard = ({ evalItem, onEdit, onRemove }) => {
+export const ConfiguredEvalCard = ({ evalItem, onEdit, onRemove }) => {
   const name =
     evalItem?.name ||
     evalItem?.evalTemplate?.name ||
@@ -142,6 +161,7 @@ const ConfiguredEvalCard = ({ evalItem, onEdit, onRemove }) => {
     evalItem?.evalTemplate?.config?.language ||
     (isCode ? "Python" : null);
 
+  const versionLabel = formatEvalVersionLabel(evalItem);
   const hasError = !evalItem?.id;
 
   return (
@@ -214,6 +234,19 @@ const ConfiguredEvalCard = ({ evalItem, onEdit, onRemove }) => {
               label={outputLabel}
               size="small"
               variant="outlined"
+              sx={{
+                borderColor: "divider",
+                color: "text.secondary",
+                "& .MuiChip-label": { px: 0.5 },
+              }}
+            />
+          )}
+          {versionLabel && (
+            <Chip
+              label={versionLabel}
+              size="small"
+              variant="outlined"
+              data-testid="configured-eval-version"
               sx={{
                 borderColor: "divider",
                 color: "text.secondary",
@@ -472,11 +505,15 @@ const TaskConfigPanel = ({
         } else {
           const { data: resp } = await axios.post(
             endpoints.project.createEvalTaskConfig(),
-            { project, ...corePayload },
+            {
+              ...(isDatasetSource ? { source_type: "dataset" } : { project }),
+              ...corePayload,
+            },
           );
           finalEval = {
             ...evalConfig,
             id: resp?.result?.id,
+            name: resp?.result?.name ?? evalConfig.name,
             template_id: tplId,
             templateId: tplId,
             config: {
@@ -504,7 +541,7 @@ const TaskConfigPanel = ({
       }
       setEditingIndex(null);
     },
-    [project, addEval, updateEval, editingIndex, configuredEvals],
+    [project, isDatasetSource, addEval, updateEval, editingIndex, configuredEvals],
   );
 
   const handleEditEval = useCallback((index) => {

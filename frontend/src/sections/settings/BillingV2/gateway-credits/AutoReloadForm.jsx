@@ -4,7 +4,11 @@ import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Checkbox from "@mui/material/Checkbox";
+import FormControl from "@mui/material/FormControl";
 import FormControlLabel from "@mui/material/FormControlLabel";
+import FormLabel from "@mui/material/FormLabel";
+import Radio from "@mui/material/Radio";
+import RadioGroup from "@mui/material/RadioGroup";
 import Stack from "@mui/material/Stack";
 import Switch from "@mui/material/Switch";
 import TextField from "@mui/material/TextField";
@@ -35,6 +39,13 @@ import {
   settingsErrorText,
 } from "./autoReloadConsent";
 import { formatAmount } from "./format";
+import {
+  DEFAULT_LEVEL_TEXT,
+  DEFAULT_PAUSED_TEXT,
+  defaultLevelLabel,
+  LEVEL_REQUIRED_ERROR,
+  lowBalanceChoice,
+} from "./lowBalanceAlert";
 
 const asText = (value) =>
   value === null || value === undefined ? "" : String(value);
@@ -60,7 +71,10 @@ export default function AutoReloadForm({ summary, canBuy }) {
   const termsId = useId();
   const chargeId = useId();
   const unavailableId = useId();
+  const alertLabelId = useId();
+  const defaultTextId = useId();
   const save = useSaveCreditSettings();
+  const [alertChoice, setAlertChoice] = useState("default");
   const [lowBalance, setLowBalance] = useState("");
   const [enabled, setEnabled] = useState(false);
   const [threshold, setThreshold] = useState("");
@@ -69,12 +83,15 @@ export default function AutoReloadForm({ summary, canBuy }) {
   // The [threshold, amount] the person agreed to, or null before agreeing.
   const [ackKey, setAckKey] = useState(null);
 
+  const savedChoice = lowBalanceChoice(summary);
   useEffect(() => {
+    setAlertChoice(savedChoice);
     setLowBalance(asText(summary.low_balance_threshold_usd));
     setEnabled(!!summary.auto_reload?.enabled);
     setThreshold(asText(summary.auto_reload?.threshold_usd));
     setAmount(asText(summary.auto_reload?.amount_usd));
   }, [
+    savedChoice,
     summary.low_balance_threshold_usd,
     summary.auto_reload?.enabled,
     summary.auto_reload?.threshold_usd,
@@ -117,8 +134,10 @@ export default function AutoReloadForm({ summary, canBuy }) {
       setError(BILLING_UNAVAILABLE_NOTE);
       return;
     }
-    if (lowBalance !== "" && !isUsd(lowBalance)) {
-      setError(USD_NOT_A_NUMBER_ERROR);
+    if (alertChoice === "own" && !isUsd(lowBalance)) {
+      setError(
+        lowBalance === "" ? LEVEL_REQUIRED_ERROR : USD_NOT_A_NUMBER_ERROR,
+      );
       return;
     }
     if (enabled) {
@@ -145,6 +164,7 @@ export default function AutoReloadForm({ summary, canBuy }) {
     setAckKey(null);
     save.mutate(
       creditSettingsBody({
+        lowBalanceChoice: alertChoice,
         lowBalance,
         enabled,
         threshold,
@@ -186,15 +206,61 @@ export default function AutoReloadForm({ summary, canBuy }) {
       )}
       <Box component="form" noValidate onSubmit={submit}>
         <Stack spacing={1.5} sx={{ maxWidth: 520 }}>
-          <TextField
-            size="small"
-            type="number"
-            label="Alert when balance falls below (USD)"
-            value={lowBalance}
-            onChange={(event) => setLowBalance(event.target.value)}
-            inputProps={{ min: 0, step: "0.01" }}
-            helperText="Emails organization owners and admins on a crossing below this balance. Requires configured email delivery in self-hosted deployments. Leave empty for no alert."
-          />
+          <FormControl disabled={save.isPending}>
+            <FormLabel id={alertLabelId}>
+              Email organization owners and admins
+            </FormLabel>
+            <Typography typography="s2" color="text.secondary">
+              Sent when the balance falls below the level. Self-hosted
+              deployments need email delivery set up.
+            </Typography>
+            <RadioGroup
+              aria-labelledby={alertLabelId}
+              value={alertChoice}
+              onChange={(event) => setAlertChoice(event.target.value)}
+            >
+              <FormControlLabel
+                value="default"
+                control={
+                  <Radio
+                    size="small"
+                    inputProps={{ "aria-describedby": defaultTextId }}
+                  />
+                }
+                label={defaultLevelLabel(summary)}
+              />
+              <Typography
+                id={defaultTextId}
+                typography="s2"
+                color="text.secondary"
+                sx={{ pl: 2.75 }}
+              >
+                {DEFAULT_LEVEL_TEXT}
+                {enabled && !unavailable && ` ${DEFAULT_PAUSED_TEXT}`}
+              </Typography>
+              <FormControlLabel
+                value="own"
+                control={<Radio size="small" />}
+                label="Your own level"
+              />
+              {alertChoice === "own" && (
+                <TextField
+                  size="small"
+                  type="number"
+                  label="Alert when balance falls below (USD)"
+                  value={lowBalance}
+                  onChange={(event) => setLowBalance(event.target.value)}
+                  inputProps={{ min: 0, step: "0.01" }}
+                  sx={{ ml: 2.75, my: 0.5 }}
+                />
+              )}
+              <FormControlLabel
+                value="off"
+                control={<Radio size="small" />}
+                label="Off"
+              />
+            </RadioGroup>
+          </FormControl>
           {showAutoReload && (
             <FormControlLabel
               control={

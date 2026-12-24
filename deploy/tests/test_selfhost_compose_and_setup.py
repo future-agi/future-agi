@@ -160,8 +160,11 @@ class SelfHostComposeAndSetupTests(unittest.TestCase):
             re.MULTILINE,
         )
         self.assertIsNotNone(match)
-        serving_block = match.group("body")
-        self.assertIn('CODE_EXECUTOR_API_TOKEN: ""', serving_block)
+        # Its settings, not the comment that says what must stay out of them.
+        serving_block = re.sub(r"(?m)^\s*#.*\n", "", match.group("body"))
+        self.assertNotIn("CODE_EXECUTOR_API_TOKEN", serving_block)
+        self.assertNotIn("*backend-env", serving_block)
+        self.assertNotIn("env_file:", serving_block)
 
     def test_standalone_supervisord_drops_embedded_sandbox(self):
         conf = (ROOT / "deploy/standalone/supervisord.conf").read_text()

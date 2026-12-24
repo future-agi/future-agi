@@ -16,14 +16,46 @@ services:
       OMEGA_CONSOLE_UPSTREAM: ${OMEGA_CONSOLE_UPSTREAM:-http://omega-gateway:8089}
 
   backend:
-    environment:
+    # Signing keys and event settings: an env_file, so that your own values win
+    # (in .env or docker-compose.override.yml; the file says which of the two).
+    env_file: &omega-app-defaults
+      - deploy/omega-app-defaults.env
+    environment: &omega-app-env
       # Inherit OMEGA_REMOTE_BASE_URL for Django's internal Omega EE URL when set; explicit OMEGA_EE_INTERNAL_URL wins and unset stays empty.
       OMEGA_EE_INTERNAL_URL: ${OMEGA_EE_INTERNAL_URL:-${OMEGA_REMOTE_BASE_URL:-}}
       # Shared host-events keyring so Django emits the Redis revocation heartbeat and accepts gateway HMAC-signed API-key assertion batches by default.
-      OMEGA_HOST_EVENTS_SECRETS_FILE: /etc/futureagi/omega-host-events-secrets.json
+      OMEGA_HOST_EVENTS_SECRETS_FILE: /etc/futureagi/omega-keys/host-events-secrets.json
       OMEGA_HOST_EVENTS_KEY_ID: ${OMEGA_HOST_EVENTS_KEY_ID:-${OMEGA_GATEWAY_HOST_EVENTS_KEY_ID:-selfhost-1}}
-    volumes:
-      - ${OMEGA_HOST_EVENTS_SECRETS_FILE:?set OMEGA_HOST_EVENTS_SECRETS_FILE to the host-events secrets file Omega EE also reads}:/etc/futureagi/omega-host-events-secrets.json:ro
+    volumes: &omega-app-keys
+      - omega_app_keys:/etc/futureagi/omega-keys:ro
+    # An Omega EE on this machine is reached by this name.
+    extra_hosts: &omega-app-hosts
+      - "host.docker.internal:host-gateway"
+    depends_on: &omega-app-depends
+      # Not required, here and below: one service that needs its success makes
+      # Compose leave the others, Future AGI too, unstarted when it refuses.
+      omega-keys-init:
+        condition: service_completed_successfully
+        required: false
+
+  # The workers that run the backend's short jobs, such as the one that tells
+  # Omega EE about removed people.
+  worker:
+    env_file: *omega-app-defaults
+    environment: *omega-app-env
+    volumes: *omega-app-keys
+    extra_hosts: *omega-app-hosts
+    depends_on: *omega-app-depends
+  worker-tasks-s:
+    env_file: *omega-app-defaults
+    environment: *omega-app-env
+    volumes: *omega-app-keys
+    extra_hosts: *omega-app-hosts
+    depends_on: *omega-app-depends
+
+  # Registers those jobs; how often that one runs depends on these settings.
+  postgres-schema-bootstrap:
+    env_file: *omega-app-defaults
 
   omega-gateway:
     # No omega-gateway image is published yet. With OMEGA_GATEWAY_IMAGE unset,
@@ -32,6 +64,9 @@ services:
     # image you can pull instead (deploy/README.md). Paths are relative to the
     # repository root, the directory of the first -f file.
     image: ${OMEGA_GATEWAY_IMAGE:-futureagi/omega-gateway:local}
+    # An image that is only on this machine is used as it is: without this,
+    # `docker compose pull` asks a registry for it and fails.
+    pull_policy: missing
     build:
       context: ./services/omega-gateway
       dockerfile: Dockerfile
@@ -47,7 +82,8 @@ services:
       HOST: "0.0.0.0"
       PORT: "8088"
       OMEGA_GATEWAY_BASE_PATH: /omega/api
-      OMEGA_GATEWAY_LOCAL_HOSTS: ${OMEGA_GATEWAY_LOCAL_HOSTS:-host.docker.internal,backend,redis,omega-ee}
+      # Hosts plain http may go to: the services here, and any you add.
+      OMEGA_GATEWAY_LOCAL_HOSTS: host.docker.internal,backend,redis,omega-ee,${OMEGA_GATEWAY_LOCAL_HOSTS:-}
       OMEGA_REMOTE_BASE_URL: ${OMEGA_REMOTE_BASE_URL:-http://host.docker.internal:8787}
       OMEGA_SESSION_EXCHANGE_URL: ${OMEGA_SESSION_EXCHANGE_URL:-http://backend/accounts/omega/session-exchange/}
       OMEGA_ALLOWED_ORIGINS: ${OMEGA_ALLOWED_ORIGINS:-http://localhost:${FRONTEND_PORT:-3000}}
@@ -57,23 +93,26 @@ services:
       OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL: ${OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL-redis://redis:6379/0}
       OMEGA_CONSOLE_ORIGIN: ${OMEGA_CONSOLE_ORIGIN:-http://127.0.0.1:${OMEGA_CONSOLE_PORT:-8089}}
       OMEGA_CONSOLE_PORT: "8089"
-      OMEGA_ASSERTION_JWKS_FILE: /etc/omega-gateway/jwks.json
-      OMEGA_HOST_EVENTS_SECRETS_FILE: /etc/omega-gateway/host-events-secrets.json
+      OMEGA_ASSERTION_JWKS_FILE: /etc/omega-gateway/keys/jwks.json
+      OMEGA_HOST_EVENTS_SECRETS_FILE: /etc/omega-gateway/keys/host-events-secrets.json
       OMEGA_GATEWAY_ROUTE_POLICY_FILE: /etc/omega-gateway/route-policy.json
       OMEGA_CONSOLE_STATIC_DIR: /srv/omega-console
     # In local-container mode the gateway does not start without these files.
-    # The container is read_only, so they are mounted read-only from the host;
-    # the host paths are set in .env (deploy/README.md).
+    # The container is read_only, so they are mounted read-only: the key files
+    # from the volume omega-keys-init fills, the policy from the host. The host
+    # paths are set in .env (deploy/README.md).
     volumes:
-      - ${OMEGA_ASSERTION_JWKS_FILE:?set OMEGA_ASSERTION_JWKS_FILE to the Omega issuer JWKS file}:/etc/omega-gateway/jwks.json:ro
-      - ${OMEGA_HOST_EVENTS_SECRETS_FILE:?set OMEGA_HOST_EVENTS_SECRETS_FILE to the host-events secrets file Omega EE also reads}:/etc/omega-gateway/host-events-secrets.json:ro
-      - ${OMEGA_GATEWAY_ROUTE_POLICY_FILE:?set OMEGA_GATEWAY_ROUTE_POLICY_FILE to the gateway route policy file}:/etc/omega-gateway/route-policy.json:ro
+      - omega_gateway_keys:/etc/omega-gateway/keys:ro
+      - ${OMEGA_GATEWAY_ROUTE_POLICY_FILE:?run ./services/omega-gateway/scripts/init-keys.sh and put the lines it prints in .env (deploy/README.md, Omega gateway)}:/etc/omega-gateway/route-policy.json:ro
       - ${OMEGA_CONSOLE_STATIC_DIR:-omega_console_static}:/srv/omega-console:ro
     extra_hosts:
       - "host.docker.internal:host-gateway"
     depends_on:
       redis:
         condition: service_healthy
+      omega-keys-init:
+        condition: service_completed_successfully
+        required: false
       omega-console-bundle:
         condition: service_completed_successfully
         required: false
@@ -103,6 +142,48 @@ services:
           memory: 512M
           cpus: "1"
     restart: unless-stopped
+
+  omega-keys-init:
+    # Copies each key file from the host into a volume of the one service that
+    # reads it, owned by that service's user. A 0600 file then works whoever
+    # owns it on the host, and no container sees a key it does not need. It runs
+    # again on every `up`, which is when a changed file on the host takes effect.
+    # When a file or a setting is wrong it names it, empties the volumes and
+    # ends with 1: the Omega services do not start without keys, Future AGI does.
+    # The gateway's image, for its Node.js; the script comes from this checkout,
+    # because an image built before it was added has none.
+    image: ${OMEGA_GATEWAY_IMAGE:-futureagi/omega-gateway:local}
+    pull_policy: missing
+    build:
+      context: ./services/omega-gateway
+      dockerfile: Dockerfile
+    profiles: ["omega", "omega-ee"]
+    user: "0:0"
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    security_opt:
+      - no-new-privileges:true
+    entrypoint: ["node", "/copy-keys.mjs"]
+    environment:
+      ISSUER: ${OMEGA_ASSERTION_ISSUER:-https://localhost/omega}
+      KEY_ID: ${OMEGA_HOST_EVENTS_KEY_ID:-${OMEGA_GATEWAY_HOST_EVENTS_KEY_ID:-selfhost-1}}
+      APP_KEY_ID: ${OMEGA_HOST_EVENTS_KEY_ID:-}
+      SIGNING_KEY_ID: ${OMEGA_SQUAD_DELEGATION_KEY_ID:-selfhost-1}
+      SIGNING_KEY_ELSEWHERE: ${OMEGA_SQUAD_DELEGATION_PRIVATE_KEY_FILE:-}
+      APP_USER: "1000"
+      # It sends nothing; bin/install looks here before it says that telemetry is off.
+      DO_NOT_TRACK: "1"
+    volumes:
+      - ./services/omega-gateway/scripts/copy-keys.mjs:/copy-keys.mjs:ro
+      - ${OMEGA_HOST_EVENTS_SECRETS_FILE:?run ./services/omega-gateway/scripts/init-keys.sh and put the lines it prints in .env (deploy/README.md, Omega gateway)}:/in/host-events-secrets.json:ro
+      - ${OMEGA_ASSERTION_JWKS_FILE:?run ./services/omega-gateway/scripts/init-keys.sh and put the lines it prints in .env (deploy/README.md, Omega gateway)}:/in/jwks.json:ro
+      - ${OMEGA_ISSUER_PRIVATE_KEY_PATH:-/dev/null}:/in/issuer.pem:ro
+      - omega_gateway_keys:/out/gateway
+      - omega_ee_keys:/out/omega-ee
+      - omega_app_keys:/out/app
+    restart: "no"
 
   omega-console-volume-init:
     # Prepares the named `omega_console_static` volume so the non-root
@@ -135,6 +216,7 @@ services:
     # recommended pinned by `@sha256:...` digest). Alternatively set
     # `OMEGA_CONSOLE_STATIC_DIR` to bind-mount a local build directly.
     image: ${OMEGA_CONSOLE_STATIC_IMAGE:-futureagi/omega-console-static:local}
+    pull_policy: missing
     profiles: ["omega-console-bundle"]
     depends_on:
       omega-console-volume-init:
@@ -157,22 +239,58 @@ services:
     # after building a local image (`futureagi/omega-ee:local`) or setting
     # `OMEGA_EE_IMAGE` to a published/pinned registry image.
     image: ${OMEGA_EE_IMAGE:-futureagi/omega-ee:local}
+    pull_policy: missing
     profiles: ["omega-ee"]
     env_file:
       - path: .env
         required: false
+    # The model Console chats answer with: start options of the server, such as
+    # `--backend openai --model <model>`; it reads that provider's key from .env.
+    command: ${OMEGA_EE_ARGS:-}
+    depends_on:
+      omega-keys-init:
+        condition: service_completed_successfully
+        required: false
     environment:
       HOST: "0.0.0.0"
       PORT: "8787"
+      # The image keeps its state here, in the omega_ee_data volume below.
+      OMEGA_OS_ROOT: /data
+      # The names the gateway, the app and the health check reach this server by.
+      OMEGA_OS_ALLOWED_HOSTS: ${OMEGA_OS_ALLOWED_HOSTS:-omega-ee:8787,127.0.0.1:8787}
+      # People come in through Future AGI: it signs their session, this server
+      # trusts that issuer and makes their account at the first visit.
+      OMEGA_ACCOUNTS: "1"
+      OMEGA_ACCOUNTS_ADMISSION_POLICY: ${OMEGA_ACCOUNTS_ADMISSION_POLICY:-invite_only}
+      # Each person's work is kept apart. Without it this server serves no Console.
+      OMEGA_WORKSPACE_TENANCY: per-caller
+      OMEGA_HOST_ASSERTIONS_ENABLED: "1"
+      OMEGA_HOST_ASSERTIONS_CONFIG: /etc/omega-ee/keys/host-assertions.json
+      OMEGA_HOST_EVENTS_SECRETS_FILE: /etc/omega-ee/keys/host-events-secrets.json
+      # Settings of the gateway and the app. env_file hands their paths to this
+      # container too, and the image does not start on a *_FILE it cannot read.
+      OMEGA_ASSERTION_JWKS_FILE: ""
+      OMEGA_GATEWAY_ROUTE_POLICY_FILE: ""
+      OMEGA_SQUAD_DELEGATION_PRIVATE_KEY_FILE: ""
+      OMEGA_HOST_EVENTS_SECRET_FILE: ""
+      OMEGA_HOST_EVENTS_CA_FILE: ""
       OMEGA_RELEASE_PROFILE: ${OMEGA_RELEASE_PROFILE:-selfhost}
-      OMEGA_WORKSPACE_SANDBOXES: ${OMEGA_WORKSPACE_SANDBOXES:-1}
-      OMEGA_CONTAINER_SANDBOX: ${OMEGA_CONTAINER_SANDBOX:-1}
-      OMEGA_WORKSPACE_SANDBOX_ALLOW_LOCAL: ${OMEGA_WORKSPACE_SANDBOX_ALLOW_LOCAL:-1}
-      OMEGA_HOST_EVENTS_SECRETS_FILE: /etc/omega-ee/host-events-secrets.json
+      # Sandboxes and Deployments run customer containers. This service has no
+      # Docker engine, and switched on without one it does not start. They need
+      # an Omega EE on a machine of its own (deploy/README.md).
+      OMEGA_WORKSPACE_SANDBOXES: ${OMEGA_WORKSPACE_SANDBOXES:-0}
+      OMEGA_CONTAINER_SANDBOX: ${OMEGA_CONTAINER_SANDBOX:-0}
+      OMEGA_WORKSPACE_SANDBOX_ALLOW_LOCAL: ${OMEGA_WORKSPACE_SANDBOX_ALLOW_LOCAL:-0}
       OMEGA_EE_INTERNAL_TOKEN: ${OMEGA_EE_INTERNAL_TOKEN:-}
+      OMEGA_OS_API_KEY: ${OMEGA_OS_API_KEY:-}
+      OMEGA_TRIGGER_ASSERTION_SECRET: ${OMEGA_TRIGGER_ASSERTION_SECRET:-}
+      OMEGA_REQUIRE_SIGNED_TENANT_ASSERTION: ${OMEGA_REQUIRE_SIGNED_TENANT_ASSERTION:-}
     volumes:
-      - ${OMEGA_HOST_EVENTS_SECRETS_FILE:?set OMEGA_HOST_EVENTS_SECRETS_FILE to the host-events secrets file Omega EE also reads}:/etc/omega-ee/host-events-secrets.json:ro
-      - omega_ee_data:/var/lib/omega-ee
+      - omega_ee_keys:/etc/omega-ee/keys:ro
+      - omega_ee_data:/data
+    # A model server on this machine is reached by this name.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     read_only: true
     cap_drop: [ALL]
     security_opt:
@@ -200,3 +318,7 @@ services:
 volumes:
   omega_console_static: {}
   omega_ee_data: {}
+  # Copies of the key files, one volume per service that reads them (omega-keys-init).
+  omega_app_keys: {}
+  omega_gateway_keys: {}
+  omega_ee_keys: {}

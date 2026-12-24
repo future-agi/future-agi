@@ -109,6 +109,7 @@ def test_prompt_create_draft_rejects_missing_or_empty_prompt_config_without_writ
     if bad_config is not None:
         data["prompt_config"] = bad_config
     request = SimpleNamespace(
+        method="POST",
         data=data,
         user=SimpleNamespace(
             id=uuid.uuid4(), organization=SimpleNamespace(id=uuid.uuid4())

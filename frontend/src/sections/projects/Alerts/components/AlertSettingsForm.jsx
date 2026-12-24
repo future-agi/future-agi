@@ -6,9 +6,11 @@ import {
   AlertConfigValidationSchema,
   getDefaultAlertConfigValues,
   getThresholdValueDefaults,
+  previewThresholdValues,
 } from "./validation";
 import { zodResolver } from "@hookform/resolvers/zod";
 import CardWrapper from "./CardWrapper";
+import ThresholdPreview from "./ThresholdPreview";
 import {
   alertTypes,
   directionOfAnomaly,
@@ -127,6 +129,9 @@ export default function AlertSettingsForm({
     alertType,
     prefillMetric,
     setPrefillMetric,
+    prefillName,
+    prefillFilters,
+    prefillNotices,
     handleChangeAlertType,
     handleCloseCreateAlert,
     openSheetView,
@@ -149,15 +154,26 @@ export default function AlertSettingsForm({
           ...(openSheetView && alertRuleDetails),
           name: openSheetView
             ? duplicateAlertName || alertRuleDetails?.name || ""
-            : "",
+            : prefillName || "",
           ...(alertType &&
             !openSheetView && {
               metricType: alertType,
             }),
+          ...(prefillFilters &&
+            !openSheetView && {
+              filters: prefillFilters,
+            }),
         }),
         Boolean(openSheetView && !duplicateAlertName),
       ),
-    [openSheetView, alertRuleDetails, duplicateAlertName, alertType],
+    [
+      openSheetView,
+      alertRuleDetails,
+      duplicateAlertName,
+      alertType,
+      prefillName,
+      prefillFilters,
+    ],
   );
 
   const {
@@ -485,22 +501,9 @@ export default function AlertSettingsForm({
     },
   });
 
-  const handleCreateAlert = (data) => {
-    setSubmitError(null);
+  const buildMonitorPayload = (data) => {
     const { observation_type, span_attributes_filters } =
       convertFiltersToPayload(data?.filters);
-
-    if (
-      selectedMetricOptions?.length > 0 &&
-      data?.metric_type === "evaluation_metrics" &&
-      !data?.threshold_metric_value
-    ) {
-      setError("threshold_metric_value", {
-        message: "Choice is required",
-      });
-      return;
-    }
-
     const isUpdate = Boolean(openSheetView && !duplicateAlertName);
     const notificationFields = notificationPayload(
       data?.notification,
@@ -516,7 +519,7 @@ export default function AlertSettingsForm({
       ? evalUsesChoiceThreshold(selectedEval)
       : !isUpdate;
 
-    const payload = {
+    return {
       name: data?.name,
       metric_type: data?.metric_type,
       project: observeId,
@@ -544,6 +547,23 @@ export default function AlertSettingsForm({
         auto_threshold_time_window: data?.auto_threshold_time_window,
       }),
     };
+  };
+
+  const handleCreateAlert = (data) => {
+    setSubmitError(null);
+
+    if (
+      selectedMetricOptions?.length > 0 &&
+      data?.metric_type === "evaluation_metrics" &&
+      !data?.threshold_metric_value
+    ) {
+      setError("threshold_metric_value", {
+        message: "Choice is required",
+      });
+      return;
+    }
+
+    const payload = buildMonitorPayload(data);
 
     if (openSheetView && !duplicateAlertName) {
       updateAlert(payload);
@@ -599,6 +619,25 @@ export default function AlertSettingsForm({
           Create alert to get notification
         </Typography>
       </Stack>
+      {!openSheetView && prefillNotices?.length > 0 && (
+        <Alert
+          severity="info"
+          data-testid="alert-prefill-notice"
+          sx={{ mt: 2 }}
+        >
+          <Typography variant="caption" fontWeight="fontWeightSemiBold">
+            Some chart settings could not be carried over — review before
+            saving:
+          </Typography>
+          <Box component="ul" sx={{ m: 0, pl: 2, mt: 0.5 }}>
+            {prefillNotices.map((notice) => (
+              <li key={notice}>
+                <Typography variant="caption">{notice}</Typography>
+              </li>
+            ))}
+          </Box>
+        </Alert>
+      )}
       <form noValidate onSubmit={handleSubmit(handleCreateAlert)}>
         <Box
           sx={{
@@ -1281,8 +1320,73 @@ export default function AlertSettingsForm({
                   />
                 </Stack>
               </ShowComponent>
+              <ShowComponent
+                condition={selectedNotificationMethod === "pagerduty"}
+              >
+                <Stack
+                  sx={{
+                    padding: 3,
+                    gap: 3,
+                  }}
+                >
+                  <FormTextFieldV2
+                    control={control}
+                    required
+                    fieldType="password"
+                    placeholder={
+                      defaultValues?.notification?.pagerduty?.configured
+                        ? "Saved routing key (leave unchanged or enter a new key)"
+                        : "Enter PagerDuty Events API v2 routing key"
+                    }
+                    fieldName="notification.pagerduty.routingKey"
+                    label="PagerDuty Routing Key"
+                    size="small"
+                    fullWidth
+                  />
+                </Stack>
+              </ShowComponent>
+              <ShowComponent
+                condition={selectedNotificationMethod === "dynatrace"}
+              >
+                <Stack
+                  sx={{
+                    padding: 3,
+                    gap: 3,
+                  }}
+                >
+                  <FormTextFieldV2
+                    control={control}
+                    required
+                    placeholder="Enter Dynatrace environment URL (e.g. https://abc12345.live.dynatrace.com)"
+                    fieldName="notification.dynatrace.environmentUrl"
+                    label="Dynatrace Environment URL"
+                    size="small"
+                    fullWidth
+                  />
+                  <FormTextFieldV2
+                    control={control}
+                    required
+                    fieldType="password"
+                    placeholder={
+                      defaultValues?.notification?.dynatrace?.configured
+                        ? "Saved API token (leave unchanged or enter a new token)"
+                        : "Enter Dynatrace API token (events.ingest scope)"
+                    }
+                    fieldName="notification.dynatrace.apiToken"
+                    label="Dynatrace API Token"
+                    size="small"
+                    fullWidth
+                  />
+                </Stack>
+              </ShowComponent>
             </Box>
           </CardWrapper>
+          <ThresholdPreview
+            definition={buildMonitorPayload(previewThresholdValues(watch()))}
+            monitorId={
+              openSheetView && !duplicateAlertName ? openSheetView : undefined
+            }
+          />
           {submitError && (
             <Alert
               severity="error"

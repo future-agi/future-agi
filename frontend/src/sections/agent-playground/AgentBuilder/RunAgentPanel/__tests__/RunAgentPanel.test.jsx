@@ -48,6 +48,8 @@ vi.mock("../../../components/PanelErrorBoundary", () => ({
 
 vi.mock("../../../store", () => ({
   useWorkflowRunStoreShallow: (selector) => selector(runState),
+  useAgentPlaygroundStoreShallow: (selector) =>
+    selector({ currentAgent: { name: "Support bot" } }),
 }));
 
 vi.mock("src/components/svg-color", () => ({
@@ -98,6 +100,12 @@ describe("RunAgentPanel - node detail wiring", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     runState.isRunning = false;
+  });
+
+  it("titles the step list with the agent's name", () => {
+    renderPanel(execution("success", "success", "success"));
+
+    expect(screen.getByText("Support bot Logs")).toBeInTheDocument();
   });
 
   it("auto-selects the first executed step while running", () => {

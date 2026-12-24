@@ -101,6 +101,10 @@ stack_ports() { # distributed (0|1), COMPOSE_PROFILES
       AGENTCC_GATEWAY_PORT:8090 \
       MINIO_API_PORT:9005
   fi
+  # Published by the Omega overlay's gateway.
+  if [[ "$profiles" == *,omega,* ]]; then
+    printf '%s\n' OMEGA_GATEWAY_PORT:8088 OMEGA_CONSOLE_PORT:8089
+  fi
 }
 
 # Whether a running container of compose project $2 publishes host port $1.
@@ -131,7 +135,7 @@ held_by_project() { # port, project
 # compose retries 3× on what's actually a structural conflict. A taken port
 # gets a free one in .env, asked for unless non-interactive; the run stops
 # while any stays taken.
-check_host_ports() { # distributed (0|1), project, non_interactive (0|1)
+check_host_ports() { # distributed (0|1), project, non_interactive (0|1), COMPOSE_PROFILES
   local distributed="$1" project="$2" non_interactive="$3"
   local entry i j var port holder suggestion apply answer host_api c
   local -a port_vars=() port_values=() unresolved=() moved=()
@@ -140,7 +144,7 @@ check_host_ports() { # distributed (0|1), project, non_interactive (0|1)
   while IFS= read -r entry; do
     port_vars+=("${entry%%:*}")
     port_values+=("$(env_value "${entry%%:*}" "${entry##*:}")")
-  done < <(stack_ports "$distributed" "$(env_value COMPOSE_PROFILES "")")
+  done < <(stack_ports "$distributed" "$4")
   RESERVED_PORTS=("${port_values[@]}")
 
   for i in "${!port_vars[@]}"; do
@@ -250,20 +254,29 @@ check_host_ports() { # distributed (0|1), project, non_interactive (0|1)
 }
 
 # Releases up to v1.68.0 published the UI and the LLM gateway on every
-# interface; FI_UI_BIND and FI_GATEWAY_BIND now default to 127.0.0.1, so an
-# upgrade alone would cut off browsers and SDK clients on other machines. When
-# this project's container publishes one of them on every interface today and
-# its variable is unset (or empty) in .env and not exported, write 0.0.0.0 for
-# it. A fresh install, one already on 127.0.0.1 and any value set by hand keep
-# what they have. ./bin/update apply does the same (deploy/update/host_binds.py).
+# interface (IPv4 and IPv6); FI_UI_BIND and FI_GATEWAY_BIND now default to
+# 127.0.0.1 when unset, so an upgrade alone would cut off browsers and SDK
+# clients on other machines. When this project's container publishes one of
+# them on every interface today and its variable is unset in .env and not
+# exported, preserve that bind:
+# - empty (`VAR=`) when the running container has an unspecified dual-stack
+#   HostIp (`""`), or both IPv4 (`0.0.0.0`) and IPv6 (`::`), so Compose keeps
+#   listening on both IPv4 and IPv6 (with `${VAR-127.0.0.1}` in compose);
+# - `0.0.0.0` when only IPv4 wildcard (`0.0.0.0`) is bound;
+# - `::` when only IPv6 wildcard (`::`) is bound.
+# A fresh install, one already on 127.0.0.1 and any value set in .env (even
+# empty) or exported keep what they have. ./bin/update apply does the same
+# (deploy/update/host_binds.py).
 keep_wide_binds() { # project
-  local project="$1" entry var service port id published rows
+  local project="$1" entry var service port id published rows bind_val
   # VAR:service:container port, for Standalone (app) and Distributed (whose
   # frontend listened on 80 up to v1.68.0 and on 8080 now).
   for entry in FI_UI_BIND:app:3000 FI_UI_BIND:frontend:80 FI_UI_BIND:frontend:8080 \
     FI_GATEWAY_BIND:app:8080 FI_GATEWAY_BIND:agentcc-gateway:8080; do
     IFS=: read -r var service port <<<"$entry"
-    if _env_exported "$var" || [[ -n "$(env_value "$var" "")" ]]; then
+    # An explicit assignment in .env (including empty `VAR=` for dual-stack)
+    # or an exported shell variable is already preserved by `${VAR-127.0.0.1}`.
+    if _env_exported "$var" || _env_raw "$var"; then
       continue
     fi
     while read -r id; do
@@ -276,9 +289,21 @@ keep_wide_binds() { # project
       rows=${published#*" ${port}/tcp="}
       [[ "$rows" != "$published" ]] || continue
       rows=${rows%% *}
-      if [[ "$rows" == *"[]"* || "$rows" == *"[0.0.0.0]"* || "$rows" == *"[::]"* ]]; then
-        if set_env_var "$var" 0.0.0.0; then
-          warn "${var}=0.0.0.0 written to .env: this install published it on every interface before, and the release defaults it to 127.0.0.1. Set ${var}=127.0.0.1 in .env to keep it to this machine."
+      bind_val="__NONE__"
+      if [[ "$rows" == *"[]"* || ( "$rows" == *"[0.0.0.0]"* && "$rows" == *"[::]"* ) ]]; then
+        bind_val=""
+      elif [[ "$rows" == *"[0.0.0.0]"* ]]; then
+        bind_val="0.0.0.0"
+      elif [[ "$rows" == *"[::]"* ]]; then
+        bind_val="::"
+      fi
+      if [[ "$bind_val" != "__NONE__" ]]; then
+        if set_env_var "$var" "$bind_val"; then
+          if [[ -z "$bind_val" ]]; then
+            warn "${var}= (all IPv4/IPv6 interfaces) written to .env: this install published it on every interface before, and the release defaults it to 127.0.0.1. Set ${var}=127.0.0.1 in .env to keep it to this machine."
+          else
+            warn "${var}=${bind_val} written to .env: this install published it on every interface before, and the release defaults it to 127.0.0.1. Set ${var}=127.0.0.1 in .env to keep it to this machine."
+          fi
         fi
         break
       fi

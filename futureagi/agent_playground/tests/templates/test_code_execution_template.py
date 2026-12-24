@@ -1,5 +1,8 @@
 """Tests for the code_execution node template definition."""
+
 # ruff: noqa: F811
+
+import types
 
 import pytest
 from django.core.exceptions import ValidationError
@@ -11,10 +14,7 @@ from agent_playground.templates.code_execution import (
     CODE_EXECUTION_TEMPLATE,
     code_node_enabled,
 )
-from agent_playground.tests.code_node_helpers import (  # noqa: F401
-    VALID_CONFIG,
-    code_template,
-)
+from agent_playground.tests.code_node_helpers import VALID_CONFIG, code_template  # noqa: F401
 
 REQUIRED_FIELDS = {
     "name",
@@ -33,7 +33,7 @@ REQUIRED_FIELDS = {
 @pytest.mark.unit
 class TestCodeExecutionTemplate:
     def test_has_all_required_fields(self) -> None:
-        assert set(CODE_EXECUTION_TEMPLATE.keys()) == REQUIRED_FIELDS
+        assert set(CODE_EXECUTION_TEMPLATE.keys()) - {"ui"} == REQUIRED_FIELDS
 
     def test_registered_in_registry(self) -> None:
         templates = get_all_templates()
@@ -59,7 +59,8 @@ class TestCodeExecutionTemplate:
         }
 
     def test_db_creation_and_clean(self, db) -> None:
-        template = NodeTemplate.no_workspace_objects.create(**CODE_EXECUTION_TEMPLATE)
+        stored = {k: v for k, v in CODE_EXECUTION_TEMPLATE.items() if k != "ui"}
+        template = NodeTemplate.no_workspace_objects.create(**stored)
         template.clean()
 
     def test_schema_requires_language_and_code(
@@ -95,6 +96,22 @@ class TestCodeExecutionTemplate:
 
     def test_flag_defaults_off(self, settings) -> None:
         assert settings.AGENT_PLAYGROUND_CODE_NODE_ENABLED is False
-        assert code_node_enabled() is False
+        assert settings.AGENT_PLAYGROUND_CODE_NODE_ORG_IDS == frozenset()
+        settings.AGENT_PLAYGROUND_CODE_NODE_ORG_IDS = frozenset({"*"})
+        assert code_node_enabled("org-a") is False
+
+    def test_enabled_only_for_listed_organizations(self, settings) -> None:
         settings.AGENT_PLAYGROUND_CODE_NODE_ENABLED = True
-        assert code_node_enabled() is True
+        settings.AGENT_PLAYGROUND_CODE_NODE_ORG_IDS = frozenset()
+        assert code_node_enabled("org-a") is False
+        settings.AGENT_PLAYGROUND_CODE_NODE_ORG_IDS = frozenset({"org-a"})
+        assert code_node_enabled("org-a") is True
+        assert code_node_enabled(types.SimpleNamespace(pk="org-a")) is True
+        assert code_node_enabled("org-b") is False
+        settings.AGENT_PLAYGROUND_CODE_NODE_ORG_IDS = frozenset({" ORG-A "})
+        assert code_node_enabled("org-a") is True
+        assert code_node_enabled(None) is False
+        assert code_node_enabled("") is False
+        settings.AGENT_PLAYGROUND_CODE_NODE_ORG_IDS = frozenset({"*"})
+        assert code_node_enabled("org-b") is True
+        assert code_node_enabled(None) is False

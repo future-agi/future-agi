@@ -28,6 +28,11 @@ const USERS_TAB_TYPE = "users";
 import ObserveToolbar from "../LLMTracing/ObserveToolbar";
 import FilterChips from "../LLMTracing/FilterChips";
 import CustomColumnDialog from "../LLMTracing/CustomColumnDialog";
+import {
+  filterSupportedUsersAttributes,
+  filterSupportedUsersCustomColumns,
+  isUnsupportedUsersAttributeKey,
+} from "./userAttributeFilter";
 import { useLLMTracingFilters } from "../LLMTracing/useLLMTracingFilters";
 import { isCreatedAtFilter } from "../LLMTracing/GraphSection/graphFilterUtils";
 import {
@@ -43,6 +48,7 @@ const CompareGraphPair = lazy(
 );
 
 // Instant eval / Insights
+import OpenTopicsButton from "src/sections/insights-hub/OpenTopicsButton";
 import { askLink, insightsReportLink } from "../observeHandoff";
 import { USER_FILTER_FIELDS } from "../observeFilterConfig";
 import { dateLabel, viewSeed } from "../observeScope";
@@ -155,7 +161,7 @@ const UsersView = ({
       (columns || [])
         .filter((column) => column?.groupBy === "Custom Columns")
         .map((column) => column.id)
-        .filter(Boolean),
+        .filter((key) => Boolean(key) && !isUnsupportedUsersAttributeKey(key)),
     [columns],
   );
   const { attributes, inventoryControlProps } = useCursorAttributeInventory({
@@ -167,6 +173,10 @@ const UsersView = ({
     preservedKeys: preservedCustomAttributeKeys,
     enabled: openCustomColumnDialog && Boolean(observeId || currentWorkspaceId),
   });
+  const selectableAttributes = useMemo(
+    () => filterSupportedUsersAttributes(attributes),
+    [attributes],
+  );
 
   // --- Observe header refresh wiring (TH-4023) ---
   // Expose a refresh callback to the shared ObserveHeader so the refresh
@@ -380,11 +390,11 @@ const UsersView = ({
       if (saved.visibleColumns && typeof saved.visibleColumns === "object") {
         updateColumnVisibility(saved.visibleColumns);
       }
-      if (
-        Array.isArray(saved.customColumns) &&
-        saved.customColumns.length > 0
-      ) {
-        addCustomColumns(saved.customColumns);
+      const supportedSavedCustomColumns = filterSupportedUsersCustomColumns(
+        saved.customColumns,
+      );
+      if (supportedSavedCustomColumns.length > 0) {
+        addCustomColumns(supportedSavedCustomColumns);
       }
     } catch {
       /* ignore corrupted localStorage */
@@ -482,11 +492,10 @@ const UsersView = ({
             ) {
               updateColumnVisibility(saved.visibleColumns);
             }
-            if (
-              Array.isArray(saved.customColumns) &&
-              saved.customColumns.length > 0
-            ) {
-              addCustomColumns(saved.customColumns);
+            const supportedSavedCustomColumns =
+              filterSupportedUsersCustomColumns(saved.customColumns);
+            if (supportedSavedCustomColumns.length > 0) {
+              addCustomColumns(supportedSavedCustomColumns);
             }
           }
         } catch {
@@ -510,9 +519,9 @@ const UsersView = ({
       if (existingCustomIds.length > 0) {
         removeCustomColumns(existingCustomIds);
       }
-      const savedCustomCols = Array.isArray(display.customColumns)
-        ? display.customColumns
-        : [];
+      const savedCustomCols = filterSupportedUsersCustomColumns(
+        display.customColumns,
+      );
       if (savedCustomCols.length > 0) {
         addCustomColumns(savedCustomCols);
       }
@@ -899,6 +908,12 @@ const UsersView = ({
         }
         onInstantEval={observeId ? openAsk : undefined}
         onInsights={observeId ? openInsights : undefined}
+        // With the Insights hub and Topics on, this project's Topics is a
+        // click away, in the toolbar as on Query; the page itself works as
+        // it always has.
+        endActions={
+          observeId ? <OpenTopicsButton projectId={observeId} /> : null
+        }
       />
 
       {/* Filter chips. Inject `display_name` so chips render the column's
@@ -1016,7 +1031,7 @@ const UsersView = ({
       <CustomColumnDialog
         open={openCustomColumnDialog}
         onClose={() => setOpenCustomColumnDialog(false)}
-        attributes={attributes}
+        attributes={selectableAttributes}
         existingColumns={columns}
         onAddColumns={addCustomColumns}
         onRemoveColumns={removeCustomColumns}

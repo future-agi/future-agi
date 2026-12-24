@@ -1,5 +1,10 @@
 /** Horizontal px offset when placing a new node to the right of an existing one. */
 export const NODE_X_OFFSET = 450;
+/**
+ * Minimum px between a card's right edge and the next node: room for the
+ * output label and add-next button (up to 140 px out) plus a margin.
+ */
+export const NODE_X_GAP = 224;
 
 export const NODE_TYPES = {
   LLM_PROMPT: "llm_prompt",
@@ -21,10 +26,10 @@ export const DEFAULT_CODE_SNIPPETS = {
 
 export const AGENT_NODE = {
   id: NODE_TYPES.AGENT,
-  title: "Agent Node",
+  title: "Agent node",
   description: "Run an agent through LLM",
   iconSrc: "/assets/icons/navbar/ic_agents.svg",
-  color: "status.info.fg",
+  color: "primary.main",
 };
 
 export const NODE_TYPE_CONFIG = {
@@ -34,28 +39,6 @@ export const NODE_TYPE_CONFIG = {
     description: "Run a prompt against an LLM",
     iconSrc: "/assets/icons/ic_chat_single.svg",
     color: "status.warning.fg",
-  },
-  [NODE_TYPES.HTTP_REQUEST]: {
-    id: NODE_TYPES.HTTP_REQUEST,
-    title: "HTTP Request",
-    description: "Make an HTTP request to an external API",
-    iconSrc: "/assets/icons/integrations/cloud-storage.svg",
-    color: "status.success.fg",
-  },
-  [NODE_TYPES.CODE_EXECUTION]: {
-    id: NODE_TYPES.CODE_EXECUTION,
-    title: "Code Execution",
-    description: "Run Python or JavaScript code",
-    iconSrc: "/assets/icons/ic_actions.svg",
-    color: "status.info.fg",
-  },
-  [NODE_TYPES.CONDITIONAL]: {
-    id: NODE_TYPES.CONDITIONAL,
-    title: "If/Else",
-    description:
-      "Route the workflow based on conditions, values, or previous outputs",
-    iconSrc: "/assets/icons/ic_branch.svg",
-    color: "status.info.fg",
   },
   [NODE_TYPES.AGENT]: AGENT_NODE,
 };

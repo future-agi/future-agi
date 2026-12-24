@@ -2,7 +2,8 @@
 # bin/install's closing summary. Sourced; needs env.sh, bin/install's output
 # helpers and colours, and the settings print_summary reads from it: DC,
 # APP_SVC, DISTRIBUTED, FROM_SOURCE, LOG_FILE, USER_EMAIL and ACCOUNT_STATE
-# with its ACCOUNT_* values.
+# with its ACCOUNT_* values. Omega's part comes from omega.sh, once it has set
+# OMEGA_STATE.
 
 # Detect alt URLs so VPS / WSL / Docker-in-VM users can pick what works for
 # their network. Each detection is best-effort with a hard timeout — never
@@ -41,8 +42,16 @@ print_summary() { # frontend port, backend port
   [[ -n "$api_url" ]] || api_url="http://localhost:${backend_port}"
   api_url="${api_url%/}"
   gateway_port=$(env_value AGENTCC_GATEWAY_PORT 8090)
-  ui_bind=$(env_value FI_UI_BIND 127.0.0.1)
-  gateway_bind=$(env_value FI_GATEWAY_BIND 127.0.0.1)
+  if _env_raw FI_UI_BIND; then
+    ui_bind=$(env_value FI_UI_BIND "")
+  else
+    ui_bind="127.0.0.1"
+  fi
+  if _env_raw FI_GATEWAY_BIND; then
+    gateway_bind=$(env_value FI_GATEWAY_BIND "")
+  else
+    gateway_bind="127.0.0.1"
+  fi
   ui_url="http://localhost:${frontend_port}"
   upgrade_cmd="git pull && ./bin/install"
   if (( FROM_SOURCE == 1 )) || [[ "$(env_value FUTURE_AGI_VERSION "")" == local ]]; then
@@ -63,6 +72,7 @@ print_summary() { # frontend port, backend port
     say "Future AGI is up"
   fi
   say "  ${DIM}${setup_line}${RESET}"
+  if [[ "${OMEGA_STATE:-}" == down ]]; then omega_summary "$ui_url"; fi
 
   say ""
   if [[ "$ACCOUNT_STATE" == "$ACCOUNT_CREATED" || "$ACCOUNT_STATE" == "$ACCOUNT_EXISTS" ]]; then
@@ -122,6 +132,8 @@ print_summary() { # frontend port, backend port
   say "PY"
   say ""
   say "     Then open Tracing in the sidebar: ${BOLD}my-first-project${RESET} holds your first span."
+
+  if [[ "${OMEGA_STATE:-}" == ready ]]; then omega_summary "$ui_url"; fi
 
   say ""
   say "  ${BOLD}Endpoints${RESET}"

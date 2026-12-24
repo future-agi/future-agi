@@ -2,7 +2,10 @@ import { useCallback } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import axios, { endpoints } from "src/utils/axios";
-import { getSafeActionErrorMessage } from "src/utils/errorUtils";
+import {
+  getSafeActionErrorMessage,
+  getUpgradeRequiredMessage,
+} from "src/utils/errorUtils";
 
 import { withApiPathPrefix } from "../utils";
 import { GATEWAY_CONFIG_QUERY_KEY } from "./gatewayConfigCache";
@@ -35,7 +38,8 @@ export function asRequestError(err, action) {
 
 // What a failed save says: the server's reason when it is safe to show (a
 // 400 names the refused field in `message`), a timed-out save's own
-// actionable message (see asRequestError), else `fallback`.
+// actionable message (see asRequestError), a missing plan or license's
+// upgrade message, else `fallback`.
 export function saveErrorMessage(err, fallback) {
   // The axios interceptor rejects with this typed API envelope directly.
   // Preserve the server's actionable refusal through the same length,
@@ -43,7 +47,10 @@ export function saveErrorMessage(err, fallback) {
   if (err?.code === "guardrail_name_ambiguous") {
     return getSafeActionErrorMessage({ ...err, result: err.message }, fallback);
   }
-  return err?.cause ? err.message : getSafeActionErrorMessage(err, fallback);
+  if (err?.cause) return err.message;
+  return (
+    getUpgradeRequiredMessage(err) || getSafeActionErrorMessage(err, fallback)
+  );
 }
 
 // The config's query key lives in gatewayConfigCache.js, with the cache

@@ -525,6 +525,9 @@ def process_prompts_single(prompt):
         if prompt_type == "not_started":
             process_not_started_prompt(prompt_id, **options)
         elif prompt_type == "editing":
+            if prompt.get("scope", "all") != "all":
+                # A partial edit rerun persists its rows; never widen it to all.
+                options["row_ids"] = list(prompt_obj.queued_row_ids or [])
             process_editing_prompt(prompt_id, **options)
         else:
             logger.error(

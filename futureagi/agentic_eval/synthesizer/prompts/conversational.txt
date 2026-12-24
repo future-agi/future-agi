@@ -1,0 +1,12 @@
+Generate a coherent multi-turn evaluation dialogue with consistent persona across turns.
+
+Topic: {topic}
+Persona: {persona}
+Target language: {language}
+Number of turns: {turns}
+
+Return a JSON object with keys:
+- "turns": array of objects, each with "role" ("user" or "assistant") and "content" (string)
+- "expected": string summarizing the expected final assistant outcome
+
+Respond with valid JSON only.

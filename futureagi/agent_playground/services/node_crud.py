@@ -9,6 +9,7 @@ from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
+import jsonschema
 import structlog
 from django.core.exceptions import ValidationError
 from django.db import transaction
@@ -24,7 +25,7 @@ from agent_playground.models.choices import (
 from agent_playground.models.edge import Edge
 from agent_playground.models.graph import Graph
 from agent_playground.models.graph_version import GraphVersion
-from agent_playground.models.node import Node
+from agent_playground.models.node import Node, validate_config_schema
 from agent_playground.models.node_connection import NodeConnection
 from agent_playground.models.node_template import NodeTemplate
 from agent_playground.models.port import Port
@@ -260,6 +261,31 @@ def _get_node_handler(node: Node) -> NodePortHandler:
     )
 
 
+def template_config_errors(
+    template: NodeTemplate,
+    handler: NodePortHandler,
+    config: dict[str, Any],
+    organization: Any,
+    workspace: Any,
+) -> list[str]:
+    """Errors of a draft config: partial schema check plus the handler's own.
+
+    Node writes need no call: ``Node.save`` checks the full schema and each
+    handler checks its own config in ``handle``/``handle_update``.
+    """
+    try:
+        validate_config_schema(config, template.config_schema, partial=True)
+    except ValidationError as e:
+        return list(e.messages)
+    except jsonschema.SchemaError:
+        logger.warning("Invalid stored config_schema", template=template.name)
+        return ["This node type has an invalid config schema."]
+    try:
+        return list(handler.config_errors(config, organization, workspace))
+    except ValidationError as e:
+        return list(e.messages)
+
+
 class _RelockNeeded(Exception):
     def __init__(self, ref_graph_version_id: UUID | None) -> None:
         self.ref_graph_version_id = ref_graph_version_id
@@ -369,11 +395,9 @@ def create_node_with_ports(
     node.save(skip_validation=skip_validation)
 
     # Dispatch to handler for port + side-entity creation
-    _get_node_handler(node).handle(
-        node, data, user, organization, workspace, skip_validation
-    )
-    if not _is_http_request_node(node):
-        node._validate_config_schema(partial=True)
+    handler = _get_node_handler(node)
+    handler.handle(node, data, user, organization, workspace, skip_validation)
+    handler.validate_draft_config(node)
     node._validate_subgraph_node_config()
 
     return node
@@ -436,14 +460,6 @@ def create_node(
         _auto_create_edges_for_node(node, input_mappings)
 
         return node, nc
-
-
-def _is_http_request_node(node: Node) -> bool:
-    return (
-        node.type == NodeType.ATOMIC
-        and node.node_template is not None
-        and node.node_template.name == "http_request"
-    )
 
 
 @transaction.atomic
@@ -550,21 +566,10 @@ def update_node(
                 if "position" in data:
                     node.position = data["position"]
                     update_fields.append("position")
-
-                http_config = None
                 if "config" in data:
-                    if _is_http_request_node(node):
-                        from agent_playground.services.http_request_config import (
-                            validate_http_request_config,
-                        )
-
-                        http_config = data["config"] or {}
-                        validate_http_request_config(http_config, complete=False)
-                        node.config = http_config
-                    else:
-                        node.config = data["config"]
-                        node._validate_config_schema(partial=True)
-                        node._validate_subgraph_node_config()
+                    node.config = data["config"]
+                    handler.validate_draft_config(node)
+                    node._validate_subgraph_node_config()
                     update_fields.append("config")
 
                 # Handle ref_graph_version_id update (subgraph nodes)
@@ -589,14 +594,6 @@ def update_node(
                 # Handle input_mappings update (subgraph nodes only)
                 if "input_mappings" in data and node.type == NodeType.SUBGRAPH:
                     _update_subgraph_input_mappings(node, data["input_mappings"])
-
-                # Match http_request input ports to the new config's variables
-                if http_config is not None:
-                    from agent_playground.services.handlers.http_request import (
-                        reconcile_http_input_ports,
-                    )
-
-                    reconcile_http_input_ports(node, http_config)
 
                 handler.handle_update(node, data, user, organization, workspace)
 
@@ -683,6 +680,28 @@ def cascade_soft_delete_node(node: Node) -> None:
         skip_validation=True,
         update_fields=["deleted", "deleted_at", "updated_at"],
     )
+
+
+def connect_nodes(
+    version: GraphVersion,
+    nc_id: UUID,
+    source_node_id: UUID,
+    target_node_id: UUID,
+) -> NodeConnection:
+    """Save a connection, then link the target inputs saved before it existed."""
+    nc = NodeConnection(
+        id=nc_id,
+        graph_version=version,
+        source_node_id=source_node_id,
+        target_node_id=target_node_id,
+    )
+    nc.save()  # runs clean()
+    _auto_create_edges_for_node(
+        Node.no_workspace_objects.using("default").get(
+            id=target_node_id, graph_version=version
+        )
+    )
+    return nc
 
 
 def cascade_soft_delete_node_connection(nc: NodeConnection) -> None:

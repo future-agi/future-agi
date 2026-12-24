@@ -269,7 +269,7 @@ func (p *Provider) CreateSpeech(ctx context.Context, req *models.SpeechRequest) 
 	httpReq.Header.Set("Content-Type", contentTypeJSON)
 	httpReq.Header.Set("Authorization", authScheme+p.apiKey)
 
-	resp, err := p.httpClient.Do(httpReq)
+	resp, err := common.DoStream(p.httpClient, httpReq)
 	if err != nil {
 		p.releaseSemaphore()
 		if common.TimedOut(ctx, err) {
@@ -342,7 +342,7 @@ func parseError(status int, body []byte, secrets ...string) *models.APIError {
 			Status:  mapStatus(status),
 			Type:    mapErrorType(status),
 			Code:    fmt.Sprintf("provider_%d", status),
-			Message: models.RedactCredentials(errResp.ErrMsg),
+			Message: common.RedactProviderText(errResp.ErrMsg, secrets...),
 		}
 	}
 

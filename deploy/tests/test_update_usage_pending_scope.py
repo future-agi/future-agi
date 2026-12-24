@@ -626,8 +626,10 @@ class CompleteUsagePendingIntersectionTests(unittest.TestCase):
                 selected=p.select_reference_registry(registry,scopes,plan=plan)
                 self.assertEqual({row['table'] for row in selected},expected)
                 self.assertTrue(all(row['database']=='postgres' for row in selected))
-                self.assertFalse(any(row.get('app_label')=='prism' or row.get('model') in ('UsageEventLog','UsageSummary')
-                    for row in selected))
+                # prism 0060 adds columns to the request log, the only gateway table selected.
+                self.assertEqual({row['table'] for row in selected if row.get('app_label')=='prism'},
+                    {'agentcc_request_log'})
+                self.assertFalse(any(row.get('model') in ('UsageEventLog','UsageSummary') for row in selected))
                 usage=next(row for row in scopes if (row['app_label'],row['name'])==('usage','0030_add_jev_evaluator_call_type'))
                 self.assertEqual({row['table'] for row in usage['tables']},
                     {'public.usage_apicalltype','public.usage_apicalllog','public.usage_pricing','public.usage_ratelimit'})

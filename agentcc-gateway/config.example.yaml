@@ -11,6 +11,8 @@ server:
   shutdown_timeout: 30s
   max_request_body_size: 10485760 # 10MB
   max_header_bytes: 1048576 # request header cap; 0 or unset = 1MB
+  # For a streamed answer, the longest wait for its first words and then for
+  # more of them, as a model timeout and a provider's default_timeout are.
   default_request_timeout: 60s
   # The one ceiling on a request, over any x-agentcc-timeout header or
   # per-model timeout. It may be longer than write_timeout, which then applies
@@ -374,10 +376,14 @@ providers:
   #   2. its base_url hostname is the vendor's official host: openrouter.ai,
   #      api.perplexity.ai or api.x.ai (scheme and port are not compared).
   # Anything else (type "openai" at openrouter.ai, a vendor type behind a
-  # proxy, a custom-named provider) is priced from the catalogue. Org custom
-  # pricing (cost_tracking.custom_pricing on the org) always wins. A stated
-  # cost that is missing, null, non-numeric or negative falls back to the
-  # catalogue; a stated 0 is recorded as 0. A non-zero stated cost that six
+  # proxy, a custom-named provider) is priced from the catalogue. When neither
+  # it nor model_database.fallback_catalogue_url has a price for the model, a
+  # numeric usage.cost in that provider's response is recorded, read as USD
+  # (OpenAI-format providers, own-key calls only; not when is_byok is true, nor
+  # for a prepaid key_type: managed key).
+  # Org custom pricing (cost_tracking.custom_pricing on the org) always wins.
+  # A stated cost that is missing, null, non-numeric or negative falls back to
+  # the catalogue; a stated 0 is recorded as 0. A non-zero stated cost that six
   # decimal places would print as 0.000000 (up to $0.0000005) is recorded
   # unrounded (e.g. 0.0000004). The Request Logs cost column keeps six places.
   # Credits, budgets and the Prometheus counter count whole micro-dollars per
@@ -391,8 +397,9 @@ providers:
   # cached usage, as before.
   #
   # ignore_provider_cost: true prices a provider from the catalogue (and
-  # model_database.overrides) even when it would be trusted. Org instances of
-  # this provider ID inherit it.
+  # model_database.overrides) even when it would be trusted, and never records
+  # its stated cost, even for a model with no price. Org instances of this
+  # provider ID inherit it.
   #
   # openrouter:
   #   api_key: "${OPENROUTER_API_KEY}"
@@ -591,19 +598,19 @@ managed:
 
 # Load balancing across multiple providers for the same model.
 routing:
-#   default_strategy: "round-robin"   # round-robin, weighted, least-latency, cost-optimized
-#   failover:
-#     enabled: true                    # Auto-failover to next provider on error (default: true)
-#     max_attempts: 3                  # Max providers to try (default: 3)
-#     on_status_codes: [429, 500, 502, 503, 504]  # HTTP codes that trigger failover
-#     on_timeout: true                 # Failover on timeout errors (default: true)
+  #   default_strategy: "round-robin"   # round-robin, weighted, least-latency, cost-optimized
+  #   failover:
+  #     enabled: true                    # Auto-failover to next provider on error (default: true)
+  #     max_attempts: 3                  # Max providers to try (default: 3)
+  #     on_status_codes: [401, 402, 403, 404, 429, 500, 502, 503, 504]  # HTTP codes that trigger failover
+  #     on_timeout: true                 # Failover on timeout errors (default: true)
   circuit_breaker:
-    enabled: false                    # Turn on explicitly to use breakers
-#     failure_threshold: 5             # Consecutive failures to open circuit (default: 5)
-#     success_threshold: 2             # Successes in half-open to close (default: 2)
-#     cooldown: 30s                    # Time before half-open test (default: 30s)
-    half_open_max_probes: 1            # New-config setting for operator and org recovery
-    gate_direct_calls: true            # Include direct chat and legacy completions
+    enabled: false # Turn on explicitly to use breakers
+    #     failure_threshold: 5             # Consecutive failures to open circuit (default: 5)
+    #     success_threshold: 2             # Successes in half-open to close (default: 2)
+    #     cooldown: 30s                    # Time before half-open test (default: 30s)
+    half_open_max_probes: 1 # New-config setting for operator and org recovery
+    gate_direct_calls: true # Include direct chat and legacy completions
 #     # When editing an existing file, set these explicitly to opt in. Missing
 #     # cap or 0 = unlimited; missing gate = routed failover only, even on reload.
 #   retry:
@@ -734,8 +741,7 @@ routing:
 # not speak that API; its native pass-through path bypasses the cache.
 # Streams (both tiers), embeddings and the Responses API are never cached.
 # Native pass-through /v1/messages and generateContent requests report
-# x-agentcc-cache: skip. A /v1/completions cache hit through an
-# OpenAI-compatible provider is answered 500 (README, Response cache).
+# x-agentcc-cache: skip.
 # Pre-stage guardrails run before it. A cache hit is not charged and has no
 # x-agentcc-cost header (not 0). Organizations opt in with their own
 # cache.enabled, on every deployment: off, or a request with no org config
@@ -748,6 +754,11 @@ routing:
 #   enabled: true
 #   default_ttl: 5m                        # Default cache entry TTL
 #   max_entries: 10000                     # Max entries in LRU cache
+#   max_size_bytes: 0                      # Max memory of the replies in the memory backend, beside max_entries.
+#                                          # 0 = a quarter of the Go memory limit (80% of the container's memory
+#                                          # unless GOMEMLIMIT is set, as docker-compose.yml and the Helm chart do:
+#                                          # 768 MiB, so 192 MiB here), at least 64 MiB; negative = no limit.
+#                                          # semantic.max_size_bytes is the same for the semantic memory backend.
 #   # Per-request headers:
 #   #   x-agentcc-cache-ttl: "10m"           # Override TTL for this request
 #   #   x-agentcc-cache-namespace: "prod"    # Isolate cache by namespace
@@ -775,8 +786,16 @@ routing:
 #
 # Every priced request records where its cost came from in its metadata,
 # cost_source: org_custom (the org's own pricing), provider_reported (the
-# cost OpenRouter, Perplexity or xAI stated; see ignore_provider_cost under
-# providers), catalogue (the model database), or unpriced (no price known).
+# cost the provider stated; see ignore_provider_cost under providers),
+# catalogue (the model database), or unpriced (no price known).
+# cost_fallback is set when the model database had no price for the model:
+# "catalogue" (priced from model_database.fallback_catalogue_url) or
+# "response" (the usage.cost of a provider other than those three). It is not
+# set when a managed attempt was billed: cost is then that amount alone.
+# A "response" cost counts against the org's own budgets, never the node-wide
+# budgets: section. An entry in cost_tracking.custom_pricing for the model that
+# served the request (after a fallback, the fallback model) replaces it in
+# both; the gateway's built-in prices do not.
 # A provider_reported row also carries cost_reported_unit
 # (openrouter_credits | usd | usd_ticks), cost_catalogue (what the catalogue
 # would have charged), cost_is_byok ("true" on an OpenRouter BYOK call) and
@@ -821,7 +840,6 @@ guardrails:
   #     mode: "async"                   # Async guardrails don't block the pipeline
   #     action: "log"
   #     threshold: 0.5
-
 # admin:
 #   token: "your-secret-admin-token"
 
@@ -882,6 +900,12 @@ guardrails:
 #       members:
 #         alice@example.com: {}
 
+# How long a finished batch and its results can be read. Its expires_at says
+# until when. In memory (no Redis), a longer time takes more of the gateway's
+# memory. A change needs a restart of the gateway.
+# batches:
+#   result_retention: 72h    # 1m to 720h (env: AGENTCC_BATCH_RESULT_RETENTION); default 24h in Redis, 1h in memory
+
 # Spend caps per org / team / user / key / tag. Requires cost_tracking enabled.
 # These are the node's own budgets; an org's budgets apply without this switch
 # (see "Org config sections" above).
@@ -894,6 +918,7 @@ guardrails:
 #   enabled: true
 #   default_period: "monthly"       # daily | weekly | monthly | total
 #   warn_threshold: 0.8              # notify at 80% of limit
+#   default_hold_usd: 0.10           # for an org's budgets, also with enabled: false: what a call holds while it runs when its cost cannot be estimated (a transcription, OCR, a text call to OpenRouter, Perplexity or xAI for a model with no price); 0 holds nothing
 #   org:
 #     limit: 10000.0                 # USD
 #     hard: true                     # hard=true rejects once limit hit
@@ -1093,6 +1118,12 @@ guardrails:
 # Override model metadata (pricing, token limits, capabilities, deprecation).
 # model_database:
 #   validation_enabled: true                 # reject requests for unknown models
+#   # A second price list in LiteLLM's format, read only for an own-key call
+#   # (never one with a prepaid key_type: managed key)
+#   # whose model has no price in the first (catalogue_url). Off by default;
+#   # fetched every catalogue_sync_interval. The same URL as catalogue_url is
+#   # not fetched again.
+#   fallback_catalogue_url: ""
 #   overrides:
 #     gpt-4o:
 #       provider: "openai"
@@ -1161,7 +1192,7 @@ guardrails:
 # At startup the gateway runs one durability probe using INFO memory and INFO
 # persistence (with CONFIG GET fallback), logs the classification once naming
 # each dependent store, publishes agentcc_state_store_durable{store,reason},
-# and exposes the result under /readyz (state_store). RDB-only snapshots warn
+# and shows the result on the admin's /-/health (state_store). RDB-only snapshots warn
 # as snapshot_only because writes since the last save can be lost on restart.
 # Set require_durable: true (or AGENTCC_REDIS_REQUIRE_DURABLE=true /
 # --require-durable-state-store) to fail closed at startup unless Redis reports
@@ -1176,6 +1207,14 @@ guardrails:
 #   prefix: "agentcc:"
 #   file_ttl: 168h                   # shared Files API retention TTL (default 7d; env: AGENTCC_REDIS_FILE_TTL)
 #   require_durable: false
+
+# Without Redis: the folder that keeps uploaded files and stored responses over
+# a restart. Use a volume that outlives the gateway, and one folder for each
+# gateway. Without it they are kept in memory. Files in it do not expire; a move
+# to Redis does not take them along (README, "State without Redis").
+# state_dir:
+#   path: "/var/lib/agentcc-gateway/state"   # env: AGENTCC_STATE_DIR
+#   max_mb: 4096                             # the most the folder may take (env: AGENTCC_STATE_DIR_MAX_MB)
 
 # Edge / region-aware routing.
 # After upgrading the gateway, regenerate the edge worker script from
@@ -1198,7 +1237,8 @@ guardrails:
 # Pull API keys and org configs from a Django control plane.
 # Env: AGENTCC_CONTROL_PLANE_URL, AGENTCC_CONTROL_PLANE_TOKEN (defaults to the
 # admin token), AGENTCC_WEBHOOK_SECRET, AGENTCC_SYNC_ON_STARTUP,
-# AGENTCC_SYNC_INTERVAL, AGENTCC_KEY_SYNC_GRACE. A URL always enables periodic
+# AGENTCC_SYNC_INTERVAL, AGENTCC_KEY_SYNC_GRACE, AGENTCC_ORG_SYNC_MAX_BYTES.
+# A URL always enables periodic
 # key sync, at an interval no greater than 60s. Enable sync_on_startup to restore
 # keys immediately on boot instead of waiting for the first periodic pull.
 # Control-plane config keys must be internal with no org_id or user_id; they
@@ -1209,6 +1249,10 @@ guardrails:
 # after the gateway answers, so a sync in between misses it). It covers that
 # store latency only and does not depend on sync_interval; raise it only if
 # the app's key-create request can take longer. Default 30s.
+# org_sync_max_bytes: the most bytes of org configs in one load, all orgs
+# together. Above it the load fails with an ERROR line: the gateway keeps the
+# configs it has, and one that has just started does not get ready. A warning
+# comes at 100 MiB. Raise it together with the gateway's memory. Default 500 MiB.
 # control_plane:
 #   url: "http://localhost:8000"
 #   logs_webhook_url: ""               # optional dedicated request-log backend (env AGENTCC_LOGS_WEBHOOK_URL); empty = url
@@ -1223,6 +1267,7 @@ guardrails:
 #   sync_on_startup: true
 #   sync_interval: 60s                 # with a URL: (0,60s]; otherwise clamped to 60s
 #   key_sync_grace: 30s                # 0 = default (30s)
+#   org_sync_max_bytes: 524288000      # 0 = default (500 MiB)
 
 # Providers orgs add through the control plane (Gateway > Providers).
 # org_providers:

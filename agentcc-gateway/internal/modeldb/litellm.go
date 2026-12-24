@@ -1,6 +1,7 @@
 package modeldb
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -40,7 +41,27 @@ type liteLLMEntry struct {
 	Read100k      *float64     `json:"cache_read_input_token_cost_above_100k_tokens"`
 	Write100k     *float64     `json:"cache_creation_input_token_cost_above_100k_tokens"`
 	HourWrite100k *float64     `json:"cache_creation_input_token_cost_above_1hr_above_100k_tokens"`
+	Input128k     *float64     `json:"input_cost_per_token_above_128k_tokens"`
+	Output128k    *float64     `json:"output_cost_per_token_above_128k_tokens"`
+	Read128k      *float64     `json:"cache_read_input_token_cost_above_128k_tokens"`
+	Write128k     *float64     `json:"cache_creation_input_token_cost_above_128k_tokens"`
+	Input256k     *float64     `json:"input_cost_per_token_above_256k_tokens"`
+	Output256k    *float64     `json:"output_cost_per_token_above_256k_tokens"`
+	Read256k      *float64     `json:"cache_read_input_token_cost_above_256k_tokens"`
+	Write256k     *float64     `json:"cache_creation_input_token_cost_above_256k_tokens"`
+	Input272k     *float64     `json:"input_cost_per_token_above_272k_tokens"`
+	Output272k    *float64     `json:"output_cost_per_token_above_272k_tokens"`
+	Read272k      *float64     `json:"cache_read_input_token_cost_above_272k_tokens"`
+	Write272k     *float64     `json:"cache_creation_input_token_cost_above_272k_tokens"`
+	Input512k     *float64     `json:"input_cost_per_token_above_512k_tokens"`
+	Output512k    *float64     `json:"output_cost_per_token_above_512k_tokens"`
+	Read512k      *float64     `json:"cache_read_input_token_cost_above_512k_tokens"`
+	Write512k     *float64     `json:"cache_creation_input_token_cost_above_512k_tokens"`
 	Tiers         []promptTier `json:"tiered_pricing"`
+
+	// OpenAI's longer write lifetime, in the place of Anthropic's hour.
+	HalfDayWrite     *float64 `json:"cache_creation_input_token_cost_above_12hr"`
+	HalfDayWrite272k *float64 `json:"cache_creation_input_token_cost_above_12hr_above_272k_tokens"`
 
 	InputCostPerToken               float64  `json:"input_cost_per_token"`
 	OutputCostPerToken              float64  `json:"output_cost_per_token"`
@@ -116,22 +137,29 @@ func loadLiteLLM(data []byte, strict bool, zero priceDeclarations) (map[string]*
 			continue
 		}
 
-		if strict && !statesRate(rawEntry) {
-			skipped++
-			continue
-		}
-
 		mode := mapMode(entry.Mode)
 		if mode == ModeChat && IsSafetyClassifierModel(key) {
 			mode = ModeModeration
 		}
 
-		if zero != nil && (mode == ModeChat || mode == ModeEmbedding) {
-			state := priceNonzero
-			if isZeroPricing(mode, entry) {
-				state = declaredPrice(rawEntry, nil)
+		if strict && !statesRate(rawEntry) {
+			if zero != nil && declaredPrice(rawEntry, nil) == priceNonzero {
+				zero[key] = priceDeclaration{raw: rawEntry, state: priceNonzero}
 			}
-			zero[key] = priceDeclaration{raw: rawEntry, state: state, readRate: entry.CacheReadInputTokenCost}
+			skipped++
+			continue
+		}
+
+		if zero != nil {
+			if mode == ModeChat || mode == ModeEmbedding {
+				state := priceNonzero
+				if isZeroPricing(mode, entry) {
+					state = declaredPrice(rawEntry, nil)
+				}
+				zero[key] = priceDeclaration{raw: rawEntry, state: state, readRate: entry.CacheReadInputTokenCost}
+			} else if declaredPrice(rawEntry, nil) == priceNonzero {
+				zero[key] = priceDeclaration{raw: rawEntry, state: priceNonzero}
+			}
 		}
 		if isZeroPricing(mode, entry) {
 			skipped++
@@ -155,7 +183,7 @@ func loadLiteLLM(data []byte, strict bool, zero priceDeclarations) (map[string]*
 				CachedInputPerToken: rateOr(entry.CacheReadInputTokenCost, 0),
 				cachedInputSet:      entry.CacheReadInputTokenCost != nil,
 				writeRate:           entry.CacheWriteInputTokenCost,
-				hourWriteRate:       entry.HourWriteInputTokenCost,
+				hourWriteRate:       cmp.Or(entry.HourWriteInputTokenCost, entry.HalfDayWrite),
 				tiers:               entry.promptTiers(),
 				BatchInputPerToken:  entry.InputCostPerTokenBatches,
 				BatchOutputPerToken: entry.OutputCostPerTokenBatches,
@@ -275,14 +303,21 @@ func normalizeProvider(p string) string {
 	}
 }
 
+func appendFlatTier(tiers []promptTier, threshold float64, in, out, read, write, hourWrite *float64) []promptTier {
+	if in == nil && out == nil && read == nil && write == nil && hourWrite == nil {
+		return tiers
+	}
+	return append(tiers, promptTier{[2]float64{threshold, math.Inf(1)}, in, out, read, write, hourWrite})
+}
+
 func (e *liteLLMEntry) promptTiers() []promptTier {
 	var tiers []promptTier
-	if e.Input100k != nil || e.Output100k != nil || e.Read100k != nil || e.Write100k != nil || e.HourWrite100k != nil {
-		tiers = append(tiers, promptTier{[2]float64{100_000, math.Inf(1)}, e.Input100k, e.Output100k, e.Read100k, e.Write100k, e.HourWrite100k})
-	}
-	if e.Input != nil || e.Output != nil || e.Read != nil || e.Write != nil || e.HourWrite != nil {
-		tiers = append(tiers, promptTier{[2]float64{200_000, math.Inf(1)}, e.Input, e.Output, e.Read, e.Write, e.HourWrite})
-	}
+	tiers = appendFlatTier(tiers, 100_000, e.Input100k, e.Output100k, e.Read100k, e.Write100k, e.HourWrite100k)
+	tiers = appendFlatTier(tiers, 128_000, e.Input128k, e.Output128k, e.Read128k, e.Write128k, nil)
+	tiers = appendFlatTier(tiers, 200_000, e.Input, e.Output, e.Read, e.Write, e.HourWrite)
+	tiers = appendFlatTier(tiers, 256_000, e.Input256k, e.Output256k, e.Read256k, e.Write256k, nil)
+	tiers = appendFlatTier(tiers, 272_000, e.Input272k, e.Output272k, e.Read272k, e.Write272k, e.HalfDayWrite272k)
+	tiers = appendFlatTier(tiers, 512_000, e.Input512k, e.Output512k, e.Read512k, e.Write512k, nil)
 	return append(tiers, e.Tiers...)
 }
 
@@ -298,6 +333,10 @@ func (e *liteLLMEntry) rates() []*float64 {
 		&e.OutputCostPerSecond, &e.InputCostPerPixel, &e.OutputCostPerPixel,
 		&e.InputCostPerImageToken, &e.OutputCostPerImageToken,
 		e.Input100k, e.Output100k, e.Read100k, e.Write100k, e.HourWrite100k,
+		e.Input128k, e.Output128k, e.Read128k, e.Write128k,
+		e.Input256k, e.Output256k, e.Read256k, e.Write256k,
+		e.Input272k, e.Output272k, e.Read272k, e.Write272k, e.HalfDayWrite, e.HalfDayWrite272k,
+		e.Input512k, e.Output512k, e.Read512k, e.Write512k,
 	}
 	for _, t := range e.Tiers {
 		rates = append(rates, t.Input, t.Output, t.Read, t.Write, t.HourWrite)

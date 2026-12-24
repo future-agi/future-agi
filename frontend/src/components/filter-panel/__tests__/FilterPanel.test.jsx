@@ -515,3 +515,33 @@ describe("flushing pending filters on close", () => {
     expect(onApply).toHaveBeenCalledWith(null);
   });
 });
+
+describe("FilterPanel — select all matching", () => {
+  it("shows none, some and all of the matching values as selected", async () => {
+    const user = userEvent.setup();
+    renderPanel([
+      {
+        value: "model",
+        label: "Model",
+        type: "enum",
+        operators: ["is"],
+        choices: ["alpha-1", "alpha-2", "beta"],
+      },
+    ]);
+    const picker = await openValuePicker(user, 0);
+    await user.type(screen.getByPlaceholderText("Search values..."), "alpha");
+    const all = picker.getByRole("checkbox", {
+      name: "Select all matching in list",
+    });
+    expect(all).not.toBeChecked();
+    expect(all).toHaveAttribute("data-indeterminate", "false");
+
+    await user.click(picker.getByText("alpha-1"));
+    expect(all).not.toBeChecked();
+    expect(all).toHaveAttribute("data-indeterminate", "true");
+
+    await user.click(all);
+    expect(all).toBeChecked();
+    expect(all).toHaveAttribute("data-indeterminate", "false");
+  });
+});

@@ -55,6 +55,8 @@ LIVEKIT_CHECK_FAILED_MESSAGE = "Could not validate these LiveKit credentials."
 LIVEKIT_KEYS_REJECTED_MESSAGE = "LiveKit rejected LIVEKIT_API_KEY + LIVEKIT_API_SECRET"
 TRANSIENT_HTTP_STATUSES = frozenset({408, 425, 429})
 SCOPE_BODY_BYTES = 4096
+_PROBE_USER_AGENT = "futureagi-preflight/1.0"
+_SAFE_ERROR_IDENTIFIER = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 # The variables an SDK reads to reach the provider through a compatible gateway, first wins.
 OPENAI_BASE_ALIASES = ("OPENAI_BASE_URL", "OPENAI_API_BASE")
 ANTHROPIC_BASE_ALIASES = ("ANTHROPIC_BASE_URL",)
@@ -108,7 +110,8 @@ class ProviderProbe:
         None
     )
     # Optional second fallback request tried when ``compatible_fallback`` answers HTTP 404
-    # (e.g. a Gemini gateway that routes by ``provider/model`` instead of a bare model name).
+    # (or HTTP 403 when ``fallback_on_forbidden_base`` is True), e.g. a Gemini gateway that
+    # routes by ``provider/model`` instead of a bare model name.
     compatible_fallback_retry: (
         Callable[[Mapping[str, str]], ProbeRequest | None] | None
     ) = None
@@ -121,6 +124,15 @@ class ProviderProbe:
     # probe (e.g. a restricted key can get 403 on GET /models while chat completions still works,
     # whereas 403 on the fallback chat call itself refuses the key).
     fallback_rejected_statuses: frozenset[int] | None = None
+    # When True and the caller configured a custom base URL, HTTP 403 on the primary
+    # model-list probe (or bare-model fallback) triggers the compatible fallback /
+    # prefixed retry unless ``rejected_reasons`` already identified a bad key. Direct
+    # provider calls (no custom base) still treat 403 as ``auth_rejected``.
+    fallback_on_forbidden_base: bool = False
+    # Statuses that count as an invalid-key refusal on the control request (defaults to
+    # ``_rejected_statuses(spec, fallback=True)`` when None). Narrowing to ``{401}`` prevents
+    # a WAF/ACL 403 on the invalid-key control from producing a false-positive pass.
+    control_rejected_statuses: frozenset[int] | None = None
     # The URL is on the agent's own server (its host checked as the URL is built):
     # the request goes to the address checked as it connects, with no proxy.
     own_server: bool = False
@@ -541,6 +553,8 @@ PROVIDER_PROBES: dict[str, ProviderProbe] = {
             prefixed=True,
         ),
         fallback_not_found_control=True,
+        fallback_on_forbidden_base=True,
+        control_rejected_statuses=frozenset({401}),
     ),
     "google_generative_ai": ProviderProbe(
         "Gemini",
@@ -570,6 +584,8 @@ PROVIDER_PROBES: dict[str, ProviderProbe] = {
             prefixed=True,
         ),
         fallback_not_found_control=True,
+        fallback_on_forbidden_base=True,
+        control_rejected_statuses=frozenset({401}),
     ),
     "deepgram": ProviderProbe(
         "Deepgram",
@@ -777,6 +793,8 @@ def _request(
         return requests.request(method, url, timeout=timeout, **kwargs)
     try:
         headers = dict(kwargs.get("headers") or {})
+        if not any(str(k).lower() == "user-agent" for k in headers):
+            headers["User-Agent"] = _PROBE_USER_AGENT
         body = None
         if kwargs.get("json") is not None:
             # A JSON body goes through the checked connection as bytes; nothing else is a body here.
@@ -795,6 +813,7 @@ def _request(
             # The opt-in covers configured provider bases, not the agent's server.
             allow_private=bool(base_name) and private_provider_urls_allowed(),
             body=body,
+            read_error_body_max_bytes=SCOPE_BODY_BYTES,
         )
     except HostNotResolved as exc:
         raise requests.ConnectionError(str(exc)) from None
@@ -872,7 +891,7 @@ def _verdict_against_an_invalid_key(
     control_resp = _invalid_key_control_response(
         provider, spec, values, base_name, builder=builder
     )
-    if control_resp is not None and _key_refused(spec, control_resp, fallback=True):
+    if control_resp is not None and _control_key_refused(spec, control_resp):
         return ProbeResult(
             provider,
             spec.label,
@@ -895,15 +914,22 @@ def _verdict_against_an_invalid_key(
     )
 
 
-def _error_reasons(response: Any) -> set[str]:
+def _parse_json_body(response: Any) -> Any:
     try:
         if callable(getattr(response, "json", None)):
-            body = response.json()
-        else:
-            raw = getattr(response, "content", b"") or b""
-            body = json.loads(raw) if raw else None
+            return response.json()
+        raw = getattr(response, "content", b"") or b""
+        return (
+            json.loads(raw)
+            if isinstance(raw, (bytes, bytearray, str)) and raw
+            else None
+        )
     except (ValueError, TypeError):
-        return set()
+        return None
+
+
+def _error_reasons(response: Any) -> set[str]:
+    body = _parse_json_body(response)
     error = body.get("error") if isinstance(body, dict) else None
     details = error.get("details") if isinstance(error, dict) else None
     return {
@@ -911,6 +937,44 @@ def _error_reasons(response: Any) -> set[str]:
         for item in (details if isinstance(details, list) else [])
         if isinstance(item, dict) and item.get("reason")
     }
+
+
+def _safe_error_diagnostics(
+    response: Any, *, submitted_values: Iterable[str] = ()
+) -> dict[str, str]:
+    """Extract secret-safe MIME type and closed-shape JSON error code/status for logs."""
+    diag: dict[str, str] = {}
+    headers = getattr(response, "headers", None)
+    if isinstance(headers, Mapping):
+        raw_ct = headers.get("content-type") or headers.get("Content-Type") or ""
+        if isinstance(raw_ct, str) and raw_ct.strip():
+            mime = raw_ct.split(";", 1)[0].strip().lower()
+            if (
+                mime
+                and len(mime) <= 64
+                and all(c.isascii() and not c.isspace() for c in mime)
+            ):
+                diag["content_type"] = mime
+    secrets = tuple(
+        s for raw in submitted_values if isinstance(raw, str) and (s := raw.strip())
+    )
+
+    def _safe_id(val: Any) -> str | None:
+        if not isinstance(val, str) or not _SAFE_ERROR_IDENTIFIER.fullmatch(val):
+            return None
+        if any(s in val or val in s for s in secrets if len(s) >= 6):
+            return None
+        return val
+
+    body = _parse_json_body(response)
+    error = body.get("error") if isinstance(body, dict) else None
+    if isinstance(error, dict):
+        for field in ("code", "status"):
+            if safe := _safe_id(error.get(field)):
+                diag[f"error_{field}"] = safe
+    elif safe := _safe_id(error):
+        diag["error_code"] = safe
+    return diag
 
 
 def _rejected_statuses(
@@ -921,12 +985,27 @@ def _rejected_statuses(
     return spec.rejected_statuses
 
 
-def _key_refused(spec: ProviderProbe, response: Any, *, fallback: bool = False) -> bool:
-    return response.status_code in _rejected_statuses(spec, fallback=fallback) or (
+def _key_refused_by_reason(spec: ProviderProbe, response: Any) -> bool:
+    return (
         response.status_code >= 400
         and bool(spec.rejected_reasons)
         and bool(spec.rejected_reasons.intersection(_error_reasons(response)))
     )
+
+
+def _key_refused(spec: ProviderProbe, response: Any, *, fallback: bool = False) -> bool:
+    return response.status_code in _rejected_statuses(
+        spec, fallback=fallback
+    ) or _key_refused_by_reason(spec, response)
+
+
+def _control_key_refused(spec: ProviderProbe, response: Any) -> bool:
+    statuses = (
+        spec.control_rejected_statuses
+        if spec.control_rejected_statuses is not None
+        else _rejected_statuses(spec, fallback=True)
+    )
+    return response.status_code in statuses or _key_refused_by_reason(spec, response)
 
 
 def _builds_unset_url(spec: ProviderProbe, values: Mapping[str, str], url: str) -> bool:
@@ -1162,8 +1241,15 @@ def _probe_single(
         sent_base
         and spec.compatible_fallback is not None
         and response.status_code >= 400
-        and not _key_refused(spec, response)
         and not _is_transient_status(response.status_code)
+        and (
+            not _key_refused(spec, response)
+            or (
+                spec.fallback_on_forbidden_base
+                and response.status_code == 403
+                and not _key_refused_by_reason(spec, response)
+            )
+        )
     ):
         # The base answered the model list with a request error, not a key error. Ask the call the
         # agent itself makes; an empty body is enough to learn whether the key is accepted.
@@ -1171,9 +1257,12 @@ def _probe_single(
             response = _fallback_call(spec, values, base_name)
             compatible_checked = True
             if (
-                response.status_code == 404
-                and not _key_refused(spec, response, fallback=True)
-                and spec.compatible_fallback_retry is not None
+                spec.compatible_fallback_retry is not None
+                and not _key_refused_by_reason(spec, response)
+                and (
+                    response.status_code == 404
+                    or (spec.fallback_on_forbidden_base and response.status_code == 403)
+                )
             ):
                 retry_req = spec.compatible_fallback_retry(values)
                 if retry_req is not None:
@@ -1215,6 +1304,7 @@ def _probe_single(
             "credential_probe_rejected",
             provider=provider,
             status=response.status_code,
+            **_safe_error_diagnostics(response, submitted_values=values.values()),
         )
         return failed(
             spec.aliases,
@@ -1264,7 +1354,7 @@ def _probe_single(
         control_resp = _invalid_key_control_response(
             provider, spec, values, base_name, builder=fallback_builder
         )
-        if control_resp is not None and _key_refused(spec, control_resp, fallback=True):
+        if control_resp is not None and _control_key_refused(spec, control_resp):
             return ProbeResult(
                 provider,
                 spec.label,

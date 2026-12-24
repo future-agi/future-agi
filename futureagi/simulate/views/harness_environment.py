@@ -1,10 +1,9 @@
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
-from django.db.models import Exists, OuterRef, Q, TextField, Value
-from django.db.models.fields.json import KT
-from django.db.models.functions import Cast, Coalesce
+from django.core.paginator import Paginator
 from django.utils import timezone
+from django.utils.functional import cached_property
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
@@ -24,9 +23,10 @@ from simulate.models import (
 )
 from simulate.pydantic_schemas.agent_fix_issue import IssueLaunch
 from simulate.selectors.agent_environments import (
-    deduplicate_environment_rows,
     environment_jobs,
-    owned_by_any,
+    listed_environment_scope,
+    listed_under_any,
+    still_listed_ids,
 )
 from simulate.selectors.agent_fix_issue import import_open_job, issue_scenarios
 from simulate.selectors.agent_fix_outside import (
@@ -233,6 +233,11 @@ from simulate.serializers.harness_environment import (
     HarnessVersionDiffSerializer,
     HarnessVersionsSerializer,
 )
+from simulate.serializers.harness_hand_edits import (
+    HarnessHandEditRefusalSerializer,
+    HarnessHandEditRequestSerializer,
+    HarnessHandEditUndoSerializer,
+)
 from simulate.serializers.harness_job import (
     HARNESS_OPERATION_KEY,
     HarnessRunCreateSerializer,
@@ -265,6 +270,7 @@ from simulate.services import (
     harness_actor_view,
     harness_actors,
     harness_file_roles,
+    harness_hand_edits,
 )
 from simulate.services.agent_fix_issue import import_epoch_blocker, run_import_epoch
 from simulate.services.evidence_drafts import start_drafting, stop_batches
@@ -293,7 +299,7 @@ from simulate.services.harness_environment import (
     environment_rows,
     eval_modality,
     filter_for_list,
-    status_counts,
+    listed_status_counts,
     with_version_contract,
 )
 from simulate.services.harness_provider import (
@@ -333,6 +339,7 @@ from tfc.utils.api_serializers import (
     ApiErrorWithDetailsResponseSerializer,
     ApiTextErrorResponseSerializer,
     EmptyRequestSerializer,
+    ViewerReadOnlyErrorSerializer,
 )
 from tfc.utils.errors import format_validation_error
 from tfc.utils.pagination import ExtendedPageNumberPagination
@@ -400,6 +407,20 @@ def _actor_check_refused(errors: dict) -> Response:
             build_error_envelope(errors), status=status.HTTP_400_BAD_REQUEST
         )
     return Response(harness_actors.request_problems_verdict(problems))
+
+
+def _hand_edit_refused(errors: dict) -> Response:
+    return _refused("validation_error", errors)
+
+
+# What a hand edit of the contract, or its undo, may answer besides the drafts.
+_HAND_EDIT_RESPONSES = {
+    400: ApiErrorWithDetailsResponseSerializer,
+    403: ViewerReadOnlyErrorSerializer,
+    404: ApiErrorWithDetailsResponseSerializer,
+    409: ApiErrorWithDetailsResponseSerializer,
+    422: HarnessHandEditRefusalSerializer,
+}
 
 
 def _upload_refused(errors: dict) -> Response:
@@ -557,41 +578,6 @@ def _editable_import(job, identifier):
     return evidence_import
 
 
-def _filter_list_by_agents(queryset: Any, agent_ids: list[Any]) -> Any:
-    """Filter the Environments list by agent ownership plus tenant-scoped metadata fallback.
-
-    Keeps shared selector ownership (OWNER/owned_by/owned_by_any) unchanged so
-    delete guards and version propagation stay scoped to real version/run_test
-    links, while still showing failed/canceled metadata-only builds in the list
-    when their metadata agent_definition_id belongs to the build's own tenant.
-    """
-    if not agent_ids:
-        return queryset.none()
-
-    def _ws_text(field: Any) -> Coalesce:
-        return Coalesce(Cast(field, TextField()), Value(""), output_field=TextField())
-
-    str_ids = [str(agent_id) for agent_id in agent_ids]
-    tenant_definition = AgentDefinition.no_workspace_objects.alias(
-        scope=_ws_text("workspace_id"),
-        id_text=Cast("id", TextField()),
-    ).filter(
-        pk__in=agent_ids,
-        id_text=OuterRef("_meta_agent_def_id"),
-        deleted=False,
-        organization_id=OuterRef("organization_id"),
-        scope=_ws_text(OuterRef("workspace_id")),
-    )
-    metadata_fallback = Q(
-        run_test__isnull=True,
-        agent_version__isnull=True,
-        payload__metadata__agent_definition_id__in=str_ids,
-    ) & Exists(tenant_definition)
-    return queryset.alias(
-        _meta_agent_def_id=KT("payload__metadata__agent_definition_id"),
-    ).filter(owned_by_any(agent_ids) | metadata_fallback)
-
-
 class HarnessEnvironmentDetailAutoSchema(ManagementAPIAutoSchema):
     def get_response_serializers(self):
         return {
@@ -605,6 +591,15 @@ class HarnessEnvironmentDetailAutoSchema(ManagementAPIAutoSchema):
             HarnessEnvironmentDetailV2Serializer()
         )
         return responses
+
+
+def _counted_paginator(count: int) -> type[Paginator]:
+    class CountedPaginator(Paginator):
+        @cached_property
+        def count(self) -> int:
+            return count
+
+    return CountedPaginator
 
 
 class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
@@ -1349,9 +1344,9 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
 
         validated = dict(request.validated_data)
         project_selection = extract_project_selection(validated, request.data)
-        request_org = (
-            getattr(request, "organization", None) or request.user.organization
-        )
+        request_org = request_organization(request)
+        if request_org is None:
+            return self._not_found()
         try:
             with force_primary(), transaction.atomic():
                 if (
@@ -1562,6 +1557,66 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         if job is None:
             return self._not_found()
         return Response(list_drafts(job))
+
+    @viewer_denied("edit the environment's contract")
+    @validated_request(
+        request_serializer=HarnessHandEditRequestSerializer,
+        responses={200: HarnessDraftsSerializer, **_HAND_EDIT_RESPONSES},
+        request_methods=["POST"],
+        reject_unknown_fields=True,
+        validation_error_response=_hand_edit_refused,
+        operation_id="simulate_api_harness-environments_hand_edit",
+    )
+    @action(detail=True, methods=["post"], url_path="drafts/hand-edits")
+    def hand_edit(self, request, pk=None):
+        """Change a rule, a use case, the objective or a tool's text by hand, in the environment's draft; returns the
+        drafts. Makes no model call and no usage."""
+        version_reads.require_versioning()
+        job = self._job(request, pk)
+        if job is None:
+            return self._not_found()
+        data = request.validated_data
+        return Response(
+            harness_hand_edits.edit_contract(
+                job,
+                kind=data["kind"],
+                op=data["op"],
+                key=data.get("key"),
+                text=data.get("text"),
+                tool_fields=data.get("tool_fields"),
+                user=request.user,
+                expected_revision=data["expected_revision"],
+            )
+        )
+
+    @viewer_denied("edit the environment's contract")
+    @validated_request(
+        request_serializer=HarnessHandEditUndoSerializer,
+        responses={200: HarnessDraftsSerializer, **_HAND_EDIT_RESPONSES},
+        request_methods=["POST"],
+        reject_unknown_fields=True,
+        validation_error_response=_hand_edit_refused,
+        operation_id="simulate_api_harness-environments_undo_hand_edit",
+    )
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path=r"drafts/hand-edits/(?P<edit_id>[0-9a-f]{32})/undo",
+    )
+    def undo_hand_edit(self, request, pk=None, edit_id=None):
+        """Undo one hand edit: what it replaced comes back where it was; returns the drafts."""
+        version_reads.require_versioning()
+        job = self._job(request, pk)
+        if job is None:
+            return self._not_found()
+        return Response(
+            harness_hand_edits.undo_hand_edit(
+                job,
+                edit_id,
+                user=request.user,
+                expected_revision=request.validated_data["expected_revision"],
+            )
+        )
 
     @validated_request(responses={200: HarnessSourceCapabilitiesSerializer})
     @action(detail=True, methods=["get"], url_path="sources/capabilities")
@@ -2934,9 +2989,10 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
 
         version_reads.require_versioning()
         # Run Epoch is the Epoch feature, gated by plan as its own routes gate it.
-        check_ee_feature(
-            EEFeature.FIX_MY_AGENT, org_id=str(request_organization(request).id)
-        )
+        organization = request_organization(request)
+        if organization is None:
+            return self._not_found()
+        check_ee_feature(EEFeature.FIX_MY_AGENT, org_id=str(organization.id))
         job = self._job(request, pk)
         identifier = _uuid_or_none(import_id)
         if job is None or identifier is None:
@@ -3616,6 +3672,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                     resume=resumes[run.id],
                     connected_calls=connected[str(run.id)],
                     cost=costs[run.id],
+                    evals_updated_at=line.pop("evals_updated_at"),
                     capacity_queue=queue_by_job.get(waiting_jobs.get(run.id, "")),
                 ),
                 **line.pop("scenario_totals"),
@@ -3634,52 +3691,64 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 status=status.HTTP_400_BAD_REQUEST,
             )
         query = request.validated_query_data
-        scoped = deduplicate_environment_rows(self._scoped_jobs(request, designs=True))
+        scope = listed_environment_scope(organization, request_workspace(request))
         # Filter and paginate on lightweight ids first so COUNT(*) and page slicing
         # avoid joins, subqueries and JSONB detoasting on non-page rows.
         predicates = EnvironmentStatusPredicates()
+        counts, listed_total = listed_status_counts(
+            scope.candidates, predicates=predicates
+        )
+        search = query.get("search")
         filtered = filter_for_list(
-            scoped,
+            scope.listed,
             predicates=predicates,
-            search=query.get("search"),
+            search=search,
             status=query.get("status"),
             agent_type=query.get("agent_type"),
         )
         agent_definition_id = query.get("agent_definition_id")
+        unfiltered = (
+            not (search or "").strip()
+            and not query.get("status")
+            and not query.get("agent_type")
+            and agent_definition_id is None
+            and query.get("project_id") is None
+        )
         if agent_definition_id is not None:
             # The agent's own environments, plus tenant-scoped failed/canceled
             # builds linked only via payload.metadata.agent_definition_id.
-            filtered = _filter_list_by_agents(filtered, [agent_definition_id])
+            filtered = listed_under_any(filtered, [agent_definition_id])
         project_id = query.get("project_id")
         if project_id is not None:
             # Environments of the agents whose production traffic is the project.
-            filtered = _filter_list_by_agents(
-                filtered, list(linked_agent_ids(project_id))
-            )
+            filtered = listed_under_any(filtered, list(linked_agent_ids(project_id)))
         paginator = self.pagination_class()
+        if unfiltered:
+            paginator.django_paginator_class = _counted_paginator(listed_total)
         page_id_qs: Any = filtered.order_by("-created_at").values_list("id", flat=True)
         page_ids: list[UUID] = list(
             paginator.paginate_queryset(page_id_qs, request, view=self) or []
         )
         if page_ids:
+            shown_ids = still_listed_ids(page_ids)
             hydrated_by_id = {
                 job.id: job
                 for job in with_version_contract(
                     annotate_for_list(
-                        HostedHarnessJob.no_workspace_objects.filter(id__in=page_ids),
-                        predicates=predicates,
+                        HostedHarnessJob.no_workspace_objects.filter(id__in=page_ids)
                     )
                 )
             }
             page = [
                 hydrated_by_id[job_id]
-                for job_id in page_ids
+                for job_id in shown_ids
                 if job_id in hydrated_by_id
             ]
         else:
             page = []
         response = paginator.get_paginated_response(environment_rows(page))
-        response.data["status_counts"] = status_counts(scoped, predicates=predicates)
+        response.data["status_counts"] = counts
+        response.data["listed_total"] = listed_total
         return response
 
     @validated_request(
@@ -3788,6 +3857,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             name=data.get("name"),
             start_command=data.get(RunPlanEditableField.START_COMMAND.value),
             session_id=data.get(RunPlanEditableField.SESSION_ID.value),
+            allowed_egress_domains=data.get("allowed_egress_domains"),
             user=request.user,
         )
         from simulate.services.harness_failure_attribution import viewer_audience

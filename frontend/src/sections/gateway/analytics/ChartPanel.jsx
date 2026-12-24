@@ -7,7 +7,10 @@ import Alert from "@mui/material/Alert";
 import Button from "@mui/material/Button";
 import Stack from "@mui/material/Stack";
 
-import { AnalyticsPageErrorContext } from "./analyticsPageError";
+import {
+  AnalyticsPageErrorContext,
+  READ_TIMEOUT_CODE,
+} from "./analyticsPageError";
 
 // One notice per endpoint, not one per chart. A failed first load must not
 // expose zero-valued summaries or success-shaped empty panels. Same-query
@@ -44,7 +47,9 @@ export function AnalyticsQueryState({
           <Typography component="div" typography="s2">
             {hasData
               ? "Showing stale data from the last successful load."
-              : "Try again to load this time range."}
+              : error.code === READ_TIMEOUT_CODE
+                ? error.message
+                : "Try again to load this time range."}
           </Typography>
         </Alert>
       )}

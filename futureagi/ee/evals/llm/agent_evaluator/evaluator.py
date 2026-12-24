@@ -1129,6 +1129,11 @@ class AgentEvaluator:
         self._is_protect = ModelConfigs.is_protect(model)
         # Effective Turing alias after any runtime override (alias only).
         self._effective_model = model
+        # The model the agent's client runs on once _run_agent picks it: the
+        # managed model, a Turing alias, a multimodal upgrade or, without
+        # managed AI, the configured model. Callers store it in their records;
+        # the result keeps naming the configured model.
+        self.ran_on_model: str | None = None
         # Generic media-type flags (audio/image/pdf/video) from input detection.
         self._media_types: list[str] = []
         self._output_type = output_type
@@ -1334,6 +1339,8 @@ class AgentEvaluator:
     def _run(self, inputs: dict, *, protect_runtime: bool = False):
         """Apply per-run overrides without mixing caller context into inputs."""
         from agentic_eval.core_evals.fi_evals.base_evaluator import BatchRunResult
+
+        self.ran_on_model = None
 
         kwargs = dict(inputs)
         # Split kwargs: override values vs. template variables.
@@ -3033,6 +3040,8 @@ class AgentEvaluator:
                 None,
             )
 
+        self.ran_on_model = agent.llm_client.model
+
         # Tell the wrapper client what the per-turn iteration budget is.
         # The client uses this to inject soft hints at 70% / 90% so the
         # agent consolidates before hitting the cap. Eval-only — Falcon
@@ -3088,12 +3097,17 @@ class AgentEvaluator:
 
         # MCP connectors — `_coerce_connector_ids` reads canonical
         # `{internet, connectors[]}` or legacy `{uuid: true}` shape.
+        # Connectors load only for a fully resolved caller scope: the same org,
+        # active member, and accessible workspace carried by `tool_context`.
         if tools_allowed and self.tools_config:
             connector_ids = _coerce_connector_ids(self.tools_config)
-            if connector_ids and self.organization_id:
+            scope_resolved = (
+                tool_context.organization is not None
+                and tool_context.user is not None
+                and tool_context.workspace is not None
+            )
+            if connector_ids and scope_resolved:
                 try:
-                    from accounts.models.organization import Organization
-                    from accounts.models.workspace import Workspace
                     from ee.falcon_ai.agent import _is_connector_write_tool
                     from ee.falcon_ai.mcp_tools import (
                         disambiguate_mcp_tool_names,
@@ -3101,19 +3115,20 @@ class AgentEvaluator:
                         load_mcp_tools,
                     )
 
-                    org = Organization.objects.get(id=self.organization_id)
-                    ws = None
-                    if self.workspace_id:
-                        ws = Workspace.objects.filter(
-                            id=self.workspace_id, organization=org
-                        ).first()
+                    org = tool_context.organization
+                    ws = tool_context.workspace
+                    caller = tool_context.user
                     mcp_tools = disambiguate_mcp_tool_names(
                         [
-                            *load_mcp_tools(organization=org, workspace=ws),
+                            *load_mcp_tools(
+                                organization=org,
+                                workspace=ws,
+                                user=caller,
+                            ),
                             *load_gateway_mcp_tools(
                                 organization=org,
                                 workspace=ws,
-                                user=getattr(tool_context, "user", None),
+                                user=caller,
                             ),
                         ]
                     )
@@ -3132,6 +3147,15 @@ class AgentEvaluator:
                             eval_tools.append(mcp_tool)
                 except Exception as e:
                     logger.warning("Failed to load MCP connector tools for eval: %s", e)
+            elif connector_ids:
+                logger.warning(
+                    "agent_eval_connector_tools_not_loaded",
+                    eval_id=getattr(self, "_current_eval_id", None),
+                    has_user_id=bool(self.user_id),
+                    has_user=tool_context.user is not None,
+                    has_organization=tool_context.organization is not None,
+                    has_workspace=tool_context.workspace is not None,
+                )
 
         logger.info(
             "agent_eval_tools_configured",
