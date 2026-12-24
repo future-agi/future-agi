@@ -274,9 +274,7 @@ class _NotPossible(ValueError):
         self.code = code
 
 
-def _settings_data(
-    enabled: bool = True, amount: str = "25.00", card: str = ""
-) -> dict:
+def _settings_data(enabled: bool = True, amount: str = "25.00", card: str = "") -> dict:
     auto = {"enabled": enabled, "threshold_usd": None, "amount_usd": None}
     if enabled:
         auto = {
@@ -358,7 +356,9 @@ def test_no_save_agrees_to_a_card_that_is_gone(cloud):
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("question", ["check_amounts", "payment_method", "daily_limits"])
+@pytest.mark.parametrize(
+    "question", ["check_amounts", "payment_method", "daily_limits"]
+)
 def test_a_save_cloud_billing_refuses_changes_nothing(cloud, question):
     org, _, owner = _make_org_user("card-c", Level.OWNER)
 

@@ -170929,7 +170929,7 @@
         "/usage/v2/invoices/": {
             "get": {
                 "operationId": "usage_v2_invoices_list",
-                "description": "Get invoice history for the billing page (local month-close rows merged\nwith Stripe subscription/proration invoices).",
+                "description": "Get invoice history for the billing page (local month-close rows merged\nwith Stripe subscription/proration invoices, and card payments for credits).",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -170990,7 +170990,7 @@
         "/usage/v2/invoices/{invoice_id}/": {
             "get": {
                 "operationId": "usage_v2_invoices_read",
-                "description": "Get invoice detail with line items (local UUID or Stripe ``in_...`` id).",
+                "description": "Get invoice detail with line items (local UUID, Stripe ``in_...`` id, or\nthe id of a card payment for credits).",
                 "parameters": [],
                 "responses": {
                     "200": {

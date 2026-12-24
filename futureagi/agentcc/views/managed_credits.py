@@ -295,7 +295,7 @@ def _idle_reload_reason(org: Organization) -> str:
     try:
         reload = _cloud_reload()
         return str(reload.refusal(org)) if reload else ""
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - a missing reason must not hide the balance
         logger.warning(
             "managed_credits_reload_reason_unavailable",
             org_id=str(org.pk),
