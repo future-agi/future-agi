@@ -24,6 +24,8 @@ import (
 func TestFallbackChainCoversTheModelNamedWithItsProvider(t *testing.T) {
 	registry, err := providers.NewRegistry(&config.Config{Providers: map[string]config.ProviderConfig{
 		"platform": {BaseURL: "http://127.0.0.1:1", APIKey: "k", APIFormat: "openai", Models: []string{"gpt-4o"}},
+		"deepseek": {BaseURL: "http://127.0.0.1:1", APIKey: "k", APIFormat: "openai", Models: []string{"writer"}},
+		"own":      {BaseURL: "http://127.0.0.1:1", APIKey: "k", APIFormat: "openai", Models: []string{"other"}},
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -31,7 +33,7 @@ func TestFallbackChainCoversTheModelNamedWithItsProvider(t *testing.T) {
 	store := tenant.NewStore()
 	store.Set("org", &tenant.OrgConfig{Providers: map[string]*tenant.ProviderConfig{
 		"own":    {Enabled: true, APIKey: "k", Models: []string{"writer"}},
-		"router": {Enabled: true, APIKey: "k", Models: []string{"deepseek/writer"}},
+		"router": {Enabled: true, APIKey: "k", Models: []string{"deepseek/writer", "mistral/writer"}},
 	}})
 	h := &Handlers{registry: registry, tenantStore: store}
 
@@ -40,13 +42,16 @@ func TestFallbackChainCoversTheModelNamedWithItsProvider(t *testing.T) {
 		org, node            map[string][]string
 		want                 []string
 	}{
-		{"the org's provider", "own/writer", "writer", map[string][]string{"writer": {"spare"}}, nil, []string{"spare"}},
-		{"the org's provider in another case", "Own/writer", "writer", map[string][]string{"writer": {"spare"}}, nil, []string{"spare"}},
+		{"the org's provider", "own/writer", "own/writer", map[string][]string{"writer": {"spare"}}, nil, []string{"spare"}},
+		{"the org's provider in another case", "Own/writer", "Own/writer", map[string][]string{"writer": {"spare"}}, nil, []string{"spare"}},
 		{"the gateway's provider", "platform/gpt-4o", "gpt-4o-2024", map[string][]string{"gpt-4o": {"spare"}}, nil, []string{"spare"}},
 		{"a route that renamed the model", "fast", "own/writer", map[string][]string{"writer": {"spare"}}, nil, []string{"spare"}},
 		{"the whole id wins", "own/writer", "own/writer", map[string][]string{"writer": {"spare"}, "own/writer": {"first"}}, nil, []string{"first"}},
 		{"an empty chain under the whole id means none", "own/writer", "own/writer", map[string][]string{"writer": {"spare"}, "own/writer": nil}, nil, nil},
-		{"a model whose own name has a slash is another model", "deepseek/writer", "deepseek/writer", map[string][]string{"writer": {"spare"}}, nil, nil},
+		{"with a routing suffix", "own/writer:nitro", "own/writer", map[string][]string{"writer": {"spare"}}, nil, []string{"spare"}},
+		{"a chain that names the request's own model", "own/writer", "own/writer", map[string][]string{"writer": {"own/writer", "spare"}}, nil, []string{"spare"}},
+		{"a model whose own name has a slash is another model", "mistral/writer", "mistral/writer", map[string][]string{"writer": {"spare"}}, nil, nil},
+		{"also when the gateway has a provider of that name", "deepseek/writer", "deepseek/writer", map[string][]string{"writer": {"spare"}}, nil, nil},
 		{"such a model named with its provider", "router/deepseek/writer", "router/deepseek/writer", map[string][]string{"deepseek/writer": {"spare"}}, nil, []string{"spare"}},
 		{"another model's chain", "own/writer", "own/writer", map[string][]string{"reader": {"spare"}}, nil, nil},
 		{"config.yaml's chain, when the org has none", "platform/gpt-4o", "platform/gpt-4o", nil, map[string][]string{"gpt-4o": {"spare"}}, []string{"spare"}},

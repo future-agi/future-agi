@@ -53,41 +53,63 @@ import (
 // empty entry means no chain. Only a missing requested entry inherits the
 // chain of the route's inherited name (fallbackChainModel), and only when
 // that is missing too, the chain of the model without its provider: a chain
-// saved for "gpt-4o" also covers "openai/gpt-4o" (modelWithoutProvider).
+// saved for "gpt-4o" also covers "openai/gpt-4o" (modelWithoutProvider), less
+// the request's own name when it lists that.
 func (h *Handlers) effectiveFallbackPlan(rc *models.RequestContext, route models.FallbackRoute) []string {
+	plan, _ := h.fallbackPlan(rc, route)
+	return plan
+}
+
+// onlyPlainFallbackPlan reports whether route's plan is only the chain of the
+// model without its provider. Such a chain serves a request that failed. It is
+// no reason to change or refuse one that its provider answers.
+func (h *Handlers) onlyPlainFallbackPlan(rc *models.RequestContext, route models.FallbackRoute) bool {
+	plan, onlyPlain := h.fallbackPlan(rc, route)
+	return len(plan) > 0 && onlyPlain
+}
+
+// fallbackPlan is effectiveFallbackPlan, and whether it is only the chain of the
+// model without its provider.
+func (h *Handlers) fallbackPlan(rc *models.RequestContext, route models.FallbackRoute) (plan []string, onlyPlain bool) {
 	// A delegated Console run calls only the models its grant names: no
 	// source gives it a plan, so no hop can carry it to another model
 	// (console_run_cap.go). Read inline: the resolver passes rc to nothing
 	// outside this file.
 	if rc.ModelCap.Capped {
-		return nil
+		return nil, false
 	}
 	if !route.Routed() {
-		return declaredPlanAsSent(rc)
+		return declaredPlanAsSent(rc), false
 	}
 	if route.Declares() {
-		return route.Declared()
+		return route.Declared(), false
 	}
 	requested := route.Requested()
 	if routing.IsAutoModel(requested) {
-		return nil
+		return nil, false
+	}
+	saved := func(plan []string, name string) ([]string, bool) {
+		if name == requested || name == route.Inherit() {
+			return plan, false
+		}
+		return slices.DeleteFunc(slices.Clone(plan), func(m string) bool { return m == requested }), true
 	}
 	names := [3]string{requested, route.Inherit(), route.Plain()}
 	if len(rc.OrgModelFallbacks) > 0 {
 		for _, name := range names {
 			if plan, present := rc.OrgModelFallbacks[name]; present && name != "" {
-				return plan
+				return saved(plan, name)
 			}
 		}
-		return nil
+		return nil, false
 	}
 	node := h.modelFallbacks.Load()
 	for _, name := range names {
 		if plan, present := node.LookupChain(name); present && name != "" {
-			return plan
+			return saved(plan, name)
 		}
 	}
-	return nil
+	return nil, false
 }
 
 // applyConfigFallback applies the fallback section of x-agentcc-config to rc
@@ -240,8 +262,9 @@ func fallbackChainModel(rc *models.RequestContext, routed string) string {
 	return routed
 }
 
-// fallbackPlainModel is the first of names that names a provider, without it:
-// "gpt-4o" for "openai/gpt-4o", and "" when none does.
+// fallbackPlainModel is the first of names that names a provider, without it and
+// without a routing suffix: "gpt-4o" for "openai/gpt-4o" and for
+// "openai/gpt-4o:nitro", and "" when none does.
 func (h *Handlers) fallbackPlainModel(rc *models.RequestContext, names ...string) string {
 	for _, name := range names {
 		if !strings.Contains(name, "/") {
@@ -251,7 +274,8 @@ func (h *Handlers) fallbackPlainModel(rc *models.RequestContext, names ...string
 		if h.tenantStore != nil {
 			orgCfg = h.tenantStore.Get(rc.Metadata["org_id"])
 		}
-		if plain := h.modelWithoutProvider(orgCfg, name); plain != "" {
+		base, _, _ := stripModelVariantSuffix(name)
+		if plain := h.modelWithoutProvider(orgCfg, base); plain != "" {
 			return plain
 		}
 	}

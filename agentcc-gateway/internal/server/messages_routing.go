@@ -14,13 +14,32 @@ import (
 // messagesRoutingChain reports whether native pass-through would skip a chain
 // that chat runs. These requests use canonical attempts and Messages rendering;
 // a single native call keeps its lossless pass-through (including beta fields).
-func (h *Handlers) messagesRoutingChain(rc *models.RequestContext, orgCfg *tenant.OrgConfig) bool {
-	if rc.Metadata["auto_model"] != "" || len(h.effectiveFallbackPlan(rc, rc.FallbackRoute())) > 0 ||
+// So does one that needs it (nativeOnly) when its only chain is the one of the
+// model without its provider: that chain must not refuse a call which the
+// provider answers.
+func (h *Handlers) messagesRoutingChain(rc *models.RequestContext, orgCfg *tenant.OrgConfig, nativeOnly func() bool) bool {
+	if rc.Metadata["auto_model"] != "" ||
 		h.effectiveFailover(orgCfg).IsEnabled() ||
 		(orgCfg != nil && orgCfg.Routing != nil && customerRoutingOn(orgCfg.Routing)) {
 		return true
 	}
-	return false
+	return len(h.effectiveFallbackPlan(rc, rc.FallbackRoute())) > 0 &&
+		(!h.onlyPlainFallbackPlan(rc, rc.FallbackRoute()) || !nativeOnly())
+}
+
+// messagesNativeOnly reports whether a Messages request to a native provider
+// holds something that only its pass-through keeps: what the canonical path
+// would refuse. unreadable is why the body could not be read, "" when it was.
+func messagesNativeOnly(rc *models.RequestContext, body []byte, headers map[string]string, unreadable string) bool {
+	return unreadable != "" || rc.Routing.ComputerUse.Required || messagesNativeHeaders(headers) ||
+		messagesToolResultTranslationError(body) != nil || messagesRoutedTranslationError(body) != nil
+}
+
+// messagesNativeHeaders reports whether headers ask for a native version or beta
+// feature, which the canonical adapters do not forward.
+func messagesNativeHeaders(headers map[string]string) bool {
+	version := headers["anthropic-version"]
+	return headers["anthropic-beta"] != "" || (version != "" && version != "2023-06-01")
 }
 
 func messagesRoutingTranslationUnsupported() *models.APIError {

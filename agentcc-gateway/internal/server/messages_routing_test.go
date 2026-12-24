@@ -227,3 +227,48 @@ func TestMessagesRoutingNativeOnlyRefusedNotDropped(t *testing.T) {
 		t.Fatalf("native-only request silently changed: %d %s, calls %v", w.Code, w.Body, up.snapshot())
 	}
 }
+
+// The chain of the plain name covers "alpha/org-model" too, but a call that only
+// the pass-through can carry keeps it, as it does without a chain.
+func TestMessagesUnderTheFullIDKeepWhatOnlyPassThroughCarries(t *testing.T) {
+	const chains = `{"model_fallbacks":{"org-model":["org-model-2"],"org-model-2":["org-model"]}}`
+	for _, tt := range []struct{ name, extra, beta string }{
+		{"cached system prompt", `,"system":[{"type":"text","text":"x","cache_control":{"type":"ephemeral"}}]`, ""},
+		{"thinking", `,"thinking":{"type":"enabled","budget_tokens":1024}`, ""},
+		{"metadata", `,"metadata":{"user_id":"u"}`, ""},
+		{"beta header", "", "synthetic-native-feature"},
+	} {
+		for _, stream := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/stream=%v", tt.name, stream), func(t *testing.T) {
+				srv, up := messagesRoutingGateway(t, true, chains)
+				call := func(model string) *httptest.ResponseRecorder {
+					body := fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":"hello"}],"max_tokens":32,"stream":%v%s}`, model, stream, tt.extra)
+					req := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(body))
+					req.Header.Set("x-api-key", r7CustA)
+					if tt.beta != "" {
+						req.Header.Set("anthropic-beta", tt.beta)
+					}
+					w := httptest.NewRecorder()
+					srv.httpServer.Handler.ServeHTTP(w, req)
+					return w
+				}
+				if w := call("alpha/org-model-2"); w.Code != 200 || len(up.snapshot()) != 1 {
+					t.Fatalf("healthy provider -> %d %s, calls %v", w.Code, w.Body, up.snapshot())
+				}
+				// org-model fails: the provider's error, and no other model.
+				if w := call("alpha/org-model"); w.Code < 500 || len(up.snapshot()) != 2 {
+					t.Fatalf("failing provider -> %d %s, calls %v", w.Code, w.Body, up.snapshot())
+				}
+			})
+		}
+	}
+	for _, stream := range []bool{false, true} {
+		t.Run(fmt.Sprintf("plain text/stream=%v", stream), func(t *testing.T) {
+			srv, up := messagesRoutingGateway(t, true, chains)
+			w := messagesRoutingCall(srv, r7CustA, "alpha/org-model", stream, "")
+			if w.Code != 200 || !strings.Contains(w.Body.String(), `"model":"org-model-2"`) || len(up.snapshot()) != 2 {
+				t.Fatalf("fallback -> %d %s, calls %v", w.Code, w.Body, up.snapshot())
+			}
+		})
+	}
+}

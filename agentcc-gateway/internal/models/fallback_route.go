@@ -28,8 +28,9 @@ type FallbackRoute struct {
 
 // NewFallbackRoute is a route for a request named requested whose first
 // attempt is routed with hop, and whose configured chains are inherited under
-// inherit and then under plain ("" when it has none). declares reports whether the request sent its own models[];
-// declared is that list less the request's own identities, possibly empty.
+// inherit and then under plain ("" when it has none). declares reports whether
+// the request sent its own models[]; declared is that list less the request's
+// own identities, possibly empty.
 func NewFallbackRoute(requested, hop, inherit, plain string, declares bool, declared []string) FallbackRoute {
 	r := FallbackRoute{routed: true, requested: requested, hop: hop, inherit: inherit, plain: plain, declares: declares}
 	if declares {
