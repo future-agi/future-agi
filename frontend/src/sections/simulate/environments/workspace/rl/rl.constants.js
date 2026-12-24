@@ -254,6 +254,8 @@ export const pts = (change) =>
     ? "0 pts"
     : `${change > 0 ? "+" : "−"}${Math.abs(change).toLocaleString()} pts`;
 
+const API_TRAINS = { ownTrainerLoop: "model", agentHostedWithUs: "agent" };
+
 // Runs › Training runs.
 export const RL_RUNS_COPY = {
   tabBar: (count) =>
@@ -291,7 +293,10 @@ export const RL_RUNS_COPY = {
     credits: "Credits",
     status: "Status",
   },
-  kinds: { agent: "Your agent", model: "Your model" },
+  kinds: {
+    [API_TRAINS.ownTrainerLoop]: "Your agent",
+    [API_TRAINS.agentHostedWithUs]: "Your model",
+  },
   // finished isn't in the product's status map; the design reads "Done".
   status: { finished: "Done" },
   partial: "partial",

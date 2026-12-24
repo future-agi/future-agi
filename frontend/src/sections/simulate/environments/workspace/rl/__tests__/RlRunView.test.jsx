@@ -106,7 +106,7 @@ describe("RlRunView", () => {
     renderView();
     expect(screen.getAllByText("rebook-ppo-3")).not.toHaveLength(0);
     expect(
-      screen.getByText("Airline Rebooking Assistant · train · Your model ·"),
+      screen.getByText("Airline Rebooking Assistant · train · Your agent ·"),
     ).toBeInTheDocument();
     expect(screen.getByText("Pass rate by round")).toBeInTheDocument();
     expect(screen.queryByText("Previous run")).toBeNull();

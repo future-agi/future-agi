@@ -200,7 +200,8 @@ describe("RlTrainingView", () => {
     renderView();
     const box = (name) =>
       screen.getByRole("checkbox", { name: `Select ${name}` });
-    // rebook-ppo-3 trains a model; rebook-ppo-4 an agent.
+    expect(box("rebook-ppo-3").closest("tr")).toHaveTextContent("Your agent");
+    expect(box("rebook-ppo-4").closest("tr")).toHaveTextContent("Your model");
     await userEvent.click(box("rebook-ppo-3"));
     expect(box("rebook-ppo-4")).toBeDisabled();
     expect(box("rebook-ppo-6")).toBeEnabled();
