@@ -781,8 +781,19 @@ def execute_evaluation():
                     {"type": "optimization", "eval_id": eval_id}
                 )
 
-        for eval in evaluations_to_process:
-            process_evaluation_single_task.apply_async(args=(eval,))
+        queued_ids = set()
+        try:
+            for eval in evaluations_to_process:
+                process_evaluation_single_task.apply_async(args=(eval,))
+                queued_ids.add(eval["eval_id"])
+        except Exception:
+            # Unqueued evaluations would stay RUNNING and never be picked up.
+            for eval in all_evaluations:
+                if str(eval.id) not in queued_ids:
+                    UserEvalMetric.objects.filter(
+                        id=eval.id, status=StatusType.RUNNING.value
+                    ).update(status=eval.status)
+            raise
 
     except Exception as e:
         logger.error(
