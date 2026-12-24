@@ -1,5 +1,5 @@
 /* eslint-disable react-refresh/only-export-components */
-import React, { useRef, useState } from "react";
+import React, { useLayoutEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
@@ -228,6 +228,9 @@ CopyableValue.propTypes = {
   secret: PropTypes.bool,
 };
 
+/** The second click of a double click comes within this time. */
+const DOUBLE_CLICK_MS = 500;
+
 export function ConfirmDangerDialog({
   open,
   title,
@@ -243,9 +246,17 @@ export function ConfirmDangerDialog({
   const [typed, setTyped] = useState("");
   const lossId = React.useId();
   const canSubmit = !pending && (!requireText || typed === requireText);
+  // The second half of a double click on the button that asks lands in the
+  // question. That can be its last button, beside it the dark page: neither is
+  // an answer. A name that has to be typed takes longer anyway.
+  const openedAt = useRef(0);
+  useLayoutEffect(() => {
+    if (open) openedAt.current = Date.now();
+  }, [open]);
+  const tooSoon = () => Date.now() - openedAt.current < DOUBLE_CLICK_MS;
 
   const handleClose = (event, reason) => {
-    if (pending) return;
+    if (pending || (reason === "backdropClick" && tooSoon())) return;
     setTyped("");
     onClose(event, reason);
   };
@@ -308,7 +319,9 @@ export function ConfirmDangerDialog({
           variant="contained"
           color="error"
           disabled={!canSubmit}
-          onClick={onConfirm}
+          onClick={(event) => {
+            if (requireText || !tooSoon()) onConfirm(event);
+          }}
           data-testid={testId ? `${testId}-submit` : "confirm-danger-submit"}
         >
           {pending ? "Working…" : confirmLabel}
@@ -331,9 +344,6 @@ ConfirmDangerDialog.propTypes = {
   testId: PropTypes.string,
 };
 
-/** The second click of a double click comes within this time. */
-const DOUBLE_CLICK_MS = 500;
-
 /**
  * A button that takes something away: it asks once and says what is lost.
  * `color` is for a button that also gives something new, like a new secret.
@@ -351,16 +361,10 @@ export function DangerButton({
   // The question can still be pressed while it fades out. It is answered once:
   // a double click sends one request, and after Cancel none.
   const open = useRef(false);
-  const openedAt = useRef(0);
   const ask = (next) => {
-    if (next) openedAt.current = Date.now();
     open.current = next;
     setAsking(next);
   };
-  // The second half of a double click on the button lands in the question. On
-  // a phone that can be its last button, beside it the dark page: neither is
-  // an answer.
-  const tooSoon = () => Date.now() - openedAt.current < DOUBLE_CLICK_MS;
   return (
     <>
       <Button
@@ -378,12 +382,9 @@ export function DangerButton({
         title={title}
         description={description}
         confirmLabel={children}
-        onClose={(_, reason) => {
-          if (reason === "backdropClick" && tooSoon()) return;
-          ask(false);
-        }}
+        onClose={() => ask(false)}
         onConfirm={() => {
-          if (!open.current || tooSoon()) return;
+          if (!open.current) return;
           ask(false);
           onConfirm();
         }}

@@ -2,7 +2,6 @@ import React, {
   useContext,
   useState,
   useEffect,
-  useLayoutEffect,
   useCallback,
   useMemo,
   useRef,
@@ -37,6 +36,7 @@ import { ClosableDialog } from "src/components/custom-dialog";
 import ConfirmDialog from "../components/ConfirmDialog";
 import Iconify from "src/components/iconify";
 import { LogoMark } from "../components/frame";
+import { groupHeadingSx } from "../components/groupHeadingSx";
 import {
   FIELD_LABEL_OFFSET,
   atFieldSx,
@@ -72,6 +72,7 @@ import { serverModelIds, droppedModelCount } from "./modelIdSafety";
 import { GatewayContext } from "../context/GatewayContext";
 import { useManagedCatalog } from "../models/hooks/useManagedModels";
 import { PROVIDER_MODEL_DISCOVERY_ENABLED } from "./providerDiscovery";
+import useModelListRoom from "./useModelListRoom";
 import {
   DECISIONS_ONLY_HELP,
   DECISIONS_ONLY_TAG,
@@ -149,7 +150,11 @@ const AWS_REGIONS = [
 
 // A custom provider's name is its ID: model IDs are prefixed with it, keys
 // allow it by name, and saving under a name that exists replaces that provider.
-const customNameError = (value, existingNames, existingProviders = EMPTY_PROVIDERS) => {
+const customNameError = (
+  value,
+  existingNames,
+  existingProviders = EMPTY_PROVIDERS,
+) => {
   if (!value) return "Name is required";
   if (!/^[a-z0-9][a-z0-9_-]{0,62}$/.test(value)) {
     return "Use lowercase letters, digits, - and _, starting with a letter or digit";
@@ -215,9 +220,6 @@ const normalizeModels = (list) =>
 const filterModelIds = createFilterOptions();
 
 const VISIBLE_MODEL_CHIPS = 3;
-const MIN_MODEL_LIST_HEIGHT = 160;
-const TWO_MODEL_ROWS_HEIGHT = 72;
-const MODEL_LIST_GAP = 8;
 
 // A message as a sentence: it ends with a full stop unless it already ends
 // with one, a question mark or an exclamation mark.
@@ -440,12 +442,12 @@ const AddProviderDialog = ({
     !isEditMode &&
     !disabledExistingProvider &&
     name !== "custom" &&
-    connectedNames.some((entry) => String(entry).toLowerCase() === name.toLowerCase());
+    connectedNames.some(
+      (entry) => String(entry).toLowerCase() === name.toLowerCase(),
+    );
   const [modelInput, setModelInput] = useState("");
   const [pickedDuringInput, setPickedDuringInput] = useState(false);
   const [showAllModelChips, setShowAllModelChips] = useState(false);
-  const [modelListMaxHeight, setModelListMaxHeight] = useState(null);
-  const [modelListOpen, setModelListOpen] = useState(false);
   const modelFieldRef = useRef(null);
   // The saved name of a custom provider; `name` holds the preset key.
   const [customName, setCustomName] = useState("custom");
@@ -499,6 +501,7 @@ const AddProviderDialog = ({
   const offeredModels = useRef(new Set());
   // The body scrolls, so a failed Save has to bring the summary back into view.
   const contentRef = useRef(null);
+  const modelList = useModelListRoom({ contentRef, fieldRef: modelFieldRef });
 
   const queryClient = useQueryClient();
   const updateProvider = useUpdateProvider();
@@ -1210,20 +1213,6 @@ const AddProviderDialog = ({
     setPickedDuringInput(false);
   };
 
-  useLayoutEffect(() => {
-    const content = contentRef.current;
-    const field = modelFieldRef.current;
-    if (!modelListOpen || !content || !field) return;
-    const spaceBelowField = () =>
-      content.getBoundingClientRect().bottom -
-      field.getBoundingClientRect().bottom -
-      MODEL_LIST_GAP;
-    if (spaceBelowField() < MIN_MODEL_LIST_HEIGHT) {
-      field.scrollIntoView?.({ block: "start" });
-    }
-    setModelListMaxHeight(Math.max(spaceBelowField(), TWO_MODEL_ROWS_HEIGHT));
-  }, [modelListOpen, models]);
-
   // Pending typed text that is not an exact (case-insensitive) match to any
   // listed option and was not left over from picking an option during this
   // search. Using exact match (not substring filtering) ensures unlisted IDs
@@ -1733,7 +1722,11 @@ const AddProviderDialog = ({
               : "Edit existing provider"
             : "Add provider"}
         </DialogTitle>
-        <DialogContent ref={contentRef} sx={{ pt: 2 }}>
+        <DialogContent
+          ref={contentRef}
+          onScroll={modelList.fitList}
+          sx={{ pt: 2 }}
+        >
           <Stack spacing={2.25} mt={0.5}>
             {errorList.length > 0 && !summaryDismissed && (
               <Alert severity="error" onClose={() => setSummaryDismissed(true)}>
@@ -1763,7 +1756,10 @@ const AddProviderDialog = ({
             )}
 
             {!editTarget && disabledExistingProvider && (
-              <Alert severity="warning" data-testid="disabled-provider-collision-alert">
+              <Alert
+                severity="warning"
+                data-testid="disabled-provider-collision-alert"
+              >
                 A turned-off provider named &ldquo;{name}&rdquo; already exists
                 with saved settings. Choose another provider or edit the
                 existing entry from the list instead of overwriting its key.
@@ -1806,31 +1802,24 @@ const AddProviderDialog = ({
                 {PROVIDER_GROUPS.flatMap((group) => [
                   <ListSubheader
                     key={`group-${group.label}`}
-                    sx={{
-                      typography: "s1",
-                      fontWeight: "fontWeightSemiBold",
-                      lineHeight: "28px",
-                      color: "text.primary",
-                      bgcolor: "background.muted",
-                      mx: "-4px",
-                      px: "12px",
-                    }}
+                    sx={groupHeadingSx}
                   >
                     {group.label}
                   </ListSubheader>,
                   ...group.ids.map((id) => (
                     <MenuItem key={id} value={id}>
                       {PROVIDER_PRESETS[id].label}
-                      {id !== "custom" && connectedNamesLower.has(id.toLowerCase()) && (
-                        <Typography
-                          component="span"
-                          variant="caption"
-                          color="text.secondary"
-                          sx={{ ml: 1 }}
-                        >
-                          Already connected
-                        </Typography>
-                      )}
+                      {id !== "custom" &&
+                        connectedNamesLower.has(id.toLowerCase()) && (
+                          <Typography
+                            component="span"
+                            variant="caption"
+                            color="text.secondary"
+                            sx={{ ml: 1 }}
+                          >
+                            Already connected
+                          </Typography>
+                        )}
                     </MenuItem>
                   )),
                 ])}
@@ -2259,13 +2248,8 @@ const AddProviderDialog = ({
                       setShowAllModelChips(true);
                     }
                   }}
-                  onOpen={() => setModelListOpen(true)}
-                  onClose={() => setModelListOpen(false)}
-                  ListboxProps={{
-                    style: modelListMaxHeight
-                      ? { maxHeight: `min(40vh, ${modelListMaxHeight}px)` }
-                      : undefined,
-                  }}
+                  slotProps={modelList.slotProps}
+                  ListboxProps={modelList.listboxProps}
                   disableCloseOnSelect
                   size="small"
                   sx={{
@@ -2516,9 +2500,10 @@ const AddProviderDialog = ({
                 }
                 color="inherit"
                 sx={{
-                  px: 0,
+                  px: 1.25,
+                  mx: -1.25,
                   justifyContent: "space-between",
-                  width: "100%",
+                  width: (theme) => `calc(100% + ${theme.spacing(2.5)})`,
                   textAlign: "left",
                 }}
               >
@@ -2636,6 +2621,7 @@ const AddProviderDialog = ({
               </Alert>
             )}
           </Stack>
+          <Box {...modelList.spacerProps} />
         </DialogContent>
         <DialogActions
           sx={{

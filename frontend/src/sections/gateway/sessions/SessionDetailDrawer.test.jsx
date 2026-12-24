@@ -135,7 +135,7 @@ describe("SessionDetailDrawer", () => {
     ).getAllByRole("listitem");
     expect(managed).toHaveTextContent("· Future AGI");
     expect(managed).not.toHaveTextContent("openrouter");
-    expect(own).toHaveTextContent("· openrouter");
+    expect(own).toHaveTextContent("· OpenRouter");
   });
 
   it.each([400, 401, 403, 500, 503, 504, undefined])(
