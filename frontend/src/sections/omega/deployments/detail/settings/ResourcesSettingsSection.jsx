@@ -22,6 +22,7 @@ import {
 import { newIdempotencyKey } from "../../api/idempotency";
 import { isBusy } from "../../lib/format";
 import {
+  DangerButton,
   FeedbackBanners,
   MONO_FONT,
   RoleReadOnlyNotice,
@@ -993,16 +994,15 @@ function BuildAndExecCard({ deployment, canManage, onUpdated }) {
               Save registry
             </Button>
             {deployment.privateRegistry ? (
-              <Button
-                size="small"
-                variant="outlined"
-                color="error"
+              <DangerButton
+                title="Clear the private registry?"
+                description="The next build no longer looks there for packages, and can fail without them. The credential in the vault stays."
                 disabled={!canManage || pending}
-                onClick={() => handleSavePrivateRegistry(true)}
-                data-testid="private-registry-clear"
+                onConfirm={() => handleSavePrivateRegistry(true)}
+                testId="private-registry-clear"
               >
                 Clear
-              </Button>
+              </DangerButton>
             ) : null}
           </Box>
         </Box>
