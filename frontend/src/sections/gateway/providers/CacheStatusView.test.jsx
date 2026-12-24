@@ -187,13 +187,18 @@ describe("CacheStatusView", () => {
       total_cost: { value: "1.2", trend: null, unpriced_requests: 2 },
     };
     render(<CacheStatusView config={CONFIG} gatewayId="default" />);
-    // One amount, rounded down so that it stays a floor; the sum is in the title.
+    // One amount, rounded down so that it stays a floor; the sum stands below.
     expect(figure("Est. savings").textContent).toBe(
       "Est. savings\u2265\u00a0$0.87",
     );
     expect(
       within(figure("Est. savings")).getByTitle(
-        "2 of 608 requests had no price found, so this estimate counts only the priced ones. 256 cache hits \u00d7 $1.20 total cost / 352 requests that called a model",
+        "2 of 608 requests had no price found, so this estimate counts only the priced ones.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Est. savings: 256 cache hits \u00d7 $1.20 total cost / 352 requests that a model answered.",
       ),
     ).toBeInTheDocument();
   });
@@ -225,7 +230,7 @@ describe("CacheStatusView", () => {
 
   // "$0.089664 / 9" is a sum left undone: a reader takes the first amount,
   // eight times what was ever spent.
-  it("shows the savings estimate as one amount, with its sum in the title", () => {
+  it("shows the savings estimate as one amount, with its sum below", () => {
     overview.data = {
       total_requests: 17,
       cache_hits: 8,
@@ -235,10 +240,35 @@ describe("CacheStatusView", () => {
     const figure = screen.getByText("Est. savings").parentElement;
     expect(figure.textContent).toBe("Est. savings\u2248\u00a0$0.01");
     expect(
-      within(figure).getByTitle(
-        "8 cache hits \u00d7 $0.011208 total cost / 9 requests that called a model",
+      screen.getByText(
+        "Est. savings: 8 cache hits \u00d7 $0.011208 total cost / 9 requests that a model answered.",
       ),
     ).toBeInTheDocument();
+  });
+
+  // The average was taken over every request that was no cache hit: 60 refused
+  // ones made the savings six times smaller, and were said to have called a model.
+  it("leaves requests that failed or were refused out of the average", () => {
+    overview.data = {
+      total_requests: 80,
+      cache_hits: 8,
+      error_rate: { value: 75, trend: null },
+      total_cost: "0.0108",
+    };
+    const { unmount } = render(
+      <CacheStatusView config={CONFIG} gatewayId="default" />,
+    );
+    const figure = () => screen.getByText("Est. savings").parentElement;
+    expect(figure().textContent).toBe("Est. savings\u2248\u00a0$0.0072");
+    expect(
+      screen.getByText(/ \/ 12 requests that a model answered\.$/),
+    ).toBeInTheDocument();
+    unmount();
+
+    // Every other request failed: nothing to take an average of.
+    overview.data = { ...overview.data, error_rate: 90 };
+    render(<CacheStatusView config={CONFIG} gatewayId="default" />);
+    expect(figure().textContent).toBe("Est. savings\u2014");
   });
 
   it("does not say that nothing was served from cache while the figures load", () => {

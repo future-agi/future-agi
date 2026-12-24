@@ -44,13 +44,13 @@ describe("MONEY31 r2 cache exact savings", () => {
     },
   );
 
-  it("rounds an average to one amount and keeps its exact sum in the title", () => {
+  it("rounds an average to one amount and shows its exact sum", () => {
     expect(
       savings({ total_cost: "0.1", total_requests: 4, cache_hits: 1 }),
     ).toBe("Est. savings\u2248\u00a0$0.03");
     expect(
-      screen.getByTitle(
-        "1 cache hit \u00d7 $0.10 total cost / 3 requests that called a model",
+      screen.getByText(
+        "Est. savings: 1 cache hit \u00d7 $0.10 total cost / 3 requests that a model answered.",
       ),
     ).toBeInTheDocument();
   });

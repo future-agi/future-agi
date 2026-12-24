@@ -149,11 +149,13 @@ const ActiveCacheStatusView = ({ config, gatewayId }) => {
     if (Number(totalRequests) === 0) cacheHits = 0;
   }
 
-  // Estimate savings: cache hits * avg cost per non-cached request. A request
-  // the gateway found no price for counts 0 in the total, so with some the
-  // estimate is a floor and with all of them it is unknown. The API counts
-  // unpriced requests over the whole week, so the note does too. The exact sum
-  // behind the rounded figure stays in its title.
+  // Estimate savings: cache hits * avg cost of a request that a model answered.
+  // A request that failed, or that the gateway refused, costs nothing and stands
+  // for no cache hit; the API gives those as a share of all, exact up to 10,000
+  // requests. A request the gateway found no price for counts 0 in the total, so
+  // with some the estimate is a floor and with all of them it is unknown. The API
+  // counts unpriced requests over the whole week, so the note does too. The exact
+  // sum behind the rounded figure stands below it.
   let estSavings = val(overview?.cacheSavings);
   let savingsDivisor = 1;
   // A supplied unknown is authoritative. Only an absent field permits an
@@ -168,8 +170,13 @@ const ActiveCacheStatusView = ({ config, gatewayId }) => {
     Number.isSafeInteger(requests) &&
     requests > 0
   ) {
-    savingsDivisor = requests > hits ? requests - hits : requests;
-    estSavings = multiplyMoneyValues(totalCost, hits);
+    const failed = Math.round(
+      (requests * (Number(val(overview.error_rate)) || 0)) / 100,
+    );
+    savingsDivisor = requests > hits ? requests - hits - failed : requests;
+    // No request was answered by a model: there is no average to go by.
+    estSavings =
+      savingsDivisor > 0 ? multiplyMoneyValues(totalCost, hits) : null;
   }
   const savingsDisplay = costTotal(estSavings, {
     unpriced: overview?.total_cost?.unpriced_requests,
@@ -186,17 +193,9 @@ const ActiveCacheStatusView = ({ config, gatewayId }) => {
           Number(overview?.total_cost?.unpriced_requests) > 0,
         )
       : null;
-  const savings = averaged
-    ? {
-        text: averaged,
-        title: [
-          savingsDisplay.title,
-          `${hits.toLocaleString()} cache ${hits === 1 ? "hit" : "hits"} \u00d7 ${formatCost(totalCost)} total cost / ${savingsDivisor.toLocaleString()} requests${requests > hits ? " that called a model" : ""}`,
-        ]
-          .filter(Boolean)
-          .join(" "),
-      }
-    : savingsDisplay;
+  const savingsSum = averaged
+    ? `${hits.toLocaleString()} cache ${hits === 1 ? "hit" : "hits"} \u00d7 ${formatCost(totalCost)} total cost / ${savingsDivisor.toLocaleString()} requests${requests > hits ? " that a model answered" : ""}`
+    : null;
 
   const servedFromCache = Number(cacheHits) > 0;
 
@@ -340,13 +339,18 @@ const ActiveCacheStatusView = ({ config, gatewayId }) => {
               key: "savings",
               label: "Est. savings",
               value: (
-                <Box component="span" title={savings.title ?? undefined}>
-                  {savings.text}
+                <Box component="span" title={savingsDisplay.title ?? undefined}>
+                  {averaged ?? savingsDisplay.text}
                 </Box>
               ),
             },
           ]}
         />
+        {savingsSum && (
+          <Typography typography="s2" color="text.secondary">
+            Est. savings: {savingsSum}.
+          </Typography>
+        )}
       </Stack>
 
       {/* Org Config Editor Dialog — opens to Cache tab */}
