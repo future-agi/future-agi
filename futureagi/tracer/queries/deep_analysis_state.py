@@ -1,8 +1,11 @@
-"""Transient per-trace deep-analysis job state.
+"""Transient per-(project, trace) deep-analysis job state.
 
 The Error Feed's on-demand "Run Deep Analysis" used to track its per-trace job
 state in ``Trace.error_analysis_status`` (a PG column on ``tracer_trace``).
 Post CH-cutover that table is gone, so the column can't be read or written.
+
+A trace id is not unique across projects, so every marker key includes both
+``project_id`` and ``trace_id``.
 
 The only genuinely *transient* state is "running" / "failed": a finished run is
 recorded by a ``TraceErrorAnalysis`` row (feed-owned PG, survives the drop) which
@@ -26,39 +29,40 @@ from django.core.cache import cache
 _TTL_SECONDS = 3600
 
 
-def _running_key(trace_id: str) -> str:
-    return f"deep_analysis:running:{trace_id}"
+def _running_key(project_id: str, trace_id: str) -> str:
+    return f"deep_analysis:running:{project_id}:{trace_id}"
 
 
-def _failed_key(trace_id: str) -> str:
-    return f"deep_analysis:failed:{trace_id}"
+def _failed_key(project_id: str, trace_id: str) -> str:
+    return f"deep_analysis:failed:{project_id}:{trace_id}"
 
 
-def set_running(trace_id: str) -> bool:
-    """Claim the trace as running. Returns ``True`` if this call set the marker,
-    ``False`` if a run was already in flight — an atomic double-click guard. A
-    prior failure never blocks the claim (its marker is cleared first)."""
-    cache.delete(_failed_key(trace_id))
-    return bool(cache.add(_running_key(trace_id), "1", _TTL_SECONDS))
+def set_running(trace_id: str, *, project_id: str) -> bool:
+    """Claim the trace as running in ``project_id``. Returns ``True`` if this
+    call set the marker, ``False`` if a run was already in flight — an atomic
+    double-click guard. A prior failure never blocks the claim (its marker is
+    cleared first)."""
+    cache.delete(_failed_key(project_id, trace_id))
+    return bool(cache.add(_running_key(project_id, trace_id), "1", _TTL_SECONDS))
 
 
-def is_running(trace_id: str) -> bool:
-    return cache.get(_running_key(trace_id)) is not None
+def is_running(trace_id: str, *, project_id: str) -> bool:
+    return cache.get(_running_key(project_id, trace_id)) is not None
 
 
-def set_failed(trace_id: str) -> None:
+def set_failed(trace_id: str, *, project_id: str) -> None:
     """Record a failed run (until it TTLs out) and release the running claim so a
     retry can re-dispatch."""
-    cache.delete(_running_key(trace_id))
-    cache.set(_failed_key(trace_id), "1", _TTL_SECONDS)
+    cache.delete(_running_key(project_id, trace_id))
+    cache.set(_failed_key(project_id, trace_id), "1", _TTL_SECONDS)
 
 
-def clear(trace_id: str) -> None:
-    cache.delete(_running_key(trace_id))
-    cache.delete(_failed_key(trace_id))
+def clear(trace_id: str, *, project_id: str) -> None:
+    cache.delete(_running_key(project_id, trace_id))
+    cache.delete(_failed_key(project_id, trace_id))
 
 
-def status(trace_id: str, *, has_analysis: bool) -> str:
+def status(trace_id: str, *, project_id: str, has_analysis: bool) -> str:
     """Frontend job state: ``done`` | ``running`` | ``failed`` | ``idle``.
 
     A completed ``TraceErrorAnalysis`` row wins ("done"). Otherwise the transient
@@ -67,8 +71,8 @@ def status(trace_id: str, *, has_analysis: bool) -> str:
     """
     if has_analysis:
         return "done"
-    if cache.get(_running_key(trace_id)) is not None:
+    if cache.get(_running_key(project_id, trace_id)) is not None:
         return "running"
-    if cache.get(_failed_key(trace_id)) is not None:
+    if cache.get(_failed_key(project_id, trace_id)) is not None:
         return "failed"
     return "idle"
