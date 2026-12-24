@@ -1455,6 +1455,38 @@ Proof: `agentcc/tests/test_api_key_gateway_errors.py`.
 **Who notices:** a script that creates keys right after a deploy and reads the
 status. **What to do:** try again on a 503.
 
+### A stream is not cut while the model is still writing
+
+- The gateway's timeouts no longer bound a whole streamed answer. The request's
+  timeout (`server.default_request_timeout`, 60 s by default, or the timeout of
+  the model) and the provider's `default_timeout` now bound the wait for the
+  first words, and after that each silence of the provider. Before, a stream
+  ended with a 504 `gateway_timeout` event when it reached the shorter of them,
+  also while words still arrived.
+- What the provider sends to keep a connection open, such as a `ping` event,
+  counts as a sign of life once the first words are there.
+- Three limits still bound the whole answer: `server.max_request_timeout`
+  (300 s by default), the caller's `x-agentcc-timeout` and, on chat, the
+  caller's `x-agentcc-deadline-ms`.
+- A provider that was still sending when one of these three ended the stream is
+  no longer counted as failing.
+- `x-agentcc-timeout-ms` on a stream is the time for the first words and for
+  each silence.
+- This holds for every route that streams: chat, Messages, Responses,
+  completions, Gemini, Assistants runs and `/v1/audio/speech/stream`.
+
+Proof: `TestAStreamThatStillArrivesOutlivesTheTimeout`,
+`TestASilentStreamStillEndsAtTheTimeout`,
+`TestAStreamStillEndsAtTheLimitsOnTheWholeAnswer`,
+`TestAStreamHasTheTimeoutForItsFirstWords`, `TestStreamLimit`,
+`TestDoStreamKeepsAnAnswerThatStillArrives`.
+
+**Who notices:** callers whose long answers ended after a minute. Operators: a
+long stream now holds its place among the provider's `max_concurrent` calls,
+and its hold on a budget, for as long as it runs. **What to do:** nothing. For
+answers of more than 5 minutes, raise `server.max_request_timeout`. To end
+streams earlier, lower it, or send `x-agentcc-timeout`.
+
 ### A caller's time limit no longer takes a connected account out of use
 
 - A connected account keeps serving its workspace when one caller's time limit
