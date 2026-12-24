@@ -25,6 +25,7 @@
  * the workspace following the operator when more becomes runnable later.
  */
 import { sizeReason, templateReason } from "./offerCopy";
+import { highestSettingOf } from "./runningLimit";
 
 const SIZE_ORDER = ["small", "medium", "large", "xl"];
 const rank = (id) => SIZE_ORDER.indexOf(id);
@@ -240,19 +241,27 @@ export function settingsCanOffer(view, field) {
  * When the deployment clamps `caps.maxActiveSandboxes` below the workspace/operator setting
  * (for example hosted ceilings), Settings validates and displays that effective ceiling
  * instead of advertising a larger `operator.maxActivePerWorkspace` that has no effect.
+ * `maxActiveCeiling` is null while nobody says who sets the operator's number: the server
+ * alone decides then what it takes. Also for a plan that allows none: no number fits, and
+ * the other settings can still be saved. `by` is who sets it.
  */
 export function effectiveMaxActiveCeiling(view) {
-  const opMax = view?.operator?.maxActivePerWorkspace;
+  const highest = highestSettingOf(view?.operator);
+  if (!highest)
+    return { maxActiveCeiling: null, by: null, clampedByDeployment: false };
+  const { max: opMax, by } = highest;
+  if (opMax === 0)
+    return { maxActiveCeiling: null, by, clampedByDeployment: false };
   const effective = view?.caps?.maxActiveSandboxes;
   const stored = view?.settings?.maxActive;
   const clampedByDeployment =
     Number.isInteger(effective) &&
     effective >= 1 &&
-    Number.isInteger(opMax) &&
     effective < opMax &&
     (stored == null || effective < stored);
   return {
-    maxActiveCeiling: clampedByDeployment ? Math.min(opMax, effective) : opMax,
+    maxActiveCeiling: clampedByDeployment ? effective : opMax,
+    by: clampedByDeployment ? "server" : by,
     clampedByDeployment,
   };
 }
@@ -299,8 +308,11 @@ export function settingsFormFrom(view) {
       defaults,
     ),
     allowNetwork: networkOn(view),
+    // Empty: this workspace sets none, and the one that holds is not known.
     maxActive: String(
-      settings.maxActive ?? effectiveMaxActiveCeiling(view).maxActiveCeiling,
+      settings.maxActive ??
+        effectiveMaxActiveCeiling(view).maxActiveCeiling ??
+        "",
     ),
     idleTtlSeconds: settings.idleTtlSeconds ?? operator.idleTtlSeconds,
   };
@@ -404,7 +416,10 @@ export function validateSettings(form, view) {
   }
   const { maxActiveCeiling } = effectiveMaxActiveCeiling(view);
   const max = Number(form.maxActive);
-  if (!Number.isInteger(max) || max < 1 || max > maxActiveCeiling) {
+  if (maxActiveCeiling === null) {
+    if (form.maxActive !== "" && (!Number.isInteger(max) || max < 1))
+      errors.maxActive = "A whole number, 1 or more";
+  } else if (!Number.isInteger(max) || max < 1 || max > maxActiveCeiling) {
     errors.maxActive = `A whole number from 1 to ${maxActiveCeiling}`;
   }
   return errors;
@@ -623,7 +638,9 @@ export function buildSettingsPayload(form, view, { without = [] } = {}) {
   const { maxActiveCeiling, clampedByDeployment } =
     effectiveMaxActiveCeiling(view);
   const max = Number(form.maxActive);
-  if (
+  if (maxActiveCeiling === null) {
+    if (form.maxActive !== "") body.maxActive = max;
+  } else if (
     max !== operator.maxActivePerWorkspace &&
     !(
       clampedByDeployment &&
