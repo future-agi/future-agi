@@ -43,7 +43,7 @@ import { SANDBOX_SETTINGS_PATH } from "../lib/links";
 import { joinNames, sizeReason, templateReason } from "../lib/offerCopy";
 import { PLACE_CHANGED, requestPlace } from "../lib/requestPlace";
 import { formatSeconds } from "../lib/runOptions";
-import { PLAN_COUNTS } from "../lib/runningLimit";
+import { PLAN_ALLOWS_NONE, PLAN_COUNTS } from "../lib/runningLimit";
 import { useMayEditSandboxSettings } from "../lib/settingsRole";
 import {
   buildSettingsPayload,
@@ -518,6 +518,13 @@ function MaxActiveHelp({ view }) {
     clampedByDeployment,
   } = effectiveMaxActiveCeiling(view);
   const counts = "Hibernated sandboxes do not count.";
+  if (max === null && by === "plan")
+    return (
+      <>
+        {PLAN_ALLOWS_NONE}
+        <SeePlans testId="settings-see-plans" />
+      </>
+    );
   if (max === null)
     return view.settings?.maxActive === undefined
       ? `${counts} Empty: this workspace sets no limit of its own.`

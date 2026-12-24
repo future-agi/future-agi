@@ -145,6 +145,21 @@ describe("How many sandboxes can run at once", () => {
     );
   });
 
+  it("is known when the plan allows none", async () => {
+    expect(await openList([], capsOf(0, "plan"))).toBeDisabled();
+    expect(line()).toBe("Your plan allows no running sandboxes. See plans");
+    const notice = screen.getByTestId("sandboxes-at-cap");
+    expect(notice).toHaveTextContent(
+      /^Your plan allows no running sandboxes\./,
+    );
+    // Nothing here to hibernate or delete.
+    expect(notice).not.toHaveTextContent("Hibernate");
+    expect(screen.getByTestId("sandboxes-at-cap-plans")).toHaveAttribute(
+      "href",
+      PLANS,
+    );
+  });
+
   it("offers nothing to change where the server sets it", async () => {
     await openList(running(2), capsOf(2, "server"));
     const notice = screen.getByTestId("sandboxes-at-cap");
@@ -210,9 +225,23 @@ describe("The limit of running sandboxes in Settings", () => {
     expect(await save(api)).toMatchObject({ maxActive: 20 });
   });
 
-  it("is not saved by a change of something else while it is not known", async () => {
-    const { api } = await openSettings(10, undefined);
-    fireEvent.click(screen.getByTestId("settings-template-browser"));
-    expect(await save(api)).not.toHaveProperty("maxActive");
+  it("says that the plan allows none", async () => {
+    const { field, box } = await openSettings(0, "plan");
+    expect(field).toHaveValue(null);
+    expect(box).toHaveTextContent(
+      "Your plan allows no running sandboxes. See plans",
+    );
   });
+
+  it.each([
+    ["it is not known", 10, undefined],
+    ["the plan allows none", 0, "plan"],
+  ])(
+    "is not saved by a change of something else while %s",
+    async (_, ...is) => {
+      const { api } = await openSettings(...is);
+      fireEvent.click(screen.getByTestId("settings-template-browser"));
+      expect(await save(api)).not.toHaveProperty("maxActive");
+    },
+  );
 });

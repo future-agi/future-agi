@@ -205,7 +205,7 @@ export default function RunTab({ sandbox }) {
     setRanWith({ cwd, timeoutSeconds: current.timeoutSeconds });
     exec.run(text, runPayload(current, caps), {
       waking,
-      runningLimit: runningLimitOf(caps)?.max ?? null,
+      runningLimit: runningLimitOf(caps),
     });
   };
 

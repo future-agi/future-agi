@@ -5,7 +5,7 @@ import {
   WORKSPACE_ADMIN,
   workspaceAdminWho,
 } from "./recipients";
-import { PLAN_COUNTS } from "./runningLimit";
+import { limitReached } from "./runningLimit";
 
 /**
  * Future AGI's words for why a template, or any create at all, is not offered.
@@ -423,14 +423,11 @@ export function createRefusalText(refusal) {
  * at least that, so "at its limit" holds for a member who sees only their own.
  * `limit` is of runningLimit.js: a plan counts more than this workspace.
  */
-export function capReason({ max, by }) {
-  const boxes = `${max} running sandbox${max === 1 ? "" : "es"}`;
-  const reached =
-    by === "plan"
-      ? `You are at the limit of your plan: ${boxes}, ${PLAN_COUNTS}.`
-      : `This workspace is at its limit of ${boxes}.`;
-  return `${reached} Hibernate or delete one to start another; hibernated and paused sandboxes don't count.`;
-}
+export const capReason = (limit) =>
+  limitReached(
+    limit,
+    "Hibernate or delete one to start another; hibernated and paused sandboxes don't count.",
+  );
 
 /** The code EE answers with when sandboxes can't run on this deployment. */
 export const SANDBOXES_UNAVAILABLE = "sandboxes_unavailable";

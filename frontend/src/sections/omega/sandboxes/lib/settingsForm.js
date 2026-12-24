@@ -242,13 +242,16 @@ export function settingsCanOffer(view, field) {
  * (for example hosted ceilings), Settings validates and displays that effective ceiling
  * instead of advertising a larger `operator.maxActivePerWorkspace` that has no effect.
  * `maxActiveCeiling` is null while nobody says who sets the operator's number: the server
- * alone decides then what it takes. `by` is who sets it.
+ * alone decides then what it takes. Also for a plan that allows none: no number fits, and
+ * the other settings can still be saved. `by` is who sets it.
  */
 export function effectiveMaxActiveCeiling(view) {
   const highest = highestSettingOf(view?.operator);
   if (!highest)
     return { maxActiveCeiling: null, by: null, clampedByDeployment: false };
   const { max: opMax, by } = highest;
+  if (opMax === 0)
+    return { maxActiveCeiling: null, by, clampedByDeployment: false };
   const effective = view?.caps?.maxActiveSandboxes;
   const stored = view?.settings?.maxActive;
   const clampedByDeployment =
