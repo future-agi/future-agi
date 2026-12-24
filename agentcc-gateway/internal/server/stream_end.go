@@ -18,7 +18,7 @@ var errServerShutdown = models.ErrServerShutdown
 // isServerShutdown reports whether ctx was canceled because the gateway
 // reached its shutdown deadline.
 func isServerShutdown(ctx context.Context) bool {
-	return ctx != nil && errors.Is(context.Cause(ctx), errServerShutdown)
+	return ctx != nil && errors.Is(models.EndCause(ctx), errServerShutdown)
 }
 
 // errServerShutdownAPI is the gateway-owned 503 error event sent when a stream

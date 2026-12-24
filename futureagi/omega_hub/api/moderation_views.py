@@ -210,7 +210,12 @@ class AppealsView(MaintainerView):
             outcome=data.get("outcome"),
             note=data.get("note"),
         )
-        return Response({"id": str(event.pk), "action": event.action}, status=201)
+        target = community.appealed(event.target_type, event.target_id)
+        if data.get("outcome") != "granted":
+            target["nextStep"] = None
+        return Response(
+            {"id": str(event.pk), "action": event.action, **target}, status=201
+        )
 
 
 @workspace_read_only
