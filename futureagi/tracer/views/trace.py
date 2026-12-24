@@ -167,6 +167,10 @@ from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
     TRACE_SIMULATION_ONLY_FILTER,
     UnsupportedFilterShapeError,
 )
+from tracer.services.clickhouse.query_builders.trace_list import (
+    choice_labels,
+    reads_choice_lists,
+)
 from tracer.services.clickhouse.query_builders.user_list import (
     UnsupportedBoundedUserListQuery,
 )
@@ -1213,9 +1217,7 @@ def _pivot_voice_detail_eval_rows(
             kind = output_type.replace("/", "_").replace(" ", "_").upper()
             # Scalar output_str is also populated by numeric and Pass/Fail
             # evaluators. Only choice templates may use it as a choice label.
-            choice_rows = (
-                completed if kind in {"", "CHOICE", "CHOICES", "DETERMINISTIC"} else []
-            )
+            choice_rows = completed if reads_choice_lists(output_type) else []
             parsed_choice_lists: list[list[str]] = []
             for eval_row in choice_rows:
                 raw_choices = eval_row.get("output_str_list")
@@ -5506,9 +5508,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 continue
             if isinstance(scores, dict):
                 if scores.get("per_choice"):
-                    metric_entry["output"] = [
-                        k for k, v in scores["per_choice"].items() if v > 0
-                    ]
+                    metric_entry["output"] = choice_labels(scores["per_choice"])
                 elif "str_list" in scores and scores["str_list"]:
                     metric_entry["output"] = scores["str_list"]
                 elif "avg_score" in scores or "pass_rate" in scores:

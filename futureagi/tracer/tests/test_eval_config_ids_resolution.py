@@ -392,6 +392,260 @@ def test_session_detail_same_trace_across_projects_hydrates_only_owned_eval():
     assert foreign_config_id not in metrics
 
 
+def _eval_template(output: str):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        name="Template",
+        template_type="single",
+        output_type_normalized=None,
+        config={"output": output},
+        choices=[],
+    )
+
+
+def _session_detail_eval_metrics(
+    config_id: str, score_row: dict, output: str = "choices"
+) -> dict:
+    """Run session detail for one trace and one config; return its evals_metrics."""
+    from tracer.views.trace_session import TraceSessionView
+
+    trace_id = "trace-1"
+    config = mock.Mock()
+    config.id = config_id
+    config.name = "Sentiment"
+    config.eval_template = _eval_template(output)
+    candidate_qs = mock.Mock()
+    candidate_qs.values_list.return_value = [config_id]
+    metadata_qs = mock.Mock()
+    metadata_qs.select_related.return_value = [config]
+    config_manager = mock.Mock()
+    config_manager.filter.side_effect = lambda **f: (
+        metadata_qs if "id__in" in f else candidate_qs
+    )
+
+    class _FakeAnalytics:
+        def execute_ch_query(self, query, params=None, timeout_ms=None, settings=None):
+            if "count(DISTINCT trace_id)" in query:
+                return _Result(
+                    [
+                        {
+                            "session_start": None,
+                            "session_end": None,
+                            "total_cost": 0,
+                            "total_tokens": 0,
+                            "total_traces": 1,
+                            "end_user_id": "",
+                        }
+                    ]
+                )
+            if "GROUP BY trace_id" in query:
+                return _Result(
+                    [
+                        {
+                            "trace_id": trace_id,
+                            "input": None,
+                            "output": None,
+                            "root_latency_ms": 0,
+                            "total_cost": 0,
+                            "trace_min_start_time": None,
+                            "total_tokens": 0,
+                            "input_tokens": 0,
+                            "output_tokens": 0,
+                        }
+                    ]
+                )
+            raise AssertionError(f"unexpected ClickHouse query: {query}")
+
+        def get_eval_config_ids_for_traces_ch(self, *args, **kwargs):
+            return [config_id]
+
+        def get_trace_eval_scores_ch(self, *args, **kwargs):
+            return [{"trace_id": trace_id, "config_id": config_id, **score_row}]
+
+    with (
+        mock.patch(
+            "tracer.views.trace_session._resolve_session_ids_to_canonical",
+            return_value={"session-1": "session-1"},
+        ),
+        mock.patch(
+            "tracer.views.trace_session._expand_session_group",
+            return_value=("session-1",),
+        ),
+        mock.patch(
+            "tracer.views.trace_session.CustomEvalConfig.objects",
+            config_manager,
+        ),
+        mock.patch(
+            "tracer.views.trace_session.get_session_navigation",
+            return_value=(None, None),
+        ),
+    ):
+        response = TraceSessionView()._retrieve_clickhouse(
+            request=mock.Mock(),
+            trace_session_id="session-1",
+            project_id="project-1",
+            analytics=_FakeAnalytics(),
+            query_data={"page_number": 0, "page_size": 25},
+        )
+    assert response.status_code == 200
+    return response.data["result"]["response"][0]["evals_metrics"]
+
+
+@pytest.mark.unit
+def test_session_detail_emits_completed_choices_eval():
+    metrics = _session_detail_eval_metrics(
+        "cfg-choices",
+        {
+            "str_lists": ['["positive"]', '["positive","neutral"]', "[]"],
+            "float_count": 0,
+            "bool_count": 0,
+            "error_count": 0,
+        },
+    )
+    assert metrics["cfg-choices"] == {
+        "score": ["positive", "neutral"],
+        "name": "Sentiment",
+        "explanation": None,
+    }
+
+
+@pytest.mark.unit
+def test_session_detail_choices_win_over_coerced_bool():
+    metrics = _session_detail_eval_metrics(
+        "cfg-choices",
+        {
+            "str_lists": ['["positive"]'],
+            "bool_count": 1,
+            "bool_score": 0.0,
+            "float_count": 0,
+            "error_count": 0,
+        },
+    )
+    assert metrics["cfg-choices"]["score"] == ["positive"]
+
+
+@pytest.mark.unit
+def test_session_detail_empty_str_lists_keeps_float_score():
+    metrics = _session_detail_eval_metrics(
+        "cfg-score",
+        {"str_lists": ["[]"], "float_count": 1, "float_score": 75.0},
+    )
+    assert metrics["cfg-score"]["score"] == 75.0
+
+
+@pytest.mark.unit
+def test_choice_labels_orders_by_share_then_label():
+    from tracer.services.clickhouse.query_builders.trace_list import choice_labels
+
+    assert choice_labels({"c": 50.0, "z": 0.0, "b": 75.0, "a": 50.0}) == [
+        "b",
+        "a",
+        "c",
+    ]
+    assert choice_labels({}) == []
+
+
+def _call_drawer_eval_output(
+    monkeypatch, config_id: str, output: str, eval_values: list[dict]
+) -> dict:
+    """Run the call detail drawer for one config; return its eval_outputs entry."""
+    from types import SimpleNamespace
+
+    from tracer.services.clickhouse.v2.trace_detail_reads import TraceDetailRead
+    from tracer.views.trace import TraceView
+
+    project_id, trace_id = "project-1", "trace-1"
+    monkeypatch.setattr(
+        "tracer.views.trace._simulation_context_for_voice_call", lambda **_: {}
+    )
+    monkeypatch.setattr(
+        "tracer.services.simulation_recordings.trace_row_metadata", lambda *_: None
+    )
+    root = {
+        "id": "0123456789abcdef",
+        "project_id": project_id,
+        "trace_id": trace_id,
+        "parent_span_id": None,
+        "observation_type": "conversation",
+    }
+    evals = tuple(
+        {
+            "span_id": f"span-{i}",
+            "eval_config_id": config_id,
+            "status": "completed",
+            "error": 0,
+            "created_at": "2026-10-01T12:00:00",
+            "log_id": f"log-{i}",
+            **values,
+        }
+        for i, values in enumerate(eval_values)
+    )
+    detail = TraceDetailRead(project_id, (root,), (config_id,), evals, (), 2, 1.0)
+    org_id = "org-1"
+    request = SimpleNamespace(
+        validated_query_data={"project_id": project_id},
+        organization=SimpleNamespace(id=org_id, pk=org_id),
+        user=None,
+    )
+    config = SimpleNamespace(
+        id=config_id, name="Sentiment", eval_template=_eval_template(output)
+    )
+    response = TraceView()._voice_call_detail_clickhouse(
+        request, trace_id, detail, [config]
+    )
+    assert response.status_code == 200, response.data
+    return response.data["result"]["eval_outputs"][config_id]
+
+
+@pytest.mark.unit
+def test_session_detail_and_call_drawer_show_the_same_choice_labels(monkeypatch):
+    """The same completed CHOICES rows give the same labels, in the same order
+    (highest share first, ties by label), in session detail and in the call
+    detail drawer."""
+    # Lowest share first, so insertion order would not pass.
+    str_lists = ['["c"]', '["b","a"]', '["b","a"]', '["b"]']
+    session = _session_detail_eval_metrics(
+        "cfg-choices",
+        {"str_lists": str_lists, "float_count": 0, "bool_count": 0},
+    )
+    drawer = _call_drawer_eval_output(
+        monkeypatch,
+        "cfg-choices",
+        "choices",
+        [{"output_str_list": sl} for sl in str_lists],
+    )
+
+    assert session["cfg-choices"]["score"] == ["b", "a", "c"]
+    assert drawer["output"] == session["cfg-choices"]["score"]
+
+
+@pytest.mark.unit
+def test_pass_fail_list_output_is_not_read_as_choices(monkeypatch):
+    """A Pass/Fail evaluator that also wrote output_str_list keeps its pass
+    rate in session detail, as the call detail drawer does."""
+    session = _session_detail_eval_metrics(
+        "cfg-pf",
+        {
+            "str_lists": ['["looks grounded"]'],
+            "bool_count": 1,
+            "bool_score": 100.0,
+            "float_count": 0,
+            "error_count": 0,
+        },
+        output="Pass/Fail",
+    )
+    drawer = _call_drawer_eval_output(
+        monkeypatch,
+        "cfg-pf",
+        "Pass/Fail",
+        [{"output_str_list": '["looks grounded"]', "output_bool": True}],
+    )
+
+    assert session["cfg-pf"]["score"] == 100.0
+    assert drawer["output"] == "Pass"
+
+
 @pytest.mark.unit
 class TestEvalReadSelectors:
     """The non-discovery eval reads also resolve their table via eval_logger_source()."""
@@ -544,6 +798,17 @@ class TestEvalReadSelectors:
         assert "trace_id IN %(trace_ids)s" in query
         assert "custom_eval_config_id IN %(config_ids)s" in query
         assert captured["params"] == {"trace_ids": ["t1"], "config_ids": ["c1"]}
+
+    def test_trace_eval_scores_collects_completed_choice_lists(self):
+        svc, captured = _capturing_service([{"trace_id": "t", "config_id": "c"}])
+        svc.get_trace_eval_scores_ch(["t1"], ["c1"])
+        query = " ".join(captured["query"].split())
+        assert "eval_scan.output_str_list," in query
+        assert (
+            "groupArrayIf(output_str_list, error = 0 AND ifNull(output_str, '') "
+            "!= 'ERROR' AND status NOT IN ('pending', 'running', 'skipped', "
+            "'errored')) AS str_lists"
+        ) in query
 
     @override_settings(CH25_EVAL_LOGGER_TABLE="tracer_eval_logger_v2")
     def test_trace_eval_scores_null_safe_output_str(self):

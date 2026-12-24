@@ -6,6 +6,7 @@ import {
   normalizeEvalCellValue,
   extractScore,
   extractChoiceLabel,
+  cleanChoiceLabel,
 } from "src/sections/develop-detail/DataTab/common";
 import {
   EVAL_STATUS,
@@ -109,9 +110,14 @@ export default function EvaluationsContent({ evaluationMetrics = {} }) {
             );
           }
           const normalized = normalizeEvalCellValue(metric?.score);
-          const scoreColor = getEvaluationMetricColor(normalized);
+          // A CHOICES eval arrives as a list of labels: never colour it as a score.
+          const choiceLabel = Array.isArray(normalized)
+            ? cleanChoiceLabel(normalized)
+            : extractChoiceLabel(normalized);
+          const scoreColor = choiceLabel
+            ? "text.secondary"
+            : getEvaluationMetricColor(normalized);
           const numericScore = extractScore(normalized);
-          const choiceLabel = extractChoiceLabel(normalized);
           const scoreText = choiceLabel
             ? choiceLabel
             : isNaN(numericScore)

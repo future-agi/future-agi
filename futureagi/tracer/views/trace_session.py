@@ -55,6 +55,7 @@ from rest_framework.viewsets import ModelViewSet
 from model_hub.models.choices import AnnotationTypeChoices
 from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.models.score import Score
+from model_hub.utils.eval_list import derive_output_type
 from tfc.utils.api_contracts import read_only_post, validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.base_viewset import (
@@ -141,6 +142,11 @@ from tracer.services.clickhouse.query_builders.eval_status import (
 )
 from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
     UnsupportedFilterShapeError,
+)
+from tracer.services.clickhouse.query_builders.trace_list import (
+    choice_labels,
+    per_choice_from_str_lists,
+    reads_choice_lists,
 )
 from tracer.services.clickhouse.query_builders.trace_usage import (
     capture_coverage_from_counts,
@@ -1895,6 +1901,15 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
         eval_map = {}
         if eval_configs and trace_ids:
             config_ids = [str(c.id) for c in eval_configs]
+            # Pass/Fail, reason and numeric evaluators also write
+            # output_str_list: only choice templates read it as choices.
+            choice_config_ids = {
+                str(c.id)
+                for c in eval_configs
+                if reads_choice_lists(
+                    derive_output_type(c.eval_template) if c.eval_template else None
+                )
+            }
             eval_rows = analytics.get_trace_eval_scores_ch(
                 trace_ids,
                 config_ids,
@@ -1902,7 +1917,19 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             )
             for row in eval_rows:
                 key = (row["trace_id"], row["config_id"])
-                if row.get("float_count", 0) > 0:
+                # Choices first, as the trace list does: a CHOICES row can
+                # carry a coerced 0 bool/float that is not its result.
+                per_choice = (
+                    per_choice_from_str_lists(row.get("str_lists") or [])
+                    if row["config_id"] in choice_config_ids
+                    else {}
+                )
+                if per_choice:
+                    eval_map[key] = {
+                        "score": choice_labels(per_choice),
+                        "type": "choices",
+                    }
+                elif row.get("float_count", 0) > 0:
                     eval_map[key] = {"score": row["float_score"], "type": "float"}
                 elif row.get("bool_count", 0) > 0:
                     eval_map[key] = {"score": row["bool_score"], "type": "bool"}
@@ -1956,7 +1983,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 config_id_str = str(config.id)
                 key = (trace_id_str, config_id_str)
                 data = eval_map.get(key)
-                if data and data["type"] in ("float", "bool"):
+                if data and data["type"] in ("float", "bool", "choices"):
                     eval_metrics[config_id_str] = {
                         "score": data["score"],
                         "name": config.name,

@@ -476,6 +476,7 @@ describe("SessionConversation", () => {
         },
         "cfg-5": { name: "Passes policy", score: false },
         "cfg-6": { name: "Verdict", score: "Passed" },
+        "cfg-7": { name: "Sentiment", score: ["positive", "neutral"] },
       },
     } as SessionTraceRow;
     // The backend's defaults for a trace without cost, tokens or evals.
@@ -514,6 +515,7 @@ describe("SessionConversation", () => {
         "Groundedness: Running",
         "Passes policy: Fail",
         "Verdict: Passed",
+        "Sentiment: positive, neutral",
       ]);
       // The details are not part of the conversation's turns.
       for (const turn of within(section(T0)).getAllByTestId("session-turn")) {
