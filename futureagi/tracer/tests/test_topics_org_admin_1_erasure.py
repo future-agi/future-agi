@@ -366,6 +366,7 @@ def _made_by_topics(project):
         reading_mode="model",
         basic_only=False,
         embed_model="serving:minilm",
+        enabled_at=timezone.now() - timedelta(days=60),
     )
 
 
@@ -416,6 +417,9 @@ def test_a_whole_project_is_erased_and_its_settings_stay(
     # A start holds the project to the embedding model its topics were made
     # with. None are left, so it is free to take the best there is.
     assert kept.embed_model == ""
+    # The next start writes when its first sort ended, which is what Why reads
+    # to tell the topics found then from new kinds of requests.
+    assert kept.enabled_at is None
     assert _exists(TopicEdit, project=observe_project)
     # Run again, there is nothing left to remove.
     assert _erase_project(observe_project) == "Erased 0 Topics rows."

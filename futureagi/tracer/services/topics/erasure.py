@@ -235,6 +235,9 @@ def erase_project(project_id) -> int:
         ):
             erased += model._base_manager.filter(project_id=project_id).delete()[0]
         # Nothing is left that was made with this embedding model, so the next
-        # start takes the best one there is, also where this one is gone.
-        TopicConfig._base_manager.filter(project_id=project_id).update(embed_model="")
+        # start takes the best one there is, also where this one is gone. The end
+        # of that start is the first sort's: what it finds is no new traffic.
+        TopicConfig._base_manager.filter(project_id=project_id).update(
+            embed_model="", enabled_at=None
+        )
     return erased
