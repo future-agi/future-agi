@@ -538,15 +538,20 @@ describe("Deployments list", () => {
     expect(get).not.toHaveBeenCalled();
   });
 
-  it("says of a paused agent that its last change failed", async () => {
+  it("says of a paused agent which change failed last", async () => {
     const { api, state } = engine(paused());
     const { queryClient } = renderDeployments(<DeploymentsListPage />, { api });
     await screen.findByTestId("deployment-row");
     expect(screen.queryByTestId("last-change-failed")).toBeNull();
-    state.detail = paused({ status: "failed" });
+    state.detail = paused({
+      status: "failed",
+      operation: { action: "unsuspend", status: "failed" },
+    });
     await act(() => queryClient.refetchQueries());
-    expect(await screen.findByTestId("last-change-failed")).toHaveTextContent(
-      "Last change failed",
+    await waitFor(() =>
+      expect(screen.getByTestId("last-change-failed")).toHaveTextContent(
+        /^Last start again failed$/,
+      ),
     );
     expect(screen.getByTestId("deployment-status")).toHaveTextContent(
       /^Paused$/,
