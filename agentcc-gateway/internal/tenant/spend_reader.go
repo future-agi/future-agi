@@ -3,6 +3,7 @@ package tenant
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -120,8 +121,8 @@ func (r *SpendReader) passed(since, until time.Time, took time.Duration) {
 // Read reads the period. An error says that it is not read yet: the next Read
 // goes on from the last piece that is kept. recorded is asked for the time before
 // which every request is recorded; what started later is read anew each time, as
-// a request that is not recorded yet would else be missed. A summary of another
-// period than the current one is returned as it is.
+// a request that is not recorded yet would else be missed. A summary may be of the
+// period that has just ended, as its PeriodStart says.
 func (r *SpendReader) Read(ctx context.Context, recorded func(context.Context) time.Time) (*SpendSummary, error) {
 	if start := budget.PeriodStart(r.query.period, time.Now().UTC()); !start.Equal(r.start) {
 		r.start, r.until, r.kept, r.inPieces, r.tooLong = start, start, nil, false, nil
@@ -144,10 +145,14 @@ func (r *SpendReader) Read(ctx context.Context, recorded func(context.Context) t
 		}
 		return r.Read(ctx, recorded) // the whole period may fit one answer by now
 	}
+	if errors.Is(err, ErrSpendOfAnotherPeriod) && !budget.PeriodStart(r.query.period, time.Now().UTC()).Equal(r.start) {
+		return r.Read(ctx, recorded) // the period has ended: read the new one
+	}
 	return summary, err
 }
 
 // readPieces reads what is not kept yet, and keeps what started before settled.
+// Its pieces are all of the period that began at r.start.
 func (r *SpendReader) readPieces(ctx context.Context, settled time.Time) (*SpendSummary, error) {
 	var rest *SpendSummary
 	for since := r.until; ; {
@@ -170,8 +175,8 @@ func (r *SpendReader) readPieces(ctx context.Context, settled time.Time) (*Spend
 		case err != nil:
 			slog.Info("spend sync: a part of the period is not read yet; the next try goes on from there", r.attrs("read_until", r.until.Format(time.RFC3339))...)
 			return nil, err
-		case !piece.CurrentAt(time.Now()):
-			return piece, nil
+		case !piece.startsAt(r.start):
+			return nil, ErrSpendOfAnotherPeriod
 		case last:
 			return addSpend(addSpend(piece, rest), r.kept), nil
 		case until.After(settled):
@@ -196,8 +201,19 @@ func (r *SpendReader) request(ctx context.Context, since, until time.Time) (*Spe
 	if since.After(r.start) {
 		q.since = since
 	}
-	return q.read(ctx)
+	began := time.Now()
+	summary, err := q.read(ctx)
+	var status *SpendSyncStatusError
+	if errors.As(err, &status) && status.StatusCode >= http.StatusInternalServerError && time.Since(began) >= SpendSummaryPageTimeout/3 {
+		err = fmt.Errorf("%w: %w", errSlowFailure, err)
+	}
+	return summary, err
 }
+
+// errSlowFailure is a 5xx that came after the control plane had worked at the
+// request for long, as when its database or a proxy in front of it has a limit
+// of its own that is shorter than SpendSummaryPageTimeout.
+var errSlowFailure = errors.New("failed after a long time")
 
 func (r *SpendReader) attrs(more ...any) []any {
 	attrs := []any{"period", r.query.period}
@@ -208,14 +224,15 @@ func (r *SpendReader) attrs(more ...any) []any {
 }
 
 // isTooLong reports whether a request failed because it asked for too much: it ran
-// out of its own time, not ctx's, or its answer was too large.
+// out of its own time, not ctx's, or of one that the control plane has, or its
+// answer was too large.
 func isTooLong(ctx context.Context, err error) bool {
 	if err == nil || ctx.Err() != nil || errors.Is(err, ErrOrgSpendUnsupported) {
 		return false
 	}
 	var timeout interface{ Timeout() bool }
 	var status *SpendSyncStatusError
-	return errors.Is(err, ErrSpendSummaryTooLarge) || errors.Is(err, context.DeadlineExceeded) ||
+	return errors.Is(err, ErrSpendSummaryTooLarge) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, errSlowFailure) ||
 		errors.As(err, &timeout) && timeout.Timeout() ||
 		errors.As(err, &status) && status.StatusCode == http.StatusGatewayTimeout
 }

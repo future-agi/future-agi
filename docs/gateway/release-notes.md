@@ -17,8 +17,9 @@ no test is not listed here as a feature.
 - Such a period is now read by month, day or hour, each with its own 30 seconds,
   and the parts are added up. A try that is cut off is followed by one that goes on
   from the last finished part. Requests of the last hours, and those since the
-  oldest request log that still waits in Redis, are read anew by each try, so none
-  is missed. The logs that wait are sent when a try has ended.
+  oldest request log that still waits in Redis, are read anew by each try: a log
+  may arrive up to an hour after the longest time that a request may run. The logs
+  that wait are sent when a try has ended.
 - `GET /agentcc/spend-summary/` takes `since` and `until`: it then counts only the
   requests of the period that started from `since` on and before `until`, and names
   both in its answer.
@@ -28,14 +29,15 @@ no test is not listed here as a feature.
   organization does not wait for another one's.
 
 Proof: `TestALongPeriodIsReadInPieces`, `TestACutOffReadGoesOnFromTheLastPiece`,
-`TestWhatIsNotRecordedYetIsReadAgain`,
+`TestWhatIsNotRecordedYetIsReadAgain`, `TestAPeriodThatEndsBetweenTwoPieces`,
 `TestPiecesAreShortOnlyWhereTheyHaveToBe`,
 `TestAReadInPiecesLetsTheOthersReadToo`,
 `TestAControlPlaneThatKnowsNoPieces`,
 `TestALongPeriodWhoseReadFailsTwiceIsReadByTheThirdTry`,
 `TestALongPeriodThatIsNeverReadHoldsOnlyItsOwnBudget`,
 `TestALogDeliveredBetweenTwoTriesOfALongPeriodIsCounted`,
-`test_the_windows_together_are_the_whole_summary`.
+`test_the_windows_together_are_the_whole_summary`,
+`test_a_day_of_the_ledger_is_in_one_of_its_hours`.
 
 **Who notices:** operators of an install with very many request logs. After a
 restart, calls held to a long period's blocking budget are served again after some

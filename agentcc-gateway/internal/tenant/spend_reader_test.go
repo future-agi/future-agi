@@ -7,6 +7,7 @@ package tenant
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/budget"
@@ -38,7 +40,8 @@ type piecePlane struct {
 	// whole ignores since and until, as a control plane that predates them does.
 	before func(since, until string) int
 	whole  bool
-	asked  []string // "<since> <until>", with - for no bound
+	ahead  time.Duration // of the gateway's clock
+	asked  []string      // "<since> <until>", with - for no bound
 }
 
 func newPiecePlane(t *testing.T, most int, calls ...call) *piecePlane {
@@ -69,7 +72,7 @@ func (p *piecePlane) answer(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	start := budget.PeriodStart(q.Get("period"), time.Now().UTC())
+	start := budget.PeriodStart(q.Get("period"), time.Now().Add(p.ahead).UTC())
 	orgs, counted := map[string]OrgSpendSummary{}, 0
 	for _, c := range p.calls {
 		if c.started.Before(start) || q.Has("org_id") && c.org != q.Get("org_id") ||
@@ -285,6 +288,103 @@ func TestWhatIsNotRecordedYetIsReadAgain(t *testing.T) {
 	p.record("org-d", now.AddDate(-1, 0, 0), 1)
 	s, err = r.Read(t.Context(), unknown)
 	p.wantSpend(t, s, err, "total", "")
+}
+
+// The pieces of a period that has ended are not added to those of the new one,
+// and a piece is never taken for the whole period.
+func TestAPeriodThatEndsBetweenTwoPieces(t *testing.T) {
+	for period, end := range map[string]time.Time{
+		"daily":   time.Date(2026, 3, 18, 0, 0, 0, 0, time.UTC),
+		"weekly":  time.Date(2026, 3, 16, 0, 0, 0, 0, time.UTC),
+		"monthly": time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC),
+	} {
+		for _, org := range []string{"", "org-a"} {
+			t.Run(period+" "+org, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					p := planeInProcess(t, 30)
+					start := budget.PeriodStart(period, end.Add(-time.Hour))
+					for at := start; at.Before(end); at = at.Add(10 * time.Minute) {
+						if period == "daily" || at.Hour() < 3 {
+							p.record("org-a", at, 1)
+						}
+					}
+					p.record("org-a", end, 2)
+					p.before = func(string, string) int { time.Sleep(time.Second); return 0 }
+					time.Sleep(time.Until(end.Add(-4500 * time.Millisecond)))
+					r := NewSpendReader(p.URL, "", period, org, nil)
+					s, err := r.Read(t.Context(), longAgo(time.Hour))
+					if asked := len(p.requests()); time.Now().Before(end) || asked < 5 {
+						t.Fatalf("%d requests until %s: the period did not end during the read", asked, time.Now())
+					}
+					p.wantSpend(t, s, err, period, org)
+				})
+			})
+		}
+	}
+	t.Run("on the control plane first", func(t *testing.T) {
+		now := time.Now().UTC()
+		p := newPiecePlane(t, 30, history(now)...)
+		r := NewSpendReader(p.URL, "", "weekly", "", nil)
+		p.most = 0
+		if s, err := r.Read(t.Context(), longAgo(time.Hour)); err == nil {
+			t.Fatalf("read %v from pieces that are too long", s)
+		}
+		p.set(func() { p.most, p.ahead = 30, 8*24*time.Hour })
+		if s, err := r.Read(t.Context(), longAgo(time.Hour)); !errors.Is(err, ErrSpendOfAnotherPeriod) {
+			t.Fatalf("read %v, %v from a piece of the next week", s, err)
+		}
+		p.set(func() { p.ahead = 0 })
+		s, err := r.Read(t.Context(), longAgo(time.Hour))
+		p.wantSpend(t, s, err, "weekly", "")
+	})
+}
+
+// planeInProcess is a piecePlane without a network: the clock of a synctest bubble
+// does not move on while something waits for one.
+func planeInProcess(t *testing.T, most int) *piecePlane {
+	p := &piecePlane{most: most, Server: &httptest.Server{URL: "http://control-plane.test"}}
+	prev := httpClient
+	httpClient = &http.Client{Transport: inProcess(p.answer)}
+	t.Cleanup(func() { httpClient = prev })
+	return p
+}
+
+type inProcess http.HandlerFunc
+
+func (h inProcess) RoundTrip(r *http.Request) (*http.Response, error) {
+	w := httptest.NewRecorder()
+	h(w, r)
+	return w.Result(), nil
+}
+
+// A limit of the control plane's own can be shorter than the gateway's.
+func TestAFailureAfterALongTimeIsAPeriodThatIsTooLong(t *testing.T) {
+	prev := SpendSummaryPageTimeout
+	SpendSummaryPageTimeout = 3 * time.Second
+	t.Cleanup(func() { SpendSummaryPageTimeout = prev })
+	for _, status := range []int{500, 502, 503} {
+		for _, wait := range []time.Duration{0, 1100 * time.Millisecond} {
+			t.Run(fmt.Sprintf("%d after %s", status, wait), func(t *testing.T) {
+				p := newPiecePlane(t, 1000, history(time.Now().UTC())...)
+				p.before = func(since, until string) int {
+					if since == "-" && until == "-" {
+						time.Sleep(wait)
+						return status
+					}
+					return 0
+				}
+				r := NewSpendReader(p.URL, "", "total", "", nil)
+				s, err := r.Read(t.Context(), longAgo(time.Hour))
+				if wait == 0 {
+					if asked := p.requests(); err == nil || len(asked) != 1 {
+						t.Errorf("read %v, %v with %d requests; want the failure of the one request", s, err, len(asked))
+					}
+					return
+				}
+				p.wantSpend(t, s, err, "total", "")
+			})
+		}
+	}
 }
 
 // Only the part of the period that is too long for the usual piece is read in

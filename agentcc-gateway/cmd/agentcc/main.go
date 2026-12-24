@@ -1116,7 +1116,7 @@ type spendSeeder struct {
 func newSpendSeeder(cfg *config.Config, tenantStore *tenant.Store, budgetPlugin *budgetplugin.Plugin, tracker *budgetpkg.Tracker, redisBudgetStore *redisstate.BudgetStore, spool *logspool.Store, spoolKey []byte) *spendSeeder {
 	return &spendSeeder{cfg: cfg, tenantStore: tenantStore, budgetPlugin: budgetPlugin, tracker: tracker,
 		redisBudgetStore: redisBudgetStore, ctx: context.Background(),
-		waiting: newWaitingLogs(spool, spoolKey, max(cfg.Server.MaxRequestTimeout, cfg.Async.MaxJobTimeout)),
+		waiting: newWaitingLogs(spool, spoolKey, max(cfg.Server.MaxRequestTimeout, server.MaxAsyncJobTimeout(cfg))),
 		reading: map[string]bool{}, wake: make(chan struct{}), late: map[string]*lateOrg{}}
 }
 

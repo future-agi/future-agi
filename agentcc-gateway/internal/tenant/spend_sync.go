@@ -40,6 +40,12 @@ func (s *SpendSummary) CurrentAt(now time.Time) bool {
 	}
 }
 
+// startsAt reports whether s is of the period that began at start.
+func (s *SpendSummary) startsAt(start time.Time) bool {
+	at, err := time.Parse(time.RFC3339, s.PeriodStart)
+	return err == nil && at.Equal(start)
+}
+
 // OrgSpendSummary holds aggregated spend for a single org, under the keys the
 // gateway's budget levels count by: PerKey by the key's name, PerUser by the
 // request's user and the key's owner (each once per request).
@@ -88,6 +94,10 @@ var SpendSummaryPageTimeout = 30 * time.Second
 // SpendSummaryMaxBytes: a control plane that does not page and an install
 // too large for one response, or a page too large.
 var ErrSpendSummaryTooLarge = errors.New("spend sync: summary larger than the 10 MiB bound of one response")
+
+// ErrSpendOfAnotherPeriod is a spend summary for another day, week or month
+// than the current one, as when the period ended during the read.
+var ErrSpendOfAnotherPeriod = errors.New("spend sync: the summary is not for the current period")
 
 // SyncSpendFromControlPlane fetches the current-period spend summary
 // from the Django backend so the gateway can seed its budget counters.
