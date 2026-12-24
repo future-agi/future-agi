@@ -1098,7 +1098,7 @@ def _vault_secret(
     try:
         checked = mcp_credentials.secret_from_form(secret)
     except mcp_credentials.MCPCredentialError as exc:
-        problem = str(exc)
+        problem: str | None = str(exc)
     else:
         problem = mcp_credentials.pasted_prefix_problem(checked, catalog_ref, catalog)
         if problem is None:
