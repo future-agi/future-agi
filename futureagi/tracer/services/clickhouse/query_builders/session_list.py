@@ -290,6 +290,10 @@ class SessionListQueryBuilder(BaseQueryBuilder):
         "last_message": "last_message",
     }
 
+    @classmethod
+    def is_sortable_column(cls, column_id: str | None) -> bool:
+        return column_id in cls._CANDIDATE_SORT_FIELDS
+
     def __init__(
         self,
         project_id: str | None = None,
@@ -1583,8 +1587,7 @@ class SessionListQueryBuilder(BaseQueryBuilder):
                 continue
             return False
         return all(
-            (item.get("column_id") or item.get("columnId"))
-            in self._CANDIDATE_SORT_FIELDS
+            self.is_sortable_column(item.get("column_id") or item.get("columnId"))
             and str(item.get("direction") or "desc").lower() in {"asc", "desc"}
             for item in self.sort_params
         )
@@ -1660,6 +1663,8 @@ class SessionListQueryBuilder(BaseQueryBuilder):
         tie_direction = "DESC"
         for item in self.sort_params:
             column_id = item.get("column_id") or item.get("columnId")
+            if not self.is_sortable_column(column_id):
+                raise ValueError("unsupported session sort column")
             column = self._CANDIDATE_SORT_FIELDS[column_id]
             direction = str(item.get("direction") or "desc").upper()
             tie_direction = direction

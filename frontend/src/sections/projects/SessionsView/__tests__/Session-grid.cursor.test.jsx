@@ -821,6 +821,46 @@ describe("SessionGrid cursor continuation", () => {
     },
   );
 
+  it.each([
+    ["restored without the flag", undefined, true],
+    ["already carrying the flag", true, false],
+  ])(
+    "takes the backend sortable flag for columns %s",
+    async (_label, restoredSortable, expectRefresh) => {
+      const config = [
+        { id: "session_id", isVisible: true, sortable: true },
+        { id: "user_id", isVisible: true, sortable: false },
+      ];
+      getMock.mockResolvedValue({
+        data: {
+          result: {
+            config,
+            table: [row(1)],
+            metadata: { total_rows: 1, total_rows_is_lower_bound: false },
+          },
+        },
+      });
+      const setColumns = vi.fn();
+      const restored =
+        restoredSortable === undefined
+          ? [
+              { id: "session_id", isVisible: true },
+              { id: "user_id", isVisible: true },
+            ]
+          : config;
+      renderGrid({ columns: restored, setColumns });
+      await waitFor(() => expect(gridState.props).not.toBeNull());
+
+      await getRows(makeParams());
+
+      if (expectRefresh) {
+        expect(setColumns).toHaveBeenCalledWith(config);
+      } else {
+        expect(setColumns).not.toHaveBeenCalled();
+      }
+    },
+  );
+
   it("keeps cache purging enabled with a fixed row height", async () => {
     renderGrid();
     await waitFor(() => expect(gridState.props).not.toBeNull());

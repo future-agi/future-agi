@@ -403847,6 +403847,10 @@
                     "type": "string",
                     "minLength": 1,
                     "x-nullable": true
+                },
+                "sortable": {
+                    "title": "Sortable",
+                    "type": "boolean"
                 }
             }
         },
