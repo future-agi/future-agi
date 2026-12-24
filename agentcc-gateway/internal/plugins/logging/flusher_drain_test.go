@@ -590,6 +590,7 @@ func TestWhichSpooledLogsTheWebhookMayHave(t *testing.T) {
 	}{
 		"no answer":             {func(http.ResponseWriter) { panic(http.ErrAbortHandler) }, true},
 		"504 from a proxy":      {func(w http.ResponseWriter) { w.WriteHeader(http.StatusGatewayTimeout) }, true},
+		"502 from a proxy":      {func(w http.ResponseWriter) { w.WriteHeader(http.StatusBadGateway) }, true},
 		"500":                   {func(w http.ResponseWriter) { w.WriteHeader(http.StatusInternalServerError) }, true},
 		"503":                   {func(w http.ResponseWriter) { w.WriteHeader(http.StatusServiceUnavailable) }, false},
 		"refused":               {func(w http.ResponseWriter) { w.WriteHeader(http.StatusBadRequest) }, false},

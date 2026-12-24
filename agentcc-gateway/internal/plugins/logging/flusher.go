@@ -1428,11 +1428,12 @@ func (f *LogFlusher) noteAccepted(records int) {
 
 // mayHave reports whether the webhook may have the batch of a send that returned
 // status and err: it was there, and did not answer, or failed while it took it.
+// A 502 is that too: a proxy gives it when the webhook goes away in the middle.
 func mayHave(status int, err error) bool {
 	if err != nil {
 		return !backendGone(err)
 	}
-	return status >= 500 && status != http.StatusBadGateway && status != http.StatusServiceUnavailable
+	return status >= 500 && status != http.StatusServiceUnavailable
 }
 
 // noteSend notes how a send of buffered records failed.
