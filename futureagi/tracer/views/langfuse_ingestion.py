@@ -61,6 +61,7 @@ def _merge_observation_events(obs_list):
     completion data (output, endTime, usage).  If we process them as
     separate observations the update overwrites the create's fields with
     empty values.  Merging preserves all non-None fields from both events.
+    Across requests the same rule is owned by ``upsert_langfuse_trace``.
     """
     merged: dict[Any, dict[str, Any]] = {}  # obs_id → merged body dict
     order = []  # preserve insertion order
@@ -381,6 +382,9 @@ def _process_traces(
                 org=org,
                 workspace=workspace,
                 org_id=org.id,
+                # Events are partial: a field an event omits or sends as
+                # null keeps the value an earlier request stored.
+                none_keeps_stored=True,
             )
         except (OperationalError, InterfaceError):
             raise

@@ -499,6 +499,100 @@ def test_redaction_off_stores_the_payload_unchanged(
     assert TOKEN not in _stored_text(traces, spans)
 
 
+@pytest.mark.parametrize("redact", [False, True])
+@override_settings(ID_TOKEN_SECRET="")
+def test_update_in_a_later_request_keeps_the_stored_fields(
+    monkeypatch, api_client, organization, workspace, redact
+):
+    analyzer = _engines(monkeypatch)
+    analyzer.analyze.side_effect = _find_hits
+    _project(organization, workspace, redact=redact)
+    client = _client(api_client, organization, workspace)
+    trace_event, create, update = _trace_events("trace-1", "obs-1")[:3]
+    update["body"]["usage"] = {"input": 5, "output": 3}
+
+    first = _post(client, [trace_event, create])
+    traces, spans = _stored(organization)
+    stored_input = next(s for s in spans if s.id == "obs-1").input
+    second = _post(client, [update])
+
+    assert (first.status_code, second.status_code) == (207, 207)
+    traces, spans = _stored(organization)
+    trace = traces[0]
+    assert trace.name == "support-chat"
+    assert trace.input is not None
+    obs = next(s for s in spans if s.id == "obs-1")
+    assert (obs.name, obs.model) == ("llm-call", "gpt-4o")
+    assert obs.input == stored_input is not None
+    assert obs.start_time is not None
+    assert obs.output is not None
+    assert (obs.prompt_tokens, obs.completion_tokens) == (5, 3)
+    assert obs.latency_ms == 1000
+    assert obs.span_attributes["llm.model_name"] == "gpt-4o"
+    root = next(s for s in spans if s.id == "root-trace-1")
+    assert root.name == "support-chat"
+    if not redact:
+        assert (trace.input, obs.input, obs.output) == (
+            TRACE_INPUT,
+            OBS_INPUT,
+            OBS_OUTPUT,
+        )
+
+
+def _session_trace_event(session_id: str | None) -> dict:
+    return {
+        "id": "trace-1-session",
+        "type": "trace-create",
+        "body": {"id": "trace-1", "sessionId": session_id},
+    }
+
+
+@override_settings(ID_TOKEN_SECRET="")
+def test_a_session_dropped_by_redaction_is_cleared_from_stored_spans(
+    monkeypatch, api_client, organization, workspace
+):
+    analyzer = _engines(monkeypatch)
+    analyzer.analyze.side_effect = _find_hits
+    project = _project(organization, workspace, redact=False)
+    client = _client(api_client, organization, workspace)
+    trace_event, create, update = _trace_events("trace-1", "obs-1")[:3]
+    trace_event["body"]["sessionId"] = f"sess-{EMAIL}"
+    assert _post(client, [trace_event, create]).status_code == 207
+    obs = ObservationSpan.no_workspace_objects.get(id="obs-1")
+    assert obs.span_attributes["session.id"] == f"sess-{EMAIL}"
+    assert Trace.no_workspace_objects.get(pk=obs.trace_id).session_id is not None
+
+    project.metadata = {"pii_redaction_enabled": True}
+    project.save(update_fields=["metadata"])
+    response = _post(client, [_session_trace_event(f"sess-{EMAIL}"), update])
+
+    assert response.status_code == 207, response.content
+    obs = ObservationSpan.no_workspace_objects.get(id="obs-1")
+    assert "session.id" not in obs.span_attributes
+    assert "session.id" not in obs.eval_attributes
+    assert obs.name == "llm-call"
+    # The trace drops its session together with its spans.
+    assert Trace.no_workspace_objects.get(pk=obs.trace_id).session_id is None
+
+
+def test_a_null_session_id_keeps_the_stored_session(
+    monkeypatch, api_client, organization, workspace
+):
+    _engines(monkeypatch)
+    _project(organization, workspace, redact=False)
+    client = _client(api_client, organization, workspace)
+    trace_event, create, update = _trace_events("trace-1", "obs-1")[:3]
+    trace_event["body"]["sessionId"] = "sess-42"
+    assert _post(client, [trace_event, create]).status_code == 207
+
+    response = _post(client, [_session_trace_event(None), update])
+
+    assert response.status_code == 207, response.content
+    obs = ObservationSpan.no_workspace_objects.get(id="obs-1")
+    assert obs.span_attributes["session.id"] == "sess-42"
+    assert Trace.no_workspace_objects.get(pk=obs.trace_id).session_id is not None
+
+
 # ---------------------------------------------------------------------------
 # Scrub failure: nothing of the request is stored
 # ---------------------------------------------------------------------------

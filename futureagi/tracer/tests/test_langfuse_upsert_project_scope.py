@@ -6,6 +6,7 @@ trace, project, organization and content, and the rest of the request is still
 written.  Resending the same ids to the same project stays an idempotent upsert.
 """
 
+import copy
 import uuid
 from datetime import timedelta
 
@@ -13,12 +14,16 @@ import pytest
 from django.db import IntegrityError
 from django.utils import timezone
 
-from integrations.transformers.langfuse_transformer import LangfuseTransformer
+from integrations.transformers.langfuse_transformer import (
+    OBS_COLUMN_SOURCES,
+    SPAN_ATTRIBUTE_FAMILIES,
+    LangfuseTransformer,
+)
 from model_hub.models.ai_model import AIModel
 from tracer.models.observation_span import EvalLogger, ObservationSpan
 from tracer.models.project import Project
 from tracer.models.trace import Trace
-from tracer.utils.langfuse_upsert import upsert_langfuse_trace
+from tracer.utils.langfuse_upsert import _SPAN_MERGED_FIELDS, upsert_langfuse_trace
 
 pytestmark = pytest.mark.django_db
 
@@ -63,7 +68,7 @@ def sibling_project(db, observe_project):
     )
 
 
-def _upsert(project, payload):
+def _upsert(project, payload, **kwargs):
     return upsert_langfuse_trace(
         assembled_trace=payload,
         transformer=LangfuseTransformer(),
@@ -71,6 +76,7 @@ def _upsert(project, payload):
         org=project.organization,
         workspace=project.workspace,
         org_id=project.organization_id,
+        **kwargs,
     )
 
 
@@ -706,3 +712,342 @@ def test_other_traces_of_request_are_stored_when_an_id_is_refused(
         "clean-obs",
         "root-clean-trace",
     }
+
+
+# ---------------------------------------------------------------------------
+# A later partial payload keeps the stored fields it does not carry
+# ---------------------------------------------------------------------------
+
+_START = "2026-12-23T10:00:00Z"
+_END = "2026-12-23T10:00:02Z"
+
+
+def _create_payload():
+    return {
+        "id": "lf-t1",
+        "name": "chat",
+        "input": "hi",
+        "tags": ["x"],
+        "observations": [
+            {
+                "id": "lf-g1",
+                "type": "GENERATION",
+                "name": "llm-call",
+                "model": "gpt-4o",
+                "input": "hi",
+                "modelParameters": {"temperature": 0},
+                "startTime": _START,
+            }
+        ],
+    }
+
+
+def _update_payload(**obs):
+    return {
+        "id": "lf-t1",
+        "observations": [{"id": "lf-g1", "type": "GENERATION", **obs}],
+    }
+
+
+def _ingest_update(project):
+    _upsert(project, _create_payload(), none_keeps_stored=True)
+    _upsert(
+        project,
+        _update_payload(
+            output="hello", endTime=_END, usageDetails={"input": 5, "output": 3}
+        ),
+        none_keeps_stored=True,
+    )
+
+
+def _trace(project):
+    return Trace.no_workspace_objects.get(project=project, external_id="lf-t1")
+
+
+def test_generation_update_in_later_request_keeps_stored_fields(observe_project):
+    _ingest_update(observe_project)
+
+    trace = _trace(observe_project)
+    assert trace.name == "chat"
+    assert trace.input == "hi"
+    assert trace.tags == ["x", "langfuse"]
+
+    span = ObservationSpan.no_workspace_objects.get(id="lf-g1")
+    assert span.name == "llm-call"
+    assert span.model == "gpt-4o"
+    assert span.input == "hi"
+    assert span.start_time is not None
+    assert span.observation_type == "llm"
+    attrs = span.span_attributes
+    assert attrs["llm.model_name"] == "gpt-4o"
+    assert attrs["input.value"] == "hi"
+    assert attrs["llm.invocation_parameters"] == {"temperature": 0}
+    assert attrs["tag.tags"] == ["x"]
+    # The update itself is applied.
+    assert span.output == "hello"
+    assert span.end_time is not None
+    assert (span.prompt_tokens, span.completion_tokens) == (5, 3)
+    assert span.latency_ms == 2000
+    assert attrs["output.value"] == "hello"
+    assert attrs["llm.token_count.prompt"] == 5
+    assert span.eval_attributes == attrs
+
+    root = ObservationSpan.no_workspace_objects.get(id="root-lf-t1")
+    assert root.name == "chat"
+    assert root.input == "hi"
+    assert root.span_attributes["metadata"] == trace.metadata
+
+
+def test_later_update_without_usage_keeps_token_counts(observe_project):
+    _ingest_update(observe_project)
+    _upsert(observe_project, _update_payload(level="ERROR"), none_keeps_stored=True)
+
+    span = ObservationSpan.no_workspace_objects.get(id="lf-g1")
+    assert span.prompt_tokens == 5
+    assert span.span_attributes["llm.token_count.prompt"] == 5
+    assert span.latency_ms == 2000
+    assert span.output == "hello"
+
+
+def test_ingestion_null_fields_keep_stored_values(observe_project):
+    _ingest_update(observe_project)
+    trace_before = _trace(observe_project)
+    payload = _update_payload(output=None)
+    payload.update(tags=None, metadata=None, input=None)
+    _upsert(observe_project, payload, none_keeps_stored=True)
+
+    trace = _trace(observe_project)
+    assert (trace.name, trace.input, trace.tags, trace.metadata) == (
+        trace_before.name,
+        trace_before.input,
+        trace_before.tags,
+        trace_before.metadata,
+    )
+    span = ObservationSpan.no_workspace_objects.get(id="lf-g1")
+    assert span.output == "hello"
+    assert span.span_attributes["output.value"] == "hello"
+    assert span.span_attributes["raw.output"] == "hello"
+    assert span.span_attributes["tag.tags"] == ["x"]
+
+
+def test_score_only_request_keeps_trace_fields(observe_project):
+    _upsert(observe_project, _create_payload(), none_keeps_stored=True)
+    _upsert(
+        observe_project,
+        {
+            "id": "lf-t1",
+            "scores": [{"id": "s1", "traceId": "lf-t1", "name": "helpful", "value": 1}],
+        },
+        none_keeps_stored=True,
+    )
+
+    trace = _trace(observe_project)
+    assert (trace.name, trace.input, trace.tags) == ("chat", "hi", ["x", "langfuse"])
+    assert ObservationSpan.no_workspace_objects.get(id="root-lf-t1").name == "chat"
+    span = ObservationSpan.no_workspace_objects.get(id="lf-g1")
+    assert span.span_attributes["tag.tags"] == ["x"]
+
+
+def test_connector_resync_replaces_and_clears_carried_fields(observe_project):
+    first = _create_payload()
+    first.update(
+        tags=["a", "b"], metadata={"k1": 1, "k2": 2}, sessionId="s1", output="out"
+    )
+    first["observations"][0].update(
+        input=[
+            {"role": "user", "content": "one"},
+            {"role": "user", "content": "two"},
+        ],
+        output="answer",
+    )
+    _upsert(observe_project, first)
+    span = ObservationSpan.no_workspace_objects.get(id="lf-g1")
+    assert "llm.input_messages.1.message.content" in span.span_attributes
+
+    second = _create_payload()
+    second.update(tags=[], metadata={"k1": 1}, sessionId=None, output=None)
+    second["observations"][0].update(
+        input=[{"role": "user", "content": "one"}], output=None
+    )
+    _upsert(observe_project, second)
+
+    trace = _trace(observe_project)
+    assert trace.tags == ["langfuse"]
+    assert trace.output is None
+    assert {k: v for k, v in trace.metadata.items() if k.startswith("k")} == {"k1": 1}
+    span = ObservationSpan.no_workspace_objects.get(id="lf-g1")
+    assert span.output is None
+    for attrs in (span.span_attributes, span.eval_attributes):
+        assert "tag.tags" not in attrs
+        assert "session.id" not in attrs
+        assert attrs["metadata"] == {"k1": 1}
+        assert "llm.input_messages.1.message.content" not in attrs
+        assert "output.value" not in attrs
+        assert "raw.output" not in attrs
+
+
+def test_connector_absent_key_keeps_stored_value(observe_project):
+    _upsert(observe_project, _create_payload())
+    _upsert(observe_project, _update_payload(output="hello"))
+
+    trace = _trace(observe_project)
+    assert (trace.name, trace.input) == ("chat", "hi")
+    span = ObservationSpan.no_workspace_objects.get(id="lf-g1")
+    assert (span.name, span.model, span.output) == ("llm-call", "gpt-4o", "hello")
+
+
+def test_ingestion_update_drops_connector_attestation(observe_project):
+    _upsert(observe_project, _create_payload(), none_keeps_stored=True)
+    ObservationSpan.no_workspace_objects.filter(id="lf-g1").update(
+        metadata={
+            "note": "kept",
+            "fi.external.langfuse": {"url": "https://example.invalid"},
+            "fi.external.langfuse.status": "ok",
+        }
+    )
+    _upsert(observe_project, _update_payload(output="hello"), none_keeps_stored=True)
+
+    span = ObservationSpan.no_workspace_objects.get(id="lf-g1")
+    assert span.output == "hello"
+    assert span.metadata == {"note": "kept"}
+
+
+def test_update_with_both_times_sets_latency(observe_project):
+    _ingest_update(observe_project)
+    # A payload with both times sets the latency it carries, as on create.
+    _upsert(
+        observe_project,
+        _update_payload(startTime=_START, endTime="2026-12-23T10:00:05Z", latency=7),
+        none_keeps_stored=True,
+    )
+
+    span = ObservationSpan.no_workspace_objects.get(id="lf-g1")
+    assert span.latency_ms == 7000
+    assert span.output == "hello"
+
+
+def test_later_orphan_observation_keeps_stored_trace_name(observe_project):
+    _upsert(observe_project, _create_payload(), none_keeps_stored=True)
+    _upsert(
+        observe_project,
+        {
+            "id": "lf-t1",
+            "observations": [
+                {
+                    "id": "lf-g2",
+                    "type": "SPAN",
+                    "name": "child",
+                    "parentObservationId": "lf-g1",
+                    "startTime": _START,
+                }
+            ],
+        },
+        none_keeps_stored=True,
+    )
+
+    assert _trace(observe_project).name == "chat"
+    assert ObservationSpan.no_workspace_objects.get(id="lf-g2").name == "child"
+
+
+def test_connector_resync_without_metadata_rederives_attestation(observe_project):
+    _upsert(observe_project, _create_payload())
+    _upsert(
+        observe_project,
+        _update_payload(output="hello"),
+        source_origin="http://private.example.test",
+        source_project_id="external",
+    )
+
+    span = ObservationSpan.no_workspace_objects.get(id="lf-g1")
+    assert span.output == "hello"
+    assert span.metadata["fi.external.langfuse.status"] == (
+        "unsupported_source_identity"
+    )
+
+
+_FULL_TRACE = {
+    "id": "lf-full",
+    "name": "chat",
+    "input": "hi",
+    "output": "bye",
+    "tags": ["x"],
+    "metadata": {"k": 1},
+    "sessionId": "s1",
+    "userId": "u1",
+    "environment": "trace-env",
+    "release": "trace-rel",
+    "observations": [
+        {
+            "id": "lf-full-g1",
+            "type": "GENERATION",
+            "name": "llm-call",
+            "parentObservationId": "lf-full-p",
+            "startTime": _START,
+            "endTime": _END,
+            "latency": 2,
+            "input": [{"role": "user", "content": "hi"}],
+            "output": {"role": "assistant", "content": "hello"},
+            "model": "gpt-4o",
+            "modelParameters": {"temperature": 0},
+            "metadata": {"m": 1},
+            "level": "ERROR",
+            "usageDetails": {"input": 5, "output": 3, "total": 8},
+            "calculatedTotalCost": 0.5,
+            "costDetails": {"total": 0.25},
+            "environment": "obs-env",
+            "release": "obs-rel",
+        }
+    ],
+}
+# Keys the upsert pops before writing a span.
+_SPAN_ROW_KEYS = {"id", "trace_id", "project_id"}
+
+
+def _full_span(trace: dict) -> dict:
+    return LangfuseTransformer().transform_observations(trace, "t", "p")[0]
+
+
+def _attribute_families(key: str) -> list:
+    return [
+        family
+        for family in SPAN_ATTRIBUTE_FAMILIES
+        if key in family[2] or key.startswith(family[3])
+    ]
+
+
+def test_upsert_tables_cover_every_transformer_field():
+    span = _full_span(_FULL_TRACE)
+
+    columns = set(span) - _SPAN_ROW_KEYS
+    assert columns - set(OBS_COLUMN_SOURCES) - _SPAN_MERGED_FIELDS == set()
+    for attrs in (span["span_attributes"], span["eval_attributes"]):
+        assert [key for key in attrs if not _attribute_families(key)] == []
+    # The fixture emits every family key, so no table entry goes unchecked.
+    attrs = span["span_attributes"]
+    for _, _, keys, prefixes in SPAN_ATTRIBUTE_FAMILIES:
+        assert set(keys) - set(attrs) == set()
+        for prefix in prefixes:
+            assert any(key.startswith(prefix) for key in attrs), prefix
+
+
+@pytest.mark.parametrize(
+    "scope,key",
+    # ``type`` also gates every LLM attribute, so it is left out here.
+    [("obs", k) for k in _FULL_TRACE["observations"][0] if k not in ("id", "type")]
+    + [("trace", k) for k in _FULL_TRACE if k not in ("id", "observations")],
+)
+def test_upsert_tables_name_each_field_source(scope, key):
+    full = _full_span(_FULL_TRACE)
+    trace = copy.deepcopy(_FULL_TRACE)
+    del (trace["observations"][0] if scope == "obs" else trace)[key]
+    span = _full_span(trace)
+
+    for column in set(full) - _SPAN_ROW_KEYS - _SPAN_MERGED_FIELDS:
+        if span[column] != full[column]:
+            assert scope == "obs" and key in OBS_COLUMN_SOURCES[column], column
+    attrs, full_attrs = span["span_attributes"], full["span_attributes"]
+    for attr in set(attrs) | set(full_attrs):
+        if attrs.get(attr) != full_attrs.get(attr):
+            source_index = 0 if scope == "obs" else 1
+            families = _attribute_families(attr)
+            assert any(key in f[source_index] for f in families), attr
