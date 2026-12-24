@@ -10,20 +10,26 @@ from __future__ import annotations
 import re
 from datetime import timedelta
 
-from django.core.cache import cache
 from django.db import models, transaction
 from django.utils import timezone
 
 from omega_hub.errors import HubError
 from omega_hub.models import BlockedDigest, CheckJob, Entry, Submission, Version
-from omega_hub.services import audit, bundles, notify, refs, storage, storage_provision
+from omega_hub.services import (
+    audit,
+    bundles,
+    cache_keys,
+    notify,
+    refs,
+    storage,
+    storage_provision,
+)
 from omega_hub.services.intake import supersede_older
 from omega_hub.services.states import OPEN, move
 
 LEASE = timedelta(minutes=15)
 MAX_ATTEMPTS = 3
 PREFIX = "/omega-hub/internal/checker/jobs"
-CODE_HASHES_CACHE = "omega_hub:code_hashes"  # == cache_keys.CODE_HASHES
 REPORT_SCHEMA = "omega-hub-check-report/v1"
 # What Postgres refuses in text and JSON: NUL, and half of a UTF-16 pair (a text cut inside an emoji).
 _UNSTORABLE = re.compile("[\x00\ud800-\udfff]")
@@ -44,33 +50,29 @@ def _urls(job_id) -> dict:
     }
 
 
+def _code_hashes() -> dict[str, list]:
+    found = {}
+    for entry in Entry.objects.select_related("publisher", "latest_version").filter(
+        status=Entry.Status.LISTED, latest_version__isnull=False
+    ):
+        hashes = sorted(
+            {
+                row["sha256"]
+                for row in (entry.latest_version.files if entry.latest_version else [])
+                if row["path"].endswith((*bundles.CODE_EXTENSIONS, ".html"))
+            }
+        )
+        found[str(entry.pk)] = [entry.ref, hashes]
+    return found
+
+
 def code_hashes(exclude_entry_id=None) -> dict[str, list[str]]:
-    cached = cache.get(CODE_HASHES_CACHE)
-    if cached is None:
-        cached = {}
-        for entry in Entry.objects.select_related("publisher", "latest_version").filter(
-            status=Entry.Status.LISTED, latest_version__isnull=False
-        ):
-            hashes = sorted(
-                {
-                    row["sha256"]
-                    for row in (
-                        entry.latest_version.files if entry.latest_version else []
-                    )
-                    if row["path"].endswith((*bundles.CODE_EXTENSIONS, ".html"))
-                }
-            )
-            cached[str(entry.pk)] = [entry.ref, hashes]
-        cache.set(CODE_HASHES_CACHE, cached, 300)
+    kept = cache_keys.kept(cache_keys.CODE_HASHES, _code_hashes)
     return {
         ref: hashes
-        for entry_id, (ref, hashes) in cached.items()
+        for entry_id, (ref, hashes) in kept.items()
         if entry_id != str(exclude_entry_id)
     }
-
-
-def invalidate_code_hashes() -> None:
-    cache.delete(CODE_HASHES_CACHE)
 
 
 def _context_for(

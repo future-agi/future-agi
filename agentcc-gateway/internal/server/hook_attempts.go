@@ -423,6 +423,9 @@ func (r *attemptRun) feedsHealth(outcome models.AttemptOutcome, class models.Err
 		return false
 	case class == models.ErrClassTimeout && origin == models.OriginGateway:
 		deadline, ok := r.ctx.Deadline()
+		if start, limited := models.StreamStartDeadline(r.ctx); limited && (!ok || start.Before(deadline)) {
+			deadline, ok = start, true
+		}
 		if !ok {
 			return true // not a deadline the request set
 		}
