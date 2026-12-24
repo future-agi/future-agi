@@ -4590,9 +4590,17 @@ _LOCK_REFUSAL_CACHE = "rl_access:lock_refusal:v2:"
 _LOCK_REFUSAL_SECONDS = 60
 
 
+# The access tab's code for each refusal; one it has no code for reads "other".
+_UNAVAILABLE_REASONS = {
+    "environment_live_site": "live_site",
+    "environment_cua_uncertified": "cua_uncertified",
+    "environment_not_built": "not_built",
+    "environment_compose_unsupported": "compose_unsupported",
+}
+
+
 def _reason_code(refusal: HostedHarnessError) -> str:
-    """A refusal's code as the access tab names it: ``environment_not_built`` is ``not_built``."""
-    return refusal.code.removeprefix("environment_")
+    return _UNAVAILABLE_REASONS.get(refusal.code, "other")
 
 
 def _cached_built_refusal(lock: HarnessLockedVersion) -> tuple[str, str] | None:

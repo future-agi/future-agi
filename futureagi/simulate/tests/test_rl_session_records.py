@@ -760,6 +760,30 @@ class TestRlAccessScreen:
         monkeypatch.setattr(rl_sessions.rl_built, "refusal", lambda _lock: compose)
         assert read()["unavailable_reason"] == "compose_unsupported"
         assert RlAccessResponseSerializer(data=read()).is_valid()
+        # A refusal the tab has no code for is "other", never its raw code.
+        cache.clear()
+        unknown = HostedHarnessError("pair_validating", "validating", status_code=409)
+        monkeypatch.setattr(rl_sessions.rl_built, "refusal", lambda _lock: unknown)
+        assert read()["unavailable_reason"] == "other"
+        assert RlAccessResponseSerializer(data=read()).is_valid()
+        # Every code the tab can return is one the contract lists, and every refusal a
+        # lock can be given has a code of its own.
+        import inspect
+        import re
+
+        listed = set(RlAccessResponseSerializer().fields["unavailable_reason"].choices)
+        assert {
+            *rl_sessions._UNAVAILABLE_REASONS.values(),
+            "voice",
+            "not_locked",
+            "other",
+        } == listed
+        raised = set(
+            re.findall(
+                r'"(environment_[a-z_]+)"', inspect.getsource(rl_sessions.rl_built)
+            )
+        ) - {"environment_unavailable"}
+        assert raised and raised <= set(rl_sessions._UNAVAILABLE_REASONS)
         # Retryable refusal and unexpected storage error are skipped on rl-access GET.
         cache.clear()
         transient = HostedHarnessError(
