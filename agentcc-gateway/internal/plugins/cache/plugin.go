@@ -321,8 +321,9 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 		return pipeline.ResultContinue()
 	}
 
-	// Never store an answer cut at an output limit the gateway chose: the key
-	// does not hold that limit.
+	// Never store an answer that was cut while the gateway's own output limit was
+	// sent: the key does not hold that limit. This includes an answer cut at the
+	// model's maximum, when the limit is that maximum.
 	if rc.Billing.OutputLimit > 0 && slices.ContainsFunc(rc.Response.Choices, func(c models.Choice) bool { return c.FinishReason == "length" }) {
 		return pipeline.ResultContinue()
 	}

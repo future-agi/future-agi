@@ -9,7 +9,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/billing"
+	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -47,6 +49,9 @@ func TestOutputLimitsStayInsideTheModelTheEndpointsAndTheContext(t *testing.T) {
 				return models.PriceCard{ExplicitFree: true}, true
 			})
 		}, nil},
+		{"no price that is known", func(_ *Plugin, rc *models.RequestContext) {
+			rc.Billing.ReservePrice = &models.PriceCard{UnknownPrice: true}
+		}, []int{65_536, 16_384, 4_096}},
 		{"no token price, but not free", func(_ *Plugin, rc *models.RequestContext) {
 			rc.Billing.ReservePrice = &models.PriceCard{CacheRead: 1e-6}
 		}, []int{65_536, 16_384, 4_096}},
@@ -100,6 +105,14 @@ func TestOutputLimitsStayInsideTheModelTheEndpointsAndTheContext(t *testing.T) {
 			rc.Billing.EndpointMaxOutput = 8_000
 			rc.Request.Messages[0].Content = json.RawMessage(`[{"type":"file","file":{"file_id":"f"}}]`)
 		}, []int{8_000, 4_096}},
+		{"a document and a thinking budget that needs more", func(_ *Plugin, rc *models.RequestContext) {
+			rc.Request.Messages[0].Content = json.RawMessage(`[{"type":"file","file":{"file_id":"f"}}]`)
+			rc.Request.Extra = map[string]json.RawMessage{"reasoning": json.RawMessage(`{"max_tokens":16384}`)}
+		}, []int{65_536, 0}},
+		{"no known maximum and a thinking budget", func(_ *Plugin, rc *models.RequestContext) {
+			rc.Billing.EndpointMaxOutput = 0
+			rc.Request.Extra = map[string]json.RawMessage{"reasoning": json.RawMessage(`{"max_tokens":4096}`)}
+		}, nil},
 		{"no chat request", func(_ *Plugin, rc *models.RequestContext) { rc.Request = nil }, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -219,5 +232,97 @@ func TestModelWithoutAKnownMaximumIsLoggedOnce(t *testing.T) {
 	}
 	if n := strings.Count(logs.String(), "no known maximum output"); n != 1 || !strings.Contains(logs.String(), `"model":"anthropic/claude-sonnet-5.5"`) {
 		t.Errorf("%d log lines, want 1 with the model: %s", n, &logs)
+	}
+}
+
+// A price step that the prompt can reach and the gateway's larger limit both
+// raise the hold. Neither raises the charge of a call with no answer: it is
+// what the same call costs at the base prices with the smallest limit.
+func TestUnansweredCallPaysNeitherForAStepNorForTheLargerLimit(t *testing.T) {
+	base := models.PriceCard{Prompt: 1e-6, Completion: 2e-6, Source: models.PriceSourceCatalog}
+	stepped := base
+	stepped.Steps = &models.PriceSteps{List: []models.PriceStep{{MinPromptTokens: 1000, Card: models.PriceCard{Prompt: 5e-6, Completion: 9e-6}}}}
+
+	// send holds hops attempts one after the other and leaves each without an answer.
+	send := func(t *testing.T, card models.PriceCard, limit, maxTokens, hops int) (held, spent int64, sent int) {
+		t.Helper()
+		g := newManagedGateway(t, 100_000_000)
+		s := DefaultSettings()
+		s.DefaultMaxOutputTokens = limit
+		g.plugin.SetSettings(s)
+		rc := chatWithoutLimit("req-both")
+		defer rc.Release()
+		rc.Request.Messages[0].Content = json.RawMessage(`"` + strings.Repeat("word ", 1000) + `"`)
+		if maxTokens > 0 {
+			rc.Request.MaxTokens = &maxTokens
+		}
+		rc.Billing.EndpointSet = []models.EndpointRef{{Price: card}}
+		if res := g.plugin.ProcessRequest(context.Background(), rc); res.Error != nil {
+			t.Fatal(res.Error)
+		}
+		for hop := range hops {
+			if hop > 0 {
+				if ok, err := g.plugin.ReserveAdd(rc, rc.Provider, rc.Request.Model); err != nil || !ok {
+					t.Fatalf("hold %d: %t, %v", hop+1, ok, err)
+				}
+			}
+			rc.AddAttempt(models.Attempt{Provider: rc.Provider, Model: rc.Request.Model, CredentialType: models.CredentialManaged,
+				Outcome: models.OutcomeTimeout, DispatchedWithoutUsage: true, Pricing: models.NewAttemptPricing(&rc.Billing)})
+		}
+		held, sent = g.account(t).HeldMicros, rc.Billing.OutputLimit
+		g.plugin.ProcessResponse(context.Background(), rc)
+		return held, g.account(t).SpentMicros, sent
+	}
+	for _, tc := range []struct {
+		name                  string
+		maxTokens, hops, sent int
+	}{
+		{"no limit of its own", 0, 1, 65_536},
+		{"the caller's limit", 4_096, 1, 0},
+		{"a fallback", 0, 2, 65_536},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, want, _ := send(t, base, 0, tc.maxTokens, tc.hops)
+			low, _, _ := send(t, stepped, 0, tc.maxTokens, tc.hops)
+			held, spent, sent := send(t, stepped, 65_536, tc.maxTokens, tc.hops)
+			if sent != tc.sent || spent != want || want == 0 || low <= want {
+				t.Errorf("sent %d, spent %d, want %d and %d", sent, spent, tc.sent, want)
+			}
+			if tc.sent > 0 && held <= low || tc.sent == 0 && held != low {
+				t.Errorf("held %d beside %d with the smallest limit", held, low)
+			}
+		})
+	}
+}
+
+// The gateway's own limit is for a call that is paid from credits. A prepaid
+// key on the org's own provider gets none, and its hold is at the own-key
+// price; on a managed model it gets the limit and is held at the managed price.
+func TestPrepaidKeyGetsTheGatewaysLimitOnlyOnCredits(t *testing.T) {
+	own := models.PriceCard{Prompt: 1e-6, Completion: 2e-6, Source: models.PriceSourceModelDB}
+	for _, tc := range []struct {
+		name, mode string
+		sent       int
+		hold       int64 // 10 input and 4,096 output tokens, 5% markup
+	}{
+		{"own provider", models.BillingModeBYOK, 0, 8_613},
+		{"credits", models.BillingModeManaged, 65_536, 64_544},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := newManagedGateway(t, 100_000_000)
+			keys := auth.NewKeyStore(config.AuthConfig{Keys: []config.AuthKeyConfig{{Name: "prepaid", Key: "sk-prepaid", KeyType: "managed", CreditBalance: 5}}})
+			g.plugin.keyStore = keys
+			g.plugin.SetOwnKeyPrices(func(string, string, string) (models.PriceCard, bool) { return own, true })
+			rc := chatWithoutLimit("req-key")
+			defer rc.Release()
+			rc.Metadata["billing_mode"], rc.Metadata["key_type"] = tc.mode, "managed"
+			rc.Metadata["auth_key_id"] = keys.List()[0].ID
+			if res := g.plugin.ProcessRequest(context.Background(), rc); res.Error != nil {
+				t.Fatal(res.Error)
+			}
+			if rc.Billing.OutputLimit != tc.sent || rc.Billing.KeyHoldMicros != tc.hold {
+				t.Errorf("limit %d, key held %d, want %d and %d", rc.Billing.OutputLimit, rc.Billing.KeyHoldMicros, tc.sent, tc.hold)
+			}
+		})
 	}
 }

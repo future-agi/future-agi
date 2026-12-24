@@ -19,7 +19,7 @@ const (
 	// managed.default_max_output_tokens and
 	// managed.reserve_default_output_tokens when the balance is too small for
 	// the first, and the largest one beside a part whose size is only guessed
-	// (hasUnsizedPart).
+	// (hasUnsizedPart), unless the caller's thinking budget needs more.
 	middleOutputTokens = 16_384
 	// balanceShare is the part of the free balance (one in balanceShare) one
 	// call's larger default may hold, so calls that run at the same time are
@@ -34,9 +34,10 @@ const (
 // holdOutput holds a request that sets no output limit for the largest one its
 // org's free balance allows, and records that limit for the dispatch to send
 // (rc.Billing.OutputLimit): what the provider may produce is what was held.
-// The smallest limit needs only its own hold, base, so the larger ones refuse
-// no call that base admits. A request that gets no limit from the gateway
-// (outputLimits) is held at base.
+// The lowest limit needs only its own hold. It is base, or a request whose
+// thinking budget is above that limit is held at base when it does not fit: the
+// larger limits refuse no call that base admits. A request that gets no limit
+// from the gateway (outputLimits) is held at base.
 func (p *Plugin) holdOutput(rc *models.RequestContext, providerID, model string, base admission.Estimate, mode billing.ReserveMode) (*models.APIError, error) {
 	clearOutputLimit(rc)
 	limits, full := p.outputLimits(rc, providerID, model)
@@ -64,8 +65,9 @@ func (p *Plugin) holdOutput(rc *models.RequestContext, providerID, model string,
 			break
 		}
 		last := i == len(limits)-1
+		lowest := last || limits[i+1] == 0
 		est := admission.WorstCase(rc, providerID, model, p.prices, p.settings.markupBps(), limit)
-		if !last && est.Micros > free/balanceShare {
+		if !lowest && est.Micros > free/balanceShare {
 			continue
 		}
 		est.UnansweredMicros = &owed
@@ -74,7 +76,7 @@ func (p *Plugin) holdOutput(rc *models.RequestContext, providerID, model string,
 			return refused, err
 		}
 		if refused != nil {
-			continue // the balance shrank since it was read
+			continue
 		}
 		if est.Card != nil {
 			rc.Billing.ReservePrice = est.Card
@@ -102,9 +104,9 @@ func clearOutputLimit(rc *models.RequestContext) {
 // as managed.reserve_default_output_tokens makes it: the caller set a limit;
 // the request is not a chat; managed.default_max_output_tokens is 0; the
 // ledger owes a call with no answer its whole hold (an owned request); the
-// model is listed as free; or the prompt leaves no room for the smallest one. The last entry is 0, a hold
-// without a limit, when only the smallest one is too small for the caller's
-// thinking budget.
+// model is listed as free; the prompt leaves no room for the smallest one; or
+// the caller's thinking budget is not below any of them. The last entry is 0, a
+// hold without a limit, when only the smallest one is too small for that budget.
 //
 // Every limit is at most the model's maximum, the lowest maximum of the
 // endpoints the call is pinned to, and what the prompt leaves of the context.
@@ -155,7 +157,7 @@ func (p *Plugin) outputLimits(rc *models.RequestContext, providerID, model strin
 	if least > room {
 		return nil, 0
 	}
-	if hasUnsizedPart(req) {
+	if hasUnsizedPart(req) && thinking < middleOutputTokens {
 		most = min(most, middleOutputTokens)
 	}
 	for _, n := range want {

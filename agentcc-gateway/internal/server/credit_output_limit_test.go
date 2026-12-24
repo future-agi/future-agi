@@ -351,7 +351,11 @@ func TestLimitStaysAboveTheCallersThinkingBudget(t *testing.T) {
 		sent     int
 	}{
 		{10_000, plentyMicros, 64_000},
-		{10_000, 4*holdAt(16_384) - 1, 0},
+		{10_000, 4*holdAt(16_384) - 1, 16_384}, // the lowest limit above the budget needs only its own hold
+		{10_000, holdAt(16_384), 16_384},
+		{10_000, holdAt(16_384) - 1, 0},
+		{20_000, holdAt(64_000), 64_000},
+		{20_000, holdAt(64_000) - 1, 0},
 		{70_000, plentyMicros, 0},
 	} {
 		g := newLimitGateway(t, managedOptIn())
@@ -543,6 +547,8 @@ func TestCallWithADocumentGetsASmallerDefault(t *testing.T) {
 		{"video", `{"type":"video_url","video_url":{"url":"https://example.com/a.mp4"}}`, "", 16_384, "16384"},
 		{"an image", `{"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA"}}`, "", 64_000, ""},
 		{"the caller's limit", `{"type":"file","file":{"file_data":"data:application/pdf;base64,AAAA"}}`, `,"max_tokens":50000`, 50_000, ""},
+		{"a file and a thinking budget below it", `{"type":"file","file":{"file_data":"data:application/pdf;base64,AAAA"}}`, `,"reasoning":{"max_tokens":16383}`, 16_384, "16384"},
+		{"a file and a thinking budget that needs more", `{"type":"file","file":{"file_data":"data:application/pdf;base64,AAAA"}}`, `,"reasoning":{"max_tokens":16384}`, 64_000, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			g := newLimitGateway(t, managedOptIn())
