@@ -247,7 +247,7 @@ func (state *State) hasPlace(event Job) bool {
 func (state *State) endQuickAttempts(now time.Time) bool {
 	var late []Job
 	for _, job := range state.Jobs {
-		if !job.Waits && job.Lease == "" && now.Sub(job.StartedAt) >= newFor && now.Before(job.Deadline) && state.enabled(job.SubscriptionID) {
+		if !job.Waits && job.Lease == "" && now.Sub(job.StartedAt) >= newFor && state.enabled(job.SubscriptionID) {
 			late = append(late, job)
 		}
 	}
