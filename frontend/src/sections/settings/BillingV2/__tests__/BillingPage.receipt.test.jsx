@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "src/utils/test-utils";
+import { cleanup, fireEvent, render, screen } from "src/utils/test-utils";
 import BillingPageV2 from "../BillingPage";
 
 const mockGet = vi.fn();
@@ -46,10 +46,14 @@ const creditPayment = {
   receipt_url: "https://receipt.example/ch_1",
 };
 
+let older;
+
 async function renderInvoices(...invoices) {
   mockGet.mockImplementation((url) =>
     url === "/usage/v2/invoices/"
-      ? Promise.resolve({ data: { result: { invoices } } })
+      ? Promise.resolve({
+          data: { result: { invoices, older_payments_left_out: older } },
+        })
       : Promise.resolve({ data: { result: { plan: "team", line_items: [] } } }),
   );
   render(<BillingPageV2 />);
@@ -58,7 +62,10 @@ async function renderInvoices(...invoices) {
 }
 
 describe("the receipt of a payment", () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    older = undefined;
+  });
 
   it("opens the receipt of credits, and does not open the row", async () => {
     await renderInvoices(creditPayment);
@@ -105,5 +112,24 @@ describe("the receipt of a payment", () => {
 
     expect(screen.getByText(label)).toBeInTheDocument();
     expect(screen.queryByText("Paid")).not.toBeInTheDocument();
+  });
+
+  it("says when the bank questions a payment", async () => {
+    await renderInvoices({ ...creditPayment, disputed: true });
+
+    expect(screen.getByText("Disputed")).toBeInTheDocument();
+    expect(screen.queryByText("Paid")).not.toBeInTheDocument();
+  });
+
+  it("says when older payments are not in the list", async () => {
+    await renderInvoices(creditPayment);
+    expect(screen.queryByText(/most recent payments/)).toBeNull();
+    cleanup();
+
+    older = true;
+    await renderInvoices(creditPayment);
+    expect(
+      screen.getByText(/Only the most recent payments are listed/),
+    ).toBeInTheDocument();
   });
 });

@@ -82,8 +82,10 @@ const STATUS_CONFIG = {
 // Invoices nobody can or needs to pay.
 const NOT_PAYABLE = new Set(["paid", "void", "draft"]);
 
-// A payment stays "paid" when it is given back, in whole or in part.
+// A payment stays "paid" when the bank questions it, and when it is given back,
+// in whole or in part.
 function invoiceStatus(inv) {
+  if (inv.disputed) return { ...STATUS_CONFIG.open, label: "Disputed" };
   if (inv.amount_refunded > 0) {
     return {
       ...STATUS_CONFIG.draft,
@@ -599,6 +601,7 @@ InvoiceRow.propTypes = {
     kind: PropTypes.string,
     receipt_url: PropTypes.string,
     amount_refunded: PropTypes.number,
+    disputed: PropTypes.bool,
   }).isRequired,
 };
 
@@ -697,6 +700,12 @@ function InvoiceHistory() {
           ))}
         </TableBody>
       </Table>
+      {history.older_payments_left_out && (
+        <Typography variant="body2" color="text.secondary" sx={{ p: 2 }}>
+          Only the most recent payments are listed. Ask support for the receipt
+          of an older one.
+        </Typography>
+      )}
     </TableContainer>
   );
 }
