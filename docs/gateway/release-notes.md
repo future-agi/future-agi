@@ -404,6 +404,21 @@ Proof: `TestAccountPoolTestNamesTheProvidersReason`,
 **Who notices:** people who test a connected account, and a client that matches
 the text of `error.message`. **What to do:** match `upstream_status` instead.
 
+### The guardrails of a voice session last as long as the session
+
+- A session on `/deepgram/v1/listen` or `/cartesia/tts/websocket` can run for up
+  to two hours. Its guardrails, and the check of the model that a Cartesia
+  message names, stopped working after `server.max_request_timeout` (five
+  minutes unless set), or after the time that the client's `x-agentcc-timeout`
+  header asked for. With a guardrail that blocks, the next text then closed the
+  session with `guardrail_unavailable`, whatever it said. The checks now go on
+  until the session ends.
+
+Proof: `TestSpeechRelayOrgBYOKRealtimeGuardrails`.
+
+**Who notices:** callers with voice sessions longer than that, in an
+organization with blocking guardrails. **What to do:** nothing.
+
 ### Responses: background on Groq, the `store` field, and own-key labels
 
 - A `/v1/responses` request with `background: true` to Groq answers 400

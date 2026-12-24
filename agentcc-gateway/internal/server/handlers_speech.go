@@ -141,6 +141,10 @@ func (h *Handlers) relaySpeech(w http.ResponseWriter, r *http.Request, vendor, p
 	var session *speech.Session
 	var upstream *websocket.Conn
 	var speechPolicy *guardrails.RealtimePolicy
+	// A session goes on after the time to connect, and after the time that an
+	// ordinary request has.
+	whole, endWhole := context.WithCancel(context.WithoutCancel(r.Context()))
+	defer endWhole()
 	dialCtx, cancel := context.WithTimeout(r.Context(), speechDialTimeout)
 	defer cancel()
 	err := h.engine.Process(dialCtx, rc, func(ctx context.Context, rc *models.RequestContext) error {
@@ -223,7 +227,7 @@ func (h *Handlers) relaySpeech(w http.ResponseWriter, r *http.Request, vendor, p
 	session.AdmitModel = func(model string) error {
 		err := h.speechModelAllowed(rc, vendor, model)
 		if err == nil {
-			if admitErr := h.engine.AdmitModel(r.Context(), rc, model); admitErr != nil {
+			if admitErr := h.engine.AdmitModel(whole, rc, model); admitErr != nil {
 				err = admitErr
 			}
 		}
@@ -243,7 +247,7 @@ func (h *Handlers) relaySpeech(w http.ResponseWriter, r *http.Request, vendor, p
 			return session.ClientMessage(messageType == websocket.BinaryMessage, data)
 		},
 	}
-	inspector := realtime.NewSpeechGuardrails(r.Context(), speechPolicy, vendor)
+	inspector := realtime.NewSpeechGuardrails(whole, speechPolicy, vendor)
 	if session.Kind == speech.Synthesis && speechPolicy.Has(guardrails.StagePre) {
 		relayConfig.FilterClient = inspector.Client
 	}
