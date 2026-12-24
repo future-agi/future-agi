@@ -1624,3 +1624,66 @@ class TestSavedViewDisplayTemplate:
             format="json",
         )
         assert resp.status_code == status.HTTP_400_BAD_REQUEST
+
+    def test_rejects_display_template_on_spans_view(self, auth_client, project):
+        resp = auth_client.post(
+            f"{BASE_URL}/",
+            {
+                "project_id": str(project.id),
+                "name": "Spans View With Template",
+                "tab_type": "spans",
+                "config": {
+                    "display_template": {
+                        "enabled": True,
+                        "mode": "template",
+                        "template": "{{name}} -> {{output}}",
+                    }
+                },
+            },
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST
+        assert not SavedView.objects.filter(
+            project=project, name="Spans View With Template"
+        ).exists()
+
+    @pytest.mark.parametrize("tab_type", ["spans", "voice"])
+    def test_update_rejects_display_template_on_non_trace_view(
+        self, auth_client, project, tab_type
+    ):
+        create_resp = auth_client.post(
+            f"{BASE_URL}/",
+            {
+                "project_id": str(project.id),
+                "name": f"{tab_type} view",
+                "tab_type": tab_type,
+                "config": {"display": {"viewMode": "graph"}},
+            },
+            format="json",
+        )
+        assert create_resp.status_code == status.HTTP_200_OK, create_resp.json()
+        view_id = create_resp.json()["result"]["id"]
+
+        reject_resp = auth_client.patch(
+            f"{BASE_URL}/{view_id}/?project_id={project.id}",
+            {
+                "config": {
+                    "display_template": {
+                        "enabled": True,
+                        "mode": "template",
+                        "template": "{{name}}",
+                    }
+                }
+            },
+            format="json",
+        )
+        assert reject_resp.status_code == status.HTTP_400_BAD_REQUEST
+
+        # A stale template can still be cleared.
+        clear_resp = auth_client.patch(
+            f"{BASE_URL}/{view_id}/?project_id={project.id}",
+            {"config": {"display_template": None}},
+            format="json",
+        )
+        assert clear_resp.status_code == status.HTTP_200_OK, clear_resp.json()
+        assert clear_resp.json()["result"]["config"]["display_template"] is None

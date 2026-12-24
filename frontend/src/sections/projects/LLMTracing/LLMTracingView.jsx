@@ -3295,14 +3295,24 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
           : primarySpanDateFilter,
       ...(columnState ? { columnState } : {}),
     };
+    // The API accepts display templates on saved trace views only; other
+    // views drop any stale template on their next save.
+    const savedViewTabType = activeSavedView?.tab_type;
+    const persistsDisplayTemplate = savedViewTabType
+      ? savedViewTabType === "traces"
+      : selectedTab === "trace";
+    const { display_template: _storedTemplate, ...configWithoutTemplate } =
+      activeViewConfig ?? {};
     const config = {
-      ...activeViewConfig,
+      ...(persistsDisplayTemplate ? activeViewConfig : configWithoutTemplate),
       display: currentDisplay,
       filters: serializeTraceFiltersForPersistence(
         selectedTab === "trace" ? primaryTraceFilters : primarySpanFilters,
       ),
       extra_filters: serializeTraceFiltersForPersistence(extraFilters),
-      ...(displayTemplate ? { display_template: displayTemplate } : {}),
+      ...(persistsDisplayTemplate && displayTemplate
+        ? { display_template: displayTemplate }
+        : {}),
     };
     if (showCompare) {
       config.compare_filters = serializeTraceFiltersForPersistence(
@@ -3346,6 +3356,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     columns,
     columnKey,
     displayTemplate,
+    activeSavedView?.tab_type,
   ]);
 
   useEffect(() => {
