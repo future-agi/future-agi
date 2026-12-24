@@ -1399,6 +1399,5 @@ def test_bounded_csv_sanitizes_header_unsafe_filenames():
     )
     assert response.status_code == 200
     assert (
-        response["Content-Disposition"]
-        == 'attachment; filename="Prod_US__traces.csv"'
+        response["Content-Disposition"] == 'attachment; filename="Prod_US__traces.csv"'
     )
