@@ -95,6 +95,9 @@ flows/evals/recalculate-task-result.spec.ts	factory req=request	1	collector
 flows/evals/task-filter-submit.spec.ts	factory req=request	1	collector
 flows/evals/task-usage-trace-drawer.spec.ts	factory req=request	1	collector
 flows/evals/version-test-mapping.spec.ts	factory req=request	1	collector
+flows/gateway/batch-results-kept.spec.ts	factory gateway=request	1	gateway only; no provider
+flows/gateway/batch-results-kept.spec.ts	send gateway.post BATCHES	1	reviewed first-hop expression
+flows/gateway/batch-results-kept.spec.ts	send gateway.get `${BATCHES}/${id}`	1	reviewed first-hop expression
 flows/gateway/guardrail-rule-beside-policy.spec.ts	factory accounts=request	1	ApiClient
 flows/gateway/guardrail-rule-beside-policy.spec.ts	factory context=browser	1	browser; not an API context
 flows/gateway/key-guardrail-policy-builtins.parts.ts	factory gateway=request	1	gateway → mock-LLM
@@ -108,6 +111,8 @@ flows/gateway/key-guardrail-policy.spec.ts	send gateway.post '/v1/chat/completio
 flows/gateway/key-guardrail-policy.spec.ts	send gateway.post '/v1/responses'	1	reviewed first-hop expression
 flows/gateway/key-expiry-edit.spec.ts	factory gateway=request	1	gateway → mock-LLM
 flows/gateway/key-expiry-edit.spec.ts	send gateway.get '/v1/key'	1	reviewed first-hop expression
+flows/gateway/key-replacement-settings.spec.ts	factory gateway=request	1	gateway → mock-LLM
+flows/gateway/key-replacement-settings.spec.ts	send gateway.get '/v1/key'	1	reviewed first-hop expression
 flows/gateway/key-secret-rotation.spec.ts	factory gateway=request	1	gateway → mock-LLM
 flows/gateway/key-secret-rotation.spec.ts	send gateway.get '/v1/key'	1	reviewed first-hop expression
 flows/gateway/notification-channel-edit-and-test.spec.ts	factory accounts=request	1	ApiClient
@@ -362,4 +367,5 @@ flows/simulate/rl-weighted-reward.spec.ts	send request.post CREATE_SESSION	1	bac
 flows/simulate/rl-weighted-reward.spec.ts	send request.post CREATE	1	backendRequestContext
 flows/simulate/rl-catalog-and-task-groups.spec.ts	binding page,actor,probe,request	1	backendRequestContext
 flows/simulate/rl-catalog-and-task-groups.spec.ts	send request.get TASK_GROUPS(releaseName	2	backendRequestContext
+flows/tasks/task-eval-cleared-mapping.spec.ts	factory req=request	1	collector
 flows/tasks/task-eval-version-badge.spec.ts	factory req=request	1	collector

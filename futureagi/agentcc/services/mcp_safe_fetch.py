@@ -449,6 +449,19 @@ def _parse_entry(raw: str) -> _AllowEntry | None:
     return _AllowEntry(host=host, port=port)
 
 
+def is_operator_address(value: str) -> bool:
+    """Whether ``value`` is one ``host:port`` an operator may name for a server
+    of its own, as the gateway's mcp.egress.connectors_runtime takes it: any
+    host name or address, the port required, never a cloud-metadata one."""
+    entry = _parse_entry(value)
+    return (
+        entry is not None
+        and entry.network is None
+        and entry.port is not None
+        and (entry.ip is None or classify(entry.ip) != FORBIDDEN)
+    )
+
+
 def _port(digits: str) -> int | None:
     if not digits.isdigit():
         return None

@@ -21,6 +21,11 @@ type PluginResult struct {
 	Action   Action
 	Response *models.ChatCompletionResponse
 	Error    *models.APIError
+	// FinalizeResponse is optional for sequential post hooks. The engine calls
+	// it once after all response checks and before publication or parallel
+	// observers. Accepted hooks run in order; denied hooks unwind in reverse
+	// order so earlier state can be restored.
+	FinalizeResponse func(accepted bool) `json:"-"`
 }
 
 // ResultContinue returns a result that continues the pipeline.

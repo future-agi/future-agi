@@ -20,7 +20,7 @@ import { useUpdateConnectionScope } from "../../connectors/hooks/useConnectorCat
 import { useMCPServedTools } from "../../mcp/hooks/useMCPServedTools";
 import ServedToolsPanel from "../../mcp/servers/ServedToolsPanel";
 import RequestVolumeStrip from "../../logs/RequestVolumeStrip";
-import { isVolumeRouteMissing, useRequestVolume } from "../../logs/hooks/useRequestLogs";
+import { isVolumeRouteMissing } from "../../logs/hooks/useRequestLogs";
 import { useManagedCatalog } from "../../models/hooks/useManagedModels";
 import { resolveMcpAnalyticsUrl } from "../../mcp/calls/mcpAnalyticsData";
 
@@ -91,13 +91,12 @@ describe("unbacked Gateway UI route gating", () => {
     expect(MCP_TABS.some((tab) => tab.slug === "approvals")).toBe(true);
     expect(shownMCPTabs().some((tab) => tab.slug === "approvals")).toBe(true);
 
-    expect(Object.keys(HIDDEN_GATEWAY_CONTROLS).sort()).toEqual([
+    expect(Object.keys(HIDDEN_GATEWAY_CONTROLS)).toEqual([
       "connectorConnection",
-      "requestLogVolume",
     ]);
     expect(isGatewayControlHidden("connectorConnection")).toBe(true);
     expect(isGatewayControlHidden("mcpServedTools")).toBe(false);
-    expect(isGatewayControlHidden("requestLogVolume")).toBe(true);
+    expect(isGatewayControlHidden("requestLogVolume")).toBe(false);
     expect(isGatewayControlHidden("managedCredits")).toBe(false);
   });
 
@@ -154,30 +153,54 @@ describe("unbacked Gateway UI route gating", () => {
     ).toBeInTheDocument();
   });
 
-  it("does not request request-logs/volume in RequestVolumeStrip when hidden, while preserving direct hook tz forwarding", async () => {
-    const wrapper = makeWrapper();
-    const { container } = render(<RequestVolumeStrip filters={{}} />, { wrapper });
-    expect(container.firstChild).toBeNull();
-    expect(getMock).not.toHaveBeenCalled();
+  it("asks the served request-logs/volume route for the strip, with the reader's time zone", async () => {
+    getMock.mockResolvedValue({
+      data: {
+        status: true,
+        result: {
+          granularity: "hour",
+          time_zone: "UTC",
+          series: [{ bucket: "2026-10-20T08:00:00Z", request_count: 7, error_count: 2 }],
+        },
+      },
+    });
+    render(
+      <RequestVolumeStrip
+        filters={{
+          startedAfter: "2026-10-20T00:00:00Z",
+          startedBefore: "2026-10-21T00:00:00Z",
+        }}
+      />,
+      { wrapper: makeWrapper() },
+    );
 
+    expect(
+      await screen.findByRole("img", { name: /7 requests, 2 errors/ }),
+    ).toBeInTheDocument();
+    expect(getMock).toHaveBeenCalledTimes(1);
+    expect(getMock.mock.calls[0][0]).toBe("/agentcc/request-logs/volume/");
+    expect(getMock.mock.calls[0][1].params.tz).toBeTruthy();
+  });
+
+  it("leaves the strip out where the volume route is not served", async () => {
     expect(isVolumeRouteMissing({ statusCode: 404 })).toBe(true);
     expect(isVolumeRouteMissing({ response: { status: 501 } })).toBe(true);
     expect(isVolumeRouteMissing({ statusCode: 500 })).toBe(false);
 
-    getMock.mockResolvedValueOnce({
-      data: { status: true, result: { series: [], time_zone: "UTC" } },
-    });
-    renderHook(
-      () =>
-        useRequestVolume(
-          {},
-          { start: "2026-10-20T00:00:00Z", end: "2026-10-21T00:00:00Z", granularity: "day" },
-        ),
-      { wrapper },
+    getMock.mockRejectedValue({ statusCode: 404 });
+    render(
+      <RequestVolumeStrip
+        filters={{
+          startedAfter: "2026-10-20T00:00:00Z",
+          startedBefore: "2026-10-21T00:00:00Z",
+        }}
+      />,
+      { wrapper: makeWrapper() },
     );
-    await waitFor(() => expect(getMock).toHaveBeenCalledTimes(1));
-    expect(getMock.mock.calls[0][0]).toBe("/agentcc/request-logs/volume/");
-    expect(getMock.mock.calls[0][1].params.tz).toBeTruthy();
+    await waitFor(() =>
+      expect(screen.queryByTestId("request-volume")).toBeNull(),
+    );
+    expect(getMock).toHaveBeenCalledTimes(1);
   });
 
   it("degrades managedModelsCatalog cleanly on 404 without throwing", async () => {

@@ -239,6 +239,25 @@ def test_optional_admin_token_documents_its_deployment_modes() -> None:
     assert set(row["setups"]) == {"S", "D", "H"}
 
 
+@pytest.mark.parametrize(
+    "key",
+    [
+        "AGENTCC_MCP_TOOL_CALL_EXPLORER_ENABLED",
+        "AGENTCC_MCP_TOOL_CALL_DOWNLOAD_ENABLED",
+    ],
+)
+def test_the_call_log_switches_reach_a_production_backend(key: str) -> None:
+    # The production overlay gives the backend its own service env file in place
+    # of .env, so only a key of the overlay's backend environment reaches it.
+    overlay = (ROOT / "deploy" / "docker-compose.production.yml").read_text(
+        encoding="utf-8"
+    )
+    shared, services = overlay.split("\nservices:\n")
+    assert yaml.safe_load(shared)["x-production-backend-env"][key] == "${" + key + ":-}"
+    backend = services.split("\n  backend:\n")[1].split("\n  worker:\n")[0]
+    assert "<<: *production-backend-env" in backend
+
+
 def test_ephemeral_sandbox_key_requirement_is_documented() -> None:
     [row] = [
         row

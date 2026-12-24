@@ -19,6 +19,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { LoadingButton } from "@mui/lab";
 import { useSnackbar } from "src/components/snackbar";
+import { getSafeActionErrorMessage } from "src/utils/errorUtils";
 import logger from "src/utils/logger";
 
 // Constants moved outside component to prevent recreation on each render
@@ -114,9 +115,16 @@ const FeedbackSubmissionModal = memo(
       onError: useCallback(
         (error) => {
           logger.error("Feedback submission failed:", error);
-          enqueueSnackbar("Failed to apply feedback. Please try again.", {
-            variant: "error",
-          });
+          enqueueSnackbar(
+            getSafeActionErrorMessage(
+              error,
+              "Failed to apply feedback. Please try again.",
+              { maxLength: 400 },
+            ),
+            {
+              variant: "error",
+            },
+          );
         },
         [enqueueSnackbar],
       ),

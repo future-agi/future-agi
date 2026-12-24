@@ -9,13 +9,13 @@ import {
 import { EMPTY } from "../utils/formatters";
 
 // An event's time, as the 1122 ruling reads it: absolute, in a <time> element
-// whose title is the full timestamp.
-export default function EventTime({ value, fallback = EMPTY, now }) {
+// whose title is the full timestamp. `showDate` names the day also for today.
+export default function EventTime({ value, fallback = EMPTY, now, showDate }) {
   const iso = eventTimeIso(value);
   if (!iso) return <>{fallback}</>;
   return (
     <time dateTime={iso} title={eventTimeTitle(value)}>
-      {formatEventTime(value, now === undefined ? undefined : { now })}
+      {formatEventTime(value, { now, showDate })}
     </time>
   );
 }
@@ -28,4 +28,5 @@ EventTime.propTypes = {
   ]),
   fallback: PropTypes.node,
   now: PropTypes.oneOfType([PropTypes.number, PropTypes.instanceOf(Date)]),
+  showDate: PropTypes.bool,
 };

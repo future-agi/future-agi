@@ -2600,9 +2600,9 @@ def _with_virtual_server_ids(virtual_servers, stored, *, issued=frozenset()):
 
 
 def mcp_with_virtual_server_ids(value, stored):
-    """``value`` (an mcp section) with every virtual server's id, for the
-    writers that do not run enforce_mcp_write: update-config and adding a
-    connector. Call it under the org lock with the active version's section."""
+    """``value`` (an mcp section) with every virtual server's id, for
+    update-config, which does not run enforce_mcp_write. Call it under the org
+    lock with the active version's section."""
     if not isinstance(value, dict) or value.get("virtual_servers") is None:
         return value
     stored = stored if isinstance(stored, dict) else {}

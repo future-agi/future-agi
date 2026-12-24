@@ -12557,7 +12557,7 @@
         "/agentcc/connectors/apps/{app_id}/add/": {
             "post": {
                 "operationId": "agentcc_connectors_apps_add_create",
-                "description": "POST/DELETE ``/agentcc/connectors/apps/<app_id>/add/`` — add or remove a\ncatalog connector (including Instant Managed / ``managed_vendor`` providers)\non the org's MCP configuration and push it to the gateway.",
+                "description": "POST/DELETE ``/agentcc/connectors/apps/<app_id>/add/``: add or remove a\ncatalog connector. It is served on its own virtual server only\n(``connector_catalog.add_connector``). An add lists the provider's tools\nthrough the gateway's probe, so it spends the probe's budget too.",
                 "parameters": [
                     {
                         "name": "data",
@@ -12623,6 +12623,12 @@
                             "$ref": "#/definitions/AgentccErrorResponse"
                         }
                     },
+                    "429": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
                     "default": {
                         "description": "Default error response",
                         "schema": {
@@ -12638,7 +12644,7 @@
             },
             "delete": {
                 "operationId": "agentcc_connectors_apps_add_delete",
-                "description": "POST/DELETE ``/agentcc/connectors/apps/<app_id>/add/`` — add or remove a\ncatalog connector (including Instant Managed / ``managed_vendor`` providers)\non the org's MCP configuration and push it to the gateway.",
+                "description": "POST/DELETE ``/agentcc/connectors/apps/<app_id>/add/``: add or remove a\ncatalog connector. It is served on its own virtual server only\n(``connector_catalog.add_connector``). An add lists the provider's tools\nthrough the gateway's probe, so it spends the probe's budget too.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -96744,6 +96750,13 @@
                                 },
                                 "remixOf": {
                                     "type": "string"
+                                },
+                                "fileHashes": {
+                                    "description": "The SHA-256 of each code file of the upload. codeHashes then names only the listed entries that hold one of them. It is empty for a new version of an entry, which is not compared.",
+                                    "type": "array",
+                                    "items": {
+                                        "type": "string"
+                                    }
                                 }
                             }
                         }
@@ -98591,7 +98604,7 @@
         "/omega-hub/v1/review/publishers": {
             "get": {
                 "operationId": "omega-hub_v1_review_publishers_list",
-                "description": "",
+                "description": "By handle. `q` finds publishers by handle or name; `limit` ends the list there.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -115959,7 +115972,7 @@
             "get": {
                 "operationId": "simulate_api_harness-jobs_health",
                 "summary": "The provider's health, and whether a private GitHub source is offered.",
-                "description": "``private_github_available`` is false exactly where job creation refuses a\nprivate GitHub source, so the source panel can say so before a submit.",
+                "description": "``private_github_available`` is false exactly where job creation refuses a\nprivate GitHub source, so the source panel can say so before a submit.\nThe internal sandbox ``snapshot`` identity is included only for\ncertification-allowlisted organizations.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -170133,7 +170146,7 @@
             },
             "put": {
                 "operationId": "usage_v2_add-addon_update",
-                "description": "Reinstate a previously-scheduled add-on cancellation.",
+                "description": "Undo a scheduled cancellation, of a plan or of an older add-on.",
                 "parameters": [
                     {
                         "name": "data",
@@ -170332,7 +170345,7 @@
             },
             "put": {
                 "operationId": "usage_v2_addon_update",
-                "description": "Reinstate a previously-scheduled add-on cancellation.",
+                "description": "Undo a scheduled cancellation, of a plan or of an older add-on.",
                 "parameters": [
                     {
                         "name": "data",
@@ -172376,7 +172389,7 @@
             },
             "put": {
                 "operationId": "usage_v2_reinstate-addon_update",
-                "description": "Reinstate a previously-scheduled add-on cancellation.",
+                "description": "Undo a scheduled cancellation, of a plan or of an older add-on.",
                 "parameters": [
                     {
                         "name": "data",
@@ -172575,7 +172588,7 @@
             },
             "put": {
                 "operationId": "usage_v2_remove-addon_update",
-                "description": "Reinstate a previously-scheduled add-on cancellation.",
+                "description": "Undo a scheduled cancellation, of a plan or of an older add-on.",
                 "parameters": [
                     {
                         "name": "data",
@@ -187180,8 +187193,7 @@
                     "enum": [
                         "agent",
                         "user"
-                    ],
-                    "default": "agent"
+                    ]
                 },
                 "url_variables": {
                     "title": "Url variables",
@@ -187231,6 +187243,124 @@
                 }
             }
         },
+        "ConnectorAddVirtualServer": {
+            "required": [
+                "slug",
+                "id"
+            ],
+            "type": "object",
+            "properties": {
+                "slug": {
+                    "title": "Slug",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "ConnectorAddTool": {
+            "required": [
+                "name",
+                "title",
+                "description",
+                "read_only",
+                "destructive",
+                "idempotent",
+                "open_world",
+                "gateway_posture",
+                "reason"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "title": {
+                    "title": "Title",
+                    "type": "string"
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string"
+                },
+                "read_only": {
+                    "title": "Read only",
+                    "type": "boolean"
+                },
+                "destructive": {
+                    "title": "Destructive",
+                    "type": "boolean"
+                },
+                "idempotent": {
+                    "title": "Idempotent",
+                    "type": "boolean"
+                },
+                "open_world": {
+                    "title": "Open world",
+                    "type": "boolean"
+                },
+                "gateway_posture": {
+                    "title": "Gateway posture",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "ConnectorAddBaseline": {
+            "description": "The tools as first listed; absent for a sign-in.",
+            "required": [
+                "tool_count",
+                "tools_hash"
+            ],
+            "type": "object",
+            "properties": {
+                "tool_count": {
+                    "title": "Tool count",
+                    "type": "integer"
+                },
+                "tools_hash": {
+                    "title": "Tools hash",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "ConnectorAddProbe": {
+            "description": "The listing again, for a request with probe.",
+            "required": [
+                "tool_count",
+                "tools_hash",
+                "ok"
+            ],
+            "type": "object",
+            "properties": {
+                "tool_count": {
+                    "title": "Tool count",
+                    "type": "integer"
+                },
+                "tools_hash": {
+                    "title": "Tools hash",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "ok": {
+                    "title": "Ok",
+                    "type": "boolean"
+                }
+            }
+        },
         "ConnectorAddResult": {
             "required": [
                 "server_id",
@@ -187241,7 +187371,15 @@
                 "managed_by_platform",
                 "billing_mode",
                 "version",
-                "gateway_synced"
+                "gateway_synced",
+                "app",
+                "mode",
+                "credential",
+                "virtual_server",
+                "tools",
+                "mcp_enabled",
+                "mcp_turned_on",
+                "url_variables"
             ],
             "type": "object",
             "properties": {
@@ -187286,14 +187424,88 @@
                     "title": "Gateway synced",
                     "type": "boolean"
                 },
-                "probe": {
-                    "title": "Probe",
+                "gateway_warning": {
+                    "title": "Gateway warning",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "app": {
+                    "title": "App",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "mode": {
+                    "title": "Mode",
+                    "type": "string",
+                    "enum": [
+                        "agent",
+                        "user"
+                    ]
+                },
+                "credential": {
+                    "title": "Credential",
+                    "description": "How the provider takes its credential, and whether one is connected; never a key.",
+                    "type": "object"
+                },
+                "virtual_server": {
+                    "$ref": "#/definitions/ConnectorAddVirtualServer"
+                },
+                "tools": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ConnectorAddTool"
+                    }
+                },
+                "mcp_enabled": {
+                    "title": "Mcp enabled",
+                    "type": "boolean"
+                },
+                "mcp_turned_on": {
+                    "title": "Mcp turned on",
+                    "type": "boolean"
+                },
+                "url_variables": {
+                    "title": "Url variables",
                     "type": "object",
                     "additionalProperties": {
                         "type": "string",
-                        "x-nullable": true
-                    },
+                        "minLength": 1
+                    }
+                },
+                "part_values": {
+                    "title": "Part values",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "baseline": {
+                    "$ref": "#/definitions/ConnectorAddBaseline"
+                },
+                "start_url": {
+                    "title": "Start url",
+                    "type": "string",
+                    "minLength": 1,
                     "x-nullable": true
+                },
+                "auth_mode": {
+                    "title": "Auth mode",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "billing_model": {
+                    "title": "Billing model",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "platform_key_source": {
+                    "title": "Platform key source",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "probe": {
+                    "$ref": "#/definitions/ConnectorAddProbe"
                 }
             }
         },
@@ -187357,6 +187569,11 @@
                 "gateway_synced": {
                     "title": "Gateway synced",
                     "type": "boolean"
+                },
+                "gateway_warning": {
+                    "title": "Gateway warning",
+                    "type": "string",
+                    "minLength": 1
                 }
             }
         },
@@ -190085,6 +190302,16 @@
                     "type": "string",
                     "format": "date-time"
                 },
+                "expires_at": {
+                    "title": "Expires at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "error_code": {
+                    "title": "Error code",
+                    "type": "string",
+                    "minLength": 1
+                },
                 "results": {
                     "type": "array",
                     "items": {
@@ -190573,6 +190800,16 @@
                     "title": "Client oauth",
                     "type": "boolean"
                 },
+                "tool_call_explorer": {
+                    "title": "Tool call explorer",
+                    "description": "Whether this deployment lists MCP tool calls in the Call log.",
+                    "type": "boolean"
+                },
+                "tool_call_download": {
+                    "title": "Tool call download",
+                    "description": "Whether the Call log can be exported as a file. Off when the Call log is off.",
+                    "type": "boolean"
+                },
                 "siem_export": {
                     "title": "Siem export",
                     "type": "boolean"
@@ -190729,6 +190966,17 @@
                 "error_rate": {
                     "title": "Error rate",
                     "type": "number"
+                },
+                "pushed": {
+                    "title": "Pushed",
+                    "description": "Whether the config sent to the gateway includes this provider. It does not confirm that the gateway has applied it.",
+                    "type": "boolean"
+                },
+                "status_reason": {
+                    "title": "Status reason",
+                    "description": "Why the provider is left out; present only when pushed is false.",
+                    "type": "string",
+                    "minLength": 1
                 }
             }
         },
@@ -417170,6 +417418,21 @@
                     "type": "string",
                     "maxLength": 128,
                     "minLength": 1
+                },
+                "agreed_amount_cents": {
+                    "title": "Agreed amount cents",
+                    "type": "integer"
+                },
+                "agreed_currency": {
+                    "title": "Agreed currency",
+                    "type": "string",
+                    "maxLength": 3,
+                    "minLength": 1
+                },
+                "proration_date": {
+                    "title": "Proration date",
+                    "type": "integer",
+                    "minimum": 1
                 }
             }
         },

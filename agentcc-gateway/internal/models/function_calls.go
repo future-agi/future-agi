@@ -3,6 +3,7 @@ package models
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"slices"
 	"strings"
 )
@@ -67,17 +68,35 @@ func (d *Delta) CallBytes() int {
 // each of its legacy functions as a function tool with only its name. A
 // function that writes its name more than once, in any letter case, is listed
 // under each name, because the gateway does not know which one its provider
-// reads. ok is false when functions cannot be read; tools then holds the rest.
+// reads. For the same reason tools and functions are read under a key in any
+// letter case: the gateway forwards such a key as it came. ok is false when
+// one of them cannot be read; tools then holds the rest.
 func (r *ChatCompletionRequest) OfferedTools() (tools []Tool, ok bool) {
-	raw := bytes.TrimSpace(r.Extra["functions"])
-	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
-		return r.Tools, true
+	tools, ok = r.Tools, true
+	for _, key := range slices.Sorted(maps.Keys(r.Extra)) {
+		if raw := bytes.TrimSpace(r.Extra[key]); len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
+			continue
+		}
+		var more []Tool
+		readable := true
+		switch {
+		case strings.EqualFold(key, "tools"):
+			readable = json.Unmarshal(r.Extra[key], &more) == nil
+		case strings.EqualFold(key, "functions"):
+			more, readable = legacyFunctions(r.Extra[key])
+		}
+		// Clip keeps the append off the request's own tools.
+		tools, ok = append(slices.Clip(tools), more...), ok && readable
 	}
-	tools, ok = slices.Clone(r.Tools), true
+	return tools, ok
+}
+
+func legacyFunctions(raw json.RawMessage) (tools []Tool, ok bool) {
 	var functions []json.RawMessage
 	if json.Unmarshal(raw, &functions) != nil {
-		return tools, false
+		return nil, false
 	}
+	ok = true
 	for _, function := range functions {
 		names := memberNames(function)
 		ok = ok && len(names) > 0

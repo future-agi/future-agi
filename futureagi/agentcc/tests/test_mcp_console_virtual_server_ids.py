@@ -9,8 +9,12 @@ from rest_framework.test import APIClient
 
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.serializers.org_config import _ISSUED_VS_IDS
-from agentcc.tests.test_managed_connector_integration import _configure_test_catalog
-from agentcc.views.connector_catalog import _persist_org_mcp_server
+from agentcc.tests.test_connector_own_virtual_server import (
+    MANAGED,
+    call,  # noqa: F401
+    managed_ready,  # noqa: F401
+)
+from agentcc.tests.test_mcp_console_server_token import gateway  # noqa: F401
 
 URL = "/agentcc/gateways/default/update-config/"
 STORED_ID = "vs_01M4ZEB9E0J3AADR85Z4T4428X"
@@ -103,44 +107,37 @@ class TestUpdateConfigVirtualServerIds:
 
 
 @pytest.mark.django_db
-def test_a_connector_gives_the_default_virtual_server_an_id(organization, user):
+def test_a_connector_add_gives_every_virtual_server_an_id(
+    auth_client,
+    organization,
+    call,  # noqa: F811
+    gateway,  # noqa: F811
+):
     _seed(organization, {"old": {}, "kept": {"id": STORED_ID}})
-    ids = []
-    with patch("agentcc.views.connector_catalog.push_org_config", return_value=True):
-        for server_id in ("first", "second"):
-            _persist_org_mcp_server(
-                organization,
-                server_id=server_id,
-                server_entry={"url": f"https://{server_id}.example.com/mcp"},
-                actor=user,
-                change_description="Add connector",
-            )
-            ids.append(
-                {k: v.get("id") for k, v in _virtual_servers(organization).items()}
-            )
-    assert ids[0] == ids[1]
-    assert ids[0]["default"].startswith("vs_") and ids[0]["old"].startswith("vs_")
-    assert ids[0]["kept"] == STORED_ID
-    default = _virtual_servers(organization)["default"]
-    assert default["members"] == ["first", "second"]
+    response = call("post", MANAGED)
+    assert response.status_code == 201, response.content
+    added = {k: v["id"] for k, v in _virtual_servers(organization).items()}
+    assert added.keys() == {"old", "kept", "tavily"}
+    assert added["tavily"].startswith("vs_") and added["old"].startswith("vs_")
+    assert added["kept"] == STORED_ID
+
+    response = _save(auth_client, {"tavily": {"title": "Search"}})
+    assert response.status_code == 200, response.content
+    saved = _virtual_servers(organization)
+    assert saved["tavily"]["title"] == "Search"
+    assert {k: v["id"] for k, v in saved.items()} == added
 
 
 @pytest.mark.django_db
 def test_a_connector_beside_a_broken_virtual_server_is_refused(
-    auth_client, organization, tmp_path, monkeypatch
+    organization,
+    call,  # noqa: F811
+    gateway,  # noqa: F811
 ):
-    _configure_test_catalog(tmp_path, monkeypatch)
-    monkeypatch.setenv("AGENTCC_MCP_DJANGO_BASE_URL", "http://127.0.0.1:8000")
-    monkeypatch.setenv("AGENTCC_MCP_DJANGO_SECRET", "x" * 24)
     _seed(organization, {"broken": None})
-    response = auth_client.post(
-        "/agentcc/connectors/apps/tavily/add/",
-        {"provider": "tavily-key"},
-        format="json",
-    )
+    response = call("post", MANAGED)
     assert response.status_code == 400, response.content
-    assert response.json()["status"] is False
-    assert response.json()["result"].startswith("mcp.virtual_servers.broken")
+    assert "mcp.virtual_servers.broken" in str(response.json())
     assert _virtual_servers(organization) == {"broken": None}
 
 

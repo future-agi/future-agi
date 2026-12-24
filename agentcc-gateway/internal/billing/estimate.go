@@ -3,6 +3,7 @@ package billing
 import (
 	"encoding/json"
 	"math"
+	"slices"
 	"sync"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -35,11 +36,15 @@ type chatSize struct {
 }
 
 func sizeOf(req *models.ChatCompletionRequest, defaultMaxOut int) chatSize {
-	n := 1
-	if req != nil && req.N != nil && *req.N > 1 {
-		n = *req.N
+	return chatSize{in: float64(EstimateInputTokens(req)), out: float64(OutputCap(req, defaultMaxOut)) * float64(Choices(req)), reachable: Reachable(req)}
+}
+
+// Choices is the number of answers that req asks for.
+func Choices(req *models.ChatCompletionRequest) int {
+	if req == nil || req.N == nil {
+		return 1
 	}
-	return chatSize{in: float64(EstimateInputTokens(req)), out: float64(OutputCap(req, defaultMaxOut)) * float64(n), reachable: Reachable(req)}
+	return max(*req.N, 1)
 }
 
 // Reachable is the cards of a price that req can be charged by. A hold on
@@ -62,6 +67,11 @@ func (s chatSize) worstCase(price models.PriceCard, markupBps int) int64 {
 	for _, card := range s.reachable(price) {
 		usd = max(usd, s.in*card.Prompt+s.out*card.DearestOutput()+card.Request)
 	}
+	return WithMarkup(usd, markupBps)
+}
+
+// WithMarkup is usd with the markup, in micros rounded up.
+func WithMarkup(usd float64, markupBps int) int64 {
 	if !(usd > 0) {
 		return 0
 	}
@@ -194,6 +204,23 @@ func UnansweredMicros(set []models.EndpointRef, req *models.ChatCompletionReques
 	}
 	most = min(most, hold)
 	return &most
+}
+
+// LongPromptReason is what a refusal on an estimate says when LongPrompt holds.
+const LongPromptReason = "This request's estimated cost uses the model's higher price for long prompts: by our count, the prompt may be that long."
+
+// LongPrompt reports whether micros, req's worst case on price, would be lower
+// without the prices that start at a prompt size.
+func LongPrompt(req *models.ChatCompletionRequest, price models.PriceCard, micros int64, markupBps, defaultMaxOut int) bool {
+	if price.Steps == nil {
+		return false
+	}
+	steps := slices.DeleteFunc(slices.Clone(price.Steps.List), func(s models.PriceStep) bool { return s.MinPromptTokens > 0 })
+	if len(steps) == len(price.Steps.List) {
+		return false
+	}
+	price.Steps = &models.PriceSteps{List: steps}
+	return EstimateWorstCaseMicros(req, price, markupBps, defaultMaxOut) < micros
 }
 
 // USDToMicros is usd in whole micros, rounded half up; 0 for a non-positive

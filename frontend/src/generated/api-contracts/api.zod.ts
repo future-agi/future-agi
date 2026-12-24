@@ -7361,9 +7361,10 @@ export const AgentccConnectLinksConfirmCreateResponse = zod.object({
 });
 
 /**
- * POST/DELETE ``/agentcc/connectors/apps/<app_id>/add/`` — add or remove a
-catalog connector (including Instant Managed / ``managed_vendor`` providers)
-on the org's MCP configuration and push it to the gateway.
+ * POST/DELETE ``/agentcc/connectors/apps/<app_id>/add/``: add or remove a
+catalog connector. It is served on its own virtual server only
+(``connector_catalog.add_connector``). An add lists the provider's tools
+through the gateway's probe, so it spends the probe's budget too.
  */
 export const AgentccConnectorsAppsAddCreateParams = zod.object({
   app_id: zod.string(),
@@ -7371,7 +7372,6 @@ export const AgentccConnectorsAppsAddCreateParams = zod.object({
 
 export const agentccConnectorsAppsAddCreateBodyProviderMax = 64;
 
-export const agentccConnectorsAppsAddCreateBodyModeDefault = `agent`;
 export const agentccConnectorsAppsAddCreateBodyUrlVariablesMaxOne = 253;
 
 export const agentccConnectorsAppsAddCreateBodyUrlVariablesDefault = {};
@@ -7389,9 +7389,7 @@ export const AgentccConnectorsAppsAddCreateBody = zod.object({
     .string()
     .max(agentccConnectorsAppsAddCreateBodyProviderMax)
     .optional(),
-  mode: zod
-    .enum(["agent", "user"])
-    .default(agentccConnectorsAppsAddCreateBodyModeDefault),
+  mode: zod.enum(["agent", "user"]).optional(),
   url_variables: zod
     .record(
       zod.string(),
@@ -7439,14 +7437,62 @@ export const AgentccConnectorsAppsAddCreateResponse = zod.object({
     billing_mode: zod.string(),
     version: zod.number(),
     gateway_synced: zod.boolean(),
-    probe: zod.record(zod.string(), zod.string()).optional(),
+    gateway_warning: zod.string().min(1).optional(),
+    app: zod.string().min(1),
+    mode: zod.enum(["agent", "user"]),
+    credential: zod
+      .looseObject({})
+      .describe(
+        "How the provider takes its credential, and whether one is connected; never a key.",
+      ),
+    virtual_server: zod.object({
+      slug: zod.string().min(1),
+      id: zod.string().min(1),
+    }),
+    tools: zod.array(
+      zod.object({
+        name: zod.string().min(1),
+        title: zod.string(),
+        description: zod.string(),
+        read_only: zod.boolean(),
+        destructive: zod.boolean(),
+        idempotent: zod.boolean(),
+        open_world: zod.boolean(),
+        gateway_posture: zod.string().min(1),
+        reason: zod.string().min(1),
+      }),
+    ),
+    mcp_enabled: zod.boolean(),
+    mcp_turned_on: zod.boolean(),
+    url_variables: zod.record(zod.string(), zod.string().min(1)),
+    part_values: zod.record(zod.string(), zod.string().min(1)).optional(),
+    baseline: zod
+      .object({
+        tool_count: zod.number(),
+        tools_hash: zod.string().min(1),
+      })
+      .optional()
+      .describe("The tools as first listed; absent for a sign-in."),
+    start_url: zod.string().min(1).optional(),
+    auth_mode: zod.string().min(1).optional(),
+    billing_model: zod.string().min(1).optional(),
+    platform_key_source: zod.string().min(1).optional(),
+    probe: zod
+      .object({
+        tool_count: zod.number(),
+        tools_hash: zod.string().min(1),
+        ok: zod.boolean(),
+      })
+      .optional()
+      .describe("The listing again, for a request with probe."),
   }),
 });
 
 /**
- * POST/DELETE ``/agentcc/connectors/apps/<app_id>/add/`` — add or remove a
-catalog connector (including Instant Managed / ``managed_vendor`` providers)
-on the org's MCP configuration and push it to the gateway.
+ * POST/DELETE ``/agentcc/connectors/apps/<app_id>/add/``: add or remove a
+catalog connector. It is served on its own virtual server only
+(``connector_catalog.add_connector``). An add lists the provider's tools
+through the gateway's probe, so it spends the probe's budget too.
  */
 export const AgentccConnectorsAppsAddDeleteParams = zod.object({
   app_id: zod.string(),
@@ -7461,6 +7507,7 @@ export const AgentccConnectorsAppsAddDeleteResponse = zod.object({
     revoked_credentials: zod.array(zod.string().min(1)),
     version: zod.number(),
     gateway_synced: zod.boolean(),
+    gateway_warning: zod.string().min(1).optional(),
   }),
 });
 
@@ -9212,6 +9259,8 @@ export const AgentccGatewaysGetBatchResponse = zod.object({
     max_concurrency: zod.number(),
     created_at: zod.iso.datetime({ offset: true }),
     completed_at: zod.iso.datetime({ offset: true }).optional(),
+    expires_at: zod.iso.datetime({ offset: true }).optional(),
+    error_code: zod.string().min(1).optional(),
     results: zod.array(zod.looseObject({})).optional(),
     summary: zod
       .object({
@@ -9447,6 +9496,18 @@ export const AgentccGatewaysMcpStatusResponse = zod.object({
         catalog: zod.boolean().optional(),
         credential_vault: zod.boolean().optional(),
         client_oauth: zod.boolean().optional(),
+        tool_call_explorer: zod
+          .boolean()
+          .optional()
+          .describe(
+            "Whether this deployment lists MCP tool calls in the Call log.",
+          ),
+        tool_call_download: zod
+          .boolean()
+          .optional()
+          .describe(
+            "Whether the Call log can be exported as a file. Off when the Call log is off.",
+          ),
         siem_export: zod.boolean().optional(),
       })
       .optional(),
@@ -9501,6 +9562,19 @@ export const AgentccGatewaysProvidersResponse = zod.object({
         request_count: zod.number().optional(),
         avg_latency: zod.number().optional(),
         error_rate: zod.number().optional(),
+        pushed: zod
+          .boolean()
+          .optional()
+          .describe(
+            "Whether the config sent to the gateway includes this provider. It does not confirm that the gateway has applied it.",
+          ),
+        status_reason: zod
+          .string()
+          .min(1)
+          .optional()
+          .describe(
+            "Why the provider is left out; present only when pushed is false.",
+          ),
       }),
     ),
     gateway_models: zod.array(zod.looseObject({})).optional(),
@@ -84220,6 +84294,12 @@ export const OmegaHubInternalCheckerJobsContextCreateBody = zod.object({
   name: zod.string().optional(),
   version: zod.string().optional(),
   remixOf: zod.string().optional(),
+  fileHashes: zod
+    .array(zod.string())
+    .optional()
+    .describe(
+      "The SHA-256 of each code file of the upload. codeHashes then names only the listed entries that hold one of them. It is empty for a new version of an entry, which is not compared.",
+    ),
 });
 
 export const OmegaHubInternalCheckerJobsHeartbeatCreateParams = zod.object({
@@ -215089,6 +215169,8 @@ export const usageV2AddAddonCreateBodyExpectedCurrentMax = 100;
 
 export const usageV2AddAddonCreateBodyIdempotencyKeyMax = 128;
 
+export const usageV2AddAddonCreateBodyAgreedCurrencyMax = 3;
+
 export const UsageV2AddAddonCreateBody = zod.object({
   plan: zod.enum(["boost", "scale", "enterprise", "security_pack"]).optional(),
   addon: zod.string().min(1).max(usageV2AddAddonCreateBodyAddonMax).optional(),
@@ -215117,6 +215199,13 @@ export const UsageV2AddAddonCreateBody = zod.object({
     .min(1)
     .max(usageV2AddAddonCreateBodyIdempotencyKeyMax)
     .optional(),
+  agreed_amount_cents: zod.number().optional(),
+  agreed_currency: zod
+    .string()
+    .min(1)
+    .max(usageV2AddAddonCreateBodyAgreedCurrencyMax)
+    .optional(),
+  proration_date: zod.number().min(1).optional(),
 });
 
 export const UsageV2AddAddonCreateResponse = zod.object({
@@ -215128,7 +215217,7 @@ export const UsageV2AddAddonCreateResponse = zod.object({
 });
 
 /**
- * Reinstate a previously-scheduled add-on cancellation.
+ * Undo a scheduled cancellation, of a plan or of an older add-on.
  */
 export const UsageV2AddAddonUpdateBody = zod.looseObject({});
 
@@ -215168,6 +215257,8 @@ export const usageV2AddonCreateBodyExpectedCurrentMax = 100;
 
 export const usageV2AddonCreateBodyIdempotencyKeyMax = 128;
 
+export const usageV2AddonCreateBodyAgreedCurrencyMax = 3;
+
 export const UsageV2AddonCreateBody = zod.object({
   plan: zod.enum(["boost", "scale", "enterprise", "security_pack"]).optional(),
   addon: zod.string().min(1).max(usageV2AddonCreateBodyAddonMax).optional(),
@@ -215196,6 +215287,13 @@ export const UsageV2AddonCreateBody = zod.object({
     .min(1)
     .max(usageV2AddonCreateBodyIdempotencyKeyMax)
     .optional(),
+  agreed_amount_cents: zod.number().optional(),
+  agreed_currency: zod
+    .string()
+    .min(1)
+    .max(usageV2AddonCreateBodyAgreedCurrencyMax)
+    .optional(),
+  proration_date: zod.number().min(1).optional(),
 });
 
 export const UsageV2AddonCreateResponse = zod.object({
@@ -215207,7 +215305,7 @@ export const UsageV2AddonCreateResponse = zod.object({
 });
 
 /**
- * Reinstate a previously-scheduled add-on cancellation.
+ * Undo a scheduled cancellation, of a plan or of an older add-on.
  */
 export const UsageV2AddonUpdateBody = zod.looseObject({});
 
@@ -216017,6 +216115,8 @@ export const usageV2ReinstateAddonCreateBodyExpectedCurrentMax = 100;
 
 export const usageV2ReinstateAddonCreateBodyIdempotencyKeyMax = 128;
 
+export const usageV2ReinstateAddonCreateBodyAgreedCurrencyMax = 3;
+
 export const UsageV2ReinstateAddonCreateBody = zod.object({
   plan: zod.enum(["boost", "scale", "enterprise", "security_pack"]).optional(),
   addon: zod
@@ -216049,6 +216149,13 @@ export const UsageV2ReinstateAddonCreateBody = zod.object({
     .min(1)
     .max(usageV2ReinstateAddonCreateBodyIdempotencyKeyMax)
     .optional(),
+  agreed_amount_cents: zod.number().optional(),
+  agreed_currency: zod
+    .string()
+    .min(1)
+    .max(usageV2ReinstateAddonCreateBodyAgreedCurrencyMax)
+    .optional(),
+  proration_date: zod.number().min(1).optional(),
 });
 
 export const UsageV2ReinstateAddonCreateResponse = zod.object({
@@ -216060,7 +216167,7 @@ export const UsageV2ReinstateAddonCreateResponse = zod.object({
 });
 
 /**
- * Reinstate a previously-scheduled add-on cancellation.
+ * Undo a scheduled cancellation, of a plan or of an older add-on.
  */
 export const UsageV2ReinstateAddonUpdateBody = zod.looseObject({});
 
@@ -216100,6 +216207,8 @@ export const usageV2RemoveAddonCreateBodyExpectedCurrentMax = 100;
 
 export const usageV2RemoveAddonCreateBodyIdempotencyKeyMax = 128;
 
+export const usageV2RemoveAddonCreateBodyAgreedCurrencyMax = 3;
+
 export const UsageV2RemoveAddonCreateBody = zod.object({
   plan: zod.enum(["boost", "scale", "enterprise", "security_pack"]).optional(),
   addon: zod
@@ -216132,6 +216241,13 @@ export const UsageV2RemoveAddonCreateBody = zod.object({
     .min(1)
     .max(usageV2RemoveAddonCreateBodyIdempotencyKeyMax)
     .optional(),
+  agreed_amount_cents: zod.number().optional(),
+  agreed_currency: zod
+    .string()
+    .min(1)
+    .max(usageV2RemoveAddonCreateBodyAgreedCurrencyMax)
+    .optional(),
+  proration_date: zod.number().min(1).optional(),
 });
 
 export const UsageV2RemoveAddonCreateResponse = zod.object({
@@ -216143,7 +216259,7 @@ export const UsageV2RemoveAddonCreateResponse = zod.object({
 });
 
 /**
- * Reinstate a previously-scheduled add-on cancellation.
+ * Undo a scheduled cancellation, of a plan or of an older add-on.
  */
 export const UsageV2RemoveAddonUpdateBody = zod.looseObject({});
 

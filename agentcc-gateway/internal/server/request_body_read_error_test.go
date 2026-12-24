@@ -54,6 +54,7 @@ func TestStalledRequestBodyAnswerHasNoNetworkAddress(t *testing.T) {
 		{public, routeTestKey, "/v1/audio/transcriptions", form, formBody, "408"},
 		{public, routeTestKey, "/v1/audio/translations", form, formBody, "408"},
 		{public, routeTestKey, "/v1/chat/completions", "application/json", `{"model":`, "408"},
+		{public, routeTestKey, "/v1/messages", "application/json", `{"model":`, "408"},
 		{admin, adminToken, "/-/keys/sync", "application/json", `{"keys":[`, "400"},
 	} {
 		t.Run(tc.path, func(t *testing.T) {

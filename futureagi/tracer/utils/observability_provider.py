@@ -23,8 +23,10 @@ from tracer.models.project import Project, ProjectSourceChoices
 from tracer.models.trace import Trace
 from tracer.serializers.observability_provider import ObservabilityProviderSerializer
 from tracer.services.observability_providers import (
+    PULL_PROVIDER_FIRST_POLL_LOOKBACK,
     RETELL_LIST_PAGE_LIMIT,
     ObservabilityService,
+    ProviderFetchTruncated,
     RetellConfigurationError,
     RetellCursorRejected,
     VapiConfigurationError,
@@ -289,10 +291,11 @@ def fetch_logs_for_provider(
                 )
             )
         else:
-            # F1: the activity deadline only bounds Retell's own page loop; other
-            # providers' single-request polls ignore it.
             outcome = _poll_other_provider(
-                provider, start_time=start_time, end_time=end_time
+                provider,
+                start_time=start_time,
+                end_time=end_time,
+                deadline=deadline if scheduled else None,
             )
         key_error = getattr(provider, "_last_key_validation_error", None)
         if isinstance(key_error, str) and key_error:
@@ -1431,9 +1434,20 @@ def _manual_retell_run(
     return outcome
 
 
+_BOUNDED_FIRST_POLL_PROVIDERS = {
+    ProviderChoices.BLAND,
+    ProviderChoices.TWILIO,
+    ProviderChoices.ELEVEN_LABS,
+}
+
+
 def _poll_other_provider(
-    provider, *, start_time: datetime | None, end_time: datetime | None
-) -> StoreOutcome:
+    provider,
+    *,
+    start_time: datetime | None,
+    end_time: datetime | None,
+    deadline: datetime | None = None,
+) -> StoreOutcome | None:
     provider_id = provider.id
     vapi = (
         ObservabilityService.resolve_vapi_configuration(provider)
@@ -1448,19 +1462,36 @@ def _poll_other_provider(
             provider_id, now, now - RETELL_FUTURE_WATERMARK_LOOKBACK
         )
         start = now - RETELL_FUTURE_WATERMARK_LOOKBACK
+    elif start_time is not None:
+        start = start_time
+    elif provider.last_fetched_at is not None:
+        start = provider.last_fetched_at
+    elif provider.provider in _BOUNDED_FIRST_POLL_PROVIDERS:
+        start = end - PULL_PROVIDER_FIRST_POLL_LOOKBACK
     else:
-        start = (
-            start_time if start_time is not None else provider.last_fetched_at
-        )  # today's precedence: explicit start wins
+        start = None
     logger.info(
         "provider_log_fetch_started",
         provider_type=provider.provider,
         start_time=str(start) if start else None,
         end_time=str(end),
     )
-    logs = ObservabilityService.get_call_logs(
-        provider=provider, start_time=start, end_time=end, vapi_configuration=vapi
-    )  # HTTPError propagates to fetch_logs_for_provider
+    truncated: ProviderFetchTruncated | None = None
+    try:
+        logs = ObservabilityService.get_call_logs(
+            provider=provider,
+            start_time=start,
+            end_time=end,
+            vapi_configuration=vapi,
+            deadline=deadline,
+        )  # HTTPError propagates to fetch_logs_for_provider
+    except ProviderFetchTruncated as cut:
+        truncated = cut
+        logs = cut.logs
+    # Must run before process_and_store_logs: its own key check can reset the flag.
+    if provider.__dict__.get("_last_key_validation_error"):
+        # The listing was skipped: keep the watermark so the gap is fetched later.
+        return None
     try:
         outcome = process_and_store_logs(
             logs, provider, api_key=vapi.api_key if vapi else None
@@ -1473,9 +1504,26 @@ def _poll_other_provider(
             error_type=type(exc).__name__,
         )
         raise  # CHANGED from today: no advance and the run counts as failed (today it advanced before storing and reported success)
-    _advance_watermark(
-        provider_id, end
-    )  # after the store (today it is before); not gated on the outcome counts
+    if truncated is not None:
+        if truncated.resume_at is not None:
+            _advance_watermark(provider_id, truncated.resume_at)
+        log_fn = logger.error if truncated.resume_at is None else logger.warning
+        log_fn(
+            "provider_poll_truncated",
+            provider_id=str(provider_id),
+            provider_type=provider.provider,
+            reason=truncated.reason,
+            logs_count=len(logs) if logs else 0,
+            resume_at=(
+                truncated.resume_at.isoformat()
+                if truncated.resume_at is not None
+                else None
+            ),
+        )
+    else:
+        _advance_watermark(
+            provider_id, end
+        )  # after the store (today it is before); not gated on the outcome counts
     logger.info(
         "Successfully fetched and stored logs for provider",
         provider_id=str(provider_id),
