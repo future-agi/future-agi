@@ -42,6 +42,30 @@ RETELL_MAX_ATTEMPTS = 3
 RETELL_HYDRATION_WORKERS = 4
 RETELL_RETRY_AFTER_CAP_SECONDS = 30
 
+
+def _oldest_vapi_timestamp(batch: list[Any], field: str) -> tuple[str, datetime] | None:
+    oldest_raw: str | None = None
+    oldest_dt: datetime | None = None
+    for log in batch:
+        if not isinstance(log, dict):
+            continue
+        raw = log.get(field)
+        if not isinstance(raw, str) or not raw:
+            continue
+        try:
+            parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=UTC)
+        if oldest_dt is None or parsed < oldest_dt:
+            oldest_dt = parsed
+            oldest_raw = raw
+    if oldest_raw is None or oldest_dt is None:
+        return None
+    return oldest_raw, oldest_dt
+
+
 VAPI_MAX_ATTEMPTS = 3
 VAPI_RETRY_AFTER_CAP_SECONDS = 30
 VAPI_DETAIL_TIMEOUT_SECONDS = 30
@@ -651,25 +675,32 @@ class ObservabilityService:
         end_time: datetime | None = None,
     ):
         """
-        Fetches call logs from Vapi using time-based pagination.
+        Fetches call logs from Vapi using backwards time-based pagination.
 
-        Fetches in batches of VAPI_PAGE_LIMIT, using the max `updatedAt`
-        from each batch as the cursor for the next request. Stops when a
-        batch returns fewer results than the limit or after VAPI_MAX_PAGES.
+        Vapi ``GET /call`` returns newest calls first (ordered by ``createdAt``
+        descending). Keep the ``updatedAtGt`` / ``updatedAtLe`` poll window
+        fixed and walk backwards using the oldest ``createdAt`` (``createdAtLt``)
+        from each batch, falling back to ``updatedAtLt`` when ``createdAt`` is
+        absent. Stops when a batch returns fewer results than the limit, the
+        cursor stops advancing, or after VAPI_MAX_PAGES.
         """
         headers = {"Authorization": f"Bearer {configuration.api_key}"}
         all_logs: list[dict] = []
-        current_start = start_time
+        seen_ids: set[str] = set()
+        cursor_param: str | None = None
+        cursor_value: str | None = None
 
         for page in range(VAPI_MAX_PAGES):
             params: dict[str, Any] = {
                 "assistantId": configuration.assistant_id,
                 "limit": VAPI_PAGE_LIMIT,
             }
-            if current_start:
-                params["updatedAtGt"] = current_start.isoformat()
-            if end_time:
+            if start_time:
+                params["updatedAtGt"] = start_time.isoformat()
+            if end_time and cursor_param != "updatedAtLt":
                 params["updatedAtLe"] = end_time.isoformat()
+            if cursor_param and cursor_value:
+                params[cursor_param] = cursor_value
 
             response = ObservabilityService._vapi_get(
                 ObservabilityRoutes.VAPI_CALL_URL.value,
@@ -678,19 +709,30 @@ class ObservabilityService:
                 timeout=120,
             )
             batch = response.json()
-            all_logs.extend(batch)
+            for log in batch:
+                call_id = log.get("id") if isinstance(log, dict) else None
+                if call_id is not None:
+                    call_id_str = str(call_id)
+                    if call_id_str in seen_ids:
+                        continue
+                    seen_ids.add(call_id_str)
+                all_logs.append(log)
 
             if len(batch) < VAPI_PAGE_LIMIT:
                 break
 
-            # Use max updatedAt from batch as cursor for next page
-            timestamps = [log["updatedAt"] for log in batch if log.get("updatedAt")]
-            if not timestamps:
+            oldest_created = _oldest_vapi_timestamp(batch, "createdAt")
+            if oldest_created is not None:
+                next_param, next_value = "createdAtLt", oldest_created[0]
+            else:
+                oldest_updated = _oldest_vapi_timestamp(batch, "updatedAt")
+                if oldest_updated is None:
+                    break
+                next_param, next_value = "updatedAtLt", oldest_updated[0]
+
+            if next_param == cursor_param and next_value == cursor_value:
                 break
-            max_updated_at = max(timestamps)
-            current_start = datetime.fromisoformat(
-                max_updated_at.replace("Z", "+00:00")
-            )
+            cursor_param, cursor_value = next_param, next_value
 
             logger.debug(
                 "vapi_pagination_progress",

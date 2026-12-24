@@ -987,6 +987,7 @@ function Integrations({
   externalIssueUrl,
   externalIssueId,
   readOnly = false,
+  canTriage = true,
 }) {
   const theme = useTheme();
   const navigate = useNavigate();
@@ -1026,7 +1027,7 @@ function Integrations({
 
   const handleSlackAction = () => {
     const q = new URLSearchParams();
-    if (matchingAlertRules.length === 0) {
+    if (canTriage && matchingAlertRules.length === 0) {
       q.set("create", "1");
       if (projectId) q.set("project_id", projectId);
     }
@@ -1049,7 +1050,11 @@ function Integrations({
     }
     return parts.length > 0 ? parts.join(" · ") : "Active";
   })();
-  const alertAction = matchingAlertRules.length > 0 ? "Manage" : "Set up";
+  const alertAction = !canTriage
+    ? "View"
+    : matchingAlertRules.length > 0
+      ? "Manage"
+      : "Set up";
 
   const linearSubtitle = linked
     ? externalIssueId
@@ -1112,6 +1117,7 @@ Integrations.propTypes = {
   externalIssueUrl: PropTypes.string,
   externalIssueId: PropTypes.string,
   readOnly: PropTypes.bool,
+  canTriage: PropTypes.bool,
 };
 
 // Backend returns `"llm_judge" | "deterministic"` — EvalRow expects
@@ -1498,6 +1504,7 @@ export default function ErrorMetadataPanel({ error }) {
               externalIssueUrl={error?.external_issue_url}
               externalIssueId={error?.external_issue_id}
               readOnly={readOnlyTriage}
+              canTriage={canTriage}
             />
           )}
         </Stack>

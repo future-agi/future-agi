@@ -1,5 +1,5 @@
-import React from "react";
-import { screen, waitFor, within } from "@testing-library/react";
+import React, { useState } from "react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
@@ -50,16 +50,26 @@ const show = async ({
     listAlertNotificationTargets: subscriptions,
     createNotification: vi.fn(async () => ({ id: "notif-9" })),
   });
-  renderDeployments(
-    <DeploymentEnvSecretsPane deployment={detailView({ liveRevision: 1 })} />,
-    {
-      api,
-      route: `/dashboard/deployments/${ID}/settings?section=automation`,
-    },
-  );
+  let draw;
+  function Page() {
+    const [now, setNow] = useState(null);
+    draw = setNow;
+    return (
+      <>
+        {now && "Drawn again"}
+        <DeploymentEnvSecretsPane
+          deployment={detailView({ liveRevision: 1, ...now })}
+        />
+      </>
+    );
+  }
+  renderDeployments(<Page />, {
+    api,
+    route: `/dashboard/deployments/${ID}/settings?section=automation`,
+  });
   const card = within(await screen.findByTestId("settings-notifications"));
   await card.findByTestId(ready);
-  return { api, card };
+  return { api, card, draw: (next) => act(() => draw(next)) };
 };
 
 const choose = async (card, field, ...options) => {
@@ -282,9 +292,54 @@ describe("Who is told about a deployment", () => {
     expect(
       card.getByText("The list ends here; there may be more."),
     ).toBeInTheDocument();
+    const field = card.getByRole("combobox", { name: "Slack channel" });
+    await userEvent.type(field, "zoe");
+    expect(
+      await screen.findByText("Not among the first 200 names"),
+    ).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
     await choose(card, "Send to", "Member email");
     expect(card.queryByText(/The list ends here/)).toBeNull();
+    await userEvent.type(
+      card.getByRole("combobox", { name: "Members" }),
+      "zoe",
+    );
+    expect(await screen.findByText("No such name")).toBeInTheDocument();
   });
+
+  it("says that a list of webhooks may go on too", async () => {
+    const { card } = await show({
+      subscriptions: async () =>
+        Array.from({ length: 100 }, (_, i) => ({
+          id: `sub-${i}`,
+          name: `hook-${i}`,
+          channel: "webhook",
+        })),
+    });
+    expect(
+      card.getByText("The list ends here; there may be more."),
+    ).toBeInTheDocument();
+  });
+
+  // The page draws the card again with every reading of the deployment.
+  it.each([
+    ["Members", "Member email", "gra", "grace@example.com"],
+    ["Slack channel", "Slack channel", "rel", "#releases"],
+  ])(
+    "keeps what is typed under %s when the page draws it again",
+    async (field, kind, typed, name) => {
+      const { card, draw } = await show();
+      await choose(card, "Send to", kind);
+      const box = card.getByRole("combobox", { name: field });
+      await userEvent.type(box, typed);
+      draw({ health: { status: "ok", httpStatus: 200, revision: 1 } });
+      await screen.findByText("Drawn again");
+      expect(box).toHaveValue(typed);
+      expect(
+        screen.getAllByRole("option").map((option) => option.textContent),
+      ).toEqual([name]);
+    },
+  );
 
   it("does not say that nobody can be told while there is a rule", async () => {
     const { card } = await show({
@@ -300,9 +355,48 @@ describe("Who is told about a deployment", () => {
     });
     const words = card.getByTestId("notification-nobody");
     expect(words).toHaveTextContent(
-      /^There is nobody to choose for a new rule\. You have no webhook subscription that is active and has a signing secret\. Slack is not available: no Slack workspace is connected\./,
+      /^There is nobody to choose for a new rule\. You have no webhook subscription that is active and has a signing secret\. Slack is not available\. Email/,
     );
     expect(words).not.toHaveTextContent("Nobody can be told");
+  });
+
+  // Slack took too long to answer an older server, which says no more then.
+  it("does not say that Slack is not connected when the server gave no reason", async () => {
+    const { card } = await show({
+      targetKinds: [WEBHOOK, off("slack"), off("email")],
+      subscriptions: async () => [],
+    });
+    const words = card.getByTestId("notification-nobody");
+    expect(words).toHaveTextContent("Slack is not available. ");
+    expect(words).not.toHaveTextContent(
+      /no Slack workspace|Nobody can be told|connect Slack/,
+    );
+  });
+
+  it("does not take a missing list for an empty one", async () => {
+    const { card } = await show({
+      targetKinds: [
+        WEBHOOK,
+        { kind: "slack", state: "ready" },
+        { kind: "email", state: "ready" },
+      ],
+      subscriptions: async () => [],
+    });
+    const words = card.getByTestId("notification-nobody");
+    expect(words).toHaveTextContent(
+      "There is nobody to choose for a new rule. You have no webhook subscription that is active and has a signing secret. The server did not list the Slack channels. The server did not list the members who can get email.",
+    );
+    expect(words).not.toHaveTextContent(/knows no email|has to be connected/);
+  });
+
+  it("says so too beside a kind that can be used", async () => {
+    const { card } = await show({
+      targetKinds: [WEBHOOK, { kind: "slack", state: "ready" }, EMAIL],
+    });
+    await choose(card, "Send to", "Slack channel");
+    expect(card.getByTestId("notification-no-target")).toHaveTextContent(
+      "The server did not list the Slack channels.",
+    );
   });
 
   it.each([
@@ -338,9 +432,11 @@ describe("Who is told about a deployment", () => {
     "uses the server's reason: %s",
     async (_, kind, reason, sentence, neverSaid) => {
       const { card } = await show({
-        targetKinds: [WEBHOOK, off("slack"), off("email")].map((row) =>
-          row.kind === kind ? { ...row, reason } : row,
-        ),
+        targetKinds: [
+          WEBHOOK,
+          { ...off("slack"), reason: "not_connected" },
+          off("email"),
+        ].map((row) => (row.kind === kind ? { ...row, reason } : row)),
         subscriptions: async () => [],
       });
       const words = card.getByTestId("notification-nobody");
@@ -431,6 +527,17 @@ describe("Who is told about a deployment", () => {
       },
       ["acc-9"],
       "Email to a member who cannot get email: failed",
+    ],
+    [
+      "an address that only looks like a placeholder",
+      {
+        ...EMAIL,
+        recipients: [
+          { accountId: "acc-9", email: "bo@mail.invalidity.example" },
+        ],
+      },
+      ["acc-9"],
+      "Email to bo@mail.invalidity.example: failed",
     ],
     ["no list", off("email"), ["acc-1", "acc-2"], "Email to 2 members: failed"],
     [
