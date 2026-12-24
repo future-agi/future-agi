@@ -517,7 +517,7 @@ func (p *Provider) streamChatCompletionConverse(ctx context.Context, req *models
 			return
 		}
 
-		resp, err := p.httpClient.Do(httpReq)
+		resp, err := common.DoStream(p.httpClient, httpReq)
 		if err != nil {
 			if ctx.Err() != nil {
 				errs <- models.ErrGatewayTimeout("bedrock converse stream: timed out")
