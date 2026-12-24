@@ -228,7 +228,7 @@ export function HubRunMenu({
             eval; once on, the same item stops it (ask.js:712). */}
         {keep && (
           <MenuItem
-            disabled={keep.disabled}
+            disabled={keep.disabled || (keep.live && Boolean(keep.stopBlocked))}
             onClick={() => {
               close();
               if (keep.live) keep.onStop();
@@ -245,7 +245,9 @@ export function HubRunMenu({
                 width={14}
               />
             </ListItemIcon>
-            <ListItemText>
+            <ListItemText
+              secondary={(keep.live && keep.stopBlocked) || undefined}
+            >
               {keep.live
                 ? `Stop answering new ${keep.plural}`
                 : "Keep answering"}
@@ -377,6 +379,8 @@ HubRunMenu.propTypes = {
     disabled: PropTypes.bool,
     // Why it cannot start (no AI key), said in the dialog; null when it can.
     blocked: PropTypes.string,
+    // Why a live task cannot be stopped yet (not running); null when it can.
+    stopBlocked: PropTypes.string,
     onStart: PropTypes.func.isRequired,
     onStop: PropTypes.func.isRequired,
   }),
