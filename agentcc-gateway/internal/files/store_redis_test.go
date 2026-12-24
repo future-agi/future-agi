@@ -647,3 +647,189 @@ func TestRedisStore_RemovalFindsAFileThatIsNotCounted(t *testing.T) {
 		t.Errorf("%d keys of the file, want none", left)
 	}
 }
+
+// An upload gives up while Redis stands still. Its store command waits there and
+// runs after the rollback.
+func TestRedisStore_AStoreCommandAfterTheRollbackLeavesNothing(t *testing.T) {
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR not set")
+	}
+	client, prefix := batchtest.RedisNamespace(t, addr)
+	b := NewRedisStore(client, prefix).redis
+	f := &StoredFile{Meta: models.FileObject{ID: "file-late"}, OrgID: "acme", Content: []byte("words")}
+	keys := []string{b.metaKey(f.Meta.ID), b.dataKey(f.Meta.ID), b.removedKey(f.Meta.ID)}
+	step := 0
+	b.exec = func(fn func(redis.UniversalClient) error) error {
+		if step++; step == 2 { // the store command
+			return errors.New("no answer")
+		}
+		return client.Do(fn)
+	}
+	if err := b.upload(f, 0); err == nil {
+		t.Fatal("the upload was answered as stored")
+	}
+	if stored, err := fileUploadScript.Run(t.Context(), client.Redis(), keys, f.OrgID, "{}", f.Content, 60_000).Int(); err != nil || stored != 0 {
+		t.Errorf("the late store command: %d, %v, want 0", stored, err)
+	}
+	if left := client.Redis().Exists(t.Context(), append(b.usageKeys("acme"), keys[:2]...)...).Val(); left != 0 {
+		t.Errorf("%d keys are left of the file and its count, want none", left)
+	}
+}
+
+func TestRedisStore_AFileThatTheRollbackCannotRemoveStaysCounted(t *testing.T) {
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR not set")
+	}
+	client, prefix := batchtest.RedisNamespace(t, addr)
+	b := NewRedisStore(client, prefix).redis
+	b.client = nil // so that the rollback takes b.exec too
+	f := &StoredFile{Meta: models.FileObject{ID: "file-kept"}, OrgID: "acme", Content: []byte("words")}
+	step := 0
+	b.exec = func(fn func(redis.UniversalClient) error) error {
+		switch step++; step {
+		case 2: // stored, and the answer is lost
+			_ = client.Do(fn)
+			return errors.New("no answer")
+		case 3: // the rollback
+			return errors.New("no answer")
+		}
+		return client.Do(fn)
+	}
+	if err := b.upload(f, 0); err == nil {
+		t.Fatal("the upload was answered as stored")
+	}
+	if !client.Redis().HExists(t.Context(), b.usageKeys("acme")[0], f.Meta.ID).Val() {
+		t.Error("the file is there and not counted")
+	}
+	if removed, err := b.removeOrg("acme"); err != nil || removed != 1 {
+		t.Errorf("removed %d files, %v, want 1", removed, err)
+	}
+	if left := client.Redis().Exists(t.Context(), append(b.usageKeys("acme"), b.metaKey(f.Meta.ID), b.dataKey(f.Meta.ID))...).Val(); left != 0 {
+		t.Errorf("%d keys are left of the file and its count, want none", left)
+	}
+}
+
+// cutOff lets that many commands reach Redis and fails the others.
+type cutOff struct{ left int }
+
+func (c *cutOff) DialHook(next redis.DialHook) redis.DialHook { return next }
+
+func (c *cutOff) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
+	return func(ctx context.Context, cmd redis.Cmder) error {
+		if c.left--; c.left < 0 {
+			cmd.SetErr(context.Canceled)
+			return context.Canceled
+		}
+		return next(ctx, cmd)
+	}
+}
+
+func (c *cutOff) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return func(ctx context.Context, cmds []redis.Cmder) error {
+		if c.left--; c.left < 0 {
+			return context.Canceled
+		}
+		return next(ctx, cmds)
+	}
+}
+
+// The file is counted and not listed, as an upload leaves it that ends before it
+// is listed: the count alone leads to it.
+func TestRedisStore_ARemovalThatIsCutOffIsFinishedByTheNext(t *testing.T) {
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR not set")
+	}
+	client, prefix := batchtest.RedisNamespace(t, addr)
+	plain, ok := client.Redis().(*redis.Client)
+	if !ok {
+		t.Fatalf("the test client is a %T", client.Redis())
+	}
+	for after, done := 0, false; !done; after++ {
+		ns := fmt.Sprintf("%s%d:", prefix, after)
+		store, cut := NewRedisStore(client, ns), NewRedisStore(client, ns)
+		meta, err := store.UploadErr("acme", "f.txt", "batch", []byte("words"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := client.Redis().ZRem(t.Context(), store.redis.orgIndexKey("acme"), meta.ID).Err(); err != nil {
+			t.Fatal(err)
+		}
+		options := *plain.Options()
+		limited := redis.NewClient(&options)
+		limited.AddHook(&cutOff{left: after})
+		cut.redis.exec = func(fn func(redis.UniversalClient) error) error { return fn(limited) }
+		_, _, err = cut.RemoveOrg("acme")
+		done = err == nil
+		_ = limited.Close()
+		if _, _, err := store.RemoveOrg("acme"); err != nil {
+			t.Fatal(err)
+		}
+		if left := client.Redis().Exists(t.Context(), append(store.redis.usageKeys("acme"), store.redis.metaKey(meta.ID), store.redis.dataKey(meta.ID))...).Val(); left != 0 {
+			t.Errorf("a removal cut off after %d commands, then another: %d keys are left, want none", after, left)
+		}
+		if after > 50 {
+			t.Fatal("the removal does not end")
+		}
+	}
+}
+
+func TestRedisStore_RemovalLeavesAnotherOrganizationsFile(t *testing.T) {
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR not set")
+	}
+	client, prefix := batchtest.RedisNamespace(t, addr)
+	store := NewRedisStore(client, prefix)
+	theirs, err := store.UploadErr("other", "f.txt", "batch", []byte("theirs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.UploadErr("acme", "f.txt", "batch", []byte("words")); err != nil {
+		t.Fatal(err)
+	}
+	// Its id is in the wrong list and in the wrong count.
+	pipe := client.Redis().Pipeline()
+	pipe.ZAdd(t.Context(), store.redis.orgIndexKey("acme"), redis.Z{Score: 1, Member: theirs.ID})
+	pipe.HSet(t.Context(), store.redis.usageKeys("acme")[0], theirs.ID, 6)
+	if _, err := pipe.Exec(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if removed, _, err := store.RemoveOrg("acme"); err != nil || removed != 1 {
+		t.Errorf("removed %d files, %v, want 1", removed, err)
+	}
+	if got, err := store.GetErr(theirs.ID, "other"); err != nil || got == nil || string(got.Content) != "theirs" {
+		t.Errorf("the other organization's file: %v, %v", got, err)
+	}
+	if n := store.Count(); n != 1 {
+		t.Errorf("%d files are counted in all, want 1", n)
+	}
+	if left := client.Redis().Exists(t.Context(), append(store.redis.usageKeys("acme"), store.redis.orgIndexKey("acme"))...).Val(); left != 0 {
+		t.Errorf("%d keys still name files of the removed organization, want none", left)
+	}
+}
+
+// The client sends a command again when the answer is late.
+func TestRedisStore_AFileIsCountedOnce(t *testing.T) {
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR not set")
+	}
+	client, prefix := batchtest.RedisNamespace(t, addr)
+	b := NewRedisStore(client, prefix).redis
+	f := &StoredFile{Meta: models.FileObject{ID: "file-twice"}, OrgID: "acme"}
+	for range 2 {
+		if err := b.reserve(t.Context(), f, 5, 8, 60_000); err != nil {
+			t.Fatalf("counting 5 of 8 bytes: %v", err)
+		}
+	}
+	if total := client.Redis().Get(t.Context(), b.usageKeys("acme")[2]).Val(); total != "5" {
+		t.Errorf("%s bytes are counted, want 5", total)
+	}
+	b.release("acme", f.Meta.ID)
+	if left := client.Redis().Exists(t.Context(), b.usageKeys("acme")...).Val(); left != 0 {
+		t.Errorf("%d keys still count the file, want none", left)
+	}
+}

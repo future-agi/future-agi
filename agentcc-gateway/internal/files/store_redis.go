@@ -32,7 +32,7 @@ const (
 //
 //	{id}:meta        hash   org_id, meta (JSON models.FileObject)
 //	{id}:data        string raw file bytes
-//	{id}:removed     string there for two minutes after removeOrg took the file
+//	{id}:removed     string there for two minutes after a removal or a rollback
 //	index:all        zset   all file IDs scored by created_at (Unix ms)
 //	index:org:{org}  zset   file IDs for org (or "" for unscoped files)
 //
@@ -183,12 +183,15 @@ return {1, stored_org}
 `)
 	// fileRemoveScript removes metadata and content, returns 1 when they were
 	// there, and keeps an upload that is still running from storing them (again).
+	// It returns -1 and changes nothing when the file is another organization's.
 	// Redis at its memory limit lets a script write once it has removed something,
-	// or tried to: DEL comes first, here and in fileRefuseScript.
-	// KEYS: meta, data, removed. ARGV: how long, in ms.
+	// or tried to: DEL is the first write, here and in fileRefuseScript.
+	// KEYS: meta, data, removed. ARGV: org_id, how long in ms.
 	fileRemoveScript = redis.NewScript(`
+local owner = redis.call('HGET', KEYS[1], 'org_id')
+if owner and owner ~= ARGV[1] then return -1 end
 local n = redis.call('DEL', KEYS[1], KEYS[2])
-redis.call('SET', KEYS[3], 1, 'PX', ARGV[1])
+redis.call('SET', KEYS[3], 1, 'PX', ARGV[2])
 if n > 0 then return 1 end
 return 0
 `)
@@ -203,7 +206,8 @@ return 1
 	// first drops files whose expiry has passed, then reserves ARGV[2] bytes
 	// for file ARGV[1] only if the total stays within ARGV[5]. Returns 1 when
 	// reserved, 0 when the organization's storage is full and -1 when the store
-	// takes no file of it.
+	// takes no file of it. The client sends it again when an answer is late: a
+	// file that is counted already is not counted twice.
 	// KEYS: sizes, expiries, total, refused. ARGV: id, bytes, expires_at_ms,
 	// now_ms, max_org_bytes, ttl_ms.
 	fileReserveScript = redis.NewScript(`
@@ -220,6 +224,7 @@ end
 if #expired > 0 then
   redis.call('ZREMRANGEBYSCORE', KEYS[2], '-inf', now)
 end
+if redis.call('HEXISTS', KEYS[1], ARGV[1]) == 1 then return 1 end
 local used = tonumber(redis.call('GET', KEYS[3]) or '0')
 if used < 0 then used = 0 end
 local size = tonumber(ARGV[2])
@@ -373,15 +378,18 @@ func (b *redisBackend) upload(f *StoredFile, maxOrgBytes int64) error {
 // rollback removes a file whose upload failed part-way, and gives back its
 // bytes. Like release, it runs on its own deadline and not through the circuit
 // breaker: a write the server applied but whose reply was lost would otherwise
-// stay stored until it expires. A file that it cannot remove stays counted.
+// stay stored until it expires. That write may even come after the rollback, so
+// it leaves the mark of a removal. A file that it cannot remove stays counted.
 func (b *redisBackend) rollback(f *StoredFile) {
 	ctx, cancel := context.WithTimeout(context.Background(), defaultRedisOpTimeout)
 	defer cancel()
 	del := func(rdb redis.UniversalClient) error {
-		if err := rdb.Del(ctx, b.metaKey(f.Meta.ID), b.dataKey(f.Meta.ID)).Err(); err != nil {
+		if _, err := b.removeContent(ctx, rdb, f.Meta.ID, f.OrgID); err != nil {
 			return err
 		}
-		return b.unlist(ctx, rdb, f.Meta.ID, f.OrgID)
+		// An id without content that stays listed goes with the next look at the list.
+		_ = b.unlist(ctx, rdb, f.Meta.ID, f.OrgID)
+		return nil
 	}
 	var err error
 	if b.client != nil {
@@ -394,6 +402,13 @@ func (b *redisBackend) rollback(f *StoredFile) {
 		return
 	}
 	b.release(f.OrgID, f.Meta.ID)
+}
+
+// removeContent removes the content of file id of orgID. It returns 1 when it was
+// there, 0 when not, and -1 when the file is another organization's and stays.
+func (b *redisBackend) removeContent(ctx context.Context, rdb redis.UniversalClient, id, orgID string) (int, error) {
+	return fileRemoveScript.Run(ctx, rdb,
+		[]string{b.metaKey(id), b.dataKey(id), b.removedKey(id)}, orgID, removedMarkFor.Milliseconds()).Int()
 }
 
 // unlist takes file id of orgID out of the indexes.
@@ -431,13 +446,18 @@ func (b *redisBackend) removeOrg(orgID string) (removed int, _ error) {
 	}
 	for id := range ids {
 		if err := each("remove", func(ctx context.Context, rdb redis.UniversalClient) error {
-			there, err := fileRemoveScript.Run(ctx, rdb,
-				[]string{b.metaKey(id), b.dataKey(id), b.removedKey(id)}, removedMarkFor.Milliseconds()).Int()
+			there, err := b.removeContent(ctx, rdb, id, orgID)
 			if err != nil {
 				return err
 			}
-			removed += there
-			if err := b.unlist(ctx, rdb, id, orgID); err != nil {
+			if there < 0 {
+				// Not its file: only the id goes, out of this organization's list.
+				err = rdb.ZRem(ctx, b.orgIndexKey(orgID), id).Err()
+			} else {
+				removed += there
+				err = b.unlist(ctx, rdb, id, orgID)
+			}
+			if err != nil {
 				return err
 			}
 			// Last, so that a removal that is cut off finds the file again.
