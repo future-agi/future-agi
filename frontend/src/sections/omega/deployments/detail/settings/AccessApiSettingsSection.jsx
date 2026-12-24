@@ -1,18 +1,20 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useId, useState } from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
-import Checkbox from "@mui/material/Checkbox";
 import Chip from "@mui/material/Chip";
-import FormControlLabel from "@mui/material/FormControlLabel";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
+import { useSnackbar } from "notistack";
 
 import { useDeploymentsApi } from "../../api/DeploymentsApiContext";
 import { newIdempotencyKey } from "../../api/idempotency";
-import AccessTokenNotice from "../../components/AccessTokenNotice";
-import { isBusy } from "../../lib/format";
+import { useDeploymentMutation } from "../../api/queries";
+import { absoluteTime } from "../../lib/format";
+import { holdOf } from "../../lib/holdState";
+import { isHostOnly } from "../../lib/reach";
+import { manageAction } from "../manage/manageActions";
 import {
   CopyableValue,
   DangerButton,
@@ -268,135 +270,77 @@ AccessKeysCard.propTypes = {
   onUpdated: PropTypes.func,
 };
 
-function LegacyAccessTokenCard({ deployment, canManage, onUpdated }) {
-  const api = useDeploymentsApi();
-  const [revokeImmediately, setRevokeImmediately] = useState(false);
-  const [mintedToken, setMintedToken] = useState(null);
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
-
-  const previousUntil = deployment.previousTokenExpiresAt || null;
-
-  const handleRotate = async () => {
-    const fn =
-      typeof api?.rotateTokenWithOverlap === "function"
-        ? api.rotateTokenWithOverlap
-        : api?.rotateToken;
-    if (typeof fn !== "function") return;
-    setPending(true);
-    setError("");
-    setNotice("");
-    setMintedToken(null);
-    try {
-      const updated =
-        fn === api.rotateTokenWithOverlap
-          ? await api.rotateTokenWithOverlap(
-              deployment.id,
-              revokeImmediately ? { overlapSeconds: 0 } : {},
-              { idempotencyKey: newIdempotencyKey("token") },
-            )
-          : await api.rotateToken(deployment.id, {
-              idempotencyKey: newIdempotencyKey("token"),
-            });
-      if (updated?.accessToken) setMintedToken(updated.accessToken);
-      setNotice(
-        revokeImmediately
-          ? "Access token rotated and previous token revoked immediately."
-          : "Access token rotated with a 24-hour overlap window for the previous token.",
-      );
-      onUpdated?.(updated);
-    } catch (err) {
-      setError(errorText(err, "Failed to rotate access token."));
-    } finally {
-      setPending(false);
-    }
-  };
-
-  const handleStopPrevious = async () => {
-    if (typeof api?.stopPreviousToken !== "function") return;
-    setPending(true);
-    setError("");
-    setNotice("");
-    try {
-      const updated = await api.stopPreviousToken(deployment.id);
-      setNotice("Previous access token revoked immediately.");
-      onUpdated?.(updated);
-    } catch (err) {
-      setError(errorText(err, "Failed to revoke previous access token."));
-    } finally {
-      setPending(false);
-    }
-  };
+/**
+ * After a new access token the one from before can work for a while longer.
+ * A new token itself is made with the button further down the page.
+ */
+function EarlierTokenCard({ deployment, canManage }) {
+  const { id, name } = deployment;
+  const { enqueueSnackbar } = useSnackbar();
+  const reasonId = useId();
+  const stop = useDeploymentMutation((api) => api.stopPreviousToken(id), {
+    // The card goes away with the token.
+    onSuccess: () =>
+      enqueueSnackbar("The access token from before no longer works", {
+        variant: "success",
+      }),
+  });
+  const until = Date.parse(deployment.previousTokenExpiresAt);
+  if (isHostOnly(deployment) || !(until > Date.now())) return null;
+  // Until the restart with the new token is live, this one is still the current
+  // one and the server refuses to stop it. Any other change is no hindrance.
+  const { operation } = deployment;
+  const restarting =
+    operation?.action === "token_rotation" && operation.status === "deploying";
+  const hold = holdOf(deployment)?.kind;
+  let reason = "";
+  if (hold === "deleting") reason = manageAction(deployment, "delete").reason;
+  else if (restarting)
+    reason =
+      "The agent is restarting with the new token. You can stop this one as soon as the new one works.";
 
   return (
     <SettingsCard
-      title="Deployment access token"
-      description="Primary bearer token minted for this deployment. Rotate with a 24-hour grace overlap or revoke immediately."
-      testId="settings-legacy-access-token"
+      title="Access token from before"
+      // No token works while the agent answers no calls.
+      description={`It ${hold ? "is valid" : "still works"} until ${absoluteTime(deployment.previousTokenExpiresAt)}, next to the current one. Stop it earlier once every program uses the current one.`}
+      testId="settings-earlier-token"
     >
-      <AccessTokenNotice id={deployment.id} />
-      {mintedToken ? (
-        <CopyableValue
-          label="New access token (shown once)"
-          value={mintedToken}
-          testId="legacy-token-reveal"
-          secret
-        />
-      ) : null}
-      {previousUntil ? (
-        <Alert severity="info" variant="outlined">
-          A previously rotated token remains active until {previousUntil}.
-        </Alert>
-      ) : null}
-      {canManage ? (
-        <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
-          <FormControlLabel
-            control={
-              <Checkbox
-                size="small"
-                checked={revokeImmediately}
-                disabled={pending}
-                onChange={(e) => setRevokeImmediately(e.target.checked)}
-                inputProps={{ "data-testid": "token-revoke-immediately" }}
-              />
-            }
-            label="Revoke previous token immediately (no 24-hour overlap)"
-          />
-          <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
-            <Button
-              size="small"
-              variant="outlined"
-              color="inherit"
-              disabled={pending || isBusy(deployment.status)}
-              onClick={handleRotate}
-              data-testid="legacy-token-rotate-btn"
+      {canManage && (
+        <Box>
+          <DangerButton
+            title="Stop the access token from before?"
+            description={`Programs that still use it can no longer call ${name}. The current token goes on working.`}
+            disabled={Boolean(reason) || stop.isPending}
+            describedBy={reason ? reasonId : undefined}
+            onConfirm={() => stop.mutate()}
+            testId="earlier-token-stop"
+          >
+            Stop it now
+          </DangerButton>
+          {reason ? (
+            <Typography
+              id={reasonId}
+              typography="s2"
+              color="text.secondary"
+              sx={{ mt: 1 }}
             >
-              {pending ? "Rotating…" : "Rotate access token"}
-            </Button>
-            {previousUntil ? (
-              <DangerButton
-                title="Stop the previous token now?"
-                description={`Programs that still use it can no longer call ${deployment.name}. The new token goes on working.`}
-                disabled={pending}
-                onConfirm={handleStopPrevious}
-                testId="legacy-token-stop-previous-btn"
-              >
-                Stop previous token now
-              </DangerButton>
-            ) : null}
-          </Box>
+              {reason}
+            </Typography>
+          ) : null}
         </Box>
-      ) : null}
-      <FeedbackBanners error={error} notice={notice} testIdPrefix="legacy-token" />
+      )}
+      <FeedbackBanners
+        error={stop.error ? errorText(stop.error) : ""}
+        testIdPrefix="earlier-token"
+      />
     </SettingsCard>
   );
 }
 
-LegacyAccessTokenCard.propTypes = {
+EarlierTokenCard.propTypes = {
   deployment: PropTypes.object.isRequired,
   canManage: PropTypes.bool.isRequired,
-  onUpdated: PropTypes.func,
 };
 
 function ApiIntegrationsGuideCard({ deployment }) {
@@ -631,11 +575,7 @@ export default function AccessApiSettingsSection({
         canManage={canManage}
         onUpdated={onUpdated}
       />
-      <LegacyAccessTokenCard
-        deployment={deployment}
-        canManage={canManage}
-        onUpdated={onUpdated}
-      />
+      <EarlierTokenCard deployment={deployment} canManage={canManage} />
       <ApiIntegrationsGuideCard deployment={deployment} />
       <MetricsPushCard deployment={deployment} canManage={canManage} />
     </Box>
