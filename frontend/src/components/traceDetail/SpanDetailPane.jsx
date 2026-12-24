@@ -404,7 +404,7 @@ const ContentCard = ({
               size="small"
               variant="text"
               onClick={onShowAll}
-              sx={{ px: 0, minWidth: 0, fontSize: 11, textTransform: "none" }}
+              sx={{ px: 0, minWidth: 0 }}
             >
               {`Show all (${displayText.length.toLocaleString("en-US")} chars)`}
             </Button>
