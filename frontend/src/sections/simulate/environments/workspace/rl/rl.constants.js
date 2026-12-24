@@ -302,6 +302,7 @@ export const RL_RUNS_COPY = {
     notScored: "Not scored",
     stillTraining: "Still training",
     cancelled: "Cancelled before it finished",
+    noneLinked: "No held-out test is linked to this run",
     testing: "Testing",
     coverageTooLow: "Not enough test tasks graded",
     notEnough: "not enough to tell",

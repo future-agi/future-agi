@@ -103,6 +103,9 @@ describe("RlTrainingView", () => {
     ["Testing", "75%", "Not enough test tasks graded", "Not scored"].forEach(
       (text) => expect(screen.getAllByText(text).length).toBeGreaterThan(0),
     );
+    expect(
+      screen.getByText("rebook-ppo-7").closest("tr"),
+    ).not.toHaveTextContent("Not scored");
     expect(screen.queryByText("+25 pts")).toBeNull();
     expect(screen.queryByText("42s")).toBeNull();
     expect(
