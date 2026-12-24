@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -487,14 +488,15 @@ func TestTriggerQueueIsShared(t *testing.T) {
 
 // The receipts of the last days are kept in the same snapshot as the queue.
 func TestTriggerOldReceiptsMakeRoom(t *testing.T) {
-	// fill keeps so many receipts that no event fits any more; every age is the same share of them.
+	// fill keeps so many receipts that no event fits any more; every age is the same share of them,
+	// and a hundred of them are of the same second.
 	fill := func(o *outage, ages ...time.Duration) (other string) {
 		other = createSubscription(o.t, o.Service, o.scope, `{"/count":1}`).ID
 		if err := o.Service.Update(context.Background(), o.scope.Org, func(state *State) error {
 			one, _ := json.Marshal(Delivery{ID: strings.Repeat("i", 26), At: o.start, Status: "delivered", RunID: "run-1"})
 			for i := range (acceptStateBytes - 10_000) / (len(one) + 1) {
 				id := []string{o.sub.ID, other}[i/2%2]
-				state.Receipts[id] = append(state.Receipts[id], Delivery{ID: fmt.Sprintf("%026d", i), At: o.start.Add(-ages[i%len(ages)]), Status: "delivered", RunID: "run-1"})
+				state.Receipts[id] = append(state.Receipts[id], Delivery{ID: fmt.Sprintf("%026d", i), At: o.start.Add(-ages[i%len(ages)] - time.Duration(i/100)*time.Second), Status: "delivered", RunID: "run-1"})
 			}
 			return nil
 		}); err != nil {
@@ -507,7 +509,7 @@ func TestTriggerOldReceiptsMakeRoom(t *testing.T) {
 		ages := map[time.Duration]int{}
 		for _, rows := range o.state().Receipts {
 			for _, row := range rows {
-				ages[o.start.Sub(row.At)]++
+				ages[o.start.Sub(row.At).Truncate(time.Hour)]++
 			}
 		}
 		return ages
@@ -520,16 +522,15 @@ func TestTriggerOldReceiptsMakeRoom(t *testing.T) {
 			t.Fatalf("old receipts keep a new event out: %v", err)
 		}
 		after := count(o)
-		if after[6*24*time.Hour] != 0 || after[5*24*time.Hour] != before[5*24*time.Hour] || after[3*24*time.Hour] != before[3*24*time.Hour] || after[23*time.Hour] != before[23*time.Hour] {
+		if gone := before[6*24*time.Hour] - after[6*24*time.Hour]; gone == 0 || after[6*24*time.Hour] == 0 || after[5*24*time.Hour] != before[5*24*time.Hour] || after[3*24*time.Hour] != before[3*24*time.Hour] || after[23*time.Hour] != before[23*time.Hour] {
 			t.Fatalf("before %v, after %v", before, after)
 		}
 		if state := o.state(); len(state.Receipts[o.sub.ID]) == 0 || len(state.Receipts[other]) == 0 {
 			t.Fatal("one trigger lost all")
 		}
-		// It makes room for more than this one event.
-		size := len(o.store.rows[o.scope.Org])
-		if err := o.accept("evt-2", event); err != nil || len(o.store.rows[o.scope.Org]) < size {
-			t.Fatalf("dropped again for the next event: %v", err)
+		// It makes room for more than this one event, and drops nothing for the next.
+		if err := o.accept("evt-2", event); err != nil || !maps.Equal(count(o), after) {
+			t.Fatalf("the next event: %v, left %v", err, count(o))
 		}
 	})
 	t.Run("none of the last day", func(t *testing.T) {
@@ -542,7 +543,7 @@ func TestTriggerOldReceiptsMakeRoom(t *testing.T) {
 		}
 		// As soon as they are a day old they go.
 		*o.now = o.start.Add(time.Hour)
-		if err := o.accept("evt-1", event); err != nil || count(o)[23*time.Hour] != 0 {
+		if err := o.accept("evt-1", event); err != nil || count(o)[23*time.Hour] >= before[23*time.Hour] || count(o)[time.Hour] != before[time.Hour] {
 			t.Fatalf("a day later: %v, left %v", err, count(o))
 		}
 	})
@@ -768,5 +769,31 @@ func TestTriggerFullQueueCanBeWorkedOff(t *testing.T) {
 		}
 	}); err != nil {
 		t.Fatalf("a full queue is stuck: %v", err)
+	}
+}
+
+// A gateway with other limits can have left more events than this one keeps.
+func TestTriggerQueueOverItsLimitCanBeWorkedOff(t *testing.T) {
+	o := newOutage(t, 0)
+	o.queued("another", maxKeptEvents+firstWaitingEvents, 1)
+	state := o.state()
+	for _, id := range []string{"more-1", "more-2", "more-3"} {
+		job := state.Jobs["another-0"]
+		job.ID = id
+		state.Jobs[id] = job
+	}
+	raw, err := json.Marshal(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o.store.rows[o.scope.Org] = raw
+	if err := o.Service.Update(context.Background(), o.scope.Org, func(state *State) error { delete(state.Jobs, "more-1"); return nil }); err != nil {
+		t.Fatalf("one less: %v", err)
+	}
+	if err := o.Service.Update(context.Background(), o.scope.Org, func(state *State) error { state.Jobs["more-1"] = state.Jobs["more-2"]; return nil }); !errors.Is(err, queueFull) {
+		t.Fatalf("one more: %v", err)
+	}
+	if n := len(o.state().Jobs); n != maxKeptEvents+firstWaitingEvents+2 {
+		t.Fatalf("%d are kept", n)
 	}
 }
