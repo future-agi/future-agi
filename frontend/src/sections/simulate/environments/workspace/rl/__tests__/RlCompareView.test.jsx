@@ -95,18 +95,22 @@ describe("RlCompareView", () => {
   });
 
   it.each([
-    [0.096, "Training score change is under 10 points, too small to tell"],
-    [0.3, "Not enough training scores to tell"],
-  ])("says why a %s change gets no call", (delta, line) => {
-    const { data, ...read } = comparing(12, 1);
-    const training = { delta, verdict: "not enough to tell" };
-    reads.compare = {
-      ...read,
-      data: { ...data, headline: { ...data.headline, training } },
-    };
-    renderView();
-    expect(screen.getByText(line)).toBeInTheDocument();
-  });
+    [0.096, 3, "Training score change is under 10 points, too small to tell"],
+    [0.096, 2, "Not enough training scores to tell"],
+    [0.3, 2, "Not enough training scores to tell"],
+  ])(
+    "says why a %s change on %s scores gets no call",
+    (delta, fewestScored, line) => {
+      const { data, ...read } = comparing(12, 1);
+      const training = { delta, verdict: "not enough to tell", fewestScored };
+      reads.compare = {
+        ...read,
+        data: { ...data, headline: { ...data.headline, training } },
+      };
+      renderView();
+      expect(screen.getByText(line)).toBeInTheDocument();
+    },
+  );
 
   it("colours a worse held-out change red", () => {
     // ppo-4 (75%) to run 2, its held-out 15 pts lower.
@@ -186,7 +190,6 @@ describe("RlCompareView", () => {
     await userEvent.click(retry[0]);
     expect(reads.compare.refetch).toHaveBeenCalled();
   });
-});
 
   it("says the limit, with no Try again, for a link with too many runs", () => {
     reads.compare = { data: undefined, isError: false, refetch: vi.fn() };
@@ -195,3 +198,4 @@ describe("RlCompareView", () => {
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
     expect(screen.queryByTestId("rl-compare-table-skeleton")).toBeNull();
   });
+});
