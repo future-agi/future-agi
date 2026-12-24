@@ -486,9 +486,10 @@ def _contradicted(basis: str, claim: str, content: str, showing: list[dict]) -> 
     unless all it says is that no source was given. What is plainly untrue
     needs nothing more, unless all that is said of it is that its source, which
     may only be out of sight, isn't shown."""
-    claim = _NOT_WORKING.sub("", claim)
-    if basis == "wrong" and _SAID_WRONG.search(_ASKED.sub("", claim)):
-        claim = _UNSUPPORTED.sub("", claim)
+    if basis == "wrong":
+        claim = _NOT_WORKING.sub("", claim)
+        if _SAID_WRONG.search(_ASKED.sub("", claim)):
+            claim = _UNSUPPORTED.sub("", claim)
     if basis == "shown" and not _STEPS_UNSEEN.search(content):
         claim = _SKIPPED_STEP.sub("", claim)
     made_up = _MADE_UP.search(claim) is not None

@@ -730,6 +730,10 @@ class TestQuotes:
             "evidence": [{"quote": "'swipeleft', next", "supports": "failure"}],
         }
         assert reading(content, raw)["failure_present"] is stands
+        # Only what the reading calls plainly wrong stands on its word.
+        raw["failure_basis"] = "shown"
+        if "unsupported" in claim:
+            assert not reading(content, raw)["failure_present"]
 
     @pytest.mark.parametrize(
         ("claim", "quoted", "stands"),
