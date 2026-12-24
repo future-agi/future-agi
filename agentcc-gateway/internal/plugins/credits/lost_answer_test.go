@@ -1,8 +1,10 @@
 package credits
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -136,13 +138,11 @@ type lossyKey struct {
 	key     string
 }
 
-// newLossyKey is nil when there is no Redis to test with.
 func newLossyKey(t *testing.T, balance int64) *lossyKey {
 	t.Helper()
 	addr := os.Getenv("TEST_REDIS_ADDR")
 	if addr == "" {
-		t.Log("TEST_REDIS_ADDR unset: a lost answer is not exercised")
-		return nil
+		t.Skip("TEST_REDIS_ADDR not set")
 	}
 	db := 3
 	if v := os.Getenv("TEST_REDIS_DB"); v != "" {
@@ -254,9 +254,6 @@ func TestChargeWithoutAHoldInRedisCountsOnce(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			k := newLossyKey(t, 1_000_000)
-			if k == nil {
-				return
-			}
 			rc := k.callHeldLocally("req-1")
 			k.proxy.set(isCharge, tc.fault, tc.times)
 			k.end(rc, 30_000)
@@ -274,9 +271,6 @@ func TestHoldSentTwiceIsTakenOnce(t *testing.T) {
 	for _, balance := range []int64{1_000_000, 150_000} {
 		t.Run(fmt.Sprint(balance), func(t *testing.T) {
 			k := newLossyKey(t, balance)
-			if k == nil {
-				return
-			}
 			k.proxy.set(isHold, breakConnection, 1)
 			rc, status := k.call("req-1")
 			k.wantPicked(1)
@@ -295,9 +289,6 @@ func TestHoldWithALostAnswerEndsWithItsCall(t *testing.T) {
 	for _, cost := range []int64{30_000, 0} {
 		t.Run(fmt.Sprint(cost), func(t *testing.T) {
 			k := newLossyKey(t, 1_000_000)
-			if k == nil {
-				return
-			}
 			k.proxy.set(isHold, loseAnswer, 1)
 			rc, status := k.call("req-1")
 			k.wantPicked(1)
@@ -315,9 +306,6 @@ func TestQueuedChargeCountsAtTheNextCheck(t *testing.T) {
 	for _, held := range []bool{true, false} {
 		t.Run(fmt.Sprintf("hold in Redis %v", held), func(t *testing.T) {
 			k := newLossyKey(t, 250_000)
-			if k == nil {
-				return
-			}
 			var rc *models.RequestContext
 			if held {
 				rc, _ = k.call("req-1")
@@ -328,6 +316,9 @@ func TestQueuedChargeCountsAtTheNextCheck(t *testing.T) {
 			k.end(rc, 200_000)
 			if _, status := k.call("req-2"); status != http.StatusPaymentRequired {
 				t.Errorf("HTTP %d with 50,000 left for a hold of 100,000, want 402", status)
+			}
+			if got := k.plugin.keyStore.Get(k.id).BalanceMicros(); got != 50_000 {
+				t.Errorf("local balance %d, want 50,000", got)
 			}
 			k.proxy.set(isWrite, refuseWrite, 0)
 			k.plugin.flushUnrecorded(k.id)
@@ -347,9 +338,6 @@ func (k *lossyKey) queued() int {
 // charge of a key that gets no more calls is sent again before that.
 func TestQueuedChargeIsSentAgainWithoutACall(t *testing.T) {
 	k := newLossyKey(t, 1_000_000)
-	if k == nil {
-		return
-	}
 	k.plugin.keyReplayEvery = 5 * time.Millisecond
 	rc, _ := k.call("req-1")
 	k.proxy.set(isCharge, loseAnswer, 1)
@@ -410,9 +398,6 @@ func TestDrainEndsTheReplay(t *testing.T) {
 // check of a call waits for the flush.
 func TestFlushStopsAtTheFirstRefusal(t *testing.T) {
 	k := newLossyKey(t, 1_000_000)
-	if k == nil {
-		return
-	}
 	k.proxy.set(isWrite, refuseWrite, 1_000)
 	for i := range 5 {
 		rc, _ := k.call(fmt.Sprint("req-", i))
@@ -429,9 +414,6 @@ func TestFlushStopsAtTheFirstRefusal(t *testing.T) {
 // At shutdown one lost answer does not leave the other charges behind.
 func TestDrainGoesOnAfterALostAnswer(t *testing.T) {
 	k := newLossyKey(t, 1_000_000)
-	if k == nil {
-		return
-	}
 	k.proxy.set(isWrite, refuseWrite, 1_000)
 	for i := range 20 {
 		rc, _ := k.call(fmt.Sprint("req-", i))
@@ -465,9 +447,6 @@ func (k *lossyKey) queueCharges(n int) {
 // serves when Redis is gone again.
 func TestCheckSendsAFewChargesAndCountsTheRest(t *testing.T) {
 	k := newLossyKey(t, 550_000)
-	if k == nil {
-		return
-	}
 	k.queueCharges(40)
 	rc, status := k.call("req-1")
 	if status != http.StatusOK || k.queued() != 40-keyFlushBatch {
@@ -491,9 +470,6 @@ func TestCheckSendsAFewChargesAndCountsTheRest(t *testing.T) {
 // Redis gives a hold back when its time ends. The whole charge counts from then.
 func TestWaitingChargeCountsInFullWhenItsHoldExpired(t *testing.T) {
 	k := newLossyKey(t, 290_000)
-	if k == nil {
-		return
-	}
 	k.plugin.keyHoldTTL = 20 * time.Millisecond
 	rc, _ := k.call("req-1")
 	k.proxy.set(isCharge, refuseWrite, 1_000)
@@ -529,5 +505,29 @@ func TestDrainEndsWithItsContextInsideAQueue(t *testing.T) {
 	}
 	if sum := p.Drain(ctx); !sum.TimedOut || sum.PendingTTLSettlesFlushed != keyFlushBatch || sum.PendingTTLSettlesRemaining != 40-keyFlushBatch {
 		t.Fatalf("drain = %+v, want one batch sent and a time-out", sum)
+	}
+}
+
+// Charges that Redis does not take for minutes show in the log, with their
+// number and not once for each key.
+func TestReplayLogsWhatStillWaits(t *testing.T) {
+	p := New(true, newKeyStore())
+	store := &drainTestTTLRedis{available: false, balance: 1_000_000, holds: map[string]int64{}}
+	p.SetRedisCredit(store)
+	for _, id := range []string{"key-1", "key-2"} {
+		p.keyHoldStateFor(id).pendingTTLSettles = []pendingKeySettle{{holdID: id, actualMicros: 1}}
+	}
+	var log bytes.Buffer
+	defer slog.SetDefault(slog.Default())
+	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
+	p.replayQueuedKeys(context.Background())
+	if got := log.String(); strings.Count(got, "\n") != 1 || !strings.Contains(got, "waiting=2") {
+		t.Errorf("log %q, want one line with two waiting", got)
+	}
+	log.Reset()
+	store.available = true
+	p.replayQueuedKeys(context.Background())
+	if log.Len() != 0 {
+		t.Errorf("log %q after Redis took them", log.String())
 	}
 }

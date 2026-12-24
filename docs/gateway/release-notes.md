@@ -2312,9 +2312,13 @@ client sent the command again, the key could pay twice.
   given back, or the call was refused with a wrong 402.
 - A hold whose answer was lost ends with its call. Before, it blocked its amount
   for 5 minutes.
+- A hold that a stopped gateway left behind comes back at the key's next call,
+  up to 30 days later. Before, the amount was lost when the key had no call
+  between 5 and 10 minutes after its last hold.
 - A charge that Redis refused or did not answer counts against the balance at
   the key's next call. Before, a key could spend more than it had.
-- The gateway sends such a charge again every minute. Before, it waited for the
+- The gateway sends such a charge again every minute, and logs a warning with the
+  number of charges that still wait. Before, it waited for the
   key's next call or for the shutdown. Redis remembers a charge for an hour, so
   the charge of a quiet key could count twice.
 
@@ -2323,6 +2327,11 @@ answer, that charge can still count twice. Charges that wait in memory are lost
 when the process is killed.
 
 **Who notices:** nobody in normal operation. **What to do:** nothing.
+
+Proof: `lost_answer_test.go` under `agentcc-gateway/internal/plugins/credits/`,
+and `TestCreditStore_Redis_HoldOfAQuietKeyComesBack` and
+`TestCreditStore_Redis_HoldSentTwiceBelowZeroIsNoRefusal` in
+`agentcc-gateway/internal/redisstate/credits_test.go`.
 
 ### W4: your own MCP accounts
 

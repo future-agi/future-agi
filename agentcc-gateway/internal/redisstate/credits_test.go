@@ -1,6 +1,7 @@
 package redisstate
 
 import (
+	"context"
 	"testing"
 	"time"
 )
@@ -319,5 +320,52 @@ func TestCreditStore_Redis_NonexistentKey(t *testing.T) {
 	}
 	if bal != 0 {
 		t.Errorf("balance = %d, want 0 for nonexistent key", bal)
+	}
+}
+
+// A gateway that dies during a call leaves its hold behind. The key gets it
+// back at its next call, also when that comes much later.
+func TestCreditStore_Redis_HoldOfAQuietKeyComesBack(t *testing.T) {
+	client := skipIfNoRedis(t)
+	defer client.Close()
+	ctx, rdb := context.Background(), client.Redis()
+	now := time.Now()
+	cs := NewCreditStore(client, "test:credits:quiet:")
+	cs.now = func() time.Time { return now }
+	keys := []string{cs.prefix + "key1", cs.prefix + "key1:holds", cs.prefix + "key1:holdexp"}
+	defer rdb.Del(ctx, keys...)
+
+	cs.SetBalance("key1", 1_000_000)
+	if bal, ok := cs.ReserveKeyHold("key1", "hold-1", 400_000, 5*time.Minute); !ok || bal != 600_000 {
+		t.Fatalf("ReserveKeyHold = (%d, %v), want (600000, true)", bal, ok)
+	}
+	const quiet = 7 * 24 * time.Hour
+	now = now.Add(quiet)
+	for _, key := range keys {
+		if left := rdb.PTTL(ctx, key).Val(); left > 0 && left <= quiet {
+			rdb.Del(ctx, key) // Redis has dropped it by now
+		}
+	}
+	if bal, ok := cs.GetBalance("key1"); !ok || bal != 1_000_000 {
+		t.Errorf("GetBalance after a quiet week = (%d, %v), want (1000000, true)", bal, ok)
+	}
+}
+
+// The answer to a hold that is sent twice never looks like a refusal, also when
+// another gateway took the balance below zero in between.
+func TestCreditStore_Redis_HoldSentTwiceBelowZeroIsNoRefusal(t *testing.T) {
+	client := skipIfNoRedis(t)
+	defer client.Close()
+	cs := NewCreditStore(client, "test:credits:twice:")
+	defer client.Redis().Del(context.Background(), cs.prefix+"key1", cs.prefix+"key1:holds", cs.prefix+"key1:holdexp")
+
+	cs.SetBalance("key1", 100_000)
+	cs.ReserveKeyHold("key1", "hold-1", 100_000, time.Minute)
+	cs.ForceDeductMicros("key1", 5_000)
+	if bal, ok := cs.ReserveKeyHold("key1", "hold-1", 100_000, time.Minute); !ok || bal != 0 {
+		t.Errorf("ReserveKeyHold sent twice = (%d, %v), want (0, true)", bal, ok)
+	}
+	if bal, _ := cs.ReleaseKeyHold("key1", "hold-1"); bal != 95_000 {
+		t.Errorf("balance after the release = %d, want 95000", bal)
 	}
 }

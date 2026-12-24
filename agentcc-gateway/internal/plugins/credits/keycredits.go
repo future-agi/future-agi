@@ -3,6 +3,7 @@ package credits
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"math"
 	"net/http"
 	"strconv"
@@ -605,7 +606,7 @@ func (p *Plugin) startKeyReplay(ctx context.Context) {
 	}()
 }
 
-// stopKeyReplay ends the replay and waits for the key it is at, or for ctx.
+// stopKeyReplay ends the replay and waits for the batch it is at, or for ctx.
 func (p *Plugin) stopKeyReplay(ctx context.Context) {
 	p.keyReplayMu.Lock()
 	defer p.keyReplayMu.Unlock()
@@ -621,8 +622,10 @@ func (p *Plugin) stopKeyReplay(ctx context.Context) {
 }
 
 // replayQueuedKeys flushes the keys that have something queued, each under its
-// own lock, which it gives back after each batch.
+// own lock, which it gives back after each batch. It logs how many items the
+// store still did not take.
 func (p *Plugin) replayQueuedKeys(ctx context.Context) {
+	waiting := 0
 	p.keyHolds.Range(func(k, v any) bool {
 		keyID, state := k.(string), v.(*keyHoldState)
 		for more := true; more; {
@@ -634,11 +637,17 @@ func (p *Plugin) replayQueuedKeys(ctx context.Context) {
 			if before > 0 || p.unrecordedMicros(keyID) != 0 {
 				p.flushUnrecordedLocked(keyID, state, keyFlushBatch)
 			}
-			more = state.queued() > 0 && state.queued() < before
+			left := state.queued()
 			state.mu.Unlock()
+			if more = left > 0 && left < before; !more {
+				waiting += left
+			}
 		}
 		return true
 	})
+	if waiting > 0 {
+		slog.Warn("prepaid keys: Redis does not take charges; they wait in memory", "waiting", waiting)
+	}
 }
 
 // DrainSummary reports the counts from flushing buffered managed-key credit
@@ -667,7 +676,7 @@ func (p *Plugin) Drain(ctx context.Context) DrainSummary {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	p.stopKeyReplay(ctx) // it would send the same items side by side
+	p.stopKeyReplay(ctx) // what it sends is missing in the summary
 
 	seen := make(map[string]struct{})
 	var keys []string

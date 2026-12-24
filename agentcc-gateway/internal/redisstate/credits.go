@@ -98,9 +98,15 @@ end
 return {1, tonumber(raw) or 0}
 `)
 
+// keyHoldsTTL is how long Redis keeps the list of a key's open holds after its
+// last one. Only a call on the key gives an expired hold back, so when the list
+// goes first, the amount is lost. A finished hold leaves the list: it does not
+// grow.
+const keyHoldsTTL = 30 * 24 * time.Hour
+
 // keyReserveHoldScript sweeps expired holds, checks balance >= amount, deducts
-// the hold, and records it with a bounded TTL so crashed replicas cannot leak
-// customer balance permanently.
+// the hold, and records it with its expiry, so that a hold of a crashed replica
+// comes back at the key's next call (within keyHoldsTTL).
 var keyReserveHoldScript = redis.NewScript(`
 local bal_key = KEYS[1]
 local holds_key = KEYS[2]
@@ -114,9 +120,10 @@ if not amount or amount <= 0 then
     return -1
 end
 ` + keyHoldSweepLua + `
--- Sent twice after a lost connection: the first one took the hold.
+-- Sent twice after a lost connection: the first one took the hold. Another
+-- gateway's charge can have made the balance negative, which means "refused".
 if redis.call('HEXISTS', holds_key, hold_id) == 1 then
-    return tonumber(redis.call('GET', bal_key) or '0')
+    return math.max(tonumber(redis.call('GET', bal_key) or '0'), 0)
 end
 local balance = tonumber(redis.call('GET', bal_key) or '0')
 if balance <= 0 or balance < amount then
@@ -442,7 +449,7 @@ func (s *CreditStore) ReserveKeyHold(keyID, holdID string, amount int64, ttl tim
 	}
 	now := s.nowTime()
 	expireMs := now.Add(ttl).UnixMilli()
-	metaTTL := max(int64((ttl*2)/time.Second), 600)
+	metaTTL := int64(max(ttl*2, keyHoldsTTL) / time.Second)
 
 	var result int64
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
