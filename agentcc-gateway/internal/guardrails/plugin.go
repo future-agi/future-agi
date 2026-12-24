@@ -1676,16 +1676,48 @@ const (
 	postDenialMessage           = "Response blocked by safety policy"
 )
 
+// isBuiltInValidationMessage reports whether msg is a structural diagnostic
+// produced by the built-in input-validation rule (length bounds and configured
+// pattern rules, never response content).
+func isBuiltInValidationMessage(name, msg string) bool {
+	if name != "input-validation" {
+		return false
+	}
+	rest, ok := strings.CutPrefix(msg, "Validation failed: ")
+	if !ok || rest == "" {
+		return false
+	}
+	for _, part := range strings.Split(rest, "; ") {
+		switch {
+		case strings.HasPrefix(part, "message ") &&
+			(strings.Contains(part, " exceeds max length (") || strings.Contains(part, " below min length (")):
+		case strings.HasPrefix(part, "total length exceeds max ("):
+		case strings.HasPrefix(part, "matched deny pattern: "):
+		case strings.HasPrefix(part, "failed require pattern: "):
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 // postDenialMessageFor preserves only the gateway's closed-form execution
-// failure classifications while replacing all checker-supplied diagnostics
-// with postDenialMessage.
+// failure / config classifications and built-in input-validation structural
+// diagnostics while replacing all checker-supplied diagnostics with
+// postDenialMessage.
 func postDenialMessageFor(name, msg string) string {
 	switch msg {
 	case fmt.Sprintf("guardrail_unavailable: %q", name),
 		fmt.Sprintf("guardrail_misconfigured: %q", name),
-		"guardrail_unavailable: could not snapshot guardrail input":
+		"guardrail_unavailable: could not snapshot guardrail input",
+		fmt.Sprintf(`external guardrail %q: "judges" must be %q or %q`, name, JudgesSays, JudgesShape),
+		fmt.Sprintf(`futureagi guardrail %q: "judges" must be %q or %q`, name, JudgesSays, JudgesShape),
+		fmt.Sprintf(`webhook guardrail %q: "judges" must be %q or %q`, name, JudgesSays, JudgesShape):
 		return msg
 	default:
+		if isBuiltInValidationMessage(name, msg) {
+			return msg
+		}
 		return postDenialMessage
 	}
 }

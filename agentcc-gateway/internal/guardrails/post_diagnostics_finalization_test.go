@@ -230,19 +230,39 @@ func TestPostDenialMessageForExactClassificationOnly(t *testing.T) {
 		`guardrail_unavailable: "check"`,
 		`guardrail_misconfigured: "check"`,
 		"guardrail_unavailable: could not snapshot guardrail input",
+		`external guardrail "check": "judges" must be "says" or "shape"`,
+		`futureagi guardrail "check": "judges" must be "says" or "shape"`,
+		`webhook guardrail "check": "judges" must be "says" or "shape"`,
 	} {
 		if got := postDenialMessageFor(ruleName, preserved); got != preserved {
 			t.Fatalf("postDenialMessageFor(%q, %q) = %q, want preserved", ruleName, preserved, got)
+		}
+	}
+	for _, preserved := range []string{
+		"Validation failed: matched deny pattern: (?i)drop table",
+		"Validation failed: message 0 exceeds max length (50 > 40); matched deny pattern: (?i)drop table",
+	} {
+		if got := postDenialMessageFor("input-validation", preserved); got != preserved {
+			t.Fatalf("postDenialMessageFor(input-validation, %q) = %q, want preserved", preserved, got)
+		}
+		if got := postDenialMessageFor(ruleName, preserved); got != postDenialMessage {
+			t.Fatalf("postDenialMessageFor(%q, %q) = %q, want %q", ruleName, preserved, got, postDenialMessage)
 		}
 	}
 	for _, replaced := range []string{
 		"guardrail_unavailable: extra-checker-detail",
 		"guardrail_misconfigured: extra-checker-detail",
 		`guardrail_unavailable: "other"`,
+		`webhook guardrail "other": "judges" must be "says" or "shape"`,
+		`webhook guardrail "check": "judges" must be "says" or "shape" extra`,
+		"Validation failed: arbitrary-detail",
 		"detailed-block-quote",
 	} {
 		if got := postDenialMessageFor(ruleName, replaced); got != postDenialMessage {
 			t.Fatalf("postDenialMessageFor(%q, %q) = %q, want %q", ruleName, replaced, got, postDenialMessage)
 		}
+	}
+	if got := postDenialMessageFor("input-validation", "Validation failed: arbitrary-detail"); got != postDenialMessage {
+		t.Fatalf("postDenialMessageFor(input-validation, arbitrary) = %q, want %q", got, postDenialMessage)
 	}
 }
