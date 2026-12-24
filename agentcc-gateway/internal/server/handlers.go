@@ -1763,7 +1763,7 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 		h.failChat(w, rc, h.routeRefusal(ctx, rc, errMultipleChoicesUnsupported(rc.Provider)))
 		return
 	}
-	if apiErr := capbudget.QualifyCapChat(rc, h.Deps().Prices, int(math.Round(h.managedMarkupPercent*100)), 4096); apiErr != nil {
+	if apiErr := capbudget.QualifyCapChat(rc, h.capPrices(rc), int(math.Round(h.managedMarkupPercent*100)), 4096); apiErr != nil {
 		h.failChat(w, rc, h.routeRefusal(ctx, rc, apiErr))
 		return
 	}

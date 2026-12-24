@@ -12,14 +12,11 @@ import (
 
 // OwnedLiability normalizes the attempt once for the shared liability table.
 // The cost plugin and journal snapshots both use this function; recovery consumes the saved
-// resolution, or the same table's full hold when dispatch never returned.
+// resolution, or the same table's amount without usage when dispatch never returned.
 func OwnedLiability(a *models.Attempt, u *models.Usage, card models.PriceCard, markupBps int) (billing.Liability, *models.InclusiveAttempt) {
-	hold := int64(0)
-	if a.Pricing != nil {
-		hold = a.Pricing.HoldMicros
-		if card.Inclusive != nil {
-			hold = a.Pricing.InclusiveHoldMicros
-		}
+	hold, owed := int64(0), a.Pricing.WithoutUsage()
+	if card.Inclusive != nil && a.Pricing != nil {
+		hold, owed = a.Pricing.InclusiveHoldMicros, a.Pricing.InclusiveWithoutUsage()
 	}
 	dispatched := !a.NeverSent()
 	evidence := ownedBillingEvidence(a, u)
@@ -58,7 +55,7 @@ func OwnedLiability(a *models.Attempt, u *models.Usage, card models.PriceCard, m
 			reported = &billing.Liability{UpstreamMicros: up, BilledMicros: billed}
 		}
 	}
-	result := billing.ResolveLiability(dispatched, a.ProviderRejected, evidence, reported, hold)
+	result := billing.ResolveLiability(dispatched, a.ProviderRejected, evidence, reported, owed)
 	if receipt != nil {
 		receipt.UpstreamMicros, receipt.BilledMicros, receipt.Estimated = result.UpstreamMicros, result.BilledMicros, result.Estimated
 		if result.Estimated {

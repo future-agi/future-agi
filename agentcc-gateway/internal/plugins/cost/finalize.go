@@ -195,6 +195,9 @@ func (p *Plugin) priceAttempt(rc *models.RequestContext, a *models.Attempt, serv
 		var card models.PriceCard
 		card, listSource = p.cardFor(rc, a, serving, c.managed, usage)
 		ok = p.priceTokens(rc, &priced, usage, card, listSource, reported, &c)
+		if !ok && listSource == models.CostSourceCatalog && card.BeyondText() {
+			listSource = models.CostSourceUnpriced // the gateway's own table lacks the model: the second list may have it
+		}
 	}
 	if c.priced = ok; !ok {
 		c.upstream, c.billed, c.landed, c.source = 0, 0, 0, models.CostSourceUnpriced
@@ -356,7 +359,7 @@ func (p *Plugin) priceBYOKModelDBOrOrg(rc *models.RequestContext, a *models.Atte
 
 	if (source == models.CostSourceModelDB || source == models.CostSourceUnpriced || source == "") && (card.Source == models.PriceSourceModelDB || card.Source == "") {
 		for _, model := range candidates {
-			if cost, ok := db.CalculateProviderCostAt(model, a.Provider, table, usage.PromptTokens, usage.CompletionTokens, opts, billingTime(rc)); ok {
+			if cost, ok := p.pricer().ownKeyDB(db, a.Provider, model, endpointID(rc, a)).CalculateProviderCostAt(model, a.Provider, table, usage.PromptTokens, usage.CompletionTokens, opts, billingTime(rc)); ok {
 				return cost * p.aliasFactor(rc), true, true
 			}
 		}

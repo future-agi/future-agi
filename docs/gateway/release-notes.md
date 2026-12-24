@@ -477,6 +477,21 @@ Proof: `TestResponses_BackgroundTrueRefusedWhenUnsupported`,
 **Who notices:** a caller that sends background requests to Groq. **What to
 do:** send them without `background`.
 
+### A streamed response is stored also when the client leaves at its end
+
+- `GET /v1/responses/{id}` now finds a streamed response also when the client
+  closed the connection as soon as it had `response.completed`, or when the
+  connection broke right before that event. Before, it answered 404, although
+  the response was complete and had been charged.
+- A stream that was cut earlier is still not stored, and neither is an answer
+  that a check refused or that was asked for with `store: false`.
+
+Proof: `TestResponsesStream_StoresTheWholeAnswerOfAClientThatLeft`,
+`TestResponsesStream_DoesNotStoreARefusedAnswerOfAClientThatLeft`.
+
+**Who notices:** clients that close the stream at its last event and read the
+response later. **What to do:** nothing.
+
 ### The config history loads in pages
 
 - **Config history** in the console shows the newest 20 versions, and **Load
@@ -493,6 +508,43 @@ Proof: `agentcc/tests/test_org_config_list_pages.py`,
 faster. A script that sent `limit` to this endpoint now gets that many
 versions, or a 400 above 100; it was ignored before. **What to do:** such a
 script must follow `next_before_version`, or leave `limit` out.
+
+### Background responses finish, and responses continue on every replica, with Redis
+
+- With Redis, `GET /v1/responses/{id}` of a background response asks the
+  provider until the answer is final, on every replica. It answered `queued`
+  until the record ended.
+- `previous_response_id` works on every replica. It worked only on the replica
+  that made the response, also after the response was deleted. A deleted
+  response can no longer be continued.
+- The provider is asked only with the provider settings that made the response.
+  After a change of the key, the URL or the headers, a `GET` of a response
+  whose final answer is not stored answers 409 `response_provider_changed`.
+- A final background answer over 4 MiB is not stored in Redis. Each `GET` asks
+  the provider for it again and returns it whole, up to 10 MiB; a larger one
+  answers 502. It can be read as long as the provider keeps it, and at most 24
+  hours after the request. The 409 above applies to it also after a first read.
+- Stored responses are kept in Redis only, not also in the memory of the
+  gateway.
+- Responses stored before the update can still be read. An unfinished one stays
+  `queued` until it expires, and none of them can be continued:
+  `previous_response_id` answers 404 `response_not_found`.
+- While old and new gateways run side by side in a rolling update,
+  `previous_response_id` answers 404 for a response that the other version
+  made. A background response that an old gateway made stays `queued`, also on a
+  new gateway.
+
+Proof: `TestBackgroundResponse_AnyReplicaReadsTheFinishedAnswer`,
+`TestBackgroundResponse_ChangedProviderIsNotPolled`,
+`TestBackgroundResponse_DeleteDuringAReadWins`,
+`TestStoredResponse_ContinuesOnAnyReplicaUntilDeleted`,
+`TestStoredResponse_FromAnEarlierVersion`,
+`TestLargeBackgroundAnswer_IsReturnedWholeAndNotStored`.
+
+**Who notices:** installs with Redis that use background responses or
+`previous_response_id`. **What to do:** update when few background responses are
+open. After the last old gateway has stopped, send unfinished background
+requests and the first request of a conversation again.
 
 ### A config rollback reaches the gateway
 
@@ -1057,6 +1109,64 @@ Proof: `agentcc/tests/test_analytics_chart_window.py`,
 no `granularity` a bucket is one hour, so the longest window is about 83
 days. **What to do:** pass `granularity=day` for a longer window.
 
+### An MCP server's token that you save in the console goes into the credential vault
+
+- `update-mcp-server`, which the console's server dialog uses, stores a new
+  token or API key in the MCP credential vault. The org config keeps only a
+  reference.
+- A save without a token keeps the stored one. `auth: {"type": "none"}` and
+  `remove-mcp-server` revoke it.
+- A save that gives the server another scheme, host or port needs the token
+  again. Without it, the answer is 400 and nothing is saved.
+- A new or changed server URL must be an absolute `http` or `https` URL without
+  a user name or password. Other values answer 400.
+- A save that is refused stores no token. Without a usable
+  `INTEGRATION_ENCRYPTION_KEY` a save with a token answers 400. With
+  `ENV_TYPE=local` and no key, the save answers 200, but the token cannot be read
+  after a restart: set the key.
+- A token that an org config already holds moves to the vault when someone saves
+  that server. No migration moves the others.
+
+Proof: `agentcc/tests/test_mcp_console_server_token.py`,
+`agentcc/tests/test_mcp_migrate_secrets_command.py`.
+
+**Who notices:** an organization with an MCP server that uses a token or an API
+key. **What to do:** first upgrade the gateway, the backend and its workers to a
+release that has this change and the one in "MCP: tool pins and shared credential
+removals run every minute". When all of them run it, do these steps once, on
+self-hosted installations too (U25):
+
+1. Run `python manage.py agentcc_mcp_migrate_secrets` without a flag. It writes
+   nothing. It prints the date that it uses as "before the vault", and how many
+   organizations it would open. It also prints a line for each organization that
+   had MCP servers before the vault and is not opened, because none of its servers
+   now matches one of those: its id and its number of servers.
+2. Decide about the access. `--apply` moves the tokens. It also sets
+   `mcp.access.default: allow` for each organization that still has an MCP server
+   from before the vault and states no default, also when it holds no token. A key
+   can then use the organization's own MCP servers on `/mcp` without a virtual
+   server. A server counts as from before the vault when its URL is the same, also
+   under a new id, or when it has the same id with the same scheme, host and port.
+   A server without a readable URL does not count. An organization whose servers
+   were all added later is not opened. To allow access there, set
+   `mcp.access.default` yourself.
+3. Run it with `--apply`, then with `--check`. To move the tokens and open
+   nothing, add `--servers-before 2020-01-01T00:00:00+00:00` to both. `--check`
+   without that date still fails and asks for the access default. Do not run
+   `--apply` without the date to make it pass.
+
+The output for all organizations has no server names: `--check` prints the number of
+tokens in each config version, and `--apply` prints only the kind of a refusal. Add
+`--org ORGANIZATION_ID` to see the paths and the full text for one organization.
+An organization that cannot be migrated is reported and stays as it was; the others
+are migrated. If the run for all organizations prints `DataError`, and with `--org`
+the text says "value too long", a server id in one of its config versions has more
+than 64 characters. Old versions count too, so a shorter id in the active version is
+not enough.
+
+**During the upgrade and after a rollback:** a save on an older backend, without a
+token, drops the server's reference and its token. Enter the token again there.
+
 ### Analytics and log pages: a query ends after 60 seconds
 
 Each database query of the gateway's Analytics, Logs and Sessions pages, and of
@@ -1091,6 +1201,50 @@ do:** parse the whole answer as one array. With `jq`, read `.[]`.
 Proof: `test_export_json`, `test_agentcc_export_json_streams_one_array`,
 `TestErrorMessageScrubbedAndCut`, `test_oversized_fields_clamp_or_drop_and_model_str`.
 
+### A low credit balance sends an email by default
+
+- Owners and admins of an organization get an email when its credit balance
+  falls below 20% of the last top-up, or of the last credit grant when it never
+  topped up. Before, no email was sent until an admin set a level.
+- An admin can set an own level or turn the email off in Settings > Billing. A
+  level that is already set stays as it is.
+- One email goes out for each time the balance is low. The next one can come
+  after the balance was back at the level.
+- With auto-reload on, the default email is sent only if the reload does not
+  come in time: today's limit is used up, a charge failed, auto-reload was
+  turned off, or the balance fell to half of the reload level. An own level
+  sends its email at once.
+- An organization that is already below its level at the update gets one email
+  with its next paid call.
+- `/agentcc/managed-credits/settings/` has the new field
+  `low_balance_alert_enabled`, and its answer has `low_balance_default_usd`. A
+  client that sends only the old fields works as before, but an empty level now
+  means the default, not "no email".
+
+Proof: `ee/usage/tests/test_low_balance_alerts.py`,
+`test_settings_api_carries_default_own_level_and_off`.
+
+**Who notices:** an organization that spends credits and never set a level. Its
+first email comes when the balance is below the default level.
+**What to do:** nothing, or choose another level. A self-hosted install needs
+email delivery set up.
+
+### Request metadata: names up to 64 characters, values up to 8 KiB
+
+- A metadata name longer than 64 characters, or a value larger than 8 KiB,
+  answers 400 `invalid_metadata`, in the `x-agentcc-metadata` header and in
+  the body's `metadata` field. A value that is not a string counts by the
+  size of its JSON text. The limit of 64 names in all is as before.
+- The agent context object under `metadata.agent` or `metadata.omega` is not
+  held to the value limit.
+
+Proof: `internal/server`
+`TestEnforceCallerMetadataLimits_KeyLengthAndValueSize`.
+
+**Who notices:** a caller that sends a longer name, or a whole document as a
+metadata value. **What to do:** shorten the name, and send long content in the
+request itself.
+
 ### A saved request names the provider that failed
 
 - When the host of a provider does not resolve and a model fallback answers, the
@@ -1109,22 +1263,6 @@ Proof: `TestFallbackNamesTheProviderThatCouldNotBeSetUp`,
 **Who notices:** an organization with a fallback: `attempt_count` of such a
 request is 2, not 1. A program that reads the CSV file by position and has
 custom properties: their columns move by one. **What to do:** read those by name.
-
-### Request metadata: names up to 64 characters, values up to 8 KiB
-
-- A metadata name longer than 64 characters, or a value larger than 8 KiB,
-  answers 400 `invalid_metadata`, in the `x-agentcc-metadata` header and in
-  the body's `metadata` field. A value that is not a string counts by the
-  size of its JSON text. The limit of 64 names in all is as before.
-- The agent context object under `metadata.agent` or `metadata.omega` is not
-  held to the value limit.
-
-Proof: `internal/server`
-`TestEnforceCallerMetadataLimits_KeyLengthAndValueSize`.
-
-**Who notices:** a caller that sends a longer name, or a whole document as a
-metadata value. **What to do:** shorten the name, and send long content in the
-request itself.
 
 ### Evaluations and prompt runs stop when the gateway refuses them for an organization rule
 
@@ -1875,6 +2013,33 @@ do:** look for the ERROR line `the org configs are too large to load`, which
 names the size, the limit and the setting. Then raise the setting together with
 the gateway's memory, or make the configs smaller.
 
+### Try a tool runs your organization's tools
+
+"Try a tool" on Connectors, and the MCP playground, refused every run. They
+now run one of your organization's own tools through the gateway.
+
+- **A run is a real call.** It can change data. The console sends it once and
+  never repeats it.
+- **It runs as an organization admin, not as one of your keys.** So a key's own
+  tool limits do not apply. Your organization's access rules, approvals and
+  guardrails do. A tool of a catalog connector runs through that connector's
+  own virtual server.
+- **Only organization Owners and Admins can run a tool.** Each run is in the
+  audit log as `mcp_tool.run_started`, with the user, the server and the tool.
+  The entry never holds the arguments or the result.
+- **A lost answer is not called a failure.** After a timeout or a lost
+  connection the page says "The tool may still have run. Check before you try
+  again."
+- **An older gateway may not support this.** When the gateway cannot run a tool
+  for one organization, the page says to update it, and no tool runs.
+
+Proof: `futureagi/agentcc/tests/test_mcp_tool_test_api.py` and
+`frontend/src/sections/gateway/mcp/playground/toolRun.test.tsx`.
+
+**Who notices:** an Owner or Admin who uses Try a tool, and a script that calls
+`POST /agentcc/gateways/{id}/test-mcp-tool/`: it had 400 for each call, and a
+Member now gets 403. **What to do:** check what a tool does before you run it.
+
 ### MCP tool-span content capture
 
 Full-content capture exports tool inputs and outputs to your organization's
@@ -2062,6 +2227,98 @@ with CAT-2 OFF or ON. Direct IDs and fallbacks cannot enable them. Their existin
 own-key routes remain available under the same policy and pricing. Image/music
 activation and CAT-2's five-piece ON requirement are unchanged; router exclusion
 is an additional integration requirement, not a replacement for any piece.
+
+### Managed models from OpenRouter stay available with its current price list
+
+OpenRouter's price list now has more price lines, and prices that depend on the
+size of the prompt or the time of day. The gateway knew neither. After a refresh
+of the list it offered no managed Claude or Grok model, and about half of the
+OpenAI models.
+
+- **The new lines are read:** one-hour cache writes, audio input and output,
+  cached audio, image input tokens and image output.
+- **A price for a long prompt or a time of day is used.** The credit hold takes
+  the dearest input and output price that the prompt can reach. Cache writes are
+  still held at the normal input price. A short text prompt is held as before,
+  unless the price depends on the time of day.
+- **The final charge on credits** has three cases:
+  1. The provider reports the cost: the same as before.
+  2. The call was sent and no usage came back, or the gateway stopped before the
+     answer: the same as before. The normal text prices apply, not the higher
+     hold.
+  3. The answer has token counts but no cost: the provider's price for the
+     counted prompt and the time of day. For a long prompt this is higher than
+     before, and it is the provider's real price. An endpoint with its own price
+     is charged at that price, as before.
+- **On an own key**, a budget estimate and a recorded cost use the price for a
+  long prompt or a time of day too, where OpenRouter lists one. More models have
+  a price now, so budgets and cost caps work with them. A short prompt costs what
+  it did, except where the price depends on the time of day:
+  `deepseek/deepseek-v4-pro-0813` was recorded at the peak price at any time, and
+  outside the peak it now costs half.
+- **On an own OpenRouter key, a call can meet a limit earlier than before** in two
+  cases:
+
+  - The gateway counts the prompt above the provider's limit for long prompts.
+    The estimate is then the higher price that OpenRouter charges for it.
+    Example: `openai/gpt-6.2-cyber`, a prompt that the gateway counts at 300,000
+    tokens and 1,000 output tokens: $24.30, before $12.20. At 195,000 tokens it
+    stays $8.00.
+  - The gateway had no price for the model before. Its estimate was zero and is
+    now the real price, also for a short prompt. On OpenRouter's list
+    of 23 December 2026 this is for 44 models, 30 of them Claude models. Example:
+    `anthropic/claude-opus-5.6`, a prompt of 100 tokens and 1,000 output tokens,
+    with $0.01 left in a budget of the gateway's config file. The call was
+    served, and is now refused at $0.0204.
+
+  What can refuse such a call:
+
+  - With default settings, a blocking organization budget still serves such a
+    call when it is alone. A further call beside it can get a 429
+    `budget_throttled` earlier than before, with a request to retry.
+  - A budget in the gateway's own config file compares the estimate of one call
+    with the limit, so it can refuse a call that it served before. For a model
+    that had no price before, with default settings, only such a budget can refuse
+    a call that is alone.
+  - For long prompts, a run budget, a cost cap of a call and
+    `budgets.admission_estimate` do the same. For a model without a price they
+    refused every call before, unless `routing.agents.unpriced_under_cap` was
+    `allow` for the first two. Now they compare its real price with the limit.
+  - When a budget in the config file refuses such a call, the gateway's log
+    states the estimate and the prompt tokens (`budget: call refused`).
+
+- **An organization with its own OpenRouter key sees higher and correct image
+  costs in its budgets after the update.** This is for the image endpoint and
+  three Gemini image models, while the gateway uses its bundled price list. It
+  took OpenRouter's price per token as the price of a whole image: 10 images of
+  `google/gemini-3-pro-image` counted as $0.00002, and now count as $1.34. A
+  prepaid key is charged this price too, and a budget can refuse such a call
+  earlier.
+- **A prepaid key on the organization's own OpenRouter provider** reserves the
+  normal price of a call to a Gemini model with such a price per token. With the
+  bundled price list it reserved almost nothing.
+- **With credits on, audio input is reserved at the text price.** The final
+  charge is the real cost, so a nearly empty balance can go below zero.
+- **A price line that the gateway does not know no longer removes a model.** The
+  gateway writes one warning for each refresh, with the names of the lines. A
+  model whose only charge is such a line is not offered, and is never free.
+- **A missing or unreadable price still means no price**, so the model is not
+  offered.
+- **Gemini** still needs `managed.catalogue_families: [cat2]`. With it, the
+  models with a long-prompt price or an image output price are available too.
+- A model from another managed source with a price for long prompts is now
+  offered too.
+- The public price feed still leaves out models with more than one price, and
+  models with a line that the gateway does not know.
+
+**Who notices:** whoever runs a gateway with managed models from OpenRouter.
+**What to do:** nothing, except for one case. You have a limit under `budgets:`
+in the gateway's config file, and your callers send prompts that the gateway
+counts above the provider's limit for long prompts, or use a model that had no
+price before. Then compare your limit with the provider's price for such a
+call. The first start after the
+upgrade does not use the saved price list of the earlier version. It uses the
+bundled list until the first refresh.
 
 ### Managed accounting and availability
 

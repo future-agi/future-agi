@@ -1,0 +1,16 @@
+case_key: retell_existing_chat
+name: Retell connected chat agent
+tiers:
+- full
+source:
+  kind: provider
+agent:
+  connector: retell_chat
+  mode: connect_only
+  credentials:
+  - retell
+  config:
+    agent_id: agent_2746d35cb5a1875694167c7d71
+authorization: provider_test
+expect:
+  outcome: completed
