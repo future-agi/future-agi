@@ -69,8 +69,8 @@ func TestTriggerWorkerRetries(t *testing.T) {
 		}
 	}
 	page, err := s.Deliveries(context.Background(), scope, sub.ID, "", 0)
-	if err != nil || len(page.Items) != 1 || page.Items[0].Status != "failed" || page.Items[0].Error != "receiver_unavailable" {
-		t.Fatalf("receipt=%+v %v", page, err)
+	if err != nil || len(page.Items) != 0 || page.WaitingCount != 1 || page.Waiting[0].Error != "receiver_unavailable" || !page.Waiting[0].NextAttemptAt.Equal(start.Add(2*time.Minute)) {
+		t.Fatalf("waiting=%+v %v", page, err)
 	}
 }
 func TestTriggerWorkerRunID(t *testing.T) {
@@ -359,7 +359,7 @@ func TestTriggerWorkerConcurrentClaims(t *testing.T) {
 func TestTriggerWorkerDeadlineAndCancelledSend(t *testing.T) {
 	w, s, _, scope, sub, now, sent := workerFixture(t, 202)
 	enqueueWorker(t, s, scope)
-	*now = now.Add(120 * time.Second)
+	*now = now.Add(deliveryWindow + deliveryGrace)
 	workerStep(t, w, scope.Org, true)
 	page, _ := s.Deliveries(context.Background(), scope, sub.ID, "", 0)
 	if len(*sent) != 0 || len(page.Items) != 1 || page.Items[0].Error != "delivery_expired" {
@@ -431,7 +431,7 @@ func TestTriggerWorkerTerminalAndSafeFailures(t *testing.T) {
 		workerStep(t, w, scope.Org, true)
 	}
 	page, _ = s.Deliveries(context.Background(), scope, sub.ID, "", 0)
-	if len(*sent) != 0 || len(page.Items) != 1 || page.Items[0].Error != "signing_unavailable" {
+	if len(*sent) != 0 || page.WaitingCount != 1 || page.Waiting[0].Error != "signing_unavailable" {
 		t.Fatalf("unsafe signing failure=%+v", page)
 	}
 }

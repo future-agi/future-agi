@@ -47,6 +47,11 @@ func (w *Worker) claim(ctx context.Context, org string) (Job, bool, error) {
 		}
 		sort.Slice(ids, func(i, j int) bool {
 			a, b := state.Jobs[ids[i]], state.Jobs[ids[j]]
+			// A new event does not queue behind those that wait for a receiver
+			// which may still be away.
+			if a.waits() != b.waits() {
+				return b.waits()
+			}
 			if a.DueAt.Equal(b.DueAt) {
 				return ids[i] < ids[j]
 			}
@@ -58,6 +63,10 @@ func (w *Worker) claim(ctx context.Context, org string) (Job, bool, error) {
 		}
 		claimed.Lease, claimed.LeaseUntil = rand.Text(), now.Add(20*time.Second)
 		claimed.Attempts++
+		if due, ok := claimed.next(now); ok && claimed.waits() {
+			// A worker that dies in this attempt has used up its slot.
+			claimed.DueAt = due
+		}
 		state.Jobs[claimed.ID] = claimed
 		found = true
 		return nil
@@ -98,6 +107,10 @@ func (w *Worker) attempt(ctx context.Context, job Job) (AttemptResult, bool) {
 	}
 	if _, eventErr := subscriptionFilter(nil, events, r.DTO.Event); eventErr != nil || !sameDeliveryBinding(r.Binding, b) {
 		return AttemptResult{Code: "binding_revoked"}, true
+	}
+	job, err = w.Service.sealedBody(ctx, job)
+	if err != nil {
+		return AttemptResult{Retry: true, Code: "delivery_unavailable"}, false
 	}
 	body, err := w.Service.OpenJob(job)
 	if err != nil {
@@ -147,7 +160,7 @@ func (w *Worker) Step(ctx context.Context, org string) (bool, error) {
 	result := AttemptResult{Code: "delivery_expired"}
 	rejected := false
 	remaining := job.Deadline.Sub(w.Service.now())
-	if remaining > 0 && job.Attempts <= 4 {
+	if remaining > 0 && job.Attempts <= maxAttempts {
 		if remaining > 10*time.Second {
 			remaining = 10 * time.Second
 		}
@@ -160,17 +173,8 @@ func (w *Worker) Step(ctx context.Context, org string) (bool, error) {
 		return true, ctx.Err()
 	}
 	if result.Retry {
-		if due, ok := NextAttempt(job.StartedAt, job.Attempts, w.Service.now()); ok && due.Before(job.Deadline) {
-			err = w.Service.Update(ctx, org, func(state *State) error {
-				j, ok := state.Jobs[job.ID]
-				if !ok || j.Lease != job.Lease || !w.Service.now().Before(j.LeaseUntil) {
-					return &Error{409, "lease_lost"}
-				}
-				j.DueAt, j.Lease, j.LeaseUntil = due, "", time.Time{}
-				state.Jobs[j.ID] = j
-				return nil
-			})
-			return true, err
+		if due, ok := job.next(w.Service.now()); ok {
+			return true, w.Service.wait(ctx, job, due, result.Code)
 		}
 	}
 	receipt := Delivery{Status: "failed", Error: result.Code}
@@ -302,7 +306,7 @@ func (s *Service) Test(ctx context.Context, scope Scope, id string) (string, err
 	if err != nil {
 		return "", unavailable
 	}
-	sealed, err := s.Codec.Seal(triggerStatePurpose, raw, 3*time.Minute)
+	sealed, err := s.Codec.Seal(triggerStatePurpose, raw, testDeliveryWindow+sealGrace)
 	if err != nil {
 		return "", unavailable
 	}
@@ -314,7 +318,7 @@ func (s *Service) Test(ctx context.Context, scope Scope, id string) (string, err
 		if !current.DTO.Enabled || current.Version != r.Version {
 			return &Error{409, "trigger_conflict"}
 		}
-		state.Jobs[jobID] = Job{ID: jobID, SubscriptionID: id, Org: scope.Org, Agent: scope.Agent, Version: r.Version, Sealed: sealed, StartedAt: at, DueAt: at, Deadline: at.Add(120 * time.Second)}
+		state.Jobs[jobID] = Job{ID: jobID, SubscriptionID: id, Org: scope.Org, Agent: scope.Agent, Version: r.Version, Sealed: sealed, StartedAt: at, DueAt: at, Deadline: at.Add(testDeliveryWindow)}
 		return nil
 	})
 	if err != nil {

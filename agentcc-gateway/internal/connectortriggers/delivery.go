@@ -121,16 +121,3 @@ func (s *Sender) Send(ctx context.Context, destination, subscription, delivery s
 	}
 	return AttemptResult{Code: "receiver_refused"}
 }
-
-// NextAttempt calculates the next due time, not a durable retry reservation.
-// Initial dispatch is at start; completed counts the attempts already made.
-func NextAttempt(start time.Time, completed int, now time.Time) (time.Time, bool) {
-	if completed < 1 || completed >= 4 || !now.Before(start.Add(120*time.Second)) {
-		return time.Time{}, false
-	}
-	next := start.Add([]time.Duration{0, time.Second, 5 * time.Second, 30 * time.Second}[completed])
-	if next.Before(now) {
-		next = now
-	}
-	return next, true
-}

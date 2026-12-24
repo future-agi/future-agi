@@ -9,9 +9,12 @@ from datetime import timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
+import requests
 from django.core.cache import cache
 from django.test import Client
 from django.utils import timezone
+from urllib3 import HTTPConnectionPool
+from urllib3.exceptions import MaxRetryError, NewConnectionError
 
 from accounts.models import Organization
 from accounts.models.workspace import Workspace
@@ -610,6 +613,129 @@ def test_delivery_receiver_fails_closed_when_dispatch_unconfigured_or_unavailabl
     finally:
         ee_server.shutdown()
         ee_server.server_close()
+
+
+def _post_delivery(org, delivery_id: str, *, now: int | None = None):
+    payload = json.dumps(
+        {
+            "event": "new_email",
+            "connectorId": "gmail-personal",
+            "occurredAt": "2026-12-19T20:10:00Z",
+            "data": {"id": "msg-late"},
+        }
+    ).encode("utf-8")
+    headers = {
+        name.removeprefix("HTTP_").replace("_", "-"): value
+        for name, value in _signed_headers(
+            org_id=str(org.pk),
+            agent_id="agent-late",
+            delivery_id=delivery_id,
+            raw_body=payload,
+            timestamp=now,
+        ).items()
+    }
+    return deliveries.verify_and_accept_delivery(
+        org_id=str(org.pk),
+        agent_id="agent-late",
+        headers=headers,
+        raw_body=payload,
+        now=now,
+    )
+
+
+def _answer(status: int, body: object = None) -> requests.Response:
+    resp = requests.Response()
+    resp.status_code = status
+    resp._content = json.dumps(body).encode()
+    return resp
+
+
+def _dispatches(monkeypatch, *answers) -> list[str]:
+    """Answer the dispatches in turn; returns the keys they were sent with."""
+    keys: list[str] = []
+    left = list(answers)
+
+    def post(url, *, headers, **_):
+        keys.append(headers["Idempotency-Key"])
+        answer = left.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setenv("OMEGA_EE_INTERNAL_URL", "http://agent-server.example")
+    monkeypatch.setenv("OMEGA_EE_INTERNAL_TOKEN", "late-answer-token")
+    monkeypatch.setattr(deliveries.requests, "post", post)
+    return keys
+
+
+IN_PROGRESS = {"error": {"code": "idempotency_key_in_progress", "message": "running"}}
+
+
+def test_a_late_answer_is_asked_for_again_with_the_same_key(monkeypatch):
+    """A dispatch that takes longer than the timeout still starts one run only."""
+    org = _make_org_with_gmail("Late Answer Org")
+    keys = _dispatches(
+        monkeypatch,
+        requests.ReadTimeout("no answer"),
+        _answer(409, IN_PROGRESS),
+        _answer(201, {"runId": "run-late"}),
+    )
+    first = _post_delivery(org, "deliv-late")
+    second = _post_delivery(org, "deliv-late")
+    third = _post_delivery(org, "deliv-late")
+    assert (first.status, first.body["error"]) == (503, "dispatch_unavailable")
+    assert (second.status, second.body["error"]) == (503, "dispatch_in_progress")
+    assert (third.status, third.body["runId"]) == (202, "run-late")
+    assert len(keys) == 3 and len(set(keys)) == 1
+    again = _post_delivery(org, "deliv-late")
+    assert again.duplicate is True and len(keys) == 3
+
+
+@pytest.mark.parametrize(
+    "refusal", [{"error": {"code": "conflict"}}, {"error": "conflict"}, None]
+)
+def test_another_conflict_stays_a_refusal(monkeypatch, refusal):
+    org = _make_org_with_gmail("Conflict Org")
+    _dispatches(monkeypatch, _answer(409, refusal))
+    outcome = _post_delivery(org, "deliv-conflict")
+    assert (outcome.status, outcome.body["error"]) == (409, "dispatch_rejected")
+
+
+def _refused_connection() -> requests.ConnectionError:
+    pool = HTTPConnectionPool("agent-server.example")
+    return requests.ConnectionError(
+        MaxRetryError(pool, "/", NewConnectionError(pool, "refused"))
+    )
+
+
+@pytest.mark.parametrize(
+    ("answers", "sent_again"),
+    [
+        # Nothing can have started: it is sent for as long as the gateway asks.
+        ([_refused_connection()], True),
+        ([requests.ConnectTimeout("no connection")], True),
+        ([_answer(503)], True),
+        # A run may have started, and its key is forgotten by now.
+        ([requests.ReadTimeout("no answer")], False),
+        ([requests.ConnectionError("connection reset")], False),
+        ([_answer(504)], False),
+        ([requests.ReadTimeout("no answer"), _refused_connection()], False),
+    ],
+)
+def test_an_unanswered_dispatch_is_not_repeated_after_a_day(
+    monkeypatch, answers, sent_again
+):
+    org = _make_org_with_gmail("Unanswered Org")
+    keys = _dispatches(monkeypatch, *answers, _answer(201, {"runId": "run-day"}))
+    start = int(time.time())
+    for _ in answers:
+        assert _post_delivery(org, "deliv-day", now=start).status == 503
+    outcome = _post_delivery(org, "deliv-day", now=start + 24 * 3600)
+    if sent_again:
+        assert (outcome.status, outcome.body["runId"]) == (202, "run-day")
+    else:
+        assert (outcome.status, outcome.body["error"]) == (409, "outcome_unknown")
+    assert len(keys) == len(answers) + (1 if sent_again else 0)
 
 
 def test_dispatch_delivery_sends_omega_ee_wire_headers_and_prefers_os_api_key(

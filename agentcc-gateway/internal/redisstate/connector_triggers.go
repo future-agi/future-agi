@@ -98,6 +98,49 @@ func (s *ConnectorTriggerStore) CompareSwap(ctx context.Context, org string, old
 	return changed, err
 }
 
+func (s *ConnectorTriggerStore) bodyKey(org, id string) string {
+	digest := sha256.Sum256([]byte(org))
+	return "ctr:" + base64.RawURLEncoding.EncodeToString([]byte(s.prefix)) + ":{" + hex.EncodeToString(digest[:]) + "}:body:" + id
+}
+
+// PutBody keeps the sealed body of an event that waits, for at most ttl.
+func (s *ConnectorTriggerStore) PutBody(ctx context.Context, org, id, sealed string, ttl time.Duration) error {
+	if id == "" || len(id) > 256 || sealed == "" || ttl <= 0 {
+		return errors.New("trigger body invalid")
+	}
+	return s.do(ctx, org, func(ctx context.Context, r redis.UniversalClient) error {
+		return r.Set(ctx, s.bodyKey(org, id), sealed, ttl).Err()
+	})
+}
+
+// GetBody returns the body kept under id, or "" when there is none.
+func (s *ConnectorTriggerStore) GetBody(ctx context.Context, org, id string) (string, error) {
+	var sealed string
+	err := s.do(ctx, org, func(ctx context.Context, r redis.UniversalClient) error {
+		value, err := r.Get(ctx, s.bodyKey(org, id)).Result()
+		if errors.Is(err, redis.Nil) {
+			return nil
+		}
+		sealed = value
+		return err
+	})
+	return sealed, err
+}
+
+// DeleteBodies forgets the bodies of events that no longer wait.
+func (s *ConnectorTriggerStore) DeleteBodies(ctx context.Context, org string, ids ...string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	keys := make([]string, len(ids))
+	for i, id := range ids {
+		keys[i] = s.bodyKey(org, id)
+	}
+	return s.do(ctx, org, func(ctx context.Context, r redis.UniversalClient) error {
+		return r.Unlink(ctx, keys...).Err()
+	})
+}
+
 // RecordOrg adds org to the durable connector-trigger org index so delivery
 // workers visit it across restarts and after connection revocation.
 func (s *ConnectorTriggerStore) RecordOrg(ctx context.Context, org string) error {

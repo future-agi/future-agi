@@ -7,6 +7,39 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### An event from a connected app waits while its receiver is away
+
+- The gateway keeps an accepted trigger event and sends it again until the
+  receiver takes it: after 1, 5 and 30 seconds, after 2, 5, 15 and 30 minutes,
+  then every hour up to 24 hours. Before, it gave the event up after 30 seconds.
+  A test event is still given up after two minutes.
+- Every attempt has the same delivery id. When only the answer was late, the
+  receiver answers for the run it has already started, and no second one starts.
+- At most 1,000 events and 32 MiB of sealed events of one organization wait. An
+  event over either limit is answered 503 `trigger_queue_full`, so that the
+  sending app knows that it has to send it again.
+- The list of a trigger's deliveries also names the events that wait
+  (`waiting`, `waitingCount`), with the reason of the last attempt and the time
+  of the next one, and says since when events were turned away (`turnedAway`). A
+  delivery says when the event came (`receivedAt`) and how often it was sent
+  (`attempts`).
+- The sealed body of an event that waits is kept in Redis until it is delivered
+  or given up, for a day at most. Records from before this version stay
+  readable.
+
+Proof: `TestTriggerEventOutlivesAnOutage`, `TestTriggerWaitsGrowForADay`,
+`TestTriggerQueueHasLimits`, `TestTriggerFullQueueCanBeWorkedOff`,
+`TestTriggerPageSaysWhatWaits`,
+`TestTriggerWaitingBodyLeavesTheSnapshot`,
+`test_a_late_answer_is_asked_for_again_with_the_same_key`,
+`test_an_unanswered_dispatch_is_not_repeated_after_a_day`.
+
+**Who notices:** organizations whose apps send events while the receiver is
+restarting or away. **What to do:** nothing. Update every gateway instance of
+one Redis: an older one gives up the events that wait, as it did before. A
+trigger that is changed or paused while events wait for it does not get them;
+they are listed as rejected.
+
 ### A webhook says when the cost of a request is not known
 
 - `cost` in the payload of a gateway webhook is now `null` when no price is
