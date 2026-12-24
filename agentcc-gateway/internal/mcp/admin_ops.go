@@ -354,6 +354,20 @@ func (s *Server) TestTool(ctx context.Context, toolName string, arguments map[st
 	return result
 }
 
+type testRunKey struct{}
+
+// WithTestRun marks an admin's request as a person's test run (the console's
+// Try a tool), which a virtual server's limits do not count. Only the admin
+// route sets it, for a request that asks for it; its other calls stay limited.
+func WithTestRun(r *http.Request) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), testRunKey{}, true))
+}
+
+func isTestRun(cc *CallContext) bool {
+	marked, _ := cc.Context().Value(testRunKey{}).(bool)
+	return marked && cc.Principal.Kind == PrincipalAdmin
+}
+
 // AdminTestTool is POST /-/mcp/test {org_id, vs?, name, arguments}: it runs
 // the full tools/call chain as principal admin:<org>, set before the chain
 // runs. The admin may call every org tool (the key ACL is lifted); every
@@ -368,6 +382,8 @@ func (s *Server) TestTool(ctx context.Context, toolName string, arguments map[st
 // org's virtual servers (else ErrUnknownVirtualServer), and the name is
 // resolved among its members' servers only, so a virtual server without the
 // tool's server answers tool not found before the chain runs.
+//
+// The route's optional test_run marks the request with WithTestRun first.
 func (s *Server) AdminTestTool(r *http.Request, orgID, vs, name string, args json.RawMessage) (TestToolResult, error) {
 	if vs != "" && !s.virtualServersEnabled {
 		return TestToolResult{}, ErrUnknownVirtualServer

@@ -215,6 +215,26 @@ Proof: `TestAFinishedBatchSaysUntilWhenItIsKept`, `TestARunningBatchHasNoExpiry`
 to do:** where Redis has little room, set the time back to `1h`. Use a new key for
 each batch that has to run.
 
+### Batch jobs in the console say how long results are kept, and why a batch ended
+
+- An ended job on Gateway settings > Batch jobs says until when its results can
+  be read. The Batch API card there has "Results kept", the time the gateway
+  keeps ended batches.
+- "Storage" is a sentence for each place, not only for memory: for Redis the card
+  showed the bare word.
+- A batch that the gateway ended early says why, for example that the gateway
+  stopped while it ran. One whose requests all failed says that. Before, both
+  read "Batch failed." and nothing else.
+- `GET /agentcc/gateways/{id}/config/` has `batch.result_retention_s`, and the
+  API contract of `get-batch` names `expires_at` and `error_code`, which the
+  gateway already sent.
+
+Proof: `BatchJobsTab.kept.test.jsx`,
+`test_config_read_passes_through_gateway_batch_settings`.
+
+**Who notices:** everyone who reads batch jobs in the console. **What to do:**
+nothing.
+
 ### Uploaded files and stored responses survive a restart without Redis
 
 - A gateway without Redis can keep files (`/v1/files`) and stored responses
@@ -1865,6 +1885,42 @@ Proof: `TestLogFlusher_NetworkGoesOnWhileAFlushEncodes`,
 `TestEncodeLogs_WritesTheBytesOfOneMarshal`,
 `TestLogFlusher_FlushAfterAFailureDoesNotRest`.
 
+### Credits, budgets and rate limits use Redis again by themselves after an outage
+
+When Redis fails, the gateway stops calling it. About 15 seconds after the
+failure, the next call tries Redis again. A check that only asked whether Redis
+is back, such as a metrics scrape, could use up that try. A gateway with few
+calls could then stay without Redis although it was back: calls with an API key
+got 503. Without key authentication this also happened with steady traffic: rate
+limits and budgets counted on each gateway alone. Now only a call that goes to
+Redis uses the try.
+
+While Redis does not answer, the one call that tries it can wait for
+`redis.timeout` (2 seconds by default). The other calls do not wait.
+
+Proof: `TestStoreAloneRecoversFromAnOutage`,
+`TestOneCallerProbesAfterTheCooldown`,
+`TestARefusingStoreIsTreatedAsOneThatIsAway`.
+
+**Who notices:** operators of a gateway with Redis. **What to do:** nothing. If
+Redis came back without its data, calls on prepaid keys are still refused until
+the gateway restarts. That is the same as before.
+
+### A caller's own time limit no longer counts as a Redis failure
+
+When Redis fails, the gateway stops calling it for a while. A call to Redis that
+its own caller ended, because the client went away or its time limit passed, no
+longer counts as such a failure. A Redis that does not answer in time still does.
+
+When Redis does not answer, the gateway can now stop calling it a little later
+than before.
+
+Proof: `TestCommandEndedByItsCallerDoesNotCount`, `TestTheStoresOwnLimitCounts`,
+`TestSilentRedisOpensTheBreaker`,
+`TestProbeEndedByItsCallerStillClosesTheBreaker`.
+
+**Who notices:** operators of a gateway with Redis. **What to do:** nothing.
+
 ### Revoking a key holds when the gateway breaks the connection
 
 When the gateway closed or reset the connection in the middle of its answer,
@@ -2205,6 +2261,8 @@ now run one of your organization's own tools through the gateway.
   tool limits do not apply. Your organization's access rules, approvals and
   guardrails do. A tool of a catalog connector runs through that connector's
   own virtual server.
+- **A run does not count against a virtual server's tool call limits.** A limit
+  of 0 still refuses it, and each run is in the call log.
 - **Only organization Owners and Admins can run a tool.** Each run is in the
   audit log as `mcp_tool.run_started`, with the user, the server and the tool.
   The entry never holds the arguments or the result.
@@ -2214,8 +2272,9 @@ now run one of your organization's own tools through the gateway.
 - **An older gateway may not support this.** When the gateway cannot run a tool
   for one organization, the page says to update it, and no tool runs.
 
-Proof: `futureagi/agentcc/tests/test_mcp_tool_test_api.py` and
-`frontend/src/sections/gateway/mcp/playground/toolRun.test.tsx`.
+Proof: `futureagi/agentcc/tests/test_mcp_tool_test_api.py`,
+`frontend/src/sections/gateway/mcp/playground/toolRun.test.tsx` and, for the
+limits, `TestTryAToolRunsBesideToolLimits`.
 
 **Who notices:** an Owner or Admin who uses Try a tool, and a script that calls
 `POST /agentcc/gateways/{id}/test-mcp-tool/`: it had 400 for each call, and a
@@ -2702,6 +2761,30 @@ and `TestCreditStore_Redis_HoldOfAQuietKeyComesBack` and
 `agentcc-gateway/internal/redisstate/credits_test.go`, with the
 `TestCreditStore_Redis_DeadHold` and `TestCreditStore_Redis_SeedDuringACall` tests
 there.
+
+### A credit hold ends with its call when Redis's answer is lost
+
+A call on Future AGI credits holds its highest cost before it runs. Two faults
+kept too much of an organization's balance on hold, so other calls could get a
+402 with enough credits left:
+
+- Redis took the hold, but the gateway never got the answer. The call got its
+  503, as it still does, and the amount stayed on hold for up to 15 minutes
+  (`managed.hold_ttl`). It now comes back when the call ends. When Redis is still
+  away then, the gateway sends the release again until the hold ends by itself.
+  While 5,000 releases already wait, it does not queue one for a hold that may
+  not exist; such a hold ends by itself.
+- The connection broke while a fallback attempt took its hold. The hold was
+  taken twice until the call ended. It is now taken once.
+
+No call was charged too much: a charge always gave the whole hold back.
+
+Proof: `TestOrgHoldWithALostAnswerEndsWithItsCall`,
+`TestVoidThatFailsIsSentAgain`, `TestVoidWithoutAHold`,
+`TestFallbackHopSentTwiceIsHeldOnce`.
+
+**Who notices:** organizations on Future AGI credits, after a Redis fault.
+**What to do:** nothing.
 
 ### W4: your own MCP accounts
 

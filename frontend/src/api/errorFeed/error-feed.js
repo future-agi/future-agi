@@ -301,6 +301,9 @@ export const useErrorFeedOverview = (clusterId, options = {}) => {
 // The overview endpoint's `rep_limit` max, so one request covers the export.
 export const EXPORT_TRACE_LIMIT = 200;
 
+// Maximum number of individual project IDs accepted by the Error Feed API.
+export const MAX_PROJECT_FILTER_IDS = 200;
+
 /**
  * One-shot Overview read for the issue exports: every card up to the max for
  * the traces CSV, or a smaller sample for the analysis. Kept apart from

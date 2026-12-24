@@ -241,10 +241,10 @@ export function useAgentDetail(agentId, { enabled = true } = {}) {
   });
 }
 
-// The connection's last recorded setup problem (`configuration_health` on the
-// observability provider), or null when imports are healthy or the field is not
-// served. Shape: { status, reason_code, first_failed_at, last_failed_at,
-// failure_count, next_retry_at }.
+// The connection's last recorded import problem (`sync_health` on the
+// observability provider when `status === "error"`), or null when imports are
+// healthy or the field is not served. Shape: { status, last_error_code,
+// last_error_at, consecutive_failures, next_retry_at }.
 export function useProviderConfigurationHealth(providerId) {
   return useQuery({
     queryKey: ["agents", "provider-health", providerId],
@@ -257,16 +257,13 @@ export function useProviderConfigurationHealth(providerId) {
         ).data,
       ),
     select: (d) => {
-      if (d?.configuration_health) return d.configuration_health;
-      const syncHealth = d?.sync_health;
-      if (syncHealth?.status === "error" && syncHealth?.last_error_code) {
+      if (d?.sync_health?.status === "error") {
         return {
-          status: syncHealth.status,
-          reason_code: syncHealth.last_error_code,
-          last_failed_at: syncHealth.last_error_at ?? null,
-          failure_count: syncHealth.consecutive_failures ?? null,
+          ...d.sync_health,
+          reason_code: d.sync_health.last_error_code ?? null,
         };
       }
+      if (d?.configuration_health) return d.configuration_health;
       return null;
     },
     enabled: !!providerId,

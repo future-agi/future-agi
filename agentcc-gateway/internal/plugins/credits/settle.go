@@ -220,16 +220,25 @@ func (p *Plugin) settleRecord(rc *models.RequestContext, org string, rec billing
 	}
 }
 
-// void releases the request's hold and writes a void record, once.
+// void releases the request's hold and writes a void record, once. A void that
+// fails is sent again (pendingVoids).
 func (p *Plugin) void(rc *models.RequestContext, org, reason string) {
 	if rc.Billing.InclusiveDispatched {
 		p.settleInclusiveOnExit(rc, org)
 		return
 	}
 	rc.Billing.Reserved = false
-	res, err := p.orgLedger.Void(context.Background(), org, rc.RequestID, settlementOf(rc, org))
+	rec := settlementOf(rc, org)
+	res, err := p.orgLedger.Void(context.Background(), org, rc.RequestID, rec)
 	if err != nil {
-		slog.Error("managed credits: void failed; the hold expires on its own", "request_id", rc.RequestID,
+		q := p.voidQueue()
+		if rc.Billing.HoldUnconfirmed && q.PendingCount() >= maxWaitingVoids/2 {
+			slog.Error("managed credits: void of an unconfirmed hold failed and too many wait; the hold, if there is one, expires",
+				"request_id", rc.RequestID, "org_id", org, "error", err)
+			return
+		}
+		q.Enqueue(org, rc.RequestID, rec, err)
+		slog.Error("managed credits: void failed; it is sent again until the hold expires", "request_id", rc.RequestID,
 			"org_id", org, "reason", reason, "error", err)
 		return
 	}

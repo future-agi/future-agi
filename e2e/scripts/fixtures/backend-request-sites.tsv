@@ -95,6 +95,9 @@ flows/evals/recalculate-task-result.spec.ts	factory req=request	1	collector
 flows/evals/task-filter-submit.spec.ts	factory req=request	1	collector
 flows/evals/task-usage-trace-drawer.spec.ts	factory req=request	1	collector
 flows/evals/version-test-mapping.spec.ts	factory req=request	1	collector
+flows/gateway/batch-results-kept.spec.ts	factory gateway=request	1	gateway only; no provider
+flows/gateway/batch-results-kept.spec.ts	send gateway.post BATCHES	1	reviewed first-hop expression
+flows/gateway/batch-results-kept.spec.ts	send gateway.get `${BATCHES}/${id}`	1	reviewed first-hop expression
 flows/gateway/guardrail-rule-beside-policy.spec.ts	factory accounts=request	1	ApiClient
 flows/gateway/guardrail-rule-beside-policy.spec.ts	factory context=browser	1	browser; not an API context
 flows/gateway/key-guardrail-policy-builtins.parts.ts	factory gateway=request	1	gateway → mock-LLM

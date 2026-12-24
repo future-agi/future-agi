@@ -2270,6 +2270,9 @@ const TraceDetailDrawerV2 = ({
             anchorEl={tagsAnchorEl}
             open={Boolean(tagsAnchorEl)}
             onClose={() => setTagsAnchorEl(null)}
+            onSuccess={() => {
+              refreshParentGrid?.();
+            }}
             traceId={traceId}
             spanId={selectedSpanId}
             projectId={projectId}
