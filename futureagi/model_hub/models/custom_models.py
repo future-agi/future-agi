@@ -38,9 +38,19 @@ def custom_model_pricing_cache_key(organization_id, workspace_id, model_hash) ->
     return f"custom_model_pricing:v3:{organization_id}:{workspace_id}:{model_hash}"
 
 
+def custom_model_pattern_generation_key(organization_id) -> str:
+    """The organization's generation of pattern rows. Pattern pricing results
+    cached under another generation are stale."""
+    return f"custom_model_pricing:v3:{organization_id}:pattern_gen"
+
+
 def invalidate_custom_model_pricing_cache(
-    organization_id, workspace_id, *user_model_ids
+    organization_id, workspace_id, *user_model_ids, pattern: bool = False
 ):
+    """Clear the cached rates of *user_model_ids* once the write commits.
+    ``pattern`` also bumps the organization's pattern generation, because a
+    pattern row's names cannot be listed."""
+
     def invalidate():
         # Mirror workspace_scope_q: default workspaces share default and org models.
         defaults = set(
@@ -63,6 +73,12 @@ def invalidate_custom_model_pricing_cache(
                 for digest in hashes
             ]
         )
+        if pattern:
+            cache.set(
+                custom_model_pattern_generation_key(organization_id),
+                uuid.uuid4().hex,
+                None,
+            )
 
     # A cache outage must not fail a write that already committed.
     transaction.on_commit(invalidate, robust=True)
@@ -85,8 +101,9 @@ class CustomAIModel(BaseModel):
         db_default="",
         validators=[
             RegexValidator(
-                r"^[^\s?\[\]]*\Z",
-                "Use only * as a wildcard; no whitespace, ? or brackets.",
+                r"^(?:[^\s?\[\]*][^\s?\[\]]*)?\Z",
+                "Start with a literal prefix and use only * as a wildcard; "
+                "no whitespace, ? or brackets.",
             )
         ],
     )
@@ -152,16 +169,24 @@ class CustomAIModel(BaseModel):
             previous = (
                 type(self)
                 ._base_manager.filter(pk=self.pk)
-                .values_list("organization_id", "workspace_id", "user_model_id")
+                .values_list(
+                    "organization_id", "workspace_id", "user_model_id", "match_pattern"
+                )
                 .first()
             )
         self._save_and_record_price(*args, **kwargs)
         scope = (self.organization_id, self.workspace_id)
+        previous_pattern = previous[3] if previous else ""
         if previous and previous[:2] != scope:
-            invalidate_custom_model_pricing_cache(*previous)
+            invalidate_custom_model_pricing_cache(
+                previous[0], previous[1], previous[2], pattern=bool(previous_pattern)
+            )
             previous = None
         invalidate_custom_model_pricing_cache(
-            *scope, self.user_model_id, previous[2] if previous else None
+            *scope,
+            self.user_model_id,
+            previous[2] if previous else None,
+            pattern=bool(previous_pattern or self.match_pattern),
         )
 
     def _save_and_record_price(self, *args, **kwargs):

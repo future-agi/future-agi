@@ -175,6 +175,8 @@ class CustomModelsAPITestCase(APITestCase):
         workspace=None,
         deleted=False,
         key_config=None,
+        match_pattern="",
+        match_priority=0,
     ):
         """Helper method to create a custom model."""
         org = organization or self.organization
@@ -191,6 +193,8 @@ class CustomModelsAPITestCase(APITestCase):
             user=user or self.user,
             key_config=key_config or {"key": "test-api-key"},
             deleted=deleted,
+            match_pattern=match_pattern,
+            match_priority=match_priority,
         )
 
     def create_metric_for_custom_model(self, custom_model, metric_name="test-metric"):
@@ -1878,6 +1882,98 @@ class TestDeleteCustomModelView(CustomModelsAPITestCase):
         self.assertEqual(response.data["count"], 0)
 
 
+@patch("model_hub.views.custom_model.validate_model_working", return_value=True)
+class TestCustomModelMatchPattern(CustomModelsAPITestCase):
+    """The create and edit forms send match_pattern and match_priority."""
+
+    def create(self, **extra):
+        return self.client.post(
+            f"{BASE_URL}/custom_models/create/",
+            {
+                "model_provider": "openai",
+                "model_name": extra.pop("model_name", "acme-model-1"),
+                "input_token_cost": 1,
+                "output_token_cost": 2,
+                "config_json": {"key": "sk-test"},
+                **extra,
+            },
+            format="json",
+        )
+
+    def test_create_accepts_and_saves_the_pattern(self, _validate):
+        response = self.create(match_pattern="", match_priority=0)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+        response = self.create(
+            model_name="acme-model-2", match_pattern="acme-*", match_priority=7
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        model = CustomAIModel.objects.get(id=response.data["result"]["data"]["id"])
+        self.assertEqual((model.match_pattern, model.match_priority), ("acme-*", 7))
+
+    def test_edit_saves_the_pattern_and_a_price_edit_keeps_it(self, _validate):
+        model = self.create_custom_model(user_model_id="acme-model-1")
+        url = f"{BASE_URL}/custom_models/edit/"
+
+        response = self.client.patch(
+            url,
+            {
+                "id": str(model.id),
+                "input_token_cost": 3,
+                "match_pattern": "acme-*",
+                "match_priority": 3,
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        model.refresh_from_db()
+        self.assertEqual((model.match_pattern, model.match_priority), ("acme-*", 3))
+
+        response = self.client.patch(
+            url, {"id": str(model.id), "input_token_cost": 4}, format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        model.refresh_from_db()
+        self.assertEqual((model.match_pattern, model.match_priority), ("acme-*", 3))
+
+    def test_invalid_patterns_are_refused(self, _validate):
+        for index, pattern in enumerate(["a b", "a?", "[x]", "*", "*-mini"]):
+            response = self.create(
+                model_name=f"bad-pattern-{index}", match_pattern=pattern
+            )
+            self.assertEqual(response.status_code, 400, pattern)
+            self.assertIn(
+                "Start with a literal prefix",
+                str(response.data["details"]["match_pattern"]),
+                pattern,
+            )
+        self.assertEqual(self.create(match_pattern="acme-*").status_code, 200)
+
+    def test_too_long_pattern_gives_one_error(self, _validate):
+        response = self.create(match_pattern="a" * 201)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(len(response.data["details"]["match_pattern"]), 1)
+
+    def test_read_endpoints_return_the_pattern(self, _validate):
+        model = self.create_custom_model(
+            user_model_id="acme-model-1", match_pattern="acme-*", match_priority=5
+        )
+
+        listed = self.client.get(f"{BASE_URL}/custom-models/").data["results"][0]
+        edit = self.client.get(f"{BASE_URL}/custom_models/edit/?id={model.id}")
+
+        self.assertEqual(
+            (listed["match_pattern"], listed["match_priority"]), ("acme-*", 5)
+        )
+        self.assertEqual(
+            (
+                edit.data["result"]["match_pattern"],
+                edit.data["result"]["match_priority"],
+            ),
+            ("acme-*", 5),
+        )
+
+
 class TestCustomModelPricingCacheInvalidation(CustomModelsAPITestCase):
     """Pricing cached at span ingest must follow model writes (issue #2635)."""
 
@@ -2019,6 +2115,77 @@ class TestCustomModelPricingCacheInvalidation(CustomModelsAPITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
 
         self.assertEqual(self.cost("pricing-cache-model"), 0.75)
+
+    def test_pattern_row_create_and_delete_clear_cached_names(self):
+        self.assertEqual(self.cost("acme-model-2"), 0)
+
+        with self.captureOnCommitCallbacks(execute=True):
+            model = self.create_custom_model(
+                user_model_id="acme-model-1",
+                input_token_cost=0.5,
+                match_pattern="acme-*",
+            )
+        self.assertEqual(self.cost("acme-model-2"), 0.5)
+
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.delete(
+                f"{BASE_URL}/custom_models/delete/",
+                {"ids": [str(model.id)]},
+                format="json",
+            )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(self.cost("acme-model-2"), 0)
+
+    def test_adding_price_to_a_pattern_row_clears_cached_names(self):
+        model = self.create_custom_model(
+            user_model_id="acme-model-1", input_token_cost=0.5, match_pattern="acme-*"
+        )
+        self.assertEqual(self.cost("acme-model-2"), 0.5)
+
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(
+                f"{BASE_URL}/custom_models/{model.id}/prices/",
+                {
+                    "effective_from": timezone.now().isoformat(),
+                    "input_token_cost": 0.75,
+                    "output_token_cost": 0.1,
+                },
+                format="json",
+            )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+        self.assertEqual(self.cost("acme-model-2"), 0.75)
+
+    def edit_pattern_after_warming(self, new_pattern):
+        model = self.create_custom_model(
+            user_model_id="acme-model-1", input_token_cost=0.5, match_pattern="acme-*"
+        )
+        self.assertEqual(self.cost("acme-model-2"), 0.5)
+
+        with (
+            patch("model_hub.views.custom_model.validate_model_working"),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            response = self.client.patch(
+                f"{BASE_URL}/custom_models/edit/",
+                {"id": str(model.id), "match_pattern": new_pattern},
+                format="json",
+            )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        model.refresh_from_db()
+        self.assertEqual(model.match_pattern, new_pattern)
+
+    def test_removing_a_pattern_clears_cached_names_it_covered(self):
+        self.edit_pattern_after_warming("")
+
+        self.assertEqual(self.cost("acme-model-2"), 0)
+        self.assertEqual(self.cost("acme-model-1"), 0.5)
+
+    def test_narrowing_a_pattern_clears_cached_names_it_no_longer_covers(self):
+        self.edit_pattern_after_warming("acme-model-1-*")
+
+        self.assertEqual(self.cost("acme-model-2"), 0)
+        self.assertEqual(self.cost("acme-model-1-mini"), 0.5)
 
 
 # =============================================================================

@@ -16,6 +16,8 @@ class CustomAIModelSerializer(serializers.ModelSerializer):
             "id",
             "created_at",
             "user_model_id",
+            "match_pattern",
+            "match_priority",
             "deleted",
             "provider",
             "input_token_cost",

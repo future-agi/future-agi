@@ -396,6 +396,14 @@ def test_observe_bulk_prices_through_cache_failure(
                 raise ConnectionError("cache unavailable")
             return stored.get(key)
 
+        def get_many(self, keys):
+            if failing == "get":
+                raise ConnectionError("cache unavailable")
+            return {key: stored[key] for key in keys if key in stored}
+
+        def add(self, key, value, timeout):
+            stored.setdefault(key, value)
+
         def set(self, key, value, timeout):
             if failing == "set":
                 raise ConnectionError("cache unavailable")
@@ -944,6 +952,14 @@ def test_legacy_pricing_cache_entries_are_never_read(
             keys.append(key)
             return cache.get(key)
 
+        def get_many(self, many):
+            keys.extend(many)
+            return cache.get_many(many)
+
+        def add(self, key, value, timeout):
+            keys.append(key)
+            return cache.add(key, value, timeout)
+
         def set(self, key, value, timeout):
             keys.append(key)
             cache.set(key, value, timeout)
@@ -1009,3 +1025,162 @@ def test_cold_custom_model_pricing_does_not_decrypt_credentials(monkeypatch):
     )
 
     assert cost == pytest.approx(10.00)
+
+
+PATTERN_CASES = json.loads(
+    open(
+        os.path.join(os.path.dirname(__file__), "fixtures", "custom_pattern_cases.json")
+    ).read()
+)
+# One pattern row: acme-* priced at 1 per million input tokens.
+ACME_ROW = {
+    "user_model_id": "acme-1",
+    "match_pattern": "acme-*",
+    "match_priority": 0,
+    "input": 1,
+}
+
+
+def _pattern_rows(organization, workspace, user, rows):
+    """Create *rows* in order, each one older than the next."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    start = timezone.now() - timedelta(days=1)
+    for index, row in enumerate(rows):
+        model = CustomAIModel.objects.create(
+            organization=organization,
+            workspace=workspace,
+            user=user,
+            user_model_id=row["user_model_id"],
+            match_pattern=row["match_pattern"],
+            match_priority=row["match_priority"],
+            provider="openai",
+            input_token_cost=row["input"],
+            output_token_cost=0,
+        )
+        CustomAIModel.all_objects.filter(pk=model.pk).update(
+            created_at=start + timedelta(minutes=index)
+        )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("case", PATTERN_CASES, ids=[c["name"] for c in PATTERN_CASES])
+def test_pattern_cases(organization, workspace, user, case):
+    """The shared case table, also run against fi-collector's query."""
+    from tracer.utils.otel import _custom_model_pricing
+
+    cache.clear()
+    _pattern_rows(organization, workspace, user, case["rows"])
+    pricing = _custom_model_pricing(organization.pk, workspace, case["model"])
+    assert (pricing and pricing["input_cost"]) == case["expected"]
+
+
+@pytest.mark.django_db
+def test_pattern_row_in_another_workspace_is_not_used(organization, workspace, user):
+    from tracer.utils.otel import _custom_model_pricing
+
+    cache.clear()
+    first, second = (
+        Workspace.objects.create(
+            name=f"Pattern {name}", organization=organization, created_by=user
+        )
+        for name in ("A", "B")
+    )
+    _pattern_rows(
+        organization,
+        first,
+        user,
+        [ACME_ROW],
+    )
+    assert _custom_model_pricing(organization.pk, first, "acme-2")["input_cost"] == 1
+    assert _custom_model_pricing(organization.pk, second, "acme-2") is None
+
+
+@pytest.mark.django_db
+def test_entry_cached_under_an_older_generation_is_a_miss(
+    organization, workspace, user
+):
+    from model_hub.models.custom_models import (
+        custom_model_pattern_generation_key,
+        custom_model_pricing_cache_key,
+        model_name_hash,
+    )
+    from tracer.utils.otel import _custom_model_pricing
+
+    cache.clear()
+    generation_key = custom_model_pattern_generation_key(organization.pk)
+    cache.set(generation_key, "current", None)
+    cache.set(
+        custom_model_pricing_cache_key(
+            organization.pk, workspace.pk, model_name_hash("acme-2", organization.pk)
+        ),
+        {"not_found": True, "gen": "older"},
+        86400,
+    )
+    _pattern_rows(
+        organization,
+        workspace,
+        user,
+        [ACME_ROW],
+    )
+    pricing = _custom_model_pricing(organization.pk, workspace, "acme-2")
+    assert pricing["input_cost"] == 1
+
+
+@pytest.mark.django_db
+def test_evicted_generation_never_serves_older_entries(organization, workspace, user):
+    from model_hub.models.custom_models import custom_model_pattern_generation_key
+    from tracer.utils.otel import _custom_model_pricing
+
+    cache.clear()
+    assert _custom_model_pricing(organization.pk, workspace, "acme-2") is None
+    # A pattern row lands without its bump reaching the cache (evicted key).
+    _pattern_rows(
+        organization,
+        workspace,
+        user,
+        [ACME_ROW],
+    )
+    generation_key = custom_model_pattern_generation_key(organization.pk)
+    cache.delete(generation_key)
+
+    pricing = _custom_model_pricing(organization.pk, workspace, "acme-2")
+    assert pricing["input_cost"] == 1
+    assert cache.get(generation_key)
+
+
+@pytest.mark.django_db
+def test_pattern_pricing_through_a_cache_outage(
+    organization, workspace, user, monkeypatch
+):
+    from tracer.utils import otel
+
+    writes = []
+
+    class DownCache:
+        def get_many(self, keys):
+            raise ConnectionError("cache unavailable")
+
+        def add(self, key, value, timeout):
+            raise ConnectionError("cache unavailable")
+
+        def get(self, key):
+            raise ConnectionError("cache unavailable")
+
+        def set(self, key, value, timeout):
+            writes.append(key)
+
+    _pattern_rows(
+        organization,
+        workspace,
+        user,
+        [ACME_ROW],
+    )
+    monkeypatch.setattr(otel, "cache", DownCache())
+    assert otel._custom_model_pricing(organization.pk, workspace, "acme-2") == {
+        "input_cost": 1.0,
+        "output_cost": 0.0,
+    }
+    assert writes == []
