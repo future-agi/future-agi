@@ -276,6 +276,33 @@ describe("What the page says serves after a stop, a pause or a cancel", () => {
     expect(revisionWords()).toEqual(["Not running"]);
   });
 
+  it("nor the last one that served, when the server calls it superseded", async () => {
+    // What the server writes when a restart fails and leaves nothing live.
+    const [last] = live.revisions;
+    const ended = { ...last, status: "superseded" };
+    const before = {
+      ...ended,
+      revision: 1,
+      liveAt: new Date(Date.parse(last.liveAt) - 60_000).toISOString(),
+    };
+    const neverLive = { ...ended, revision: 3, liveAt: null };
+    await openPage(
+      {
+        ...live,
+        status: "failed",
+        liveRevision: null,
+        revision: 2,
+        revisions: [neverLive, { ...ended, revision: 2 }, before],
+      },
+      { tab: "revisions" },
+    );
+    expect(revisionWords()).toEqual([
+      "Superseded",
+      "Not running",
+      "Superseded",
+    ]);
+  });
+
   it("says Stopping until nothing of a stopped deployment answers", async () => {
     const closing = {
       ...stoppedAfterFailure,
@@ -904,7 +931,8 @@ describe("Status words", () => {
     [{}, ["starting"], "Waking"],
     [{}, ["failed", "stopped"], "Did not wake"],
     [{}, ["failed", "starting"], "Waking"],
-    [{ status: "failed" }, ["failed"], "Did not wake, last deploy failed"],
+    // What failed then is the change, not a wake.
+    [{ status: "failed" }, ["failed"], "Live · 0/1 ready, last deploy failed"],
     // A change that runs starts containers too.
     [
       { status: "building" },
@@ -919,6 +947,31 @@ describe("Status words", () => {
         ...state,
       };
       expect(deriveDeploymentStatus(deployment).label).toBe(label);
+    },
+  );
+
+  it.each([
+    ["after it ended", "02:30:00", "Did not wake, last deploy failed"],
+    ["while it ran", "01:59:00", "Live · 0/1 ready, last deploy failed"],
+  ])(
+    "tells a wake that failed from a change that failed: a replica down %s",
+    (_, time, label) => {
+      const asleep = withReplicas({ min: 0, max: 2 }, "failed");
+      const deployment = {
+        ...asleep,
+        status: "failed",
+        replicas: asleep.replicas.map((replica) => ({
+          ...replica,
+          since: `2026-12-24T${time}.000Z`,
+        })),
+        operation: {
+          ...live.operation,
+          status: "failed",
+          endedAt: "2026-12-24T02:00:00.000Z",
+        },
+      };
+      expect(deriveDeploymentStatus(deployment).label).toBe(label);
+      expect(listStatusOf(deployment).label).toBe(label);
     },
   );
 

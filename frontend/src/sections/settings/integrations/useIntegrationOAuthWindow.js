@@ -11,6 +11,7 @@ import { getErrorMessage } from "./utils";
 export const OAUTH_INSTALL_MESSAGE = "futureagi:integration-oauth-install";
 export const OAUTH_INSTALL_CHANNEL = "futureagi-integration-oauth-install";
 export const OAUTH_INSTALL_PENDING = "futureagi:integration-oauth-pending";
+export const OAUTH_INSTALL_OUTCOME = "futureagi:integration-oauth-outcome";
 export const OAUTH_INSTALL_WINDOW = "futureagi:integration-oauth-window";
 export const OAUTH_INSTALL_WINDOW_NAME = "futureagi-integration-oauth";
 
@@ -48,6 +49,40 @@ const clearPending = (token) => {
   try {
     if (token && readPending()?.token === token) {
       window.localStorage.removeItem(OAUTH_INSTALL_PENDING);
+    }
+  } catch {
+    return;
+  }
+};
+
+const readOutcome = (expectedToken) => {
+  try {
+    const stored = JSON.parse(
+      window.localStorage.getItem(OAUTH_INSTALL_OUTCOME) || "null",
+    );
+    if (!stored || Date.now() - Number(stored.at) >= PENDING_MS) return null;
+    if (expectedToken && stored.token !== expectedToken) return null;
+    return stored;
+  } catch {
+    return null;
+  }
+};
+
+const writeOutcome = (payload) => {
+  try {
+    window.localStorage.setItem(
+      OAUTH_INSTALL_OUTCOME,
+      JSON.stringify({ ...payload, at: Date.now() }),
+    );
+  } catch {
+    return;
+  }
+};
+
+const clearOutcome = (expectedToken) => {
+  try {
+    if (expectedToken && readOutcome(expectedToken)?.token === expectedToken) {
+      window.localStorage.removeItem(OAUTH_INSTALL_OUTCOME);
     }
   } catch {
     return;
@@ -94,11 +129,16 @@ export function reportOAuthInstallOutcome(result) {
     (!result.platform || !pending.platform || pending.platform === result.platform)
   ) {
     clearPending(pending.token);
-    channel.postMessage({
+    const payload = {
       type: OAUTH_INSTALL_MESSAGE,
       token: pending.token,
       ...result,
-    });
+    };
+    // Persist the outcome synchronously before closing the popup: Chromium can
+    // drop an in-flight BroadcastChannel message when channel.close() and
+    // window.close() run immediately after postMessage().
+    writeOutcome(payload);
+    channel.postMessage(payload);
     channel.close();
     window.close();
     return true;
@@ -137,6 +177,7 @@ export default function useIntegrationOAuthWindow({
 
   const fail = useCallback((message) => {
     clearPending(token.current);
+    clearOutcome(token.current);
     token.current = null;
     setError(message);
     setStatus("error");
@@ -209,37 +250,66 @@ export default function useIntegrationOAuthWindow({
 
   const dismiss = useCallback(() => {
     clearPending(token.current);
+    clearOutcome(token.current);
     token.current = null;
     setStatus("idle");
     setError(null);
   }, []);
 
-  useEffect(() => {
-    if (!channelSupported()) return undefined;
-    const channel = new BroadcastChannel(OAUTH_INSTALL_CHANNEL);
-    channel.onmessage = (event) => {
-      const data = event.data;
-      if (data?.type !== OAUTH_INSTALL_MESSAGE) return;
+  const applyOutcome = useCallback(
+    (data) => {
+      if (data?.type !== OAUTH_INSTALL_MESSAGE) return false;
       refresh();
-      if (!token.current || data.token !== token.current) return;
+      if (!token.current || data.token !== token.current) return false;
+      const matchedToken = token.current;
       token.current = null;
+      clearPending(matchedToken);
+      clearOutcome(matchedToken);
       if (data.outcome === "error") {
         const label = INSTALL_FLOWS[data.platform]?.label || "the integration";
         setError(data.message || `Could not connect ${label}. Please try again.`);
         setStatus("error");
-        return;
+        return true;
       }
       setStatus("idle");
       onOutcomeNow.current?.(data);
       onFinishedNow.current?.(data.outcome, data.platform);
-    };
-    return () => channel.close();
-  }, [refresh]);
+      return true;
+    },
+    [refresh],
+  );
 
   useEffect(() => {
-    if (status !== "waiting") return undefined;
+    if (!channelSupported()) return undefined;
+    const channel = new BroadcastChannel(OAUTH_INSTALL_CHANNEL);
+    channel.onmessage = (event) => {
+      applyOutcome(event.data);
+    };
+    return () => channel.close();
+  }, [applyOutcome]);
+
+  useEffect(() => {
+    const onStorage = (event) => {
+      if (event.key !== OAUTH_INSTALL_OUTCOME || !event.newValue) return;
+      try {
+        applyOutcome(JSON.parse(event.newValue));
+      } catch {
+        return;
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [applyOutcome]);
+
+  useEffect(() => {
+    if (status !== "waiting" && status !== "closed") return undefined;
     const timer = setInterval(() => {
-      if (!popup.current?.closed) return;
+      const stored = readOutcome(token.current);
+      if (stored && applyOutcome(stored)) {
+        clearInterval(timer);
+        return;
+      }
+      if (status !== "waiting" || !popup.current?.closed) return;
       clearInterval(timer);
       // `closed` also reads true while the window is still open once the
       // provider or our callback answers with Cross-Origin-Opener-Policy,
@@ -249,14 +319,19 @@ export default function useIntegrationOAuthWindow({
       setStatus("checking");
       Promise.resolve(refresh())
         .catch(() => null)
-        .then(() => setStatus((now) => (now === "checking" ? "closed" : now)));
+        .then(() => {
+          const late = readOutcome(token.current);
+          if (late && applyOutcome(late)) return;
+          setStatus((now) => (now === "checking" ? "closed" : now));
+        });
     }, CLOSED_POLL_MS);
     return () => clearInterval(timer);
-  }, [status, refresh]);
+  }, [status, refresh, applyOutcome]);
 
   useEffect(
     () => () => {
       clearPending(token.current);
+      clearOutcome(token.current);
     },
     [],
   );

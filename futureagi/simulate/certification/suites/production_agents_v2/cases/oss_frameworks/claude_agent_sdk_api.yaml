@@ -1,0 +1,20 @@
+case_key: claude_agent_sdk_api
+name: Claude Agent SDK API server (quick framework canary)
+tiers:
+- quick
+- full
+source:
+  kind: github
+  repository: is0383kk/claude-multi-agent-api-server
+  commit_sha: c720b678cd2956125e5702dd2d5fd8aedd137ae9
+agent:
+  connector: auto
+  credentials:
+  - anthropic-agentcc
+  env_preset: agentcc-anthropic
+  env:
+    ANTHROPIC_DEFAULT_SONNET_MODEL: vertex_ai/gemini-3.7-flash
+    ANTHROPIC_DEFAULT_HAIKU_MODEL: vertex_ai/gemini-3.7-flash
+authorization: futureagi
+expect:
+  outcome: completed
