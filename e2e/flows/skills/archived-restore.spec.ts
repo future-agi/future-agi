@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { test, expect } from '../../lib/scope-actors';
+import { test, expect as baseExpect } from '../../lib/scope-actors';
 import { E2E } from '../../lib/env';
 import { flowAnnotation } from '../../lib/flow-meta';
 
@@ -8,6 +8,8 @@ import { flowAnnotation } from '../../lib/flow-meta';
 const LIBRARY = '/dashboard/skills';
 const SKILLS = '/model-hub/skills/';
 const UI_READY = 60_000;
+// page.setDefaultTimeout covers actions and navigations only; an assertion after a page load needs the same budget.
+const expect = baseExpect.configure({ timeout: UI_READY });
 
 type Envelope<T> = { status: boolean; result: T };
 type Label = { name: string; version: number; version_id: string };
