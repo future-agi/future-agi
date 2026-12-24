@@ -243,7 +243,7 @@ function DetailBody({ id, tab }) {
             }}
           />
           {deployment.region ? <QuietTag>{deployment.region}</QuietTag> : null}
-          {!statusInfo.hold && (
+          {!statusInfo.hold && !statusInfo.isWaiting && (
             <QuietTag testId="deployment-replicas">{replicaSummary}</QuietTag>
           )}
           <QuietTag testId="live-revision">

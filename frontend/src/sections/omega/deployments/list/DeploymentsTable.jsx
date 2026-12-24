@@ -19,7 +19,7 @@ import { StatusChip } from "../components/StatusChip";
 import ManageMenu from "../detail/manage/ManageMenu";
 import { listStatusOf, servingRevision } from "../lib/deploymentStatus";
 import { UNDELETED, displayUrl, relativeTime } from "../lib/format";
-import { deleteFailureOf } from "../lib/holdState";
+import { deleteFailureOf, startWaitOf } from "../lib/holdState";
 import { deploymentPath } from "../lib/links";
 import { hostOnlyNote, isHostOnly } from "../lib/reach";
 import { observeLinkState } from "../lib/runMetrics";
@@ -128,7 +128,8 @@ NameCell.propTypes = {
 /**
  * The status. After a delete that stopped half way the status of the last
  * change says nothing any more, so that is the status, with the reason as its
- * title. Under Paused: that the last change failed, which the word hides.
+ * title. The same for an agent that is down and that the server starts again.
+ * Under Paused: that the last change failed, which the word hides.
  */
 function StatusCell({ deployment }) {
   const failure = deleteFailureOf(deployment);
@@ -141,7 +142,7 @@ function StatusCell({ deployment }) {
   }
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 0.25 }}>
-      <Box>
+      <Box title={startWaitOf(deployment) ?? undefined}>
         <StatusChip
           status={deployment.status}
           hostOnly={isHostOnly(deployment)}

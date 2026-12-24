@@ -42,6 +42,7 @@ export default function DeployInstrumentStrip({
   const pausedCount = list.filter(
     (d, i) => statuses[i].hold === "paused" && !isBusy(d.status),
   ).length;
+  const waitingCount = statuses.filter((status) => status.isWaiting).length;
   const undeletedCount = statuses.filter((s) => s.hold === UNDELETED).length;
 
   const readyReplicas = statuses.reduce(
@@ -94,6 +95,7 @@ export default function DeployInstrumentStrip({
         >
           {liveCount} live · {buildingCount} rolling · {stoppedCount} stopped
           {pausedCount > 0 ? ` · ${pausedCount} paused` : ""}
+          {waitingCount > 0 ? ` · ${waitingCount} waiting to start` : ""}
           {undeletedCount > 0 ? ` · ${undeletedCount} not fully deleted` : ""}
         </Typography>
         <Typography typography="s3" color="text.secondary" sx={{ mt: 0.25 }}>

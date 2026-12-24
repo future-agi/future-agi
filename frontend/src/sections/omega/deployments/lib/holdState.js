@@ -49,6 +49,28 @@ export function holdOf(deployment) {
   };
 }
 
+// EE's last sentence about an agent that is down. It has no field of its own.
+const START_WAIT = new RegExp(
+  `(?:^| )(${[
+    "Revision \\d+ waits for its turn to start again on this server\\.",
+    "Revision \\d+ ended soon after it started\\. The server starts it again after a wait, longer each time\\.",
+    "Revision \\d+ is down\\. The server keeps trying to start it again\\.",
+    "This server keeps trying to start it\\.",
+  ].join("|")})$`,
+);
+
+/**
+ * EE's own words about an agent that is down and that EE starts again by
+ * itself, or null. The record goes on naming the live revision, or says that
+ * the last change failed: neither tells that the agent comes back alone. It is
+ * no hold: a rollback, a restart and a new version are possible.
+ */
+export function startWaitOf(deployment) {
+  if (!deployment || holdOf(deployment) || isBusy(deployment.status))
+    return null;
+  return START_WAIT.exec(deployment.message ?? "")?.[1] ?? null;
+}
+
 /**
  * The last pause or start again when it failed, with the server's reason, or
  * null. A failed start leaves the agent paused, a failed pause leaves it

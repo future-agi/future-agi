@@ -1,5 +1,5 @@
 import { UNDELETED_LABEL } from "./format";
-import { holdOf } from "./holdState";
+import { holdOf, startWaitOf } from "./holdState";
 
 // Honest lifecycle, readiness, health-probe, and endpoint URL derivation for
 // Deployment detail views (DeploymentDetailPage + DeploymentLiveWorkspace).
@@ -49,6 +49,9 @@ export const HOLD_LABELS = {
 };
 const HOLD_ROLES = { pausing: "info", starting: "info", undeleted: "danger" };
 
+/** Down, and the server starts it again by itself: no failure, and not live. */
+export const WAITING_LABEL = "Waiting to start";
+
 const ROLE_TO_MUI_COLOR = {
   success: "success",
   danger: "error",
@@ -66,12 +69,12 @@ const replicaState = (replica) => lower(replica?.state || replica?.status);
 
 /**
  * Whether a revision serves. The server refuses calls to a deployment that is
- * held (holdState.js) and keeps `liveRevision` as the one to start again.
+ * held or down (holdState.js) and keeps `liveRevision` as the one to start again.
  * Otherwise that field is its own answer; only a reply without it is judged by
  * its status word.
  */
 function hasServingRevision(deployment) {
-  if (holdOf(deployment)) return false;
+  if (holdOf(deployment) || startWaitOf(deployment)) return false;
   const live = deployment?.liveRevision;
   return live === undefined
     ? LIVE_STATUSES.has(lower(deployment?.status))
@@ -367,6 +370,7 @@ export function deriveDeploymentStatus(deployment, healthQueryData = null) {
     typeof deployment?.status === "string" ? deployment.status.trim() : "";
   const normalizedStatus = rawStatus.toLowerCase();
   const hold = holdOf(deployment)?.kind ?? null;
+  const isWaiting = Boolean(startWaitOf(deployment));
   const isLive = hasServingRevision(deployment);
 
   let status;
@@ -375,6 +379,7 @@ export function deriveDeploymentStatus(deployment, healthQueryData = null) {
       label: HOLD_LABELS[hold],
       role: HOLD_ROLES[hold] ?? "neutral",
     };
+  else if (isWaiting) status = { label: WAITING_LABEL, role: "warning" };
   else if (isLive)
     status = servingStatus(deployment, normalizedStatus, health, replicas);
   else status = idleStatus(deployment, rawStatus, normalizedStatus);
@@ -387,6 +392,7 @@ export function deriveDeploymentStatus(deployment, healthQueryData = null) {
     isLive,
     hold,
     isStopped: hold === "stopped",
+    isWaiting,
     servingRevision: servingRevision(deployment),
     canServe,
     canTest: Boolean(endpointUrl) && canServe,
@@ -402,9 +408,10 @@ export function deriveDeploymentStatus(deployment, healthQueryData = null) {
  * never claims "Healthy". The chip itself has the words for a held one.
  */
 export function listStatusOf(deployment) {
-  const { label, role, isLive, hold, replicas } =
+  const { label, role, isLive, isWaiting, hold, replicas } =
     deriveDeploymentStatus(deployment);
   if (hold) return null;
+  if (isWaiting) return { label, role };
   const status = lower(deployment?.status);
   const failed = FAILED_STATUSES.has(status);
   const noneReady =

@@ -9,6 +9,7 @@ import Typography from "@mui/material/Typography";
 
 import LogViewer from "../components/LogViewer";
 import { isAsleep } from "../lib/deploymentStatus";
+import { startWaitOf } from "../lib/holdState";
 import { useLogStream } from "../lib/useLogStream";
 
 const TIME_RANGES = [
@@ -48,6 +49,8 @@ const NOTHING_RUNNING = "nothing is running";
 function runtimeEmptyText(deployment, stream) {
   if (stream.endReason !== NOTHING_RUNNING)
     return "The agent has printed nothing yet.";
+  if (startWaitOf(deployment))
+    return "The agent is down, so there is no output to read. The server starts it again by itself: press Reload then.";
   return isAsleep(deployment)
     ? "The agent is asleep. What it prints shows here once a call has woken it: press Reload then."
     : "Nothing is running, so there is no output to read. The build log says why the last start failed.";
