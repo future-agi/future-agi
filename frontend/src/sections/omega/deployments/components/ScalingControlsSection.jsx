@@ -11,6 +11,7 @@ import Typography from "@mui/material/Typography";
 import LoadingButton from "@mui/lab/LoadingButton";
 import { alpha } from "@mui/material/styles";
 
+import { replicaFilesNote } from "../lib/replicaFiles";
 import {
   DEFAULT_UNKNOWN_DEPLOYMENT_PLAN,
   clampReplicaCountToCap,
@@ -82,6 +83,7 @@ function maxReplicasHint({ cap, from }, grandfatheredMaxReplicas, isRunning) {
  * `grandfatheredMaxReplicas` it tells limits that stay as they are from changed
  * ones, which must fit what the server allows.
  * `refusal` is why the server did not take the maximum that was sent.
+ * `replicaFiles` is what the server says about files (lib/replicaFiles.js).
  */
 export default function ScalingControlsSection({
   value,
@@ -90,6 +92,7 @@ export default function ScalingControlsSection({
   limit = undefined,
   grandfatheredMaxReplicas = undefined,
   savedMinReplicas = undefined,
+  replicaFiles = undefined,
   problems: externalProblems,
   onSave,
   saving = false,
@@ -135,6 +138,7 @@ export default function ScalingControlsSection({
   const isScaleToZero = (current.minReplicas ?? scaling.minReplicas) === 0;
   const maximum = current.maxReplicas ?? scaling.maxReplicas;
   const lowered = maximum >= 1 && maximum < grandfatheredMaxReplicas;
+  const filesNote = replicaFilesNote(maximum, replicaFiles);
 
   const update = (patch) => {
     const next = { ...scaling, ...current, ...patch };
@@ -278,14 +282,13 @@ export default function ScalingControlsSection({
           stored on them cannot be opened until the maximum is raised again.
         </Typography>
       )}
-      {maximum > 1 && (
+      {filesNote && (
         <Typography
           typography="s3"
           color="text.secondary"
           data-testid="scaling-own-disk-note"
         >
-          Each replica has its own disk. For notes or files that all replicas
-          must see, use a shared store or set the maximum to 1.
+          {filesNote}
         </Typography>
       )}
 
@@ -354,6 +357,7 @@ ScalingControlsSection.propTypes = {
   limit: PropTypes.number,
   grandfatheredMaxReplicas: PropTypes.number,
   savedMinReplicas: PropTypes.number,
+  replicaFiles: PropTypes.shape({ note: PropTypes.string }),
   problems: PropTypes.object,
   onSave: PropTypes.func,
   saving: PropTypes.bool,

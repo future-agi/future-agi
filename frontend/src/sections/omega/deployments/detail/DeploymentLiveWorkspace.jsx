@@ -432,6 +432,7 @@ export function DeploymentEnvSecretsPane({ deployment, plan }) {
           savedMinReplicas={
             scaleContract ? savedScaling.minReplicas : undefined
           }
+          replicaFiles={effectiveDeployment.replicaFiles}
           onChange={setScalingDraft}
           onSave={handleSaveScaling}
           saving={scalingSaving}
