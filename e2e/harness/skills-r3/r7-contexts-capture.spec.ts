@@ -16,7 +16,8 @@ const expect = baseExpect.configure({ timeout: UI_READY });
 
 // Cloud-only screenshot fixture, not a catalogued flow or measured driver.
 test('R7 context surface states', async ({ browser, request, scopeActors }) => {
-  test.setTimeout(300_000);
+  // About 39 page loads, one after the other, at 4 to 7 seconds each on the CI stack.
+  test.setTimeout(600_000);
   // The copied commands invoke `python`; use the same verified plain SDK venv as CI.
   const sdkPython = process.env.SKILL_TRACES_NO_OTEL_PYTHON;
   if (!sdkPython || !isAbsolute(sdkPython)) throw new Error('Set SKILL_TRACES_NO_OTEL_PYTHON to the paired SDK venv interpreter');
