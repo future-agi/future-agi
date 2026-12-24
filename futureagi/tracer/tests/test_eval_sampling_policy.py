@@ -265,6 +265,41 @@ def test_real_row_filter_builder_accepts_bounded_policy_window(row_type):
     assert sql.startswith("WITH raw AS")
 
 
+@pytest.mark.parametrize("row_type", ["spans", "traces", "sessions"])
+def test_user_id_task_filter_scopes_sample_to_that_end_user(row_type):
+    """The user page's "Add evaluators" stores the end user as a user_id row."""
+    user_id = "end-user-scope-7f3a"
+    user_row = {
+        "column_id": "user_id",
+        "filter_config": {
+            "col_type": "SYSTEM_METRIC",
+            "filter_type": "text",
+            "filter_op": "equals",
+            "filter_value": user_id,
+        },
+    }
+
+    def members(filters):
+        task = SimpleNamespace(
+            project_id="ba052ed0-921f-4aa9-972d-7bbbc79e5d30",
+            row_type=row_type,
+            filters=filters,
+        )
+        return SamplingQuery(
+            task, validate_policy(policy(), now=NOW), "version", NOW
+        ).members()
+
+    base_sql, _ = members({})
+    sql, params = members({"filters": [user_row]})
+
+    assert user_id not in sql
+    keys = [key for key, value in params.items() if value == user_id]
+    assert keys
+    assert all(f"%({key})s" in sql for key in keys)
+    assert any(f"user_id = %({key})s" in sql for key in keys)
+    assert sql.count("end_user_id IN (") > base_sql.count("end_user_id IN (")
+
+
 def test_closed_late_poll_never_recomputes_bottom_k():
     task = SimpleNamespace(
         project_id="ba052ed0-921f-4aa9-972d-7bbbc79e5d30", row_type="spans", filters={}
