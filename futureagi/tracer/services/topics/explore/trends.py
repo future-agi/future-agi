@@ -166,6 +166,28 @@ def window_buckets(window) -> tuple[timedelta, list[date], list[date]]:
     return shift, keys, labels
 
 
+def units_from(project, unit, params, unit_ids, window, start) -> tuple[Any, bool]:
+    """The units the hub filters keep from ``start`` to the window's end, for
+    a read of more days than the window has: ``unit_ids`` holds the window's
+    alone. With whether they could be read; if not, ``unit_ids`` as it is."""
+    filters = (params or {}).get("filters")
+    # A window's bounds are dates or datetimes, so neither is None.
+    opens = cast(datetime, as_utc(window[0]))
+    if unit_ids is None or not filters or opens <= start:
+        return unit_ids, True
+    from tracer.services.topics import freshness, scope
+
+    span = (start, cast(datetime, as_utc(window[1])))
+    try:
+        return scope.matching_unit_ids(str(project.id), unit, filters, span), True
+    except (ValueError, TimeoutError) as exc:  # ScopeUnavailable is a ValueError
+        logger.warning(
+            "topics_explore_earlier_scope_failed", project_id=str(project.id)
+        )
+        freshness.note_unread(exc)
+        return unit_ids, False
+
+
 def previous_window(window) -> tuple[datetime, datetime]:
     """The window of the same length just before ``window``."""
     # A window's bounds are dates or datetimes, so neither is None.
@@ -399,6 +421,7 @@ def shape_trends(
     comparable: bool = True,
     starts_at: datetime | None = None,
     sample: dict | None = None,
+    before_read: bool = True,
 ) -> dict:
     """The trends result from per-topic daily counts (14 ints, oldest first)
     and the topics to list ({id: {name, first_seen_at}}). Pure.
@@ -408,7 +431,8 @@ def shape_trends(
     first 7 days (a report sample of one week) there is no last week to
     compare, so no topic is called new or moving; with too little of that week
     (``comparable`` False), none is called new or growing, nor back when its
-    first session is of this week, or not known, and no change has a size."""
+    first session is of this week, or not known, and no change has a size.
+    ``before_read`` False: the filters could not be read for last week."""
     short = row_lens_id == SHORT
     has_before = any(sum((d or [])[:WEEK]) for d in per_topic_daily.values())
     items: list[dict[str, Any]] = []
@@ -490,7 +514,11 @@ def shape_trends(
             answer_=answer(["No earlier week to compare with"]),
             scope_tag=lens_label,
             state="weak",
-            note="These sessions cover one week, so nothing can be new or growing yet.",
+            note=(
+                "These sessions cover one week, so nothing can be new or growing yet."
+                if before_read
+                else "These filters could not be read for the week before."
+            ),
             items=items,
             extra=extra,
         )
@@ -628,6 +656,9 @@ def compute(
     shift, keys, days = window_buckets(window)
     # window_buckets has already read window[1] as a date or datetime.
     end = cast(datetime, as_utc(window[1]))
+    first = day_start(keys[0]) + shift
+    unit = unit_of(topic_config(project))
+    kept, before_read = units_from(project, unit, params, unit_ids, window, first)
     # Grouped by the UTC date of (start - shift): one bucket per 24 hours
     # ending at the window's end, in the same single grouped query.
     started = F("started_at") - shift if shift else F("started_at")
@@ -635,8 +666,8 @@ def compute(
         store.assignments(
             project,
             rl,
-            window=(day_start(keys[0]) + shift, end),
-            unit_ids=unit_ids,
+            window=(first, end),
+            unit_ids=kept,
             include_other=False,
         )
         .order_by()
@@ -660,5 +691,6 @@ def compute(
         lens_label,
         new_since=week[0],
         comparable=seen.comparable(week),
-        starts_at=day_start(keys[0]) + shift,
+        starts_at=first,
+        before_read=before_read,
     )

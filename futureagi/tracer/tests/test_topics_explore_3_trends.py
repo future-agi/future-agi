@@ -464,6 +464,66 @@ def test_live_counts_active_topics_folds_merges_and_narrows(observe_project):
 
 
 @pytest.mark.django_db
+def test_a_filter_is_read_over_the_week_before_too(observe_project, monkeypatch):
+    """The hub filters come with the window's own units. This view counts two
+    weeks, so it reads the filters over both, and says so when it can't."""
+    from tracer.models.topics import Topic, TopicConfig
+    from tracer.services.topics import scope
+
+    project = observe_project
+    TopicConfig.objects.create(project=project, enabled=True, status="live")
+    refund = Topic.objects.create(project=project, lens="want", name="Refund status")
+    window = (END - timedelta(days=7), END)
+    kept = {"before": [], "now": []}
+    # Read since before the week before, which is then held whole.
+    oldest = _fact(project, uuid.uuid4(), END - timedelta(days=20))
+    _assign(project, "want", oldest, refund)
+    for name, days_ago, n in (("before", 10, 30), ("now", 2, 60)):
+        for i in range(n + 5):
+            f = _fact(project, uuid.uuid4(), END - timedelta(days=days_ago))
+            _assign(project, "want", f, refund)
+            if i < n:
+                kept[name].append(f.unit_id)
+    filters = [{"column_id": "country", "filter_config": {"filter_value": "China"}}]
+    asked = []
+
+    def matching(project_id, unit, asked_filters, span):
+        asked.append((project_id, unit, asked_filters, span))
+        return {*kept["before"], *kept["now"]}
+
+    monkeypatch.setattr(scope, "matching_unit_ids", matching)
+
+    def read():
+        return compute(
+            project,
+            lens="want",
+            window=window,
+            compare="prev7",
+            measure_id="resolution_rate",
+            unit_ids=set(kept["now"]),
+            topic_id=None,
+            params={"filters": filters},
+            source="live",
+        )
+
+    out = read()
+    assert asked == [
+        (str(project.id), "sessions", filters, (END - timedelta(days=14), END))
+    ]
+    item = out["items"][0]
+    assert (item["last_week"], item["this_week"], item["kind"]) == (30, 60, "grow")
+    assert out["extra"]["counts"]["growing"] == 1
+
+    def refuse(*_):
+        raise scope.ScopeUnavailable("took too long")
+
+    monkeypatch.setattr(scope, "matching_unit_ids", refuse)
+    unread = read()
+    assert (unread["state"], unread["items"][0]["this_week"]) == ("weak", 60)
+    assert unread["note"] == "These filters could not be read for the week before."
+
+
+@pytest.mark.django_db
 def test_this_week_is_the_windows_week_when_it_ends_after_midnight(observe_project):
     """A window ending at 01:00 counts its own 7 days as this week, as the
     topic table does: the first hour of the window is this week, not last,
