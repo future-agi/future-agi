@@ -33,15 +33,16 @@ mkdir -p "$KEYS_DIR"
 chmod 700 "$KEYS_DIR"
 
 # One run at a time: two at once could leave a private key and public keys that
-# do not belong together. A folder, because not every machine has `flock`.
+# do not belong together. Bash itself makes the lock file, because not every
+# machine has `flock`, and `mkdir` lets two win at once on Ubuntu 26.04.
 LOCK="${KEYS_DIR}/.lock"
 waited=0
-until mkdir "$LOCK" 2>/dev/null; do
+until (set -C; : > "$LOCK") 2>/dev/null; do
   (( waited < 60 )) || fail "another run has been making keys in ${KEYS_DIR} for a minute. If none is running, remove ${LOCK} and try again"
   waited=$((waited + 1))
   sleep 1
 done
-trap 'rmdir "$LOCK" 2>/dev/null || true' EXIT
+trap 'rm -f "$LOCK"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 

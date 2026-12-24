@@ -61,13 +61,9 @@ func (c *ttftClock) recordAt(rc *models.RequestContext, at time.Time) {
 func chunkCarriesOutput(chunk models.StreamChunk) bool {
 	for _, c := range chunk.Choices {
 		d := c.Delta
-		if (d.Content != nil && *d.Content != "") || (d.ReasoningContent != nil && *d.ReasoningContent != "") {
+		if (d.Content != nil && *d.Content != "") || (d.ReasoningContent != nil && *d.ReasoningContent != "") ||
+			d.CallBytes() > 0 {
 			return true
-		}
-		for _, tc := range d.ToolCalls {
-			if tc.Function != nil && (tc.Function.Name != "" || tc.Function.Arguments != "") {
-				return true
-			}
 		}
 		if len(d.Images) != 0 {
 			var images []json.RawMessage
