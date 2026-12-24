@@ -589,6 +589,7 @@ func TestWhoseARecordIs(t *testing.T) {
 func TestRemoveOwnerMissesNoRecordThatIsBeingWritten(t *testing.T) {
 	d := openDir(t, t.TempDir(), 1<<30)
 	var writers sync.WaitGroup
+	written := make(chan struct{}, 1)
 	for w := range 8 {
 		writers.Go(func() {
 			for i := 0; ; i++ {
@@ -600,10 +601,14 @@ func TestRemoveOwnerMissesNoRecordThatIsBeingWritten(t *testing.T) {
 					t.Error(err)
 					return
 				}
+				select {
+				case written <- struct{}{}:
+				default:
+				}
 			}
 		})
 	}
-	time.Sleep(20 * time.Millisecond)
+	<-written
 	d.RefuseOwner("alpha", true)
 	removed, _, err := d.RemoveOwner("alpha")
 	writers.Wait()
