@@ -267,7 +267,9 @@ def test_openrouter_test_probes_fixed_key_path_with_non_default_prefix(
     assert TEST_KEY not in json.dumps(logs)
 
 
-def _call_fetch_models(body: dict[str, str], session: MagicMock):
+def _call_fetch_models(
+    body: dict[str, str], session: MagicMock, organization: object = None
+):
     raw_request = APIRequestFactory().post(
         "/agentcc/provider-credentials/fetch_models/", body, format="json"
     )
@@ -276,6 +278,7 @@ def _call_fetch_models(body: dict[str, str], session: MagicMock):
     view.action_map = {"post": "fetch_models"}
     view.format_kwarg = None
     request = view.initialize_request(raw_request)
+    request.organization = organization
     view.request = request
     with (
         patch("agentcc.views.provider_credential.ensure_public_http_url"),
@@ -343,3 +346,137 @@ def test_a_typed_openrouter_key_with_no_refusal_still_lists_models(answer):
 
     assert response.status_code == 200
     assert response.data["result"] == {"models": ["openai/gpt-4o-mini"]}
+
+
+def test_an_own_address_named_openrouter_is_not_asked_about_the_key():
+    """Another server may answer an unknown path with 401 for a key that works."""
+    session = _openrouter_session(401)
+    response = _call_fetch_models(
+        {**_RAW_OPENROUTER_LOOKUP, "base_url": "https://llm.example.com/team"}, session
+    )
+
+    assert response.status_code == 200
+    assert response.data["result"] == {"models": ["openai/gpt-4o-mini"]}
+    assert [call.args[0] for call in session.get.call_args_list] == [
+        "https://llm.example.com/team/v1/models"
+    ]
+
+
+def test_a_saved_key_is_not_checked_when_its_own_models_are_listed():
+    session = _openrouter_session(401)
+    cred = _make_stub_cred()
+    cred.models_list = []
+    rows = MagicMock()
+    rows.filter.return_value.first.return_value = cred
+    with (
+        patch.object(AgentccProviderCredentialViewSet, "get_queryset", return_value=rows),
+        patch("agentcc.views.provider_credential.record_discovery_result"),
+    ):
+        response = _call_fetch_models(
+            {"provider_name": "openrouter"}, session, organization=MagicMock(pk=1)
+        )
+
+    assert response.status_code == 200
+    assert response.data["result"] == {"models": ["openai/gpt-4o-mini"]}
+    assert [call.args[0] for call in session.get.call_args_list] == [
+        "https://openrouter.ai/api/v1/models"
+    ]
+
+
+_RAW_HUGGING_FACE_LOOKUP = {
+    "api_key": TEST_KEY,
+    "base_url": "https://router.huggingface.co",
+    "api_format": "openai",
+    "api_path_prefix": "/v1",
+}
+
+
+_PLAIN_GET = "agentcc.views.provider_credential.http_requests.get"
+
+
+def _hugging_face_answer(answer: int | Exception):
+    """Hugging Face's answer about the key itself, at its fixed address."""
+    if isinstance(answer, Exception):
+        return patch(_PLAIN_GET, side_effect=answer)
+    raw = http_requests.Response()
+    raw.status_code = answer
+    return patch(_PLAIN_GET, return_value=raw)
+
+
+def test_a_typed_key_hugging_face_rejects_lists_no_models():
+    session = _openrouter_session(200)
+    with capture_logs() as logs, _hugging_face_answer(401) as asked:
+        response = _call_fetch_models(_RAW_HUGGING_FACE_LOOKUP, session)
+
+    assert response.status_code == 502
+    assert response.data["code"] == "provider_auth_rejected"
+    assert asked.call_args.args == ("https://huggingface.co/api/whoami-v2",)
+    assert asked.call_args.kwargs["allow_redirects"] is False
+    session.get.assert_not_called()
+    assert TEST_KEY not in json.dumps(response.data)
+    assert TEST_KEY not in json.dumps(logs)
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [200, 302, 403, 429, 500, http_requests.ConnectTimeout("no answer")],
+    ids=["accepted", "redirect", "blocked", "too-many", "server-error", "timeout"],
+)
+def test_a_typed_hugging_face_key_with_no_refusal_still_lists_models(answer):
+    with _hugging_face_answer(answer):
+        response = _call_fetch_models(
+            _RAW_HUGGING_FACE_LOOKUP, _openrouter_session(200)
+        )
+
+    assert response.status_code == 200
+    assert response.data["result"] == {"models": ["openai/gpt-4o-mini"]}
+
+
+@pytest.mark.parametrize("answer,outcome", [(401, "refused"), (200, "connected")])
+def test_the_connection_test_asks_hugging_face_about_the_key(answer, outcome):
+    cred = _make_stub_cred(
+        provider_name="huggingface", base_url="https://router.huggingface.co"
+    )
+    with (
+        _hugging_face_answer(answer),
+        patch("agentcc.views.provider_credential.ensure_public_http_url"),
+        patch(
+            "agentcc.views.provider_credential.build_ssrf_safe_session",
+            return_value=_openrouter_session(200),
+        ),
+    ):
+        response = _call_test_action(cred)
+
+    assert response.data["result"]["outcome"] == outcome
+
+
+def _xai_session(body: dict[str, object]) -> MagicMock:
+    raw = http_requests.Response()
+    raw.status_code = 400
+    raw._content = json.dumps(body).encode()
+    session = MagicMock()
+    session.get.return_value = raw
+    return session
+
+
+@pytest.mark.parametrize(
+    "error,code",
+    [
+        (
+            "Incorrect API key provided. You can obtain an API key from "
+            "https://console.x.ai.",
+            "provider_auth_rejected",
+        ),
+        ("The model list is not available.", "error"),
+    ],
+    ids=["wrong-key", "another-reason"],
+)
+def test_a_400_of_xai_is_a_refusal_only_when_it_names_the_key(error, code):
+    response = _call_fetch_models(
+        {**_RAW_OPENROUTER_LOOKUP, "base_url": "https://api.x.ai"},
+        _xai_session({"code": "invalid-argument", "error": error}),
+    )
+
+    assert response.status_code == 502
+    assert response.data["code"] == code
+    assert "console.x.ai" not in json.dumps(response.data)
