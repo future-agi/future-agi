@@ -1546,6 +1546,8 @@ function hurtLines(item, short) {
   return [
     `${item.name} · ${groupOf(item)}`,
     Number.isFinite(n) ? `${formatCount(n)} sessions${share}` : null,
+    // The rates below are over these, where only some have a value.
+    item.measured < n ? `${formatCount(item.measured)} with a value` : null,
     Number.isFinite(lo) && Number.isFinite(hi)
       ? `95% range: ${fmt(lo)}–${fmt(hi)}`
       : null,

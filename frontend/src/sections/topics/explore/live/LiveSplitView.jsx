@@ -295,7 +295,11 @@ function Dot({ cell, topic, splitName, unit, units, marks, scale }) {
     topic.name,
     `${splitName}: ${cell.name}`,
     `${metric(cell.value, unit)}${rest}`,
-    `${formatCount(cell.sessions)} ${units.many}`,
+    `${formatCount(cell.sessions)} ${units.many}${
+      cell.measured < cell.sessions
+        ? `, ${formatCount(cell.measured)} with a value`
+        : ""
+    }`,
     ...notes,
   ].join(" · ");
   let tone;

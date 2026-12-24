@@ -760,6 +760,7 @@ def test_the_result_has_exactly_the_contract_keys(observe_project, monkeypatch):
     assert set(result["rows"][0]["cells"][0]) == {
         "v",
         "sessions",
+        "measured",
         "value",
         "worse",
         "better",
@@ -940,7 +941,7 @@ def test_a_split_row_matches_measures_value(observe_project, measure_id):
         )
 
     result = live_split(observe_project, "env", measure=measure_id)
-    expected = measures.value(
+    expected, measured = measures.reading(
         measure_id,
         TopicSessionFact.objects.filter(project=observe_project, deleted=False),
     )
@@ -948,6 +949,13 @@ def test_a_split_row_matches_measures_value(observe_project, measure_id):
     row = row_of(result, str(refunds.id))
     assert expected is not None
     assert row["value"] == pytest.approx(round(float(expected), 4), abs=1e-9)
+    # And over as many sessions: not those with no sentiment, or no feeling.
+    [cell] = row["cells"]
+    assert (cell["sessions"], cell["measured"]) == (23, measured)
+    assert (measured < 23) == (
+        measure_id == "sentiment_avg"
+        or measure_id in ("frustrated_share", "satisfied_share", "confused_share")
+    )
 
 
 # ── Many properties over one read ───────────────────────────────────────────

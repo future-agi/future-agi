@@ -1949,6 +1949,21 @@ describe("Who is hit hardest, row by row", () => {
       "About 1,368 more not resolved than if it matched the rest",
     );
     expect(tip).toHaveTextContent("Click to open Refund status");
+    // Every one of them has a value of the measure.
+    expect(tip).not.toHaveTextContent("with a value");
+  });
+
+  it("says on hover how many the rate is over where few have a value", async () => {
+    reads.views.hurt = { ...hurt, items: [{ ...item, measured: 120 }] };
+    setup("hurt");
+    fireEvent.mouseOver(
+      screen.getByRole("button", {
+        name: "Refund status, Prompt v2.4: 55% vs 91% for the rest",
+      }),
+    );
+    const tip = await screen.findByRole("tooltip");
+    expect(tip).toHaveTextContent("3,800 sessions · 30% of the topic");
+    expect(tip).toHaveTextContent("120 with a value");
   });
 
   it("opens the group's sessions in its topic when the list can", () => {

@@ -24,7 +24,7 @@ from tracer.services.topics import (
     store,
     topic_detail,
 )
-from tracer.services.topics.explore import moved
+from tracer.services.topics.explore import hurt, moved
 from tracer.tests._topics import live, topic
 from tracer.tests.test_topics_overview_1_changes import (
     LAST_WEEK,
@@ -310,6 +310,69 @@ def test_what_moved_starts_and_ends_at_the_lists_numbers(refunds, measure, count
         # As the card rounds its two ends.
         assert start == pytest.approx(shown["previous"], abs=0.0051)
         assert end == pytest.approx(shown["value"], abs=0.0051)
+
+
+# ── Split by and Who is hit hardest ─────────────────────────────────────────
+def by_plan(project, measure="thumbs_down_rate"):
+    result = split.split(
+        project,
+        lens="want",
+        prop={
+            "key": "plan",
+            "type": "attribute",
+            "value_type": "string",
+            "label": "Plan",
+        },
+        measure_id=measure,
+        window=WINDOW,
+        unit_ids=None,
+        topic_ids=None,
+        source="live",
+        run_id=None,
+        filters=[],
+    )
+    [row] = result["rows"]
+    return row, {cell["v"]: cell for cell in row["cells"]}
+
+
+def hit(project):
+    result = hurt.compute(
+        project,
+        lens="want",
+        window=WINDOW,
+        compare="prev7",
+        measure_id="thumbs_down_rate",
+        unit_ids=None,
+        topic_id=None,
+        params={"attributes": ["plan"]},
+        source="live",
+    )
+    return [item for item in result["items"] if item.get("clear")]
+
+
+@pytest.mark.parametrize("votes, worse", [(29, False), (30, True)])
+def test_a_group_is_worse_on_thirty_sessions_that_have_it(refunds, votes, worse):
+    """Pro has many sessions and few votes, all down; Team has more sessions
+    than both and one vote, which weighs as one in the rest of the topic."""
+    project = refunds.project
+    rate = "thumbs_down_rate"
+    sessions(refunds, 50, rated(rate, votes, votes), attrs={"plan": "pro"})
+    sessions(refunds, 45, rated(rate, 4, 40), attrs={"plan": "free"})
+    sessions(refunds, 90, rated(rate, 1, 1), attrs={"plan": "team"})
+    row, cells = by_plan(project)
+    pro = cells["pro"]
+    assert (pro["sessions"], pro["measured"], pro["value"]) == (50, votes, 1.0)
+    assert (pro["too_few"], pro["worse"]) == (not worse, worse)
+    assert (cells["team"]["measured"], cells["team"]["too_few"]) == (1, True)
+    found = hit(project)
+    assert [item["v"] for item in found] == (["pro"] if worse else [])
+    if worse:
+        # The rest of the topic: 5 of its 41 votes, not a mean by sessions.
+        assert row["gap"] == pytest.approx(-(1 - 5 / 41), abs=1e-4)
+        [item] = found
+        assert item["rest"] == pytest.approx(5 / 41, abs=1e-4)
+        assert (item["sessions"], item["measured"]) == (50, 30)
+        assert item["hurt"] == 30
 
 
 # ── The count itself ────────────────────────────────────────────────────────

@@ -19,15 +19,16 @@ export function valueName(value) {
   return String(value?.label ?? value?.v ?? "");
 }
 
-// The sessions-weighted reading of the other values in a topic, as the
-// server compares each value with; null when no other value has one.
+// The reading of the other values in a topic, each weighing as many sessions
+// as have one (a vote, an eval's result), as the server compares each value
+// with; null when no other value has one.
 function restOf(cells, cell) {
   let count = 0;
   let total = 0;
   for (const other of cells) {
     if (other === cell || !Number.isFinite(other.value)) continue;
-    count += other.sessions;
-    total += other.value * other.sessions;
+    count += other.measured;
+    total += other.value * other.measured;
   }
   return count ? total / count : null;
 }
@@ -87,6 +88,8 @@ function entryOf(row, topic, values, measure) {
       v: cell.v,
       name: valueName(value),
       sessions: Number(cell.sessions) || 0,
+      // Those with a value of the measure, which `value` is over.
+      measured: Number(cell.measured ?? cell.sessions) || 0,
       value: Number.isFinite(cell.value) ? cell.value : null,
       worse: Boolean(cell.worse),
       better: Boolean(cell.better),

@@ -474,30 +474,28 @@ def _cells(res: dict):
 def want_candidates(
     res: dict, prop: dict, names: dict, *, hib: bool = True
 ) -> list[dict]:
-    """One candidate per group with 30+ sessions that does worse than the
-    rest of its topic: rest = the session-weighted mean of the topic's
-    other groups, as Split view computes it (CONTRACT.md:833)."""
+    """One candidate per group with 30+ sessions that have a reading of the
+    measure (``measured``) and does worse than the rest of its topic: rest =
+    the mean of the topic's other groups, each weighing as many sessions as
+    have one, as Split view computes it (CONTRACT.md:833)."""
     out = []
     for row, cell, meta in _cells(res):
         tid = str(row.get("topic_id"))
         if tid not in names or meta.get("is_other") or meta.get("is_unset"):
             continue
-        n = cell.get("sessions") or 0
+        n = cell.get("measured") or 0
         value = cell.get("value")
-        row_n = row.get("sessions") or 0
-        if value is None or n < MIN_CELL or n >= row_n:
+        if value is None or n < MIN_CELL:
             continue
         others = [
             c
             for c in row.get("cells") or []
-            if c is not cell
-            and c.get("value") is not None
-            and (c.get("sessions") or 0) > 0
+            if c is not cell and c.get("value") is not None and c.get("measured")
         ]
-        rest_n = sum(c["sessions"] for c in others)
+        rest_n = sum(c["measured"] for c in others)
         if rest_n <= 0:
             continue
-        rest = sum(c["value"] * c["sessions"] for c in others) / rest_n
+        rest = sum(c["value"] * c["measured"] for c in others) / rest_n
         mag = rest - value if hib else value - rest
         if mag <= 0:
             continue
@@ -517,8 +515,9 @@ def want_candidates(
                     meta.get("label") if meta.get("label") is not None else v
                 ),
                 "v_label": friendly(prop, shown, prop["label"]),
-                "sessions": n,
-                "topic_sessions": row_n,
+                "sessions": cell.get("sessions") or 0,
+                "measured": n,
+                "topic_sessions": row.get("sessions") or 0,
                 "value": value,
                 "rest": rest,
                 "gap": -mag,
@@ -728,7 +727,7 @@ def grid_keys(
     score: dict = {}
     for c in candidates:
         key = c["property"]["key"]
-        value = c.get("about_more") if short else c["mag"] * math.sqrt(c["sessions"])
+        value = c.get("about_more") if short else c["mag"] * math.sqrt(c["measured"])
         score[key] = max(score.get(key, 0), value or 0)
     for prop in sorted(props, key=lambda p: -score.get(p["key"], 0)):
         if len(keys) >= GRID_ATTRIBUTES:

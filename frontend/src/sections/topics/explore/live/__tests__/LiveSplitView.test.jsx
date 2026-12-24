@@ -114,6 +114,29 @@ describe("Split view", () => {
     expect(within(row).getByText("↓30")).toBeVisible();
   });
 
+  it("says how many of a value's sessions have a value of the measure", () => {
+    const cells = [
+      { v: "v2.4", sessions: 250, measured: 35, value: 0.55, worse: true },
+      { v: "v2.3", sessions: 250, measured: 250, value: 0.85 },
+    ];
+    view({
+      breakdown: {
+        ...BREAKDOWN,
+        rows: [{ ...BREAKDOWN.rows[0], cells }, ...BREAKDOWN.rows.slice(1)],
+      },
+    });
+    const row = screen.getByRole("link", {
+      name: "Refunds, v2.4 30 points worse",
+    });
+    const titles = [...row.querySelectorAll("[title]")].map((dot) =>
+      dot.getAttribute("title"),
+    );
+    expect(titles.join("\n")).toContain("250 sessions, 35 with a value");
+    expect(
+      titles.filter((title) => title.includes("with a value")),
+    ).toHaveLength(1);
+  });
+
   it("folds the topics with no big difference until asked", () => {
     view();
     const fold = screen.getByRole("button", {

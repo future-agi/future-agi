@@ -9,8 +9,9 @@ deterministic.
 
 - A value is clearly worse when it is WORSE_POINTS (rates) or WORSE_RELATIVE
   (other measures) worse than the other values of the same topic, on MIN_CELL
-  or more units. "Other" (the values past the top TOP_VALUES) and "Not set"
-  are drawn but never called out.
+  or more units with a reading of the measure (a vote, an eval's result), and
+  the others weigh as many units as have one. "Other" (the values past the
+  top TOP_VALUES) and "Not set" are drawn but never called out.
 - Numbers split at the quartiles of the whole split population, so every
   topic shares the same ranges.
 - On the bridge a split needs FLOOR_SESSIONS units in the (filtered) sample.
@@ -525,6 +526,20 @@ def _counted_value_fn(measure: _Measure):
     )
 
 
+def _measured(measure: _Measure, members: list) -> int:
+    """How many of the units (each read, or counted in grouped rows) have a
+    reading of the measure: those their number is over (``_aggregate``)."""
+    pairs: list[tuple[Any, int]] = [
+        pair
+        for u in members
+        for pair in (u["ms"] if "ms" in u else [(u["m"], _weight(u))])
+    ]
+    if measure.agg == "eval":
+        passed = sum(c for v, c in pairs if v and v[0] is not None)
+        return passed or sum(c for v, c in pairs if v and v[1] is not None)
+    return sum(c for v, c in pairs if v is not None)
+
+
 def _degraded(reason: str) -> None:
     """An answer read past a part it could not read: a shared copy of it
     (``analytics.shared_read``) is kept only briefly."""
@@ -1037,8 +1052,8 @@ def _rest(cells: list[dict], cell: dict, overall):
     for other in cells:
         if other is cell or other["value"] is None:
             continue
-        count += other["sessions"]
-        total += other["value"] * other["sessions"]
+        count += other["measured"]
+        total += other["value"] * other["measured"]
     return total / count if count else overall
 
 
@@ -1058,8 +1073,8 @@ def _better(cell, cells, measure, named_count) -> bool:
     for other in cells:
         if other is cell or other["worse"] or other["value"] is None:
             continue
-        count += other["sessions"]
-        total += other["value"] * other["sessions"]
+        count += other["measured"]
+        total += other["value"] * other["measured"]
     if not count:
         return False
     gap = _oriented(cell["value"], total / count, measure)
@@ -1090,6 +1105,9 @@ def _topic_rows(units, values, measure: _Measure, value_of) -> list[dict]:
                 {
                     "v": v,
                     "sessions": _size(group),
+                    # Those with a reading of the measure: what the value is
+                    # over, and what it is judged on.
+                    "measured": _measured(measure, group),
                     "value": value_of(group),
                     "special": v in special,
                 }
@@ -1099,7 +1117,7 @@ def _topic_rows(units, values, measure: _Measure, value_of) -> list[dict]:
         for cell in cells:
             cell["rest"] = _rest(cells, cell, overall)
             cell["gap"] = _oriented(cell["value"], cell["rest"], measure)
-            cell["too_few"] = cell["sessions"] < MIN_CELL
+            cell["too_few"] = cell["measured"] < MIN_CELL
             cell["trusted"] = not cell["too_few"] and not cell["special"]
             cell["worse"] = (
                 cell["trusted"]
@@ -1160,6 +1178,7 @@ def _row_out(row: dict) -> dict:
             {
                 "v": c["v"],
                 "sessions": c["sessions"],
+                "measured": c["measured"],
                 "value": _r4(c["value"]),
                 "worse": bool(c["worse"]),
                 "better": bool(c["better"]),
@@ -2013,8 +2032,8 @@ def _score(key, kind, value_type, units, measure: _Measure, value_of) -> dict | 
         for cell in row["cells"]:
             if cell["special"] or cell["value"] is None or cell["gap"] is None:
                 continue
-            weighted += cell["sessions"] * cell["gap"] ** 2
-            total += cell["sessions"]
+            weighted += cell["measured"] * cell["gap"] ** 2
+            total += cell["measured"]
             if cell["worse"] and (best is None or cell["gap"] < best[0] - EPS):
                 best = (
                     cell["gap"],
