@@ -208,10 +208,8 @@ export default function RunDialog({
   const [maxCreditsInput, setMaxCreditsInput] = useState(() =>
     creditLimitInputValue(initialLimit),
   );
-  // Whose limit the field shows: the workspace's maximum, the one this run was saved with, or what the person typed.
-  // Only the first two are moved to fit the plan.
-  const [limitFrom, setLimitFrom] = useState(() =>
-    initialLimit != null ? "saved" : "maximum",
+  const [maxCreditsTouched, setMaxCreditsTouched] = useState(
+    () => initialLimit != null,
   );
   // Per piece, the fix's saved version whose switch prompt was turned down.
   const [kept, setKept] = useState({});
@@ -253,20 +251,15 @@ export default function RunDialog({
   const planCost = plan.data?.cost ?? null;
   const planMaxAllowed = parseCredits(planCost?.max_allowed);
   useEffect(() => {
-    if (
-      limitFrom !== "maximum" ||
-      !planCost ||
-      planCost.reason === "billing_off"
-    ) {
+    if (maxCreditsTouched || !planCost || planCost.reason === "billing_off") {
       return;
     }
     if (planMaxAllowed != null) {
       setMaxCreditsInput(creditLimitInputValue(planMaxAllowed));
     }
-  }, [limitFrom, planCost, planMaxAllowed]);
+  }, [maxCreditsTouched, planCost, planMaxAllowed]);
   useEffect(() => {
     if (
-      limitFrom === "saved" &&
       initialLimit != null &&
       planMaxAllowed != null &&
       initialLimit > planMaxAllowed &&
@@ -274,7 +267,7 @@ export default function RunDialog({
     ) {
       setMaxCreditsInput(creditLimitInputValue(planMaxAllowed));
     }
-  }, [limitFrom, initialLimit, planMaxAllowed, maxCreditsInput]);
+  }, [initialLimit, planMaxAllowed, maxCreditsInput]);
   const {
     readiness,
     readyView,
@@ -597,7 +590,7 @@ export default function RunDialog({
           value={maxCreditsInput}
           onChange={(next) => {
             setMaxCreditsInput(next);
-            setLimitFrom("typed");
+            setMaxCreditsTouched(true);
             dismissRefusal();
           }}
           totalCalls={totalRunCalls(scope, {
