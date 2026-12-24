@@ -61,6 +61,8 @@ describe("the size of a running sandbox", () => {
     expect(cpu()).toHaveTextContent("0.5 vCPU");
     expect(memory()).toHaveTextContent("1 GiB");
     expect(button()).toBeDisabled();
+    // Nobody picked anything, so there is no command to copy either.
+    expect(box().queryByText(/omega sandbox resize/)).toBeNull();
     await pick(memory(), "2 GiB");
     // Another window may have changed the processor since this page looked.
     expect(box().getByText(/omega sandbox resize/)).toHaveTextContent(
@@ -134,21 +136,49 @@ describe("the size of a running sandbox", () => {
     expect(cpu()).not.toHaveAttribute("aria-disabled");
   });
 
-  it("drops a choice that is not offered once the limits are known", async () => {
-    const api = fakeApi({ resize: resized });
-    const page = (caps) => <OverviewTab sandbox={SMALL} caps={caps} />;
-    let setCaps;
-    const Late = () => {
-      const [caps, set] = React.useState();
-      setCaps = set;
-      return page(caps);
+  /** A page whose sandbox and limits the test can change. */
+  function changing(sandbox, caps) {
+    let set;
+    const Page = () => {
+      const [now, setNow] = React.useState({ sandbox, caps });
+      set = (next) => act(() => setNow((before) => ({ ...before, ...next })));
+      return <OverviewTab {...now} />;
     };
-    renderSandboxes(<Late />, { api });
+    renderSandboxes(<Page />, { api: fakeApi({ resize: resized }) });
+    return (next) => set(next);
+  }
+
+  it("drops a choice that is not offered once the limits are known", async () => {
+    const set = changing(SMALL);
     await pick(cpu(), "16 vCPU");
     expect(cpu()).toHaveTextContent("16 vCPU");
-    act(() => setCaps(CAPS_V2));
+    set({ caps: CAPS_V2 });
     expect(cpu()).toHaveTextContent("0.5 vCPU");
     expect(button()).toBeDisabled();
+  });
+
+  it("drops every choice when the size turns out to be fixed", async () => {
+    const big = sandboxView({ limits: { cpus: 0.5, memoryMb: 4096 } });
+    const set = changing(big);
+    await pick(cpu(), "2 vCPU");
+    await pick(memory(), "1 GiB");
+    set({ caps: { ...CAPS_V2, customLimits: false } });
+    expect(cpu()).toHaveTextContent("0.5 vCPU");
+    expect(memory()).toHaveTextContent("4 GiB");
+    expect(box().queryByTestId("resize-less-memory")).toBeNull();
+    expect(box().queryByText(/omega sandbox resize/)).toBeNull();
+  });
+
+  it("leaves a GPU alone that nobody picked here", async () => {
+    resized.mockClear();
+    const caps = { ...CAPS_V2, gpuSupported: true };
+    const set = changing({ ...SMALL, gpu: null }, caps);
+    // A teammate attaches one meanwhile.
+    set({ sandbox: { ...SMALL, gpu: "A10G" } });
+    expect(button()).toBeDisabled();
+    await pick(memory(), "2 GiB");
+    await act(async () => apply());
+    expect(resized).toHaveBeenCalledWith(SMALL.id, { memoryMb: 2048 });
   });
 
   it("can't be changed where only the named sizes are offered, and says so", () => {
@@ -156,8 +186,19 @@ describe("the size of a running sandbox", () => {
     expect(button()).toBeDisabled();
     expect(cpu()).toHaveAttribute("aria-disabled", "true");
     expect(box().getByTestId("resize-fixed")).toHaveTextContent(
-      "Only the named sizes are offered here",
+      "To get another size, make a new sandbox.",
     );
+  });
+
+  it("doesn't advise a new sandbox where none can be made", () => {
+    show(SMALL, resized, {
+      ...CAPS_V2,
+      customLimits: false,
+      createRefusal: { field: "sizes", code: "size_unavailable" },
+    });
+    const says = box().getByTestId("resize-fixed");
+    expect(says).toHaveTextContent("It keeps the size it was made with.");
+    expect(says).not.toHaveTextContent("new sandbox");
   });
 
   it("says before less memory is applied what that can do", async () => {

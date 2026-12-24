@@ -147,7 +147,7 @@ function formatResizeError(err) {
   return message || "Failed to apply live resize.";
 }
 
-/** What was picked, when it is still offered and not the size it has now. */
+/** What was picked, when it is still offered and not what it has now. */
 const change = (picked, current, offered) =>
   picked !== null && picked !== current && offered.includes(picked)
     ? picked
@@ -172,6 +172,9 @@ export default function LiveResizePanel({
   const initialGpu = sandbox?.gpu || "none";
   const [pickedCpu, setCpu] = useState(null);
   const [pickedGib, setRamGib] = useState(null);
+  const [pickedGpu, setGpu] = useState(null);
+  // The server then refuses every other size, also its named ones.
+  const fixed = caps?.customLimits === false;
   const cpuChoices = choices(CPU_OPTIONS, initialCpu, caps?.limits?.max?.cpus);
   const ramChoices = choices(
     RAM_GIB_OPTIONS,
@@ -180,14 +183,11 @@ export default function LiveResizePanel({
   );
   // Only what was picked is sent. The rest is left to the server: somebody else
   // may have changed it since this page last looked.
-  const newCpu = change(pickedCpu, initialCpu, cpuChoices);
-  const newGib = change(pickedGib, initialGib, ramChoices);
+  const newCpu = fixed ? null : change(pickedCpu, initialCpu, cpuChoices);
+  const newGib = fixed ? null : change(pickedGib, initialGib, ramChoices);
   const cpu = newCpu ?? initialCpu;
   const ramGib = newGib ?? initialGib;
   const asleep = Boolean(sandbox?.state) && sandbox.state !== "active";
-  // The server then refuses every size that is not one of its named ones.
-  const fixed = caps?.customLimits === false;
-  const [gpu, setGpu] = useState(initialGpu);
   const [receipt, setReceipt] = useState(null);
   const [resizeError, setResizeError] = useState(null);
   const [applying, setApplying] = useState(false);
@@ -197,8 +197,15 @@ export default function LiveResizePanel({
     [caps, initialGpu],
   );
   const canSelectGpu = offeredGpuTiers.length > 0;
-  const effectiveGpu = canSelectGpu ? gpu : "none";
-  const gpuChanged = effectiveGpu !== initialGpu;
+  const newGpu = fixed
+    ? null
+    : change(
+        pickedGpu,
+        initialGpu,
+        offeredGpuTiers.map((tier) => tier.id),
+      );
+  const gpu = newGpu ?? initialGpu;
+  const gpuChanged = newGpu !== null;
   const changed = newCpu !== null || newGib !== null || gpuChanged;
   const locked = applying || asleep || fixed;
 
@@ -207,8 +214,8 @@ export default function LiveResizePanel({
     [initialGpu],
   );
   const gpuRate = useMemo(
-    () => GPU_TIERS.find((g) => g.id === effectiveGpu)?.hourlyUsd ?? 0,
-    [effectiveGpu],
+    () => GPU_TIERS.find((g) => g.id === gpu)?.hourlyUsd ?? 0,
+    [gpu],
   );
   const nextHourly = cpu * RATE_VCPU + ramGib * RATE_GIB + gpuRate;
   const currentHourly =
@@ -220,7 +227,7 @@ export default function LiveResizePanel({
   const handleApply = async () => {
     setApplying(true);
     setResizeError(null);
-    const nextGpu = effectiveGpu === "none" ? null : effectiveGpu;
+    const nextGpu = gpu === "none" ? null : gpu;
     const detachingGpu = gpuChanged && nextGpu === null;
     const payload = {
       ...(newCpu === null ? {} : { cpu: newCpu }),
@@ -290,6 +297,7 @@ export default function LiveResizePanel({
       });
       setCpu(null);
       setRamGib(null);
+      setGpu(null);
       onResized?.(response?.sandbox ?? null);
     } catch (err) {
       setReceipt(null);
@@ -410,20 +418,20 @@ export default function LiveResizePanel({
                 Estimated rate: ${nextHourly.toFixed(3)}/h ({direction})
               </Typography>
             )}
-            <Typography
-              typography="s3"
-              color="text.secondary"
-              sx={{ fontFamily: "monospace" }}
-            >
-              omega sandbox resize {sandbox.id}
-              {newCpu !== null || !changed ? ` --cpu ${cpu}` : ""}
-              {newGib !== null || !changed
-                ? ` --memory ${Math.round(ramGib * 1024)}`
-                : ""}
-              {gpuChanged || (!changed && effectiveGpu !== "none")
-                ? ` --gpu ${effectiveGpu}`
-                : ""}
-            </Typography>
+            {changed && (
+              <Typography
+                typography="s3"
+                color="text.secondary"
+                sx={{ fontFamily: "monospace" }}
+              >
+                omega sandbox resize {sandbox.id}
+                {newCpu !== null ? ` --cpu ${cpu}` : ""}
+                {newGib !== null
+                  ? ` --memory ${Math.round(ramGib * 1024)}`
+                  : ""}
+                {gpuChanged ? ` --gpu ${gpu}` : ""}
+              </Typography>
+            )}
           </Box>
           <Button
             size="small"
@@ -453,8 +461,9 @@ export default function LiveResizePanel({
             color="text.secondary"
             data-testid="resize-fixed"
           >
-            Only the named sizes are offered here, so a sandbox keeps the size
-            it was made with. To get another size, make a new sandbox.
+            {caps.createRefusal
+              ? "The size of a sandbox can't be changed here. It keeps the size it was made with."
+              : "Only the named sizes are offered here, so a sandbox keeps the size it was made with. To get another size, make a new sandbox."}
           </Typography>
         )}
         {newGib !== null && newGib < initialGib && (
