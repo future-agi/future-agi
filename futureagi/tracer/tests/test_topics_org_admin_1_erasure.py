@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from datetime import timedelta
 from io import StringIO
 
 import pytest
@@ -37,16 +38,17 @@ def same_ids(monkeypatch):
     )
 
 
-def _fact(project, unit_id, *, user_id="", deleted=False):
+def _fact(project, unit_id, *, user_id="", deleted=False, started_at=None, pk=None):
     from tracer.models.topics import TopicAssignment, TopicMapPoint, TopicSessionFact
 
     now = timezone.now()
     fact = TopicSessionFact.objects.create(
+        pk=pk or uuid.uuid4(),
         project=project,
         unit="sessions",
         unit_id=unit_id,
         user_id=user_id,
-        started_at=now,
+        started_at=started_at or now,
         last_seen_at=now,
         summary="Asked for a refund",
         lens_readings={},
@@ -413,6 +415,36 @@ def test_a_whole_project_is_erased_and_its_settings_stay(
     assert _exists(TopicEdit, project=observe_project)
     # Run again, there is nothing left to remove.
     assert _erase_project(observe_project) == "Erased 0 Topics rows."
+
+
+def test_a_whole_projects_readings_go_oldest_first(observe_project, monkeypatch):
+    """Each batch is the project's oldest readings, which its index on their
+    starts gives without passing another project's."""
+    from tracer.models.topics import TopicSessionFact
+
+    monkeypatch.setattr(erasure, "CHUNK", 2)
+    now = timezone.now()
+    for hours_ago in (1, 2, 3, 4, 5):
+        # The older a reading's session, the higher its id.
+        _fact(
+            observe_project,
+            f"{hours_ago} hours ago",
+            pk=uuid.UUID(int=hours_ago),
+            started_at=now - timedelta(hours=hours_ago),
+        )
+    left = TopicSessionFact._base_manager.filter(project=observe_project)
+
+    def lock_off(project_id):
+        # Topics is turned on after two batches of two.
+        if left.count() == 1:
+            raise erasure.TopicsOn("Topics is on for this project.")
+
+    monkeypatch.setattr(erasure, "_lock_off", lock_off)
+
+    with pytest.raises(erasure.TopicsOn):
+        erasure.erase_project(observe_project.id)
+
+    assert list(left.values_list("unit_id", flat=True)) == ["1 hours ago"]
 
 
 @pytest.mark.parametrize(
