@@ -23,6 +23,9 @@ if str(_project_root) not in sys.path:
 # Stub live-service credentials so import-time constructors do not fail during collection.
 os.environ.setdefault("VAPI_API_KEY", "test-api-key-for-testing")
 os.environ.setdefault("VAPI_API_BASE_URL", "https://test.vapi.local")
+# Prevent LiteLLM from fetching its remote model cost map over the network
+# during test collection or standalone test runs.
+os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
 
 from tfc.ee_loader import has_ee
 from tfc.logging.config import configure_structlog
