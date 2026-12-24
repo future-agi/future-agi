@@ -127,6 +127,7 @@ export default function RlTrainingGuide({
 
   const locked = Boolean(access?.locked);
   const lock = access?.lock ?? null;
+  const showsNewestLine = !ready && access?.locked !== false;
   // rl_available covers trainer sessions only (your agent outside); null is an older backend.
   // Unlocked, support/ already says why the outside agent can't train yet.
   const outsideOff = locked &&
@@ -286,8 +287,8 @@ export default function RlTrainingGuide({
             <Stack spacing={0.75} sx={{ py: 0.25 }}>
               <Bar width="45%" />
               <Bar width="80%" height={12} />
-              {!ready && <Bar width="90%" height={11} />}
-              {!ready && <Bar width="35%" height={11} />}
+              {showsNewestLine && <Bar width="90%" height={11} />}
+              {showsNewestLine && <Bar width="35%" height={11} />}
             </Stack>
           ) : (
             <>
@@ -312,7 +313,7 @@ export default function RlTrainingGuide({
                       {lockedLine}
                     </Typography>
                   </OverflowTooltip>
-                  {!ready && (
+                  {showsNewestLine && (
                     <Typography
                       sx={{ typography: "s1", color: "text.tertiary" }}
                     >
