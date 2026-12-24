@@ -1353,10 +1353,23 @@ export default function DashboardDetailView() {
     [dashboardId, widgets, reorderWidgets],
   );
 
+  const addingToRowRef = useRef(false);
+  const [isAddingRow, setIsAddingRow] = useState(false);
+
   const handleAddToRow = useCallback(
     async (rowIdx) => {
+      if (
+        addingToRowRef.current ||
+        createWidget.isPending ||
+        reorderWidgets.isPending
+      ) {
+        return;
+      }
       const row = rows[rowIdx];
       if (!row || row.length >= 4) return;
+
+      addingToRowRef.current = true;
+      setIsAddingRow(true);
 
       // Compute new widget width — redistribute evenly
       const newCount = row.length + 1;
@@ -1414,6 +1427,9 @@ export default function DashboardDetailView() {
         navigate(widgetEditorPath(dashboardId, newWidgetId, timeQuery));
       } catch (err) {
         // error handled silently
+      } finally {
+        addingToRowRef.current = false;
+        setIsAddingRow(false);
       }
     },
     [dashboardId, rows, createWidget, reorderWidgets, navigate, timeQuery],
@@ -1888,11 +1904,18 @@ export default function DashboardDetailView() {
                       {/* Add-to-row button */}
                       {!activeWidget && row.length < 4 && !isReadOnly && (
                         <Tooltip title="Add widget to row" placement="left">
-                          <IconButton
-                            className="row-add-btn"
-                            size="small"
-                            onClick={() => handleAddToRow(rowIdx)}
-                            sx={{
+                          <span>
+                            <IconButton
+                              aria-label="Add widget to row"
+                              className="row-add-btn"
+                              size="small"
+                              disabled={Boolean(
+                                isAddingRow ||
+                                  createWidget.isPending ||
+                                  reorderWidgets.isPending,
+                              )}
+                              onClick={() => handleAddToRow(rowIdx)}
+                              sx={{
                               position: "absolute",
                               left: 6,
                               top: "50%",
@@ -1910,8 +1933,9 @@ export default function DashboardDetailView() {
                               },
                             }}
                           >
-                            <Iconify icon="solar:add-linear" width={13} />
-                          </IconButton>
+                              <Iconify icon="solar:add-linear" width={13} />
+                            </IconButton>
+                          </span>
                         </Tooltip>
                       )}
 
