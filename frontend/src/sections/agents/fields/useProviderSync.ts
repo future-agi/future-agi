@@ -1,10 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import {
-  useWatch,
-  type Control,
-  type UseFormGetValues,
-  type UseFormSetValue,
-} from "react-hook-form";
+import type { UseFormGetValues, UseFormSetValue } from "react-hook-form";
 import { useFetchAssistantFromProvider } from "src/api/agents/providerAssistant";
 import type { AgentFormValues } from "../agentDefinitionSchema";
 
@@ -16,7 +11,6 @@ export const hasProvider = (provider?: string | null): provider is string =>
   typeof provider === "string" && provider.trim() !== "";
 
 interface ProviderSyncOptions {
-  control: Control<AgentFormValues>;
   getValues: UseFormGetValues<AgentFormValues>;
   setValue: UseFormSetValue<AgentFormValues>;
   /** The saved agent being edited, whose key may be shown masked. */
@@ -28,7 +22,6 @@ interface ProviderSyncOptions {
 
 /** Fills the form from the assistant its provider has for the typed keys. */
 export function useProviderSync({
-  control,
   getValues,
   setValue,
   agentDefinitionId,
@@ -36,11 +29,11 @@ export function useProviderSync({
   onFailed,
 }: ProviderSyncOptions) {
   const [showsSynced, setShowsSynced] = useState(false);
-  const agentName = useWatch({ control, name: "agentName" });
 
   const { mutate, isPending } = useFetchAssistantFromProvider({
     onSuccess: (assistant) => {
       const edited = { shouldDirty: true };
+      const agentName = getValues("agentName");
       if (!agentName?.includes(String(assistant?.name))) {
         setValue("agentName", `${agentName} (${assistant?.name})`, edited);
       }

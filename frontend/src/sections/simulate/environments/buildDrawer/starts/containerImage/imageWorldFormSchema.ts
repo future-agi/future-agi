@@ -63,7 +63,7 @@ export type ImageFormErrors = Partial<
 
 /**
  * Whether the image can be inspected, and the message under each wrong field.
- * Called while the form renders: a resolver answers a moment later, so the
+ * Called as either field changes: a resolver answers a moment later, so the
  * messages and the buttons would trail the typing.
  */
 export function checkImageForm(values: z.infer<typeof checkedFields>) {

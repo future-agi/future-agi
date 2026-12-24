@@ -45,7 +45,6 @@ export default function AgentVoiceForm() {
 
   const observability = useObservability({ control, setValue });
   const sync = useProviderSync({
-    control,
     getValues,
     setValue,
     onSynced: () => clearErrors("assistantId"),

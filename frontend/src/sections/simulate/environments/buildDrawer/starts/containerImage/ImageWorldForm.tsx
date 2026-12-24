@@ -92,11 +92,11 @@ export default function ImageWorldForm({
     defaultValues: { ...BLANK_IMAGE_WORLD_FORM, ...initialValues },
   });
   const { control, getValues, reset, setValue } = form;
-  const [imageRef, worldName] = useWatch({
+  const { valid, errors } = useWatch({
     control,
     name: ["imageRef", "worldName"],
+    compute: ([imageRef, worldName]) => checkImageForm({ imageRef, worldName }),
   });
-  const { valid, errors } = checkImageForm({ imageRef, worldName });
 
   const inspect = useInspectImageWorld(form);
   const inspectFailure = inspect.error
@@ -124,9 +124,9 @@ export default function ImageWorldForm({
 
   const forgetAnswers = () => {
     // Resetting one that is still running would drop its answer.
-    if (!inspect.isPending) inspect.reset();
+    if (!inspect.isIdle && !inspect.isPending) inspect.reset();
     if (review.error) review.reset();
-    build.reset();
+    if (!build.isIdle) build.reset();
   };
 
   // An edit can also arrive after a file was read, so this has to see the form as it is then.
@@ -185,7 +185,7 @@ export default function ImageWorldForm({
   const buildEnvironment = () => {
     if (!world?.id || !canBuild) return;
     build.mutate(
-      { id: world.id, name: worldName.trim() },
+      { id: world.id, name: getValues("worldName").trim() },
       {
         onSuccess: (created) =>
           navigate(
@@ -204,7 +204,7 @@ export default function ImageWorldForm({
     reset({
       ...BLANK_IMAGE_WORLD_FORM,
       runtime: knownRuntime(world?.runtime || getValues("runtime")),
-      worldName: world?.name || worldName,
+      worldName: world?.name || getValues("worldName"),
     });
     setWorld(null);
     clearActiveWorldId();

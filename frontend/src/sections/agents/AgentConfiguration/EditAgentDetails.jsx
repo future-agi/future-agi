@@ -80,7 +80,6 @@ const EditAgentDetails = ({
     keepsSaved: true,
   });
   const sync = useProviderSync({
-    control,
     getValues,
     setValue,
     agentDefinitionId,
