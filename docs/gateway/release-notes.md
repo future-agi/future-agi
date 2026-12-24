@@ -140,6 +140,11 @@ each batch that has to run.
     -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false \
     app python manage.py hard_erase_organization --organization-id ORGANIZATION_ID
   ```
+- A file or a response that got damaged on the disk answers 410 with
+  `file_damaged` or `response_damaged`, and the log names its record. After the
+  next start of the gateway it answers 404. A damaged response is deleted 24
+  hours after it was written. A damaged file stays: after that start only you
+  can delete it, from `files/unreadable`.
 - A download is sent from the disk as it is read. Before, the gateway held the
   whole file in memory for it.
 - Expired responses are now removed from memory too. They were hidden, but
@@ -153,6 +158,9 @@ Proof: `TestARecordSurvivesAKill`, `TestDirStore_ARestartKeepsFiles`,
 `TestDirStore_ARestartKeepsResponses`,
 `TestDirStore_OneOrganizationTakesHalfAtMost`,
 `TestDirStore_ExpiredResponsesLeaveWithoutACaller`,
+`TestDirStore_ADamagedAnswerLeavesTheDiskAfterItsTime`,
+`TestAServingGatewayRemovesExpiredResponsesFromTheDisk`,
+`TestStateDirNeverSendsACutOffFile`, `TestStateDirNeverSendsACutOffResponse`,
 `TestStateDirDownloadIsNotReadIntoMemory`,
 `TestStateDirKeepsFilesAndResponsesOverARestart`,
 `TestARunningGatewayKeepsItsStateFolderToItself`,

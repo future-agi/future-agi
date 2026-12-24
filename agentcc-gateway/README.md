@@ -372,6 +372,10 @@ state_dir:
 - Files may take half of `max_mb`, and one organization's files a quarter, 50,000 files at most. An upload past that answers `file_storage_full` (413 for the organization, 507 for the gateway or for a full disk) until files are deleted. **Files do not expire here**, as they do in Redis.
 - Responses may take a fifth, and one organization's responses a tenth. They expire 24 hours after they were made. A response that does not fit is kept in memory only, and the log says so.
 - Every limit counts the space on the disk: a file or a response takes at least 4 KB.
+- Two organizations whose files fill their shares leave no room for the files of a third. Raise `max_mb`, or delete files.
+- To update the gateway, stop the old one before the new one starts. A new one that runs without the folder does not try again: it uses the folder after its next restart.
+- A file that got damaged on the disk answers `file_damaged` (410) to a download, a response `response_damaged`. The log names its record. The next start of the gateway moves such records to `files/unreadable` or `responses/unreadable` and logs one line. From then on they answer 404 and take no part in the limits.
+- A damaged response is deleted 24 hours after it was written. A damaged file stays until its owner deletes it or, after the next start, until you delete it from `files/unreadable`.
 - A background response that its provider had not finished when the gateway stopped cannot be fetched afterwards. It can still be continued with `previous_response_id`.
 - One gateway uses a folder. A second one that names it waits up to 60 seconds for the first to stop, before it serves anybody, and then runs without the folder. The log says both. Several replicas need Redis.
 - With Redis the folder is not used, and nothing is copied from one to the other: after a move to Redis, the files and responses in the folder answer 404 until the gateway runs without Redis again. Download what you still need first.
@@ -386,7 +390,6 @@ state_dir:
     head -n 1 "$f" | grep -qF '"org_id":"ORGANIZATION_ID"' && rm "$f"
   done
   ```
-- A record that is damaged is never given out. The gateway moves it to `files/unreadable` or `responses/unreadable` at the next start and logs one line. Those take no part in the limits; delete them when you do not need them.
 - On Windows a state folder is not supported: the gateway says so and keeps this state in memory.
 - Only the gateway's user can read the folder. It holds uploads and answers as they are, so protect its backups.
 

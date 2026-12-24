@@ -53,12 +53,12 @@ var (
 	// limits say.
 	ErrDiskFull = errors.New("the disk of the state folder is full")
 
+	// ErrDamaged is returned for a record that lost its end or its first line.
+	ErrDamaged = errors.New("the record is cut off or damaged")
+
 	// ErrOwnerRemoved is returned for a record of an owner that RefuseOwner
 	// names.
 	ErrOwnerRemoved = errors.New("the owner was removed from the state folder")
-
-	// errDamaged is why Load sets a record aside.
-	errDamaged = errors.New("the record is cut off or damaged")
 )
 
 // Root is the folder one running gateway keeps its state in.
@@ -361,7 +361,7 @@ func (d *Dir) Open(name string) (header []byte, body *Body, err error) {
 	}()
 	line, err := bufio.NewReader(io.LimitReader(f, maxHeaderBytes)).ReadBytes('\n')
 	if errors.Is(err, io.EOF) {
-		return nil, nil, errDamaged
+		return nil, nil, damaged(name)
 	}
 	if err != nil {
 		return nil, nil, err
@@ -369,19 +369,24 @@ func (d *Dir) Open(name string) (header []byte, body *Body, err error) {
 	length, header, _ := bytes.Cut(line[:len(line)-1], []byte{' '})
 	size, err := strconv.ParseInt(string(length), 10, 64)
 	if err != nil || size < 0 {
-		return nil, nil, errDamaged
+		return nil, nil, damaged(name)
 	}
 	info, err := f.Stat()
 	if err != nil {
 		return nil, nil, err
 	}
 	if info.Size() != int64(len(line))+size {
-		return nil, nil, errDamaged
+		return nil, nil, damaged(name)
 	}
 	if _, err := f.Seek(int64(len(line)), io.SeekStart); err != nil {
 		return nil, nil, err
 	}
 	return header, &Body{Reader: io.LimitReader(f, size), Size: size, file: f}, nil
+}
+
+// damaged names the record's file, so that an operator can find it.
+func damaged(name string) error {
+	return fmt.Errorf("%w: %s", ErrDamaged, name+recordSuffix)
 }
 
 // Get reads a whole record into memory; see Open.
@@ -621,7 +626,7 @@ func (d *Dir) Load(read func(name string, header []byte) (owner string, err erro
 		owner, err := "", r.err
 		if err == nil {
 			owner, err = read(r.name, r.header)
-		} else if !errors.Is(err, errDamaged) {
+		} else if !errors.Is(err, ErrDamaged) {
 			failed, failedErr = failed+1, err
 			continue
 		}
@@ -703,6 +708,40 @@ func (d *Dir) setAside(name string) error {
 	}
 	d.forget(name)
 	return nil
+}
+
+// RemoveSetAside removes the records that Load has set aside and that were
+// written before t. It leaves whatever else is in that subfolder, and one that
+// cannot be removed holds back no other.
+func (d *Dir) RemoveSetAside(t time.Time) error {
+	folder := filepath.Join(d.path, unreadableDir)
+	entries, err := os.ReadDir(folder)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	removed := 0
+	var failed error
+	for _, e := range entries {
+		if !strings.HasSuffix(e.Name(), recordSuffix) {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil || !info.ModTime().Before(t) {
+			continue
+		}
+		if err := os.Remove(filepath.Join(folder, e.Name())); err == nil {
+			removed++
+		} else if !errors.Is(err, os.ErrNotExist) {
+			failed = err
+		}
+	}
+	if removed > 0 {
+		slog.Info("damaged records were removed from the state folder", "records", removed, "folder", folder)
+	}
+	return failed
 }
 
 func (d *Dir) file(name string) string {
