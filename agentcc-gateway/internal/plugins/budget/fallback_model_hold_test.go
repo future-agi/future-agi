@@ -17,7 +17,7 @@ func TestCheckHop_HoldsFallbackModelPerModelBudgetConcurrently(t *testing.T) {
 			"k1": {
 				Limit:    100.0,
 				Period:   "monthly",
-				Hard:     true,
+				Hard:     boolPtr(true),
 				PerModel: map[string]float64{"spare": 5.0},
 			},
 		},
@@ -70,7 +70,7 @@ func TestProcessRequest_ScheduledReplayHoldsFallbackModelBudget(t *testing.T) {
 			"k1": {
 				Limit:    100.0,
 				Period:   "monthly",
-				Hard:     true,
+				Hard:     boolPtr(true),
 				PerModel: map[string]float64{"spare": 5.0},
 			},
 		},
