@@ -114,6 +114,23 @@ describe("Edit key: allowed IP addresses", () => {
     await user.keyboard("{Backspace}");
     await waitFor(() => expect(screen.queryByText(REASON)).toBeNull());
   });
+
+  it("keeps the list as it was sent until the answer is in", async () => {
+    let refuse;
+    state.update.mockReturnValue(
+      new Promise((_, reject) => {
+        refuse = () => reject(refusal);
+      }),
+    );
+    const user = userEvent.setup();
+    edit();
+    await user.type(field(), "10.0.0{Enter}");
+    await click(user, "Save changes");
+    expect(field()).toBeDisabled();
+    refuse();
+    expect(await screen.findByText(REASON)).toBeVisible();
+    expect(field()).toBeEnabled();
+  });
 });
 
 describe("Create key: allowed IP addresses", () => {

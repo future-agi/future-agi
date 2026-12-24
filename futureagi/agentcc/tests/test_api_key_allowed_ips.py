@@ -83,13 +83,16 @@ class TestAPIKeyAllowedIPsAndOwnershipRBAC:
             assert payload["allowed_ips"] == want_ips
             assert "auth_allowed_ips" not in payload["metadata"]
 
-            # 3. Invalid IP rejected on PATCH
-            bad_patch = auth_client.patch(
-                f"/agentcc/api-keys/{key_id}/",
-                {"allowed_ips": ["999.0.0.1"]},
-                format="json",
-            )
-            assert bad_patch.status_code == 400
+            # 3. Invalid IP rejected on PATCH, and what the gateway does not take
+            # or never matches
+            for wrong in ("999.0.0.1", "10.0.0.0/255.0.0.0", "fe80::1%eth0"):
+                bad_patch = auth_client.patch(
+                    f"/agentcc/api-keys/{key_id}/",
+                    {"allowed_ips": [wrong]},
+                    format="json",
+                )
+                assert bad_patch.status_code == 400
+                assert wrong in bad_patch.json()["message"]
 
             # 4. Valid PATCH updates allowed_ips and forwards to gateway without clobbering metadata
             new_ips = ["198.51.100.42"]

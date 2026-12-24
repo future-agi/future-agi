@@ -264,6 +264,8 @@ const EditKeyDialog = ({ open, onClose, keyData, gatewayId }) => {
               setAllowedIpsChanged(true);
             }}
             error={ipsError}
+            // The answer to this save is shown here, for the list it sent.
+            disabled={saving}
           />
           <Stack spacing={0.5}>
             <GatewayDateTimeField

@@ -51,7 +51,7 @@ export default function AllowedIpsField({
           error={Boolean(error)}
           helperText={
             error ||
-            "Leave empty to allow calls from any address. Takes IPv4 and IPv6 addresses and CIDR ranges."
+            "Leave empty to allow calls from any address. Takes IPv4 and IPv6 addresses and CIDR ranges. Callers behind a proxy have the proxy's address, unless the gateway is set up to trust it."
           }
           InputLabelProps={{
             ...params.InputLabelProps,
