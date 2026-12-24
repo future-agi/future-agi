@@ -210,9 +210,10 @@ const TOTAL_SPEND_PAUSED =
 // kinds minutes later. The step in flight finishes; the next one is refused.
 const PAUSE_IS_NOT_EXACT =
   "A pause can take several minutes to start after the threshold is reached, so usage can end above it. Running work can stop partway.";
-// Only the Console asks before it starts a sandbox.
+// The Console asks before each of these, also in a sandbox that is running (a
+// snapshot is restored as a new sandbox). Simulations do not ask.
 const SANDBOX_PAUSE =
-  "A pause only refuses new sandboxes in Omega Console, and can take several minutes to start. Simulations can still use sandbox time, so usage can end above the threshold.";
+  "A pause refuses new sandboxes in Omega Console, and new commands, snapshots, copies, size changes and wake-ups in the ones you have. It can take several minutes to start. Simulations can still use sandbox time, so usage can end above the threshold.";
 // What a total-spend budget counts, said under Threshold in the budget dialog
 // whatever the probe answers, and read out as the Threshold input's
 // description. AI Gateway → Budgets is the gateway's own Budgets page, as the

@@ -2,6 +2,7 @@ import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -77,16 +78,13 @@ vi.mock("src/utils/axios", () => ({
   },
 }));
 
-const mount = (ui) =>
-  render(
-    <QueryClientProvider
-      client={
-        new QueryClient({ defaultOptions: { queries: { retry: false } } })
-      }
-    >
-      {ui}
-    </QueryClientProvider>,
-  );
+const mount = (ui) => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+  return client;
+};
 
 const NOT_EXACT =
   /pause can take several minutes to start after the threshold is reached, so usage can end above it\. Running work can stop partway\./i;
@@ -166,9 +164,9 @@ describe("a pause is not an exact ceiling", () => {
     expect(within(dialog).queryByText(NOT_EXACT)).not.toBeInTheDocument();
   });
 
-  it("says which sandboxes a pause refuses", async () => {
+  it("says what a pause of sandbox time refuses, also in running sandboxes", async () => {
     const words =
-      /only refuses new sandboxes in Omega Console, and can take several minutes to start\. Simulations can still use sandbox time/;
+      "A pause refuses new sandboxes in Omega Console, and new commands, snapshots, copies, size changes and wake-ups in the ones you have. It can take several minutes to start. Simulations can still use sandbox time, so usage can end above the threshold.";
     const dialog = await openDialog();
     await choose(dialog, "Scope", /^Sandbox Compute/);
     expect(within(dialog).queryByText(words)).not.toBeInTheDocument();
@@ -206,15 +204,50 @@ describe("a pause is not an exact ceiling", () => {
     expect(field(dialog, "Action")).toHaveTextContent(/^Pause/);
     expect(within(dialog).queryByText(NOT_EXACT)).not.toBeInTheDocument();
   });
+});
 
-  it("is said on the monthly spend limit card", async () => {
-    state.get.mockResolvedValue({ data: { result: { hard_cap_usd: null } } });
-    mount(<SpendLimitCard />);
-    expect(
-      await screen.findByText(
-        /After spend reaches it, usage is paused\. That can take several minutes, so spend can end above the limit\. Running work can stop partway\./,
-      ),
-    ).toBeInTheDocument();
-    expect(screen.queryByText(/hard monthly USD cap/)).not.toBeInTheDocument();
+describe("the monthly spend limit card says what reaching the limit does", () => {
+  const SET_ONE =
+    "Set a monthly limit in USD for your organization's billable usage.";
+  const PAUSES =
+    " After spend reaches it, usage is paused. That can take several minutes, so spend can end above the limit. Running work can stop partway.";
+  const ONLY_TELLS =
+    " This limit does not pause usage: it is set to Notify or Warn under Usage budgets. Saving it here makes it pause usage.";
+  const NOT_ENFORCED =
+    " Not enforced: usage is not paused when this limit is reached.";
+  const saved = { hard_cap_usd: 40 };
+  const row = (action) => ({
+    id: "limit",
+    name: "Spend limit (hard cap)",
+    scope: "total_spend",
+    action,
+    is_active: true,
+  });
+
+  it.each([
+    ["before a limit is saved", PAUSES, { hard_cap_usd: null }, [], true],
+    ["for a limit that pauses", PAUSES, saved, [row("pause")], true],
+    ["for a limit set to Notify", ONLY_TELLS, saved, [row("notify")], true],
+    ["for a limit set to Warn", ONLY_TELLS, saved, [row("warn")], true],
+    ["where its budget is not listed", "", saved, [], true],
+    ["for a contract's cap", "", { ...saved, source: "contract" }, [], true],
+    ["where it is not enforced", NOT_ENFORCED, saved, [row("pause")], false],
+    ["where that is not known", "", saved, [row("pause")], undefined],
+  ])("%s", async (_, words, limit, budgets, enforced) => {
+    const replies = {
+      "/usage/v2/spend-limit/": limit,
+      "/usage/v2/budgets/": { budgets },
+      "/usage/v2/deployment-info/": { total_spend_budgets_enforced: enforced },
+    };
+    state.get.mockImplementation((url) =>
+      Promise.resolve({ data: { result: replies[url] } }),
+    );
+    const client = mount(<SpendLimitCard />);
+    const text = await screen.findByText(new RegExp(`^${SET_ONE}`));
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    await act(() => new Promise((done) => setTimeout(done, 0)));
+
+    expect(state.get).toHaveBeenCalledTimes(3);
+    expect(text.textContent.trim()).toBe(SET_ONE + words);
   });
 });
