@@ -111,6 +111,9 @@ describe("Settings > General: SIEM export", () => {
     };
     renderPanel();
     expect(within(panel()).getByText("On")).toBeInTheDocument();
+    expect(panel()).toHaveTextContent(
+      "Add a destination under Connectors & MCP when MCP is enabled",
+    );
     expect(panel()).not.toHaveTextContent("AGENTCC_SIEM_EXPORT_ENABLED");
   });
 

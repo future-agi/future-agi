@@ -1,8 +1,8 @@
 package config
 
 import (
+	"errors"
 	"fmt"
-	"log/slog"
 	"os"
 	"strings"
 	"time"
@@ -24,6 +24,10 @@ type BatchesConfig struct {
 	// ResultRetention is how long a finished batch and its results can be
 	// read: 1m to 720h. Default 24h, or 1h when only memory holds them.
 	ResultRetention time.Duration `yaml:"result_retention" json:"result_retention"`
+
+	// envError refuses the setting in the environment; validate returns it, so
+	// that the gateway does not start with another time than the operator set.
+	envError string
 }
 
 // Retention is ResultRetention with its default. stored says that finished
@@ -45,14 +49,17 @@ func (c *BatchesConfig) loadEnv() {
 		return
 	}
 	d, err := time.ParseDuration(v)
-	if err != nil {
-		slog.Warn("ignoring environment variable: not a duration such as 72h", "env", EnvBatchResultRetention, "value", v)
+	if err != nil || d < minBatchRetention || d > maxBatchRetention {
+		c.envError = fmt.Sprintf("%s must be a duration from 1m to 720h, such as 72h, got %q", EnvBatchResultRetention, v)
 		return
 	}
 	c.ResultRetention = d
 }
 
 func (c BatchesConfig) validate() error {
+	if c.envError != "" {
+		return errors.New(c.envError)
+	}
 	if d := c.ResultRetention; d != 0 && (d < minBatchRetention || d > maxBatchRetention) {
 		return fmt.Errorf("batches.result_retention must be from 1m to 720h, got %s", d)
 	}

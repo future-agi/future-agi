@@ -217,7 +217,12 @@ class AppealsView(MaintainerView):
             outcome=data.get("outcome"),
             note=data.get("note"),
         )
-        return Response({"id": str(event.pk), "action": event.action}, status=201)
+        target = community.appealed(event.target_type, event.target_id)
+        if data.get("outcome") != "granted":
+            target["nextStep"] = None
+        return Response(
+            {"id": str(event.pk), "action": event.action, **target}, status=201
+        )
 
 
 @workspace_read_only
@@ -228,6 +233,18 @@ class MaintainerYankView(MaintainerView):
             raise HubError("OMEGA_HUB_NOT_FOUND", 404)
         found = moderation.yank_version(
             request.user, found, body(request).get("reason"), by_maintainer=True
+        )
+        return Response({"version": found.version, "status": found.status})
+
+
+@workspace_read_only
+class MaintainerUnyankView(MaintainerView):
+    def post(self, request, publisher, name, version):
+        found = _entry(publisher, name).versions.filter(version=version).first()
+        if found is None:
+            raise HubError("OMEGA_HUB_NOT_FOUND", 404)
+        found = moderation.unyank_version(
+            request.user, found, body(request).get("note")
         )
         return Response({"version": found.version, "status": found.status})
 

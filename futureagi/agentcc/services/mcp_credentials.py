@@ -1745,14 +1745,17 @@ def console_server_entry(
         return entry
     if new is None:
         shared = active_shared(org.pk, server_id)
-        new = _legacy_secret_as_pushed(server_id, stored) if shared is None else None
-        # Kept: the legacy secret this save moves into the vault, or the
-        # stored reference to the active credential the push sends.
-        keeps = new is not None or (
+        # The push sends the vault's credential only when the stored entry
+        # references it. Without that, a secret in the config is the one in use.
+        referenced = (
             shared is not None
             and _reference_id(credential) == str(shared.pk)
             and credential.get("state") == Status.ACTIVE
         )
+        new = None if referenced else _legacy_secret_as_pushed(server_id, stored)
+        # Kept: the legacy secret this save moves into the vault, or the
+        # stored reference to the active credential the push sends.
+        keeps = new is not None or referenced
         if keeps and moves_origin(stored.get("url"), entry.get("url")):
             raise MCPCredentialOriginChanged(
                 f"mcp.servers.{server_id}.url {ORIGIN_CHANGED_MESSAGE}."
@@ -1974,9 +1977,8 @@ def legacy_secret(entry) -> Secret | None:
 
 def _legacy_secret_as_pushed(server_id: str, entry) -> Secret | None:
     """``legacy_secret`` of a stored server entry as the push sends it: an
-    NG-01 ``enc::`` leaf (one a pod on the release code wrote during the
-    rollout, before migration 0056 or ``agentcc_mcp_migrate_secrets --apply``
-    moved it) decrypted, exactly once (``org_config_secrets.clear_mcp_secrets``),
+    NG-01 ``enc::`` leaf (one that ``agentcc_mcp_migrate_secrets --apply`` has not
+    moved yet) decrypted, exactly once (``org_config_secrets.clear_mcp_secrets``),
     and one this deployment cannot decrypt read as none, since the push drops
     it. ``legacy_secret`` itself reads a leaf literally: its other callers read
     entries that are already clear, and a second decryption would turn a saved
