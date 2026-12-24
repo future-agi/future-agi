@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from collections import Counter
 from datetime import timedelta
+from time import monotonic
 
 import numpy as np
 import pytest
@@ -363,7 +364,26 @@ def test_a_small_rest_beside_silence_gets_no_topics(project, refunds, monkeypatc
     assert grow.grow(project.pk, "want") == 0
 
 
-@pytest.mark.parametrize("why", ["few", "small share", "no model", "basic", "paused"])
+def test_a_topic_added_meanwhile_is_not_added_again(project, refunds, monkeypatch):
+    """By an attempt that was given up but went on, or by a person."""
+    models(monkeypatch, {"card": "Cards"}, [])
+
+    def slow(system, prompt, **kwargs):
+        Topic.objects.create(project=project, lens="want", name="cards")
+        return {"topics": [{"name": "Cards"}]}
+
+    monkeypatch.setattr(design, "chat_json", slow)
+    monkeypatch.setattr(choose, "chat_json", _offered(choose.chat_json, "Cards"))
+    add(project, 60, "card", E3)
+    assert grow.grow(project.pk, "want") == 0
+    names = Topic.objects.filter(project=project).values_list("name", flat=True)
+    assert sorted(names) == ["Refunds", "cards"]
+    assert store.active_centroids(project, "want")[0] == 1
+
+
+@pytest.mark.parametrize(
+    "why", ["few", "small share", "no model", "basic", "paused", "no time"]
+)
 def test_nothing_grows(project, refunds, monkeypatch, why):
     monkeypatch.setattr(choose, "chat_json", None)
     monkeypatch.setattr(design, "chat_json", None)
@@ -375,7 +395,11 @@ def test_nothing_grows(project, refunds, monkeypatch, why):
         TopicConfig.objects.filter(project=project).update(basic_only=True)
     if why == "paused":
         TopicConfig.objects.filter(project=project).update(status="paused_credits")
-    assert grow.grow(project.pk, "want", model_allowed=why != "no model") == 0
+    allowed = {"model_allowed": why != "no model"}
+    if why == "no time":
+        # The refit before it took the night's time.
+        allowed["began"] = monotonic() - grow.BEGIN_WITHIN_S - 1
+    assert grow.grow(project.pk, "want", **allowed) == 0
     assert Topic.objects.filter(project=project).count() == 1
 
 

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 import types
 import uuid
 
@@ -243,22 +244,25 @@ def test_the_lens_steps_call_refit_and_emerging(
 ):
     live(observe_project)
     calls = []
-    fake_refit = types.SimpleNamespace(
-        refit=lambda project_id, lens: (
-            calls.append(("refit", lens))
-            or {"version": 2, "drifted": False, "topics": 3}
-        )
-    )
+    clock = []
+
+    def refit(project_id, lens):
+        clock.append(time.monotonic())
+        calls.append(("refit", lens))
+        return {"version": 2, "drifted": False, "topics": 3}
+
+    def grow(project_id, lens, *, model_allowed=True, began=None):
+        clock.insert(0, began)
+        calls.append(("grow", lens, model_allowed))
+        return 4
+
+    fake_refit = types.SimpleNamespace(refit=refit)
     fake_emerging = types.SimpleNamespace(
         find_emerging=lambda project_id, lens, *, model_allowed=True: (
             calls.append(("emerging", lens, model_allowed)) or ["a", "b"]
         )
     )
-    fake_grow = types.SimpleNamespace(
-        grow=lambda project_id, lens, *, model_allowed=True: (
-            calls.append(("grow", lens, model_allowed)) or 4
-        )
-    )
+    fake_grow = types.SimpleNamespace(grow=grow)
     modules = {"refit": fake_refit, "grow": fake_grow, "emerging": fake_emerging}
     monkeypatch.setattr(night, "_ee", modules.__getitem__)
     monkeypatch.setattr(night, "_model_allowed", lambda organization_id: False)
@@ -277,6 +281,9 @@ def test_the_lens_steps_call_refit_and_emerging(
         ("grow", "want", False),
         ("emerging", "want", False),
     ]
+    # Its time counts from before the refit: one activity runs both.
+    began, refitted_at = clock
+    assert began <= refitted_at
 
 
 @pytest.mark.django_db

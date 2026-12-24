@@ -228,13 +228,17 @@ def recheck(project_id) -> tuple[str | None, str | None]:
 
 def run_refit_lens(project_id, lens: str) -> dict:
     """The refit, then the topics the lens lacks (``grow``), so what is left
-    unsorted is all the suggestions that follow look at."""
+    unsorted is all the suggestions that follow look at. Both share the
+    LENS_TIMEOUT that began with this step."""
+    from time import monotonic
+
+    began = monotonic()
     organization_id, skip = recheck(project_id)
     if skip:
         return {"skipped": skip}
     refitted: dict = _ee("refit").refit(project_id, lens)
     allowed = _model_allowed(organization_id)
-    grown = _ee("grow").grow(project_id, lens, model_allowed=allowed)
+    grown = _ee("grow").grow(project_id, lens, model_allowed=allowed, began=began)
     return {**refitted, "grown": grown}
 
 

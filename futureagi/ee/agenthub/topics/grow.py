@@ -58,10 +58,12 @@ MIN_SHARE = 0.2
 MIN_UNITS = 50
 # Unsorted answers looked at in one step, in the order of a stable hash.
 MAX_UNITS = 5000
-# Steps in one night. A full one takes about five minutes: 200 questions, eight
-# at a time, of 7 to 10 seconds each with Claude Haiku 5.5, and half a minute
-# in the database of a lens with 600,000 sorted sessions. None begins later
-# than this: the lens's nightly activity ends after 30 minutes.
+# Steps in one night. A full one that designs topics takes up to about ten
+# minutes: two rounds of 200 questions, eight at a time, of 7 to 10 seconds
+# each with Claude Haiku 5.5, one long question, and half a minute in the
+# database of a lens with 600,000 sorted sessions. None begins later than this
+# after the lens's nightly activity did (``began``), which ends after 30
+# minutes and refits the lens first.
 STEPS = 4
 BEGIN_WITHIN_S = 15 * 60
 # How long what was looked at is remembered, and how many times as many
@@ -151,8 +153,16 @@ def _context(project, config, lens: dict, facts: list) -> str:
     return discover._context(lens, agent, language)
 
 
-def grow(project_id, lens_id: str, *, model_allowed: bool = True) -> int:
-    """Adds the topics a lens lacks (see the module); returns how many."""
+def grow(
+    project_id,
+    lens_id: str,
+    *,
+    model_allowed: bool = True,
+    began: float | None = None,
+) -> int:
+    """Adds the topics a lens lacks (see the module); returns how many. No
+    step begins more than BEGIN_WITHIN_S after ``began`` (``monotonic``),
+    else after the call."""
     from tracer.models.project import Project
     from tracer.models.topics import TopicConfig
 
@@ -172,10 +182,12 @@ def grow(project_id, lens_id: str, *, model_allowed: bool = True) -> int:
     window = (now - timedelta(days=DAYS), now)
     key = _tried_key(project, lens_id)
     spend = Spend()
-    began = monotonic()
+    began = monotonic() if began is None else began
     looked_at = added = placed = 0
     for step in range(STEPS):
-        if step and monotonic() - began > BEGIN_WITHIN_S:
+        if monotonic() - began > BEGIN_WITHIN_S:
+            if not step:
+                logger.warning("topics_grow_no_time_left", project_id=str(project.id))
             break
         tried = cache.get(key) or {}
         after = tried.get("after") or ""
@@ -288,7 +300,7 @@ def _step(
         # Nearly all of it was no answer: the few others make no topics.
         found = []
     old = {key: members for key, members in held.items() if not key.startswith(NEW)}
-    version, spots = _write(project, config, lens_id, found, old, now)
+    version, added, spots = _write(project, config, lens_id, found, old, now)
     placed = sum(len(members) for _, _, members in spots)
     where = {
         texts[fact.id]: (topic_id, sub_id)
@@ -301,7 +313,7 @@ def _step(
         for fact in members
     }
     placed += _spread(project, config, lens_id, where, answers, window, version, now)
-    return sum(1 + len(subs) for _, _, subs in found), placed, down
+    return added, placed, down
 
 
 def _turned_away(project, lens_id: str, open_topics) -> list[choose.Choice]:
@@ -356,11 +368,15 @@ def _before(project, lens_id: str, texts, open_topics) -> dict[str, str | None]:
     return found
 
 
-def _write(project, config, lens_id: str, found, old: dict, now) -> tuple[int, list]:
+def _write(
+    project, config, lens_id: str, found, old: dict, now
+) -> tuple[int, int, list]:
     """The new topics with their centroids and sessions, and the sessions
     that fit a topic there was, in one transaction. Every centroid the lens
-    sorts against is carried into the new version (``refit``). Returns the
-    version and [(topic id, subtopic id, the facts put there)]."""
+    sorts against is carried into the new version (``refit``). A topic that
+    was added while the models were asked (by a person, or by an attempt that
+    was given up but went on) is not added again. Returns the version, how
+    many topics are new, and [(topic id, subtopic id, the facts put there)]."""
     from tracer.models.topics import Topic, TopicCentroid, TopicOrigin
 
     model = config.embed_model or ""
@@ -368,6 +384,8 @@ def _write(project, config, lens_id: str, found, old: dict, now) -> tuple[int, l
         store.lock_for_write(project, config)
         version, kept = store.active_centroids(project, lens_id)
         parents = assign._parents(project, lens_id)
+        named = {c.name.casefold() for c in assign.topic_choices(project, lens_id)}
+        found = [new for new in found if new[0].name.casefold() not in named]
         if found:
             version = _next_version(project, lens_id, now, 0)
         rows = [(c.topic, c.vector, c.member_count, c.embed_model) for c in kept]
@@ -430,7 +448,7 @@ def _write(project, config, lens_id: str, found, old: dict, now) -> tuple[int, l
         for topic_id, sub_id, members in spots:
             ids = [fact.id for fact in members]
             _place(project, lens_id, topic_id, sub_id, ids, version, now)
-    return version, spots
+    return version, sum(1 + len(subs) for _, _, subs in found), spots
 
 
 def _count_centroids(project, lens_id: str, version: int, count: int) -> None:
