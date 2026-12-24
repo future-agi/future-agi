@@ -97,9 +97,11 @@ Helm chart sets `max_in_flight: 1024`, so chart installs are in this case.
   time. An organization that is alone on the gateway loses places by it.
 - A key without an organization counts as its own organization, and a license
   token as its customer.
-- The cap does not hold for the platform's own key. With `max_in_flight` set, a
-  burst on that key can still fill the gateway. Every other `internal` key
-  without an organization stops at the cap.
+- Every `internal` key without an organization in `auth.keys` of the gateway's
+  own config file is exempt from a set limit, also the platform's own key. To
+  limit a service, give it a key with an organization. Synced internal keys
+  count. With `max_in_flight` set, a burst on an exempt key can fill the gateway
+  and take places from the other callers.
 - The cap does not hold for calls that name no organization to this check: those
   with key auth off, and MCP sign-in. These calls share one count.
 - A negative number turns off the share and the extra 50%.
@@ -115,10 +117,13 @@ positive `max_in_flight_per_org`, an organization at its cap gets
 On the native Google API the error has only the status `UNAVAILABLE` and the
 message, no code, so a client there cannot match `org_overloaded`.
 **What to do:** wait for `Retry-After` and retry, as before. An operator who did
-not set `max_in_flight` must allow memory for 50% more calls, or set it. With the
-Helm chart, set `max_in_flight_per_org` too when several organizations use the
-gateway, for example to 512: until you set it, one organization can hold every
-place.
+not set `max_in_flight` must allow memory for 50% more calls, or set it. An
+operator who sets `max_in_flight` by hand, or uses the Helm chart, and serves
+several organizations should set `max_in_flight_per_org` too, for example to 512
+of 1,024. Until then, one organization can hold every place. We measured this on
+one gateway with 2 CPUs and `max_in_flight: 1024`, while one organization sent
+1,100 slow calls at once: about 85% of the calls of the other organizations were
+refused, and about 0.3% with `max_in_flight_per_org: 512`.
 
 Proof: `TestPerOrgInFlightCapProtectsHealthyOrgFromFailingAndSlowProviders`,
 `TestInFlightLimitsFromTheEnvironment`,

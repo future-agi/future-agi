@@ -11,6 +11,8 @@ server:
   shutdown_timeout: 30s
   max_request_body_size: 10485760 # 10MB
   max_header_bytes: 1048576 # request header cap; 0 or unset = 1MB
+  # max_in_flight: 1024 # concurrent requests, never exceeded; unset = 64 per CPU, at least 512, and 50% more for organizations below their share
+  # max_in_flight_per_org: 512 # the most one organization holds at any time; unset = no limit with max_in_flight set, else a quarter of it when full
   # For a streamed answer, the longest wait for its first words and then for
   # more of them, as a model timeout and a provider's default_timeout are.
   default_request_timeout: 60s

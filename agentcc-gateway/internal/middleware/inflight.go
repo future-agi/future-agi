@@ -93,8 +93,8 @@ func isHealthProbePath(path string) bool {
 // alone may still use every slot. The MaxInFlight gate in front must admit more
 // than maxInFlight, or no slot is left for the others.
 //
-// The backend's own key, an internal key of the config without an organization,
-// carries the platform's calls for many customers, so its share is at least half
+// The backend's own key, that is each internal key of the config without an
+// organization, carries the calls of many customers, so its share is at least half
 // of maxInFlight. Synced internal keys, such as the one of each hosted authoring
 // execution, get the ordinary share.
 //

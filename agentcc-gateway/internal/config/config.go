@@ -1055,9 +1055,9 @@ type ServerConfig struct {
 	// MaxInFlight and limits nobody below MaxInFlight, so an organization alone
 	// may use every slot. With a MaxInFlight an operator set, 0 means no share:
 	// one organization can hold every slot. A positive value is also a cap that
-	// holds at any time, on an empty gateway too, except for the backend's own
-	// key (an internal key of the config without an organization), which can
-	// still fill the gateway. A negative value turns it and the extra slots off.
+	// holds at any time, on an empty gateway too, except for each internal
+	// key without an organization in auth.keys, which can still fill the
+	// gateway. A negative value turns it and the extra slots off.
 	// AGENTCC_MAX_IN_FLIGHT_PER_ORG overrides it.
 	MaxInFlightPerOrg int `yaml:"max_in_flight_per_org" json:"max_in_flight_per_org"`
 	// MaxInFlightBodyBytes caps total request body bytes currently in progress
