@@ -146,6 +146,61 @@ class LoadBundle(unittest.TestCase):
             self.code(fx.mutate(fx.bundle("j1"), "run.exit_code", 75)), "bad_value"
         )
 
+    def test_a_failed_run_needs_only_the_run_file_and_accepts_partial_files(self):
+        b = fx.bundle("j1")
+        b["run"]["outcome"] = "failed"
+        b["run"]["exit_code"] = 3
+        b["run"]["reason"] = (
+            "locust exited 2 (failed stop checks: j1_completed_job_required)"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            fx.write_bundle(tmp, {"run": b["run"]})
+            got = inputs.load_bundle(tmp)
+        self.assertEqual(got["run"]["outcome"], "failed")
+        self.assertEqual(got["run"]["exit_code"], 3)
+        self.assertNotIn("load", got)
+        self.assertNotIn("drain", got)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fx.write_bundle(tmp, {"run": b["run"], "load": b["load"]})
+            got_partial = inputs.load_bundle(tmp)
+        self.assertIn("load", got_partial)
+        self.assertNotIn("drain", got_partial)
+
+    def test_failed_outcome_requires_nonzero_non_interrupted_exit_code(self):
+        for bad_code in (0, 75):
+            with self.subTest(exit_code=bad_code):
+                b = fx.bundle("j1")
+                b["run"]["outcome"] = "failed"
+                b["run"]["exit_code"] = bad_code
+                self.assertEqual(self.code(b), "bad_value")
+
+    def test_failed_run_rejects_non_string_reason_and_partial_journey_mismatch(self):
+        b = fx.bundle("j1")
+        b["run"]["outcome"] = "failed"
+        b["run"]["exit_code"] = 3
+        b["run"]["reason"] = 123
+        self.assertEqual(self.code({"run": b["run"]}), "bad_value")
+
+        b2 = fx.bundle("j1")
+        b2["run"]["outcome"] = "failed"
+        b2["run"]["exit_code"] = 3
+        b2["run"]["reason"] = None
+        with tempfile.TemporaryDirectory() as tmp:
+            fx.write_bundle(tmp, {"run": b2["run"]})
+            got = inputs.load_bundle(tmp)
+        self.assertIsNone(got["run"]["reason"])
+
+        b3 = fx.bundle("j1")
+        b3["run"]["outcome"] = "failed"
+        b3["run"]["exit_code"] = 3
+        b3["load"]["journey"] = "j2"
+        with tempfile.TemporaryDirectory() as tmp:
+            fx.write_bundle(tmp, {"run": b3["run"], "load": b3["load"]})
+            with self.assertRaises(inputs.InputError) as caught:
+                inputs.load_bundle(tmp)
+        self.assertEqual(caught.exception.code, "journey_mismatch")
+
     def test_the_bundle_folder_must_exist(self):
         with self.assertRaises(inputs.InputError) as caught:
             inputs.load_bundle("/nonexistent/scale/run")

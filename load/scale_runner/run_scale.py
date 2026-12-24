@@ -8,7 +8,7 @@ Usage:
 Exit codes:
     0   run completed and drain adapter exited 0 (judge with scale_check.py check)
     3   refused before start or runner error (put-in-progress lock, unsafe target, preflight)
-    5   drain adapter could not read a required source (do not run scale_check.py check)
+    5   drain adapter could not read a required source (run.json written with outcome=failed, exit_code=5)
     75  preempted / interrupted (run.json written with outcome=interrupted, exit_code=75)
 """
 
@@ -54,6 +54,9 @@ EXIT_DRAIN_ERROR = 5
 EXIT_INTERRUPTED = 75
 COMPOSE_UP_WAIT_TIMEOUT_SECONDS = 1200
 COMPOSE_UP_TIMEOUT_SECONDS = float(COMPOSE_UP_WAIT_TIMEOUT_SECONDS + 30)
+# Exceeds worker-simulation-runner's 330s stop_grace_period so a stuck worker
+# reaches Docker's SIGKILL and volumes/networks still clean up.
+COMPOSE_DOWN_TIMEOUT_SECONDS = 420.0
 
 DEFAULT_PUT_LOCK_FILE: pathlib.Path | None = None
 DEFAULT_SCALE_LOCK_FILE = (
@@ -78,6 +81,7 @@ PYTHON_PREFLIGHT_SERVICES = (
     "worker-agent-compass",
     "worker-sql-workbench",
     "worker-simulation-runner",
+    "worker-webhooks",
     "scale-omega-investigator",
 )
 SCRATCH_PREFLIGHT_SERVICES = ("agentcc-gateway",)
@@ -313,6 +317,14 @@ def build_compose_base_argv(
     return argv
 
 
+def _sanitize_run_reason(text: str, *, max_chars: int = 500) -> str:
+    redacted = redact_diagnostics_text(text)
+    single_line = " ".join(redacted.split())
+    if len(single_line) > max_chars:
+        return single_line[: max_chars - 3].rstrip() + "..."
+    return single_line
+
+
 def build_run_json(
     *,
     journey: str,
@@ -325,6 +337,7 @@ def build_run_json(
     intentional_failures: int,
     phases: Mapping[str, Any],
     images: Mapping[str, str] | None = None,
+    reason: str | None = None,
 ) -> dict[str, Any]:
     mode = "smoke" if journey == "smoke" else "full"
     payload: dict[str, Any] = {
@@ -342,6 +355,8 @@ def build_run_json(
     }
     if images is not None:
         payload["images"] = dict(images)
+    if reason:
+        payload["reason"] = str(reason)
     return payload
 
 
@@ -919,6 +934,7 @@ class ScaleRunner:
         )
 
     def _teardown_stack(self) -> bool:
+        self._last_teardown_error = ""
         for name in (
             self.locust_container,
             self.probe_container,
@@ -927,14 +943,38 @@ class ScaleRunner:
             self.exec_fn(["docker", "rm", "-f", name], timeout=15.0)
         down_res = self.exec_fn(
             [*self.compose_base, "down", "-v", "--remove-orphans"],
-            timeout=180.0,
+            timeout=COMPOSE_DOWN_TIMEOUT_SECONDS,
         )
         if down_res.returncode != 0:
-            print(
-                f"scale_runner error: docker compose down failed (rc={down_res.returncode}): "
-                f"{redact_diagnostics_text(down_res.stderr.strip())}",
-                file=sys.stderr,
+            combined = "\n".join(
+                part.strip()
+                for part in (down_res.stdout, down_res.stderr)
+                if part and part.strip()
             )
+            redacted = redact_diagnostics_text(combined)
+            summary = (
+                f"docker compose down failed (rc={down_res.returncode}): "
+                f"{redacted.splitlines()[-1][:300]}"
+                if redacted
+                else f"docker compose down failed (rc={down_res.returncode}); stack may still be running"
+            )
+            self._last_teardown_error = summary
+            print(f"scale_runner error: {summary}", file=sys.stderr)
+            if self.config.out_dir.is_dir():
+                try:
+                    diag_dir = self.config.out_dir / "diagnostics"
+                    diag_dir.mkdir(parents=True, exist_ok=True)
+                    detail = f"{summary}\n"
+                    if redacted:
+                        detail += f"\n{redacted[-64_000:].rstrip()}\n"
+                    (diag_dir / "teardown-error.txt").write_text(
+                        detail, encoding="utf-8"
+                    )
+                except OSError as exc:
+                    print(
+                        f"scale_runner warning: failed to write teardown-error.txt: {exc}",
+                        file=sys.stderr,
+                    )
             return False
         return True
 
@@ -1114,12 +1154,22 @@ class ScaleRunner:
         diag_reason: str | None = None
         captured_images: dict[str, str] = {}
         pending_completed_run: dict[str, Any] | None = None
+        intentional_failures = 0
         teardown_ok = True
+        out_dir_created = False
+        self._last_teardown_error = ""
+
+        class _RunFailed(Exception):
+            def __init__(self, code: int, reason: str) -> None:
+                super().__init__(reason)
+                self.code = code
+                self.reason = reason
 
         try:
             self._check_local_docker_context()
             self._check_existing_project_containers()
             out_dir.mkdir(parents=True, exist_ok=True)
+            out_dir_created = True
             work_tmp = tempfile.TemporaryDirectory(prefix="scale-runner-")
             work_root = pathlib.Path(work_tmp.name)
             os.chmod(work_root, 0o700)
@@ -1179,8 +1229,7 @@ class ScaleRunner:
                 else:
                     diag_reason = f"docker compose up failed (rc={up_res.returncode})"
                 print(f"scale_runner: {diag_reason}", file=sys.stderr)
-                exit_code = EXIT_RUNNER_ERROR
-                return exit_code
+                raise _RunFailed(EXIT_RUNNER_ERROR, diag_reason)
 
             captured_images = self._capture_image_ids()
             self._run_preflights()
@@ -1342,6 +1391,10 @@ class ScaleRunner:
                     encoding="utf-8",
                 )
 
+            intentional_failures = _read_intentional_failures(
+                work_dir / "load-handoff.json"
+            )
+
             if locust_res.returncode != 0:
                 failed_checks = _read_failed_stop_checks(
                     work_dir / "load-handoff.json", locust_res.stderr
@@ -1393,14 +1446,12 @@ class ScaleRunner:
                     else:
                         diag_reason = f"locust exited {locust_res.returncode}"
                 print(f"scale_runner: {diag_reason}", file=sys.stderr)
-                exit_code = EXIT_RUNNER_ERROR
-                return exit_code
+                raise _RunFailed(EXIT_RUNNER_ERROR, diag_reason)
 
             if not (out_dir / "load.json").is_file():
                 diag_reason = "locust exited 0 without writing load.json"
                 print(f"scale_runner: {diag_reason}", file=sys.stderr)
-                exit_code = EXIT_RUNNER_ERROR
-                return exit_code
+                raise _RunFailed(EXIT_RUNNER_ERROR, diag_reason)
 
             self._check_preempted()
             drain_cfg = build_drain_config(
@@ -1460,8 +1511,7 @@ class ScaleRunner:
                         )
                 diag_reason = str(exc)
                 print(f"scale_runner error: {diag_reason}", file=sys.stderr)
-                exit_code = EXIT_RUNNER_ERROR
-                return exit_code
+                raise _RunFailed(EXIT_RUNNER_ERROR, diag_reason) from exc
             if drain_res.returncode == EXIT_DRAIN_ERROR:
                 if resources_payload.get("containers"):
                     _write_json_atomic(out_dir / "resources.json", resources_payload)
@@ -1469,15 +1519,13 @@ class ScaleRunner:
                 print(
                     drain_res.stderr.strip() or "drain adapter failed", file=sys.stderr
                 )
-                exit_code = EXIT_DRAIN_ERROR
-                return exit_code
+                raise _RunFailed(EXIT_DRAIN_ERROR, diag_reason)
             if drain_res.returncode != 0:
                 if resources_payload.get("containers"):
                     _write_json_atomic(out_dir / "resources.json", resources_payload)
                 diag_reason = f"drain exited {drain_res.returncode}"
                 print(drain_res.stderr.strip() or diag_reason, file=sys.stderr)
-                exit_code = EXIT_RUNNER_ERROR
-                return exit_code
+                raise _RunFailed(EXIT_RUNNER_ERROR, diag_reason)
             if not resources_payload.get("containers"):
                 raise RunnerRefusedError(
                     "resource sampler captured zero containers; refusing unmeasured run"
@@ -1490,9 +1538,6 @@ class ScaleRunner:
             if needs_diag:
                 diag_reason = drain_diag_reason
 
-            intentional_failures = _read_intentional_failures(
-                work_dir / "load-handoff.json"
-            )
             pending_completed_run = build_run_json(
                 journey=self.config.journey,
                 run_id=self.run_id,
@@ -1509,6 +1554,9 @@ class ScaleRunner:
         except PreemptedError:
             self._write_interrupted_run(schedule, images=captured_images)
             exit_code = EXIT_INTERRUPTED
+        except _RunFailed as exc:
+            diag_reason = exc.reason
+            exit_code = exc.code
         except RunnerRefusedError as exc:
             diag_reason = str(exc)
             print(f"scale_runner refused: {exc}", file=sys.stderr)
@@ -1555,16 +1603,45 @@ class ScaleRunner:
             if prev_signals:
                 self._restore_signal_handlers(prev_signals)
             self._in_teardown = False
-        if not teardown_ok and exit_code == EXIT_OK:
-            diag_dir = out_dir / "diagnostics"
-            diag_dir.mkdir(parents=True, exist_ok=True)
-            (diag_dir / "teardown-error.txt").write_text(
-                "docker compose down failed; stack may still be running\n",
-                encoding="utf-8",
+        if not teardown_ok:
+            td_note = (
+                self._last_teardown_error
+                or "docker compose down failed; stack may still be running"
             )
-            return EXIT_RUNNER_ERROR
+            if exit_code == EXIT_OK:
+                exit_code = EXIT_RUNNER_ERROR
+                diag_reason = f"teardown failed: {td_note}"
+            elif diag_reason:
+                diag_reason = f"{diag_reason}; teardown failed: {td_note}"
+            else:
+                diag_reason = f"teardown failed: {td_note}"
         if pending_completed_run is not None and exit_code == EXIT_OK:
             _write_json_atomic(out_dir / "run.json", pending_completed_run)
+        elif out_dir_created and exit_code not in (EXIT_OK, EXIT_INTERRUPTED):
+            try:
+                _write_json_atomic(
+                    out_dir / "run.json",
+                    build_run_json(
+                        journey=self.config.journey,
+                        run_id=self.run_id,
+                        head=self.config.head,
+                        implementation=self.config.implementation,
+                        version=self.config.version or self.config.head,
+                        outcome="failed",
+                        exit_code=exit_code,
+                        intentional_failures=intentional_failures,
+                        phases=schedule.phases_metadata(),
+                        images=captured_images,
+                        reason=_sanitize_run_reason(
+                            diag_reason or f"scale runner exited {exit_code}"
+                        ),
+                    ),
+                )
+            except OSError as exc:
+                print(
+                    f"scale_runner warning: failed to write failed run.json: {exc}",
+                    file=sys.stderr,
+                )
         return exit_code
 
 

@@ -126,6 +126,46 @@ class Check(unittest.TestCase):
         code, _, _ = call(["check", str(run), "--attempt", "0"])
         self.assertEqual(code, 3)
 
+    def test_a_failed_run_exits_one_writes_report_and_skips_baseline_dir(self):
+        b = fx.bundle("smoke")
+        b["run"]["outcome"] = "failed"
+        b["run"]["exit_code"] = 3
+        b["run"]["reason"] = (
+            "locust exited 2 (failed stop checks: smoke_completed_job_required)"
+        )
+        run = self.bundle_dir({"run": b["run"], "load": b["load"]})
+        bad_baselines = self.root / "corrupt-baselines"
+        bad_baselines.mkdir()
+        (bad_baselines / "smoke.json").write_text("{corrupt", encoding="utf-8")
+        code, out, err = call(["check", str(run), "--baseline-dir", str(bad_baselines)])
+        self.assertEqual(code, 1, err)
+        self.assertIn("FAIL", out)
+        self.assertIn("run.outcome", out)
+        self.assertIn("smoke_completed_job_required", out)
+        self.assertTrue((run / "report.json").is_file())
+        self.assertTrue((run / "report.md").is_file())
+
+    def test_lock_refuses_a_failed_run(self):
+        dirs = []
+        for i in range(5):
+            b = fx.bundle("j1")
+            b["run"]["run_id"] = f"j1-fail-{i}"
+            if i == 2:
+                b["run"]["outcome"] = "failed"
+                b["run"]["exit_code"] = 3
+                b["run"]["reason"] = "locust exited 2"
+                dirs.append(
+                    str(fx.write_bundle(self.root / f"rf{i}", {"run": b["run"]}))
+                )
+            else:
+                dirs.append(str(fx.write_bundle(self.root / f"rf{i}", b)))
+        target = self.root / "baselines-fail"
+        code, _, err = call(
+            ["lock", *dirs, "--baseline-dir", str(target), "--now", "x"]
+        )
+        self.assertEqual(code, 4)
+        self.assertIn("failing_run", err)
+
 
 class Lock(unittest.TestCase):
     def setUp(self):

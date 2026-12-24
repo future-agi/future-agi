@@ -472,6 +472,30 @@ def evaluate(bundle, budgets, baseline=None, attempt=1):
     if bundle["run"]["outcome"] == "interrupted":
         report.update(verdict="INTERRUPTED", storable=False)
         return report
+    if bundle["run"]["outcome"] == "failed":
+        report["storable"] = False
+        sets = scale_drain.load_sets()
+        gates = _Gates()
+        reason = (bundle["run"].get("reason") or "").strip()
+        gates.add(
+            "run.outcome",
+            False,
+            f"failed (exit {bundle['run']['exit_code']})",
+            "completed",
+            reason or "the scale runner did not complete",
+        )
+        if "load" in bundle:
+            report["under_sampled"] = _latency_gates(gates, bundle, budgets)
+            _error_gates(gates, bundle, budgets)
+        if "drain" in bundle:
+            _drain_gates(gates, bundle, budgets, sets)
+        if "resources" in bundle:
+            _resource_gates(gates, bundle, budgets)
+        if "probes" in bundle:
+            report["probes"] = _probes(gates, bundle, budgets, None)
+        report["gates"] = gates.items
+        report["verdict"] = "FAIL"
+        return report
     if baseline is not None:
         _check_baseline(bundle, baseline)
     sets = scale_drain.load_sets()
@@ -492,6 +516,10 @@ def evaluate(bundle, budgets, baseline=None, attempt=1):
         "FAIL" if "fail" in statuses else "RETRY" if "retry" in statuses else "PASS"
     )
     return report
+
+
+def _md_cell(value):
+    return " ".join(str(value).split()).replace("|", "\\|")
 
 
 def render_markdown(report):
@@ -517,7 +545,7 @@ def render_markdown(report):
         ]
         for g in bad:
             lines.append(
-                f"| {g['id']} | {g['status'].upper()} | {g['observed']} | {g['limit']} | {g['detail']} |"
+                f"| {_md_cell(g['id'])} | {_md_cell(g['status'].upper())} | {_md_cell(g['observed'])} | {_md_cell(g['limit'])} | {_md_cell(g['detail'])} |"
             )
         lines.append("")
     else:

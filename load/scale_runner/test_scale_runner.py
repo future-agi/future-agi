@@ -1211,7 +1211,10 @@ class TestScaleRunnerLifecycle(unittest.TestCase):
     ) -> None:
         rc, calls, out_dir, run_doc = self._run_with_drain_behavior(drain_rc=5)
         self.assertEqual(rc, 5)
-        self.assertEqual(run_doc, {})
+        scale_inputs.validate_run(run_doc)
+        self.assertEqual(run_doc["outcome"], "failed")
+        self.assertEqual(run_doc["exit_code"], 5)
+        self.assertIn("drain adapter exited 5", run_doc["reason"])
         self.assertTrue((out_dir / "diagnostics" / "compose-ps.txt").is_file())
         self.assertTrue((out_dir / "diagnostics" / "compose-logs-tail.txt").is_file())
         # Diagnostics ps/logs must occur strictly BEFORE compose down.
@@ -1261,7 +1264,10 @@ class TestScaleRunnerLifecycle(unittest.TestCase):
     def test_missing_load_json_after_locust_zero_exits_3(self) -> None:
         rc, calls, out_dir, run_doc = self._run_with_drain_behavior(omit_load_json=True)
         self.assertEqual(rc, 3)
-        self.assertEqual(run_doc, {})
+        scale_inputs.validate_run(run_doc)
+        self.assertEqual(run_doc["outcome"], "failed")
+        self.assertEqual(run_doc["exit_code"], 3)
+        self.assertIn("load.json", run_doc["reason"])
         self.assertFalse(any(len(c) >= 3 and c[2] == "drain" for c in calls))
         self.assertTrue((out_dir / "diagnostics" / "reason.txt").is_file())
 
@@ -1404,7 +1410,15 @@ class TestScaleRunnerLifecycle(unittest.TestCase):
                 rc = runner.run()
 
             self.assertEqual(rc, 3)
-            self.assertFalse((out_dir / "run.json").exists())
+            self.assertTrue((out_dir / "run.json").is_file())
+            failed_run_doc = json.loads(
+                (out_dir / "run.json").read_text(encoding="utf-8")
+            )
+            scale_inputs.validate_run(failed_run_doc)
+            self.assertEqual(failed_run_doc["outcome"], "failed")
+            self.assertEqual(failed_run_doc["exit_code"], 3)
+            self.assertIn("smoke_completed_job_required", failed_run_doc["reason"])
+            self.assertNotIn("secret-locust-token-12345", failed_run_doc["reason"])
             self.assertTrue((out_dir / "load.json").is_file())
             scale_inputs.validate_load(
                 json.loads((out_dir / "load.json").read_text(encoding="utf-8"))
@@ -1413,6 +1427,7 @@ class TestScaleRunnerLifecycle(unittest.TestCase):
             scale_inputs.validate_resources(
                 json.loads((out_dir / "resources.json").read_text(encoding="utf-8"))
             )
+            self.assertEqual(scale_check.main(["check", str(out_dir)]), 1)
             reason = (out_dir / "diagnostics" / "reason.txt").read_text(
                 encoding="utf-8"
             )
@@ -1759,7 +1774,11 @@ class TestScaleRunnerLifecycle(unittest.TestCase):
                 rc = runner.run()
 
             self.assertEqual(rc, 3)
-            self.assertFalse((out_dir / "run.json").exists())
+            self.assertTrue((out_dir / "run.json").is_file())
+            cov_run_doc = json.loads((out_dir / "run.json").read_text(encoding="utf-8"))
+            scale_inputs.validate_run(cov_run_doc)
+            self.assertEqual(cov_run_doc["outcome"], "failed")
+            self.assertEqual(cov_run_doc["exit_code"], 3)
             self.assertTrue((out_dir / "load.json").is_file())
             self.assertTrue((out_dir / "drain.json").is_file())
             self.assertTrue((out_dir / "resources.json").is_file())
@@ -1876,7 +1895,13 @@ class TestScaleRunnerLifecycle(unittest.TestCase):
             )
             self.assertEqual(runner.run(), 3)
             self.assertFalse((out_dir / "resources.json").exists())
-            self.assertFalse((out_dir / "run.json").exists())
+            self.assertTrue((out_dir / "run.json").is_file())
+            zero_run_doc = json.loads(
+                (out_dir / "run.json").read_text(encoding="utf-8")
+            )
+            scale_inputs.validate_run(zero_run_doc)
+            self.assertEqual(zero_run_doc["outcome"], "failed")
+            self.assertEqual(zero_run_doc["exit_code"], 3)
 
     def test_healthy_run_write_failure_reports_write_error_not_locust_table(
         self,
@@ -1967,7 +1992,13 @@ class TestScaleRunnerLifecycle(unittest.TestCase):
                 rc = runner.run()
 
             self.assertEqual(rc, 3)
-            self.assertFalse((out_dir / "run.json").exists())
+            self.assertTrue((out_dir / "run.json").is_file())
+            write_err_run = json.loads(
+                (out_dir / "run.json").read_text(encoding="utf-8")
+            )
+            scale_inputs.validate_run(write_err_run)
+            self.assertEqual(write_err_run["outcome"], "failed")
+            self.assertEqual(write_err_run["exit_code"], 3)
             reason = (out_dir / "diagnostics" / "reason.txt").read_text("utf-8")
             self.assertIn(
                 "PermissionError: [Errno 13] Permission denied: '/out/load.json'",
@@ -2496,7 +2527,11 @@ class TestScaleRunnerLifecycle(unittest.TestCase):
                         self.send_response(401)
                         self.end_headers()
                         return
-                    body = b"agentcc_log_flusher_buffer_records 4\n"
+                    body = (
+                        b"agentcc_log_flusher_buffer_records 4\n"
+                        b"agentcc_log_flusher_spill_records 0\n"
+                        b"agentcc_log_flusher_dropped_records_total 0\n"
+                    )
                     self.send_response(200)
                     self.end_headers()
                     self.wfile.write(body)
@@ -2562,6 +2597,366 @@ class TestScaleRunnerLifecycle(unittest.TestCase):
         finally:
             srv.shutdown()
             srv.server_close()
+
+    def test_gateway_webhook_unflushed_script_fails_closed_on_missing_or_invalid_metrics(
+        self,
+    ) -> None:
+        import http.server
+        import threading
+
+        gw_tok = "scale-gateway-token-test-1234567890"
+        payloads = {
+            "/empty/-/metrics": b"",
+            "/unrelated/-/metrics": b"process_cpu_seconds_total 12.5\n",
+            "/partial/-/metrics": b"agentcc_log_flusher_buffer_records 0\n",
+            "/missing-dropped/-/metrics": (
+                b"agentcc_log_flusher_buffer_records 0\n"
+                b"agentcc_log_flusher_spill_records 0\n"
+            ),
+            "/missing-val/-/metrics": (
+                b"agentcc_log_flusher_buffer_records\n"
+                b"agentcc_log_flusher_spill_records 0\n"
+                b"agentcc_log_flusher_dropped_records_total 0\n"
+            ),
+            "/nan/-/metrics": (
+                b"agentcc_log_flusher_buffer_records NaN\n"
+                b"agentcc_log_flusher_spill_records 0\n"
+                b"agentcc_log_flusher_dropped_records_total 0\n"
+            ),
+            "/inf/-/metrics": (
+                b"agentcc_log_flusher_buffer_records Inf\n"
+                b"agentcc_log_flusher_spill_records 0\n"
+                b"agentcc_log_flusher_dropped_records_total 0\n"
+            ),
+            "/neg/-/metrics": (
+                b"agentcc_log_flusher_buffer_records -1\n"
+                b"agentcc_log_flusher_spill_records 0\n"
+                b"agentcc_log_flusher_dropped_records_total 0\n"
+            ),
+            "/bad/-/metrics": (
+                b"agentcc_log_flusher_buffer_records nope\n"
+                b"agentcc_log_flusher_spill_records 0\n"
+                b"agentcc_log_flusher_dropped_records_total 0\n"
+            ),
+            "/bad-spool/-/metrics": (
+                b"agentcc_log_flusher_buffer_records 0\n"
+                b"agentcc_log_flusher_spill_records 0\n"
+                b"agentcc_log_flusher_dropped_records_total 0\n"
+                b"agentcc_logspool_pending_batches -inf\n"
+            ),
+            "/dropped-flusher/-/metrics": (
+                b"agentcc_log_flusher_buffer_records 0\n"
+                b"agentcc_log_flusher_spill_records 0\n"
+                b"agentcc_log_flusher_dropped_records_total 2\n"
+            ),
+            "/dropped-spool/-/metrics": (
+                b"agentcc_log_flusher_buffer_records 0\n"
+                b"agentcc_log_flusher_spill_records 0\n"
+                b"agentcc_log_flusher_dropped_records_total 0\n"
+                b'agentcc_logspool_dropped_batches_total{reason="retry exhausted"} 1\n'
+            ),
+            "/flusher-only/-/metrics": (
+                b"   \n"
+                b"# comment\n"
+                b"agentcc_log_flusher_buffer_records 2\n"
+                b"agentcc_log_flusher_spill_records 3\n"
+                b"agentcc_log_flusher_dropped_records_total 0\n"
+            ),
+            "/with-spool/-/metrics": (
+                b"   \n"
+                b"agentcc_log_flusher_buffer_records 2\n"
+                b"agentcc_log_flusher_spill_records 3\n"
+                b"agentcc_log_flusher_dropped_records_total 0\n"
+                b"agentcc_logspool_pending_batches 5\n"
+                b'agentcc_logspool_dropped_batches_total{reason="retry exhausted"} 0\n'
+            ),
+        }
+
+        class _Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                if self.headers.get("Authorization") != f"Bearer {gw_tok}":
+                    self.send_response(401)
+                    self.end_headers()
+                    return
+                body = payloads.get(self.path)
+                if body is None:
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, _fmt: str, *_args: Any) -> None:
+                return
+
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+        port = srv.server_address[1]
+        thread = threading.Thread(target=srv.serve_forever, daemon=True)
+        thread.start()
+        env = {
+            "PATH": os.environ.get("PATH", ""),
+            "AGENTCC_ADMIN_TOKEN": gw_tok,
+        }
+        try:
+            for prefix in (
+                "/empty",
+                "/unrelated",
+                "/partial",
+                "/missing-dropped",
+                "/missing-val",
+                "/nan",
+                "/inf",
+                "/neg",
+                "/bad",
+                "/bad-spool",
+                "/dropped-flusher",
+                "/dropped-spool",
+            ):
+                script = drain_config._gateway_webhook_unflushed_script(
+                    f"http://127.0.0.1:{port}{prefix}"
+                )
+                proc = subprocess.run(
+                    [sys.executable, "-c", script],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertNotEqual(
+                    proc.returncode,
+                    0,
+                    f"expected failure for {prefix}, got stdout={proc.stdout!r}",
+                )
+
+            for prefix, expected in (("/flusher-only", "5"), ("/with-spool", "10")):
+                script = drain_config._gateway_webhook_unflushed_script(
+                    f"http://127.0.0.1:{port}{prefix}"
+                )
+                proc = subprocess.run(
+                    [sys.executable, "-c", script],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertEqual(proc.stdout.strip(), expected)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+        self.assertIn("worker-webhooks", run_scale.PYTHON_PREFLIGHT_SERVICES)
+
+    def test_teardown_stack_timeout_and_loud_cleanup_failure_on_failed_and_ok_runs(
+        self,
+    ) -> None:
+        self.assertGreaterEqual(run_scale.COMPOSE_DOWN_TIMEOUT_SECONDS, 420.0)
+
+        for locust_rc, expected_reason_fragment in (
+            (2, "smoke_completed_job_required"),
+            (0, "docker compose down failed"),
+        ):
+            with (
+                self.subTest(locust_rc=locust_rc),
+                tempfile.TemporaryDirectory() as tmp,
+            ):
+                tmp_dir = pathlib.Path(tmp)
+                repo = self._make_fake_repo(tmp_dir / "repo")
+                out_dir = tmp_dir / "out-teardown"
+                up_called = [False]
+                down_timeouts: list[float | None] = []
+                cfg = run_scale.RunnerConfig(
+                    journey="smoke",
+                    head=SAMPLE_HEAD,
+                    out_dir=out_dir,
+                    run_id=f"smoke-td-{locust_rc}",
+                    put_lock_file=tmp_dir / "missing-lock",
+                    lock_file=tmp_dir / "runner.lock",
+                    skip_probes=True,
+                    repo_root=repo,
+                )
+
+                def td_exec(
+                    argv: list[str],
+                    *,
+                    _up_called: list[bool] = up_called,
+                    _down_timeouts: list[float | None] = down_timeouts,
+                    _out_dir: pathlib.Path = out_dir,
+                    _locust_rc: int = locust_rc,
+                    **kw: Any,
+                ) -> run_scale.CmdResult:
+                    cmd = list(argv)
+                    if "up" in cmd and "--wait" in cmd:
+                        _up_called[0] = True
+                        return run_scale.CmdResult(0)
+                    if "down" in cmd and "-v" in cmd:
+                        _down_timeouts.append(kw.get("timeout"))
+                        return run_scale.CmdResult(
+                            124,
+                            "Container worker-simulation-runner Stopping",
+                            "command timed out after 420s Authorization: Bearer secret-down-tok-999\n",
+                        )
+                    if cmd[:2] == ["docker", "ps"] and "-q" in cmd:
+                        return run_scale.CmdResult(
+                            0, "cid-backend\n" if _up_called[0] else ""
+                        )
+                    if "compose" in cmd and "ps" in cmd and "-q" in cmd:
+                        return run_scale.CmdResult(0, f"cid-{cmd[-1]}\n")
+                    if cmd[:3] == ["docker", "image", "inspect"]:
+                        return run_scale.CmdResult(0, "sha256:img-1\n")
+                    if cmd[:2] == ["docker", "inspect"]:
+                        if "--format" in cmd and "{{json .Config.Env}}" in cmd:
+                            return run_scale.CmdResult(
+                                0, json.dumps(["AGENTCC_INTERNAL_API_KEY=local"])
+                            )
+                        return run_scale.CmdResult(0, "backend=sha256:backend1\n")
+                    if cmd[:2] == ["docker", "cp"] and cmd[-1].endswith(
+                        "seed-manifest.json"
+                    ):
+                        pathlib.Path(cmd[-1]).write_text(
+                            json.dumps(
+                                {
+                                    "org_ids": [SAMPLE_ORG_ID],
+                                    "orgs": [{"organization_id": SAMPLE_ORG_ID}],
+                                }
+                            ),
+                            encoding="utf-8",
+                        )
+                        return run_scale.CmdResult(0)
+                    if cmd[:2] == ["docker", "cp"] and cmd[-1].endswith(
+                        "storage-state.json"
+                    ):
+                        pathlib.Path(cmd[-1]).write_text("{}", encoding="utf-8")
+                        return run_scale.CmdResult(0)
+                    if cmd[:2] == ["docker", "run"] and any(
+                        "smoke.py" in a for a in cmd
+                    ):
+                        work_mount = next(
+                            cmd[i + 1]
+                            for i, tok in enumerate(cmd)
+                            if tok == "-v" and cmd[i + 1].endswith(":/work:rw")
+                        )
+                        work_host = pathlib.Path(work_mount.rsplit(":/work:rw", 1)[0])
+                        (work_host / "load-handoff.json").write_text(
+                            json.dumps(
+                                {
+                                    "journey": "smoke",
+                                    "intentional_failures": 4,
+                                    "failed_stop_checks": (
+                                        ["smoke_completed_job_required"]
+                                        if _locust_rc != 0
+                                        else []
+                                    ),
+                                }
+                            ),
+                            encoding="utf-8",
+                        )
+                        (_out_dir / "load.json").write_text(
+                            json.dumps(
+                                {
+                                    "schema": "scale-load/1",
+                                    "journey": "smoke",
+                                    "phases": {"hold": {"requests": []}},
+                                }
+                            ),
+                            encoding="utf-8",
+                        )
+                        if _locust_rc != 0:
+                            return run_scale.CmdResult(
+                                _locust_rc,
+                                "",
+                                "scale_locust mandatory stop check failed (smoke): smoke_completed_job_required\n",
+                            )
+                        return run_scale.CmdResult(0)
+                    if len(cmd) >= 3 and cmd[2] == "drain":
+                        (_out_dir / "drain.json").write_text(
+                            json.dumps(
+                                {
+                                    "schema": "scale-drain/1",
+                                    "journey": "smoke",
+                                    "in_flight": 0,
+                                    "failed_count": 0,
+                                    "reaped_count": 0,
+                                    "total_terminal": 1,
+                                    "drain_seconds": 1.0,
+                                    "details": {
+                                        "checks": [],
+                                        "infra": [],
+                                        "timed_out": False,
+                                    },
+                                }
+                            ),
+                            encoding="utf-8",
+                        )
+                        return run_scale.CmdResult(0)
+                    return run_scale.CmdResult(0)
+
+                stderr_buf = io.StringIO()
+                runner = run_scale.ScaleRunner(
+                    cfg,
+                    exec_fn=td_exec,
+                    sampler_factory=_StubSampler,
+                    install_signals=False,
+                )
+                with mock.patch("sys.stderr", stderr_buf):
+                    rc = runner.run()
+
+                self.assertEqual(rc, 3)
+                self.assertEqual(len(down_timeouts), 1)
+                self.assertGreaterEqual(down_timeouts[0] or 0.0, 420.0)
+                td_err = out_dir / "diagnostics" / "teardown-error.txt"
+                self.assertTrue(
+                    td_err.is_file(), "teardown-error.txt must always be written"
+                )
+                td_text = td_err.read_text(encoding="utf-8")
+                self.assertIn("rc=124", td_text)
+                self.assertIn("timed out", td_text)
+                self.assertNotIn("secret-down-tok-999", td_text)
+                self.assertIn("docker compose down failed", stderr_buf.getvalue())
+                run_doc = json.loads((out_dir / "run.json").read_text(encoding="utf-8"))
+                scale_inputs.validate_run(run_doc)
+                self.assertEqual(run_doc["outcome"], "failed")
+                self.assertEqual(run_doc["exit_code"], 3)
+                self.assertEqual(run_doc["intentional_failures"], 4)
+                self.assertNotIn("\n", run_doc["reason"])
+                self.assertNotIn("secret-down-tok-999", run_doc["reason"])
+                self.assertIn(expected_reason_fragment, run_doc["reason"])
+                self.assertIn("teardown", run_doc["reason"].lower())
+
+        # Pre-start refusal must not create out_dir or write run.json.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = pathlib.Path(tmp)
+            repo = self._make_fake_repo(tmp_dir / "repo")
+            refused_out = tmp_dir / "never-created-out"
+            cfg_refused = run_scale.RunnerConfig(
+                journey="smoke",
+                head=SAMPLE_HEAD,
+                out_dir=refused_out,
+                run_id="smoke-prestart-refused",
+                put_lock_file=tmp_dir / "missing-lock",
+                lock_file=tmp_dir / "runner-refused.lock",
+                skip_probes=True,
+                repo_root=repo,
+            )
+            with mock.patch.dict(os.environ, {"DOCKER_CONTEXT": "remote-prod"}):
+                rc_ref = run_scale.ScaleRunner(
+                    cfg_refused,
+                    exec_fn=lambda _argv, **_kw: run_scale.CmdResult(0),
+                    sampler_factory=_StubSampler,
+                    install_signals=False,
+                ).run()
+            self.assertEqual(rc_ref, 3)
+            self.assertFalse(refused_out.exists())
+
+        # Multi-line/unbounded failure reasons are collapsed and bounded in run.json.
+        bounded = run_scale._sanitize_run_reason(
+            "line 1\nAuthorization: Bearer tok-secret-123\n" + ("x" * 600)
+        )
+        self.assertNotIn("\n", bounded)
+        self.assertNotIn("tok-secret-123", bounded)
+        self.assertLessEqual(len(bounded), 500)
+        self.assertTrue(bounded.endswith("..."))
 
     def test_alk_runner_processes_script_ignores_self_and_counts_children(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -2896,7 +3291,11 @@ class TestScaleRunnerLifecycle(unittest.TestCase):
             rc = runner.run()
             self.assertEqual(rc, 3)
             self.assertTrue(any("down" in c and "-v" in c for c in calls))
-            self.assertFalse((out_dir / "run.json").exists())
+            run_doc = json.loads((out_dir / "run.json").read_text(encoding="utf-8"))
+            scale_inputs.validate_run(run_doc)
+            self.assertEqual(run_doc["outcome"], "failed")
+            self.assertEqual(run_doc["exit_code"], 3)
+            self.assertIn("teardown failed", run_doc["reason"])
             self.assertTrue((out_dir / "diagnostics" / "teardown-error.txt").is_file())
 
         if hasattr(signal, "SIGHUP"):
@@ -3023,7 +3422,7 @@ class TestScaleRunnerLifecycle(unittest.TestCase):
         # seed_adapter copied to /tmp/<name>.py (only 2 parents on Linux) must not raise IndexError.
         self.assertIsNone(
             seed_adapter._resolve_django_backend_dir(
-                script_path=pathlib.Path("/scale_seed_adapter.py"),
+                script_path=pathlib.Path("/scale-tmp/scale_seed_adapter.py"),
                 container_backend=pathlib.Path("/nonexistent-scale-backend"),
             )
         )
