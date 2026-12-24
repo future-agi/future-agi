@@ -1495,6 +1495,43 @@ Proof: `agentcc/tests/test_connector_key_vault.py`,
 nothing for a new connector. For a key that an org config already holds, follow the
 steps in the next section, or remove the connector and add it again.
 
+### A connector from the catalog gets its own virtual server
+
+- `POST /agentcc/connectors/apps/<app>/add/` puts the connector on its own virtual
+  server, and only there. It does not touch the default virtual server or the access
+  default of the organization. Which tools run at once and which ask first follows the
+  catalog's rules for each tool.
+- An add lists the provider's tools first. If the provider refuses the key, does not
+  answer, or the gateway cannot be reached, the add is refused and nothing is saved.
+  The answer says which of these it was.
+- A connector that takes a key needs the key in the add: `credential.value`, or
+  `credential.parts` where a provider takes two values, such as an email and a token.
+  Without it, the answer is 400.
+- A second add of the same app answers 409 `connector_already_added`.
+- For an app whose people sign in, the organization sets up its OAuth app first. Until
+  then the answer is 409.
+- An add counts toward the limit of 10 tool listings a minute for one organization.
+- `DELETE` on the same address removes the connector with its virtual server, its key
+  and its tool pins. The other MCP servers and the access settings stay as they are.
+- If MCP is turned off for the deployment, the add answers 404. If
+  `AGENTCC_MCP_CATALOG_ENABLED`, `AGENTCC_MCP_CREDENTIAL_VAULT_ENABLED` or
+  `AGENTCC_MCP_VIRTUAL_SERVERS_ENABLED` is off, the add and the removal answer 409.
+
+**Who notices:** administrators who add connectors, and scripts that call this route.
+Clients use the address of the connector's own virtual server.
+
+**What to do:** nothing for a new installation. A build from before this release may
+have put connectors on the default virtual server. They stay as they are. To move one,
+remove it, check the members of the default virtual server and the access default, and
+add it again. A deployment with its own connectors runtime sets
+`AGENTCC_CONNECTORS_RUNTIME_URL` in the backend to the runtime of the gateway's
+`AGENTCC_CONNECTORS_RUNTIME_ADDR`.
+
+Proof: `agentcc/tests/test_connector_own_virtual_server.py`,
+`agentcc/tests/test_connector_key_vault.py`,
+`agentcc/tests/test_connector_sign_in_flow.py`,
+`agentcc-gateway/internal/server/added_connector_test.go`.
+
 ### An MCP server's token that you save in the console goes into the credential vault
 
 - `update-mcp-server`, which the console's server dialog uses, stores a new

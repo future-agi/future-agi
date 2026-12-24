@@ -4262,7 +4262,63 @@ export interface ConnectorAddRequestApi {
   probe?: boolean;
 }
 
-export type ConnectorAddResultApiProbe = { [key: string]: string };
+export type ConnectorAddResultApiMode =
+  (typeof ConnectorAddResultApiMode)[keyof typeof ConnectorAddResultApiMode];
+
+export const ConnectorAddResultApiMode = {
+  agent: "agent",
+  user: "user",
+} as const;
+
+export interface ConnectorAddVirtualServerApi {
+  /** @minLength 1 */
+  slug: string;
+  /** @minLength 1 */
+  id: string;
+}
+
+export interface ConnectorAddToolApi {
+  /** @minLength 1 */
+  name: string;
+  title: string;
+  description: string;
+  read_only: boolean;
+  destructive: boolean;
+  idempotent: boolean;
+  open_world: boolean;
+  /** @minLength 1 */
+  gateway_posture: string;
+  /** @minLength 1 */
+  reason: string;
+}
+
+/**
+ * The tools as first listed; absent for a sign-in.
+ */
+export interface ConnectorAddBaselineApi {
+  tool_count: number;
+  /** @minLength 1 */
+  tools_hash: string;
+}
+
+/**
+ * The listing again, for a request with probe.
+ */
+export interface ConnectorAddProbeApi {
+  tool_count: number;
+  /** @minLength 1 */
+  tools_hash: string;
+  ok: boolean;
+}
+
+/**
+ * How the provider takes its credential, and whether one is connected; never a key.
+ */
+export type ConnectorAddResultApiCredential = { [key: string]: unknown };
+
+export type ConnectorAddResultApiUrlVariables = { [key: string]: string };
+
+export type ConnectorAddResultApiPartValues = { [key: string]: string };
 
 export interface ConnectorAddResultApi {
   /** @minLength 1 */
@@ -4279,7 +4335,29 @@ export interface ConnectorAddResultApi {
   billing_mode: string;
   version: number;
   gateway_synced: boolean;
-  probe?: ConnectorAddResultApiProbe;
+  /** @minLength 1 */
+  gateway_warning?: string;
+  /** @minLength 1 */
+  app: string;
+  mode: ConnectorAddResultApiMode;
+  /** How the provider takes its credential, and whether one is connected; never a key. */
+  credential: ConnectorAddResultApiCredential;
+  virtual_server: ConnectorAddVirtualServerApi;
+  tools: ConnectorAddToolApi[];
+  mcp_enabled: boolean;
+  mcp_turned_on: boolean;
+  url_variables: ConnectorAddResultApiUrlVariables;
+  part_values?: ConnectorAddResultApiPartValues;
+  baseline?: ConnectorAddBaselineApi;
+  /** @minLength 1 */
+  start_url?: string;
+  /** @minLength 1 */
+  auth_mode?: string;
+  /** @minLength 1 */
+  billing_model?: string;
+  /** @minLength 1 */
+  platform_key_source?: string;
+  probe?: ConnectorAddProbeApi;
 }
 
 export interface ConnectorAddResponseApi {
@@ -4295,6 +4373,8 @@ export interface ConnectorRemoveResultApi {
   revoked_credentials: string[];
   version: number;
   gateway_synced: boolean;
+  /** @minLength 1 */
+  gateway_warning?: string;
 }
 
 export interface ConnectorRemoveResponseApi {

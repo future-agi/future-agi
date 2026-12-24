@@ -16,9 +16,12 @@ from agentcc.models.mcp_credential import AgentccMCPCredential
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.services import mcp_credentials
 from agentcc.services.config_push import OrgConfigRejected
-from agentcc.tests.test_managed_connector_integration import _configure_test_catalog
-from agentcc.tests.test_mcp_console_server_token import gateway  # noqa: F401
-from agentcc.views import connector_catalog
+from agentcc.services.gateway_client import GatewayClientError
+from agentcc.tests.test_managed_connector_integration import (
+    _configure_test_catalog,
+    write_catalog,
+)
+from agentcc.tests.test_mcp_console_server_token import PROBE, gateway  # noqa: F401
 
 KEY = "synthetic-connector-value-0001"
 OTHER = "synthetic-connector-value-0002"
@@ -72,7 +75,7 @@ def add_header(auth_client, tmp_path, monkeypatch, django_capture_on_commit_call
         }
         for app, parts in HEADERS.items()
     ]
-    path.write_text(json.dumps({**json.loads(path.read_text()), "apps": apps}))
+    write_catalog(path, apps)
 
     def post(app, **body):
         with django_capture_on_commit_callbacks(execute=True):
@@ -155,18 +158,8 @@ def test_a_key_goes_into_the_vault_and_to_the_gateway(add, gateway, user):  # no
             {"credential": {"value": KEY}},
             {"type": "api_key", "header": "X-Tool-Key", "value": KEY},
         ),
-        (
-            "parts",
-            {"credential_parts": {"X-Tool-Key": KEY, "X-Tool-App": OTHER}},
-            {
-                "type": "api_key",
-                "header": "X-Tool-Key",
-                "value": KEY,
-                "parts": [{"in": "header", "name": "X-Tool-App", "value": OTHER}],
-            },
-        ),
     ],
-    ids=list(HEADERS),
+    ids=["bearer", "prefix", "header"],
 )
 def test_a_key_in_a_header_reaches_the_gateway(
     add_header,
@@ -179,11 +172,173 @@ def test_a_key_in_a_header_reaches_the_gateway(
     response = add_header(app, **body)
     assert response.status_code == 201, response.content
     pushed = gateway.configs[-1]["mcp"]["servers"][app]["credential"]["secret"]
-    shape = {k: v for k, v in pushed.items() if k not in ("value", "parts")}
-    assert shape == {k: v for k, v in sent.items() if k not in ("value", "parts")}
+    shape = {k: v for k, v in pushed.items() if k != "value"}
+    assert shape == {k: v for k, v in sent.items() if k != "value"}
     assert (pushed == sent) is True
     stored = _stored(user) + _credentials(user).get().encrypted_secret
-    assert (KEY in stored or OTHER in stored) is False
+    assert (KEY in stored) is False
+
+
+TWO_KEYS = {"credential_parts": {"X-Tool-Key": KEY, "X-Tool-App": OTHER}}
+
+
+def test_a_provider_with_two_keys_is_refused(
+    add_header,
+    auth_client,
+    gateway,  # noqa: F811
+    user,
+    monkeypatch,
+):
+    refused = add_header("parts", **TWO_KEYS)
+    assert refused.status_code == 409
+    assert refused.json()["code"] == "connector_credential_parts_not_applied"
+    assert refused.json()["result"].endswith("This is not supported yet.")
+
+    # An app of the packaged catalog that also has a provider with one key.
+    monkeypatch.delenv("AGENTCC_CONNECTOR_CATALOG_PATH")
+    refused = auth_client.post(
+        "/agentcc/connectors/apps/datadog/add/",
+        {"provider": "api-and-app-key", "url_variables": {}, **TWO_KEYS},
+        format="json",
+    )
+    assert refused.status_code == 409
+    assert refused.json()["code"] == "connector_credential_parts_not_applied"
+    assert refused.json()["result"].endswith(
+        "Providers of datadog you can add: access-token."
+    )
+    assert (KEY in refused.content.decode()) is False
+    assert not _credentials(user).exists()
+    assert gateway.configs == []
+
+
+def test_a_stored_server_with_two_keys_stays_as_it_is(
+    auth_client,
+    gateway,  # noqa: F811
+    user,
+    django_capture_on_commit_callbacks,
+):
+    form = {
+        "type": "api_key",
+        "header": "DD_API_KEY",
+        "value": KEY,
+        "parts": [{"in": "header", "name": "DD_APPLICATION_KEY", "value": OTHER}],
+    }
+    url = "https://mcp.datadoghq.com/v1/mcp"
+    row = mcp_credentials.store(
+        user.organization,
+        "datadog",
+        mcp_credentials.secret_from_form(form),
+        actor=user,
+        origin=mcp_credentials.origin_of(url),
+    )
+    server = {
+        "url": url,
+        "transport": "http",
+        "catalog_ref": "datadog/api-and-app-key@1.0.0",
+        "credential": {
+            "mode": "shared",
+            "credential_id": str(row.pk),
+            "state": "active",
+        },
+    }
+    AgentccOrgConfig.no_workspace_objects.create(
+        organization=user.organization,
+        version=1,
+        is_active=True,
+        mcp={"enabled": True, "servers": {"datadog": server}},
+    )
+    with django_capture_on_commit_callbacks(execute=True):
+        response = auth_client.post(
+            "/agentcc/gateways/default/update-config/",
+            {"rate_limiting": {"enabled": True}},
+            format="json",
+        )
+    assert response.status_code == 200, response.content
+    active = AgentccOrgConfig.no_workspace_objects.get(
+        organization=user.organization, is_active=True
+    )
+    assert active.version == 2
+    assert active.mcp["servers"]["datadog"] == server
+    pushed = gateway.configs[-1]["mcp"]["servers"]["datadog"]["credential"]["secret"]
+    assert (pushed == form) is True
+
+
+def test_a_server_saved_without_its_key_is_removed_and_added_with_it(
+    add,
+    remove,
+    gateway,  # noqa: F811
+    user,
+):
+    refused = add()
+    assert refused.status_code == 400
+    assert refused.json()["code"] == "connector_credential_required"
+    assert "credential.value is required" in refused.json()["result"]
+
+    AgentccOrgConfig.no_workspace_objects.create(
+        organization=user.organization,
+        version=1,
+        is_active=True,
+        mcp={
+            "enabled": True,
+            "servers": {
+                "tavily": {
+                    "url": "https://mcp.tavily.com/mcp/",
+                    "transport": "http",
+                    "catalog_ref": "tavily/tavily-key@1.0.0",
+                    "credential": {"mode": "shared", "state": "needs_reauth"},
+                }
+            },
+        },
+    )
+    blocked = add(credential={"value": KEY})
+    assert blocked.status_code == 409
+    assert "remove it to add it" in blocked.json()["result"]
+    assert remove().status_code == 200
+    assert add(credential={"value": KEY}).status_code == 201
+    assert (_pushed(gateway)["secret"]["value"] == KEY) is True
+
+
+@pytest.mark.parametrize(
+    ("answer", "status", "code", "says"),
+    [
+        (
+            {"ok": False, "error": "auth_required"},
+            400,
+            "connector_credential_rejected",
+            "the provider refused the credential",
+        ),
+        (
+            {"ok": False, "error": "timeout"},
+            502,
+            "connector_tool_listing_failed",
+            "could not list the provider's tools (timeout)",
+        ),
+        (
+            GatewayClientError("timed out"),
+            502,
+            "gateway_unreachable",
+            "The gateway could not list the provider's tools",
+        ),
+    ],
+    ids=["wrong key", "provider does not answer", "gateway does not answer"],
+)
+def test_a_provider_that_lists_no_tools_saves_nothing(
+    add,
+    gateway,  # noqa: F811
+    user,
+    answer,
+    status,
+    code,
+    says,
+):
+    with patch(PROBE, side_effect=[answer]):
+        response = add(credential={"value": KEY})
+    assert (response.status_code, response.json()["code"]) == (status, code)
+    assert says in response.json()["result"]
+    assert response.json()["result"].endswith("Nothing was saved.")
+    assert (KEY in response.content.decode()) is False
+    assert not _credentials(user).exists()
+    assert gateway.configs == []
 
 
 @pytest.mark.parametrize(("app", "prefix"), [("bearer", "Bearer"), ("prefix", "Token")])
@@ -196,7 +351,7 @@ def test_a_key_pasted_with_its_prefix_is_refused(
 ):
     response = add_header(app, credential={"value": f"{prefix} {KEY}"})
     assert response.status_code == 400
-    assert response.json()["code"] == "invalid_credential_placement"
+    assert response.json()["code"] == "connector_credential_invalid"
     assert f'Paste the key alone, without "{prefix}".' in response.json()["message"]
     assert (KEY in response.content.decode()) is False
     assert not _credentials(user).exists()
@@ -213,13 +368,13 @@ def test_a_removed_connector_takes_its_key_with_it(add, remove, gateway, user): 
     assert row.status == "revoked"
     assert gateway.purges == [("tavily", row.grant_revision)]
 
-    # Added again without a key, it gets none; with another, only that one.
-    assert add().status_code == 201
-    assert _pushed(gateway) == {"mode": "shared", "state": "needs_reauth"}
-    assert remove().json()["result"]["revoked_credentials"] == []
+    # Added again, it takes a key, and never the old one.
+    refused = add()
+    assert refused.status_code == 400
+    assert refused.json()["code"] == "connector_credential_required"
     assert add(credential={"value": OTHER}).status_code == 201
     assert (_pushed(gateway)["secret"]["value"] == OTHER) is True
-    assert (KEY in json.dumps(gateway.configs[2:])) is False
+    assert (KEY in json.dumps(gateway.configs[1:])) is False
 
 
 def test_a_changed_address_never_gets_the_key(
@@ -260,8 +415,9 @@ def _nothing_is_kept(response, gateway, user):  # noqa: F811
 
 
 def test_a_refused_config_keeps_no_key(add, gateway, user):  # noqa: F811
-    with patch.object(
-        connector_catalog, "validate_org_config", side_effect=OrgConfigRejected("no")
+    with patch(
+        "agentcc.services.config_push.validate_org_config",
+        side_effect=OrgConfigRejected("no"),
     ):
         response = add(credential={"value": KEY})
     _nothing_is_kept(response, gateway, user)

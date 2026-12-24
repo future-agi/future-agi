@@ -210,7 +210,10 @@ mcp:
   another app's path, a query, a redirect, or another host name for the same
   address is refused as private egress is. It is not a `private_allow` entry
   and opens nothing else, so the hosted profile accepts it. Cloud-metadata
-  addresses are refused. Off unless set.
+  addresses are refused. Off unless set. The backend needs the same runtime as a
+  URL, `AGENTCC_CONNECTORS_RUNTIME_URL=http://<host:port>`, to add these
+  connectors. For connectors that people sign in to, it must be an https URL, or
+  http on the machine itself (`localhost`).
 - **Admin routes.** `GET /-/mcp/status`, `/-/mcp/tools`, `/-/mcp/resources`
   and `/-/mcp/prompts` take the organization as `org_id` in the query, and
   `POST /-/mcp/test` in its body; they need the admin token. Without
