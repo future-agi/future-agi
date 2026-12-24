@@ -86,13 +86,14 @@ func (m *MemoryToolCallCounts) Rate(_ context.Context, limits []ToolCallLimit) (
 			return i, max(1, int64((wait+time.Second-1)/time.Second)), nil
 		}
 	}
-	for _, limit := range limits {
+	for i, limit := range limits {
 		rate := m.rates[limit.Key]
 		if rate == nil || !now.Before(rate.ends) {
 			rate = &memoryRate{ends: now.Add(toolRateWindow)}
 			m.rates[limit.Key] = rate
 		}
 		rate.calls++
+		limits[i].ends = rate.ends.UnixNano()
 	}
 	return -1, 0, nil
 }
@@ -103,7 +104,8 @@ func (m *MemoryToolCallCounts) GiveBack(_ context.Context, limits []ToolCallLimi
 	defer m.mu.Unlock()
 	now := m.sweep()
 	for _, limit := range limits {
-		if rate := m.rates[limit.Key]; rate != nil && now.Before(rate.ends) && rate.calls > 0 {
+		rate := m.rates[limit.Key]
+		if rate != nil && now.Before(rate.ends) && rate.ends.UnixNano() == limit.ends && rate.calls > 0 {
 			rate.calls--
 		}
 	}

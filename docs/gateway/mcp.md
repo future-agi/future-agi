@@ -177,7 +177,8 @@ mcp:
   lower these limits and never raise them.
   - Only a call that is sent to a tool server counts, here and for the calls a
     minute of a virtual server. One that a limit, the Run guard, a budget or a
-    guardrail refuses gives its minute back. A call takes its place among the
+    guardrail refuses counts until then and gives its minute back, unless that
+    minute has ended. A call takes its place among the
     running ones after the Run guard and the budgets, and holds it while the
     guardrails check its arguments.
   - All workspaces of an organization share `org_rpm` and `max_concurrent`.
@@ -192,7 +193,9 @@ mcp:
   - With Redis the replicas share the counters. Without Redis each replica counts
     for itself, so set `mcp.ratelimit.replicas` to how many run and each applies
     its share, at least 1; a refusal then names the share. While Redis does not
-    answer, each replica applies the whole limit.
+    answer, most calls are refused, because their key cannot be checked; what does
+    get through counts on its replica, with the whole limit. A call that ends in
+    that time can hold its place for about half a minute longer.
   - `POST /-/reload` applies changed limits, except on a hosted gateway, which
     needs a restart.
 - **Upstream addresses.** An upstream on a loopback, private, link-local or

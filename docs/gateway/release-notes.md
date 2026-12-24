@@ -2403,7 +2403,7 @@ The figures, the machine and the command that reproduces them are in
   over one is refused with `tool_rate_limited`, whose `metadata` names the limit
   and when to try again. Only a call that is sent to a tool server counts: one
   that is refused, by these limits or by a later check such as the Run guard, a
-  budget or a guardrail, gives its minute back.
+  budget or a guardrail, gives its count back while that minute runs.
 - The calls a minute of a virtual server count the same way now. Before, a call
   that a later check refused stayed counted there.
 - The values the gateway filled in by itself (600, 300 and 32) are gone: a limit
@@ -2417,6 +2417,7 @@ check that the values are the ones you want, before you upgrade.
 Proof: `TestFairUseCallsAMinute`, `TestFairUseCallsAtOnce`,
 `TestFairUseRefusedCallLeavesTheOthersTheirLimit`,
 `TestFairUseCallALaterCheckRefusesIsNotCounted`,
+`TestToolCallGiveBackIsForTheMinuteOfTheCall`,
 `TestFairUseRefusalGivesTheMinuteBack`, `TestFairUseLimitsFollowAReload`,
 `TestFairUseKeepsTheOrganizationsOwnLimits`, `TestFairUseOnAToolsCall`,
 `TestFairUseLimitsWired`, `TestFairUseLimitsSharedByReplicas`,
@@ -2443,7 +2444,8 @@ Proof: `TestFairUseCallsAMinute`, `TestFairUseCallsAtOnce`,
   - `cache.azure_blob.sas_token` with no connection string, for an enabled
     Azure cache. That gateway did not start before either.
 - The other settings that nothing uses still start the gateway, and one startup
-  warning (`configured options not used by this build`) names them.
+  warning (`configured options not used by this build`) names those that are set to
+  something else than their default.
 - `mcp.ratelimit.replicas` was one of them and now applies: without Redis each
   of several gateways applies its share of the fair use limits.
 

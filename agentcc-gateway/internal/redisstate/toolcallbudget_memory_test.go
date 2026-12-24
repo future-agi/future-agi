@@ -98,6 +98,87 @@ func TestToolCallCountsAgree(t *testing.T) {
 	}
 }
 
+// A call can be counted in one minute and refused in the next. Its count goes back
+// to the minute it was taken from, so the next one admits its limit and no more. A
+// caller that hung up gets its count back too.
+func TestToolCallGiveBackIsForTheMinuteOfTheCall(t *testing.T) {
+	type store struct {
+		ToolCallCounts
+		key      string
+		nextTurn func(t *testing.T) // ends the minute that runs
+	}
+	stores := map[string]func(t *testing.T) store{
+		"memory": func(*testing.T) store {
+			now, m := time.Now(), NewMemoryToolCallCounts()
+			m.now = func() time.Time { return now }
+			return store{m, "{org}:minute", func(*testing.T) { now = now.Add(toolRateWindow) }}
+		},
+		"redis": func(t *testing.T) store {
+			client, prefix := r7Client(t)
+			key := prefix + "{org}:minute"
+			return store{NewToolCallBudgetStore(client), key, func(t *testing.T) {
+				if err := client.Redis().PExpire(context.Background(), key, time.Millisecond).Err(); err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(20 * time.Millisecond)
+			}}
+		},
+	}
+	for name, open := range stores {
+		t.Run(name, func(t *testing.T) {
+			s := open(t)
+			ctx := context.Background()
+			call := func() ([]ToolCallLimit, bool) {
+				limits := []ToolCallLimit{{Key: s.key, Limit: 3}}
+				index, _, err := s.Rate(ctx, limits)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return limits, index == -1
+			}
+			served := func() (n int) {
+				for range 5 {
+					if _, ok := call(); ok {
+						n++
+					}
+				}
+				return n
+			}
+			giveBack := func(ctx context.Context, limits []ToolCallLimit) {
+				if err := s.GiveBack(ctx, limits); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			var slow [][]ToolCallLimit
+			for range 3 {
+				limits, ok := call()
+				if !ok {
+					t.Fatal("a call within the limit was refused")
+				}
+				slow = append(slow, limits)
+			}
+			gone, hangUp := context.WithCancel(ctx)
+			hangUp()
+			giveBack(gone, slow[0])
+			if n := served(); n != 1 {
+				t.Fatalf("%d calls served after one was given back in its minute, want 1", n)
+			}
+
+			s.nextTurn(t)
+			if n := served(); n != 3 {
+				t.Fatalf("%d calls served in the next minute, want its 3", n)
+			}
+			for _, limits := range slow[1:] {
+				giveBack(ctx, limits)
+			}
+			if n := served(); n != 0 {
+				t.Fatalf("%d more calls served in the next minute after calls of the last one were given back", n)
+			}
+		})
+	}
+}
+
 func TestMemoryToolCallCountsExpire(t *testing.T) {
 	now := time.Now()
 	store := NewMemoryToolCallCounts()

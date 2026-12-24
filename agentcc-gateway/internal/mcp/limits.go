@@ -165,11 +165,11 @@ func (l *ToolLimits) Admit(cc *CallContext) (func(), *Denial) {
 	}, nil
 }
 
-// giveBack takes back what Admit counted. A count that cannot be reached stays, and
-// ends with its minute.
+// giveBack takes back what Admit counted, in the minute it was counted in. A count
+// that cannot be reached stays, and ends with its minute. A caller that hung up
+// gets its count back too: neither store asks whether the caller is still there.
 func (l *ToolLimits) giveBack(cc *CallContext, limits []redisstate.ToolCallLimit) {
-	// A caller that hung up gets its count back too.
-	if err := l.store.GiveBack(context.WithoutCancel(cc.Context()), limits); err != nil {
+	if err := l.store.GiveBack(cc.Context(), limits); err != nil {
 		slog.Debug("mcp tool limits: a call that reached no tool stays counted", "request_id", cc.RequestID, "error", err)
 	}
 }

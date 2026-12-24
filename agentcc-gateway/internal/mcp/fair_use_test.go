@@ -376,3 +376,17 @@ func TestFairUseCallALaterCheckRefusesIsNotCounted(t *testing.T) {
 		})
 	}
 }
+
+// The place is asked for in the step of the budgets. A refusal is one of the rate
+// limit all the same, in the answer and in the record.
+func TestFairUseRefusedPlaceIsRecordedAsRateLimit(t *testing.T) {
+	h := newMeterHarness(t)
+	h.onHook(attribute("metadata"))
+	counts := &fairUseCounts{calls: map[string]int64{}, running: map[string]int64{redisstate.OrgScopeKey("org-a", "conc"): 1}}
+	deps := h.s.Deps()
+	deps.RateLimiter = NewFairUse(FairUseLimits{MaxConcurrent: 1}, counts, noRateLimit{})
+	h.s.SetDeps(*deps)
+
+	requireInBandRefusalCode(t, h.call(t, "up_ok", nil), "tool_rate_limited")
+	requireRefusalRecord(t, h.sink, "metadata", "rate_limit", "tool_rate_limited")
+}
