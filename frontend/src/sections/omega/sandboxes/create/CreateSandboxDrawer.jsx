@@ -11,7 +11,7 @@ import { useNavigate } from "react-router-dom";
 
 import { useOmegaProducts } from "src/sections/omega/shell/useOmegaProducts";
 
-import { makeErrorText, useMakeOnce } from "../api/makeOnce";
+import { isMade, makeErrorText, useMakeOnce } from "../api/makeOnce";
 import { useEnvironments, useScope } from "../api/queries";
 import useLinkNotice from "../components/useLinkNotice";
 import ShowAsCode from "../../code/ShowAsCode";
@@ -304,7 +304,11 @@ export default function CreateSandboxDrawer({
           }}
         >
           {create.error && (
-            <Alert severity="error" sx={{ mb: 1.5 }} data-testid="create-error">
+            <Alert
+              severity={isMade(create.error) ? "info" : "error"}
+              sx={{ mb: 1.5 }}
+              data-testid="create-error"
+            >
               {makeErrorText(create.error, {
                 what: "The sandbox",
                 where: "the list of sandboxes",

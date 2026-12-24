@@ -1,3 +1,5 @@
+import { tookTooLong } from "../api/makeOnce";
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 const madeAt = (snapshot) => Date.parse(snapshot?.createdAt || "");
 
@@ -79,6 +81,10 @@ export function deletedLine({ deleted, gone, vanished = 0, kept = 0 }) {
   return lines.join(" ");
 }
 
+/** For snapshots that are `late`: "3 snapshots may still be deleted: …" */
+export const lateLine = (what) =>
+  `${what} may still be deleted: the server is taking longer than usual. Look at the list again in a few minutes.`;
+
 // Signed out or not allowed: the next one would get the same answer.
 const REFUSED = new Set([401, 403]);
 
@@ -87,11 +93,12 @@ const REFUSED = new Set([401, 403]);
  * would fail in the same way (`stopped` says why, `left` how many were not
  * tried and are still there). Afterwards the list says what became of the
  * others: an answer can be lost, and "not found" can be about the sandbox.
- * `gone`: somebody else
- * was quicker. `vanished`: gone after an error in the server, so nobody knows by
- * whom. `unknown`: the list could not be read, and they may be deleted.
+ * `gone`: somebody else was quicker. `vanished`: gone after an error in the
+ * server, so nobody knows by whom. `unknown`: the list could not be read, and
+ * they may be deleted. `late`: the server took too long to answer and goes on,
+ * so one that is still in the list may be deleted in a while.
  * -> { deleted, gone, vanished, failed: [{ snapshot, error }], unknown: [same],
- *      left, stopped }
+ *      late: [same], left, stopped }
  */
 export async function deleteEach(snapshots, { remove, list, onProgress }) {
   const failures = [];
@@ -119,13 +126,17 @@ export async function deleteEach(snapshots, { remove, list, onProgress }) {
   const now = failures.length > 0 ? await list().catch(() => null) : null;
   const failed = [];
   const unknown = [];
+  const late = [];
   let gone = 0;
   let vanished = 0;
   for (const { snapshot, error } of failures) {
     // A refusal says that this request deleted nothing. Any other failure
     // doesn't, and without an answer it was most likely this one.
     const refused = error?.status >= 400 && error.status < 500;
-    if (now ? has(now, snapshot) : refused) failed.push({ snapshot, error });
+    if (tookTooLong(error) && (!now || has(now, snapshot)))
+      late.push({ snapshot, error });
+    else if (now ? has(now, snapshot) : refused)
+      failed.push({ snapshot, error });
     else if (!now) unknown.push({ snapshot, error });
     else if (refused) gone += 1;
     else if (error?.status) vanished += 1;
@@ -136,7 +147,7 @@ export async function deleteEach(snapshots, { remove, list, onProgress }) {
     ? untried.filter((snapshot) => has(now, snapshot))
     : untried;
   gone += untried.length - left;
-  return { deleted, gone, vanished, failed, unknown, left, stopped };
+  return { deleted, gone, vanished, failed, unknown, late, left, stopped };
 }
 
 export { count as countSnapshots };

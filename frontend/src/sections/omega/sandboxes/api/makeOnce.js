@@ -57,8 +57,18 @@ const turnedBack = (error) =>
   TURNED_BACK_CODES.has(error?.code) ||
   (error?.status === 429 && error.code !== "rate_limited");
 
+/** It was made at an earlier send, and the server no longer has the answer. */
+export const isMade = (error) =>
+  error?.code === "idempotency_conflict" &&
+  error.detail?.reason === "answer_not_kept";
+
 /** The server is still busy with the first send of this very request. */
-const isStillWorking = (error) => error?.code === "idempotency_conflict";
+const isStillWorking = (error) =>
+  error?.code === "idempotency_conflict" && !isMade(error);
+
+/** The server or the gateway stopped waiting for work that may go on. */
+export const tookTooLong = (error) =>
+  error?.status === 504 || error?.code === "omega_remote_timeout";
 
 /** The gateway gave up on the server, which may go on with the work. */
 const gatewayGaveUp = (error) =>
@@ -80,8 +90,12 @@ const connectionLost = (error) =>
     error.status == null &&
     (error.code ?? "network_error") === "network_error");
 
-/** Nobody can say whether the work was done. A plain refusal is an answer. */
+/**
+ * Nobody can say whether the work was done, or what came of it. A plain refusal
+ * is an answer.
+ */
 export const isUnanswered = (error) =>
+  isMade(error) ||
   isStillWorking(error) ||
   gatewayGaveUp(error) ||
   connectionLost(error) ||
@@ -113,11 +127,9 @@ export function maySendAgain(count, error, sinceSentMs) {
  */
 export function makeErrorText(error, { what, where }) {
   if (!isUnanswered(error)) return sandboxErrorText(error);
-  const slow =
-    isStillWorking(error) ||
-    error.status === 504 ||
-    error.code === "omega_remote_timeout";
-  if (slow)
+  if (isMade(error))
+    return `${what} was made, but the answer did not arrive here. Look in ${where}.`;
+  if (isStillWorking(error) || tookTooLong(error))
     return `${what} is taking longer than usual and may still come. Look in ${where} in a few minutes, and try again only if it is not there.`;
   const why = brokeOff(error)
     ? "The answer did not arrive complete."

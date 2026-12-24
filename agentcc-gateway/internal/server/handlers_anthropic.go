@@ -772,7 +772,6 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 	}
 	closeStream := closeNativeStreamOnce(stream)
 	defer closeStream()
-	models.StreamStarted(ctx)
 
 	// Without this the stream would be priced at zero and logged as such.
 	var usage anthropicfmt.StreamUsageScanner
@@ -848,6 +847,9 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 	var sawTerminal bool
 	for {
 		ev, readErr := events.Next()
+		if !keepsAlive(ev) {
+			models.StreamStarted(ctx)
+		}
 		usage.Write(ev.Raw)
 		output.Write(ev.Raw)
 		if readErr != nil && readErr != io.EOF {

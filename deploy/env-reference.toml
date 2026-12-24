@@ -1675,6 +1675,12 @@ matters in an image built with a PostHog key.
     text = "Lowest reCAPTCHA v3 score a sign-up accepts, when sign-up should ask for more than login and token refresh. Unset, sign-up uses `RECAPTCHA_MIN_SCORE`."
 
     [[part.section.row]]
+    keys = ["SIGNUP_MODE"]
+    default = "closed once the first account exists"
+    setups = ["S", "D", "H"]
+    text = "`open`: the sign-up API makes an account for anyone who can reach it (the sign-up page of an install with an account still leads to the sign-in page). `closed` or `invite_only`: after the first account, new people come in by invite only, and sign-up answers `403` with `SIGNUP_CLOSED`. Read on installs without an Enterprise license."
+
+    [[part.section.row]]
     keys = ["SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY"]
     default = "`5`"
     setups = ["S", "D", "H"]
@@ -2229,7 +2235,7 @@ executor port on `0.0.0.0` (only its `app` HTTP/collector gateway and `serving` 
     keys = ["AGENTCC_STATE_DIR"]
     default = { S = "`/data/gateway`, on the `app-data` volume", D = "unset: in memory" }
     setups = ["S", "D"]
-    text = "Folder in which an LLM gateway without Redis (`AGENTCC_REDIS_ADDRESS`) keeps uploaded files (`/v1/files`) and stored responses (`/v1/responses`), so that they survive a restart. Unset or empty: they are kept in memory, and a restart loses them. In Distributed, mount a volume that uid 65532 can write into the gateway container and name a folder on it here. One gateway uses a folder; several replicas need Redis. A move to Redis does not take the folder's files along, and erasing an organization in the app does not remove its files here: the gateway's README, State without Redis, says how. The folder holds what callers upload and what models answer: protect it, and its backups, as you do the database."
+    text = "Folder in which an LLM gateway without Redis (`AGENTCC_REDIS_ADDRESS`) keeps uploaded files (`/v1/files`) and stored responses (`/v1/responses`), so that they survive a restart. Unset or empty: they are kept in memory, and a restart loses them. In Distributed, mount a volume that uid 65532 can write into the gateway container and name a folder on it here. One gateway uses a folder; several replicas need Redis. A move to Redis does not take the folder's files along. The `hard_erase_organization` command removes the organization's files and responses here too, while the gateway uses the folder; for a folder it no longer uses, see the gateway README (State without Redis). The folder holds what callers upload and what models answer: protect it, and its backups, as you do the database."
 
     [[part.section.row]]
     keys = ["AGENTCC_STATE_DIR_MAX_MB"]

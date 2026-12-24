@@ -77,6 +77,7 @@ logger = structlog.get_logger(__name__)
 
 # What the builder message is from, in the platform's part of its payload.
 FIX_ORIGIN = "fix"
+FIX_VARIATIONS_COMMAND_KIND = "fix_variations"
 # A variation's key as the builder is asked to write it, compared as a token. A builder
 # that finds the key taken writes it with a suffix ("-var1-2").
 _VARIATION_TOKEN = re.compile(r"(?P<parent>.+)_var(?P<number>[0-9]+)(?:_[0-9]+)?")
@@ -171,7 +172,12 @@ def _without_variations(
 
 def is_fix_command(command: HostedHarnessConversationMessage | None) -> bool:
     """Whether a builder turn was a fix's request for variations."""
-    return command is not None and (command.payload or {}).get("_origin") == FIX_ORIGIN
+    if command is None or not isinstance(command.payload, Mapping):
+        return False
+    return (
+        command.payload.get("command_kind") == FIX_VARIATIONS_COMMAND_KIND
+        or command.payload.get("_origin") == FIX_ORIGIN
+    )
 
 
 def _source_run(fix_run: AgentFixRun) -> HostedHarnessJob:
@@ -415,6 +421,7 @@ def _ask_builder(fix_run: AgentFixRun) -> bool:
             fix_run.environment,
             content=content,
             client_request_id=_client_request_id(fix_run),
+            kind=FIX_VARIATIONS_COMMAND_KIND,
             payload={"from_platform": True, "land_on_turn_complete": True},
             server_payload={"_origin": FIX_ORIGIN, "_fix_run_id": str(fix_run.id)},
         )

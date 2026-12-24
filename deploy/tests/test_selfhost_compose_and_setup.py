@@ -160,7 +160,8 @@ class SelfHostComposeAndSetupTests(unittest.TestCase):
             re.MULTILINE,
         )
         self.assertIsNotNone(match)
-        serving_block = match.group("body")
+        # Its settings, not the comment that says what must stay out of them.
+        serving_block = re.sub(r"(?m)^\s*#.*\n", "", match.group("body"))
         self.assertNotIn("CODE_EXECUTOR_API_TOKEN", serving_block)
         self.assertNotIn("*backend-env", serving_block)
         self.assertNotIn("env_file:", serving_block)

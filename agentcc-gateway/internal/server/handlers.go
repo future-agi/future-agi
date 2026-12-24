@@ -337,8 +337,11 @@ func (h *Handlers) resolveProviderWithOrgFallback(ctx context.Context, rc *model
 // adapter needs (orgModelFor); chat gets it on rc.Request too, and rc.Model
 // keeps the model the caller asked for. The registered id is recorded on rc
 // when it differs (metaOrgUpstreamModel).
+//
+// When nothing serves the model but connected accounts that rest, the answer
+// is their 429, not that the model does not exist.
 func (h *Handlers) resolveProviderOrgFirst(ctx context.Context, rc *models.RequestContext, orgID string, orgCfg *tenant.OrgConfig, model string) (providers.Provider, string, error) {
-	if p, upstreamModel, err := h.resolveProviderOrgFirstExact(ctx, rc, orgID, orgCfg, model); err == nil {
+	if p, upstreamModel, resting, err := h.resolveProviderOrgFirstExact(ctx, rc, orgID, orgCfg, model); err == nil {
 		return p, upstreamModel, nil
 	} else {
 		// Retry with the base model when the caller supplied a routing variant
@@ -347,7 +350,11 @@ func (h *Handlers) resolveProviderOrgFirst(ctx context.Context, rc *models.Reque
 		// managed variants are served only when listed verbatim.
 		if base, variant, hasVariant := stripModelVariantSuffix(model); hasVariant {
 			prevProvider := rc.Provider
-			if p, upstreamModel, baseErr := h.resolveProviderOrgFirstExact(ctx, rc, orgID, orgCfg, base); baseErr == nil {
+			p, upstreamModel, baseResting, baseErr := h.resolveProviderOrgFirstExact(ctx, rc, orgID, orgCfg, base)
+			if resting == nil {
+				resting = baseResting
+			}
+			if baseErr == nil {
 				if !h.registry.IsManaged(rc.Provider) {
 					rc.Metadata["routing_variant"] = variant
 					rc.ResolvedModel = upstreamModel
@@ -358,6 +365,10 @@ func (h *Handlers) resolveProviderOrgFirst(ctx context.Context, rc *models.Reque
 				}
 				rc.Provider = prevProvider
 			}
+		}
+		var apiErr *models.APIError
+		if resting != nil && errors.As(err, &apiErr) && apiErr.NotServed {
+			return nil, "", resting
 		}
 		return nil, "", err
 	}
@@ -377,7 +388,25 @@ func orgBuildErrorFromContext(ctx context.Context) error {
 	return err
 }
 
-func (h *Handlers) resolveProviderOrgFirstExact(ctx context.Context, rc *models.RequestContext, orgID string, orgCfg *tenant.OrgConfig, model string) (providers.Provider, string, error) {
+type accountsRestingKey struct{}
+
+// withAccountsResting tells resolveProviderFor that connected accounts for the
+// model rest, and the answer for that.
+func withAccountsResting(ctx context.Context, resting *models.APIError) context.Context {
+	if resting == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, accountsRestingKey{}, resting)
+}
+
+func accountsRestingFromContext(ctx context.Context) *models.APIError {
+	resting, _ := ctx.Value(accountsRestingKey{}).(*models.APIError)
+	return resting
+}
+
+// resolveProviderOrgFirstExact is resolveProviderOrgFirst for model as named.
+// resting is the 429 of the connected accounts for it, when they all rest.
+func (h *Handlers) resolveProviderOrgFirstExact(ctx context.Context, rc *models.RequestContext, orgID string, orgCfg *tenant.OrgConfig, model string) (_ providers.Provider, _ string, resting *models.APIError, _ error) {
 	var deniedCount int
 	var firstDeniedID string
 	if orgID != "" {
@@ -395,32 +424,37 @@ func (h *Handlers) resolveProviderOrgFirstExact(ctx context.Context, rc *models.
 			if rc.Request != nil {
 				rc.Request.Model = upstream
 			}
-			return p, upstream, nil
+			return p, upstream, nil, nil
 		}
 		if err != nil && h.orgProvidersOnly(ctx, rc) {
 			primaryErr := orgProviderError(model, providerID, err)
 			if rc.Request == nil {
-				return nil, "", primaryErr
+				return nil, "", nil, primaryErr
 			}
-			return h.resolveProviderFor(withOrgBuildError(ctx, primaryErr), rc, orgCfg, orgCfg, model)
+			p, upstream, err := h.resolveProviderFor(withOrgBuildError(ctx, primaryErr), rc, orgCfg, orgCfg, model)
+			return p, upstream, nil, err
 		}
 		if deniedCount > 0 && h.orgProvidersOnly(ctx, rc) {
-			return nil, "", keyOrgProvidersDeniedError(deniedCount, firstDeniedID)
+			return nil, "", nil, keyOrgProvidersDeniedError(deniedCount, firstDeniedID)
 		}
 	}
 	if p, upstream, ok, err := h.resolveAccountPoolProviderWithErr(ctx, rc, orgID, model); err != nil {
-		return nil, "", err
+		errors.As(err, &resting)
+		var mayFallBack *accountsRestingError
+		if !errors.As(err, &mayFallBack) {
+			return nil, "", resting, err
+		}
 	} else if ok {
-		return p, upstream, nil
+		return p, upstream, nil, nil
 	}
-	p, upstream, err := h.resolveProviderFor(ctx, rc, orgCfg, orgCfg, model)
+	p, upstream, err := h.resolveProviderFor(withAccountsResting(ctx, resting), rc, orgCfg, orgCfg, model)
 	if err != nil && deniedCount > 0 {
 		var apiErr *models.APIError
 		if !errors.As(err, &apiErr) || apiErr.Status != http.StatusForbidden {
-			return nil, "", keyOrgProvidersDeniedError(deniedCount, firstDeniedID)
+			return nil, "", nil, keyOrgProvidersDeniedError(deniedCount, firstDeniedID)
 		}
 	}
-	return p, upstream, err
+	return p, upstream, resting, err
 }
 
 func keyOrgProvidersDeniedError(deniedCount int, firstDeniedID string) *models.APIError {
@@ -1029,17 +1063,10 @@ func (h *Handlers) applyOrgCacheOverrides(orgCfg *tenant.OrgConfig, rc *models.R
 	}
 
 	// Semantic caching is opt-in per org: default OFF unless the org explicitly
-	// enables cache.semantic.enabled so a different prompt is never answered
-	// with another prompt's cached reply by default.
-	const (
-		minOrgSemanticThreshold = 0.50
-		maxOrgSemanticThreshold = 1.00
-	)
+	// enables cache.semantic.enabled, so by default only an identical prompt
+	// is answered from the cache.
 	if cache.Semantic != nil && cache.Semantic.Enabled {
 		rc.Metadata["org_cache_semantic_enabled"] = "true"
-		if cache.Semantic.Threshold >= minOrgSemanticThreshold && cache.Semantic.Threshold <= maxOrgSemanticThreshold {
-			rc.Metadata["org_cache_semantic_threshold"] = strconv.FormatFloat(cache.Semantic.Threshold, 'f', 4, 64)
-		}
 	} else {
 		rc.Metadata["org_cache_semantic_enabled"] = "false"
 	}
@@ -1472,7 +1499,7 @@ func (h *Handlers) resolveTimeoutFor(rc *models.RequestContext, r *http.Request,
 // answer that is the longest wait for its first words, and then for more of
 // them: a stream that still arrives goes on, up to server.max_request_timeout
 // (middleware.Timeout) or the time the caller set itself, which bounds the
-// whole answer.
+// whole answer, also in a handler that is called without that middleware.
 func withRequestTimeout(ctx context.Context, r *http.Request, timeout time.Duration, stream bool) (context.Context, context.CancelFunc) {
 	if !stream {
 		return context.WithTimeout(ctx, timeout)
@@ -1713,7 +1740,7 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 		h.failChat(w, rc, h.routeRefusal(ctx, rc, errMultipleChoicesUnsupported(rc.Provider)))
 		return
 	}
-	if apiErr := capbudget.QualifyCapChat(rc, h.Deps().Prices, int(math.Round(h.managedMarkupPercent*100)), 4096); apiErr != nil {
+	if apiErr := capbudget.QualifyCapChat(rc, h.capPrices(rc), int(math.Round(h.managedMarkupPercent*100)), 4096); apiErr != nil {
 		h.failChat(w, rc, h.routeRefusal(ctx, rc, apiErr))
 		return
 	}
@@ -1949,6 +1976,15 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 		var orgAPIErr, primaryAPIErr *models.APIError
 		allowOrgFallback := (orgErr != nil && (!errors.As(orgErr, &orgAPIErr) || orgAPIErr.Status >= http.StatusInternalServerError)) ||
 			(errors.As(primaryErr, &primaryAPIErr) && primaryAPIErr.Status == http.StatusNotFound && requestFallbackErr(rc, orgCfg, primaryErr))
+		if resting := accountsRestingFromContext(ctx); resting != nil && primaryAPIErr != nil && primaryAPIErr.NotServed {
+			primaryErr = resting
+			// The account's own live failure would move on to the request's
+			// fallback plan, on BYOK like the account, so its rest does too.
+			if !allowOrgFallback && shouldTryModelFallback(h.effectiveFailover(orgCfg), rc, orgCfg, resting) {
+				allowOrgFallback = true
+				setChainMode(rc, models.CredentialBYOK)
+			}
+		}
 		if rc.Request != nil && allowOrgFallback {
 			orgID := rc.Metadata["org_id"]
 			if orgErr != nil {

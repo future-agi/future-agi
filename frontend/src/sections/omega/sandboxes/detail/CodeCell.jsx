@@ -8,6 +8,7 @@ import SandboxIcon from "../components/SandboxIcon";
 import { boxesOf, cellNotes, cellStatus, isCellLive } from "../lib/codeCells";
 import { formatMs } from "../lib/format";
 import { formatSeconds } from "../lib/runOptions";
+import { asWritten } from "../lib/terminalText";
 import CodeResult, { CodeText } from "./CodeResult";
 
 const LANGUAGES = { python: "Python", javascript: "Node.js", bash: "Bash" };
@@ -35,7 +36,7 @@ const PRINTED = {
 const Printed = React.memo(function Printed({ kind, text }) {
   return (
     <span className={kind} data-testid={`code-cell-${kind}`}>
-      {text}
+      {asWritten(text)}
     </span>
   );
 });
@@ -169,7 +170,7 @@ function CodeCell({ cell, stopping, onStop, onEdit }) {
               follow={follow}
               sx={WRAPS}
             >
-              {first.text}
+              {asWritten(first.text)}
             </CodeText>
           );
         return (
