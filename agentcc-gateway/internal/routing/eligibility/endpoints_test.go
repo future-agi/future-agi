@@ -65,6 +65,18 @@ func TestEndpointsOfOtherProvidersIgnored(t *testing.T) {
 	if !v.OK || tags(v.EndpointSet(5)) != "anthropic" {
 		t.Fatalf("verdict %+v, set %s; want only openrouter's endpoint", v, tags(v.EndpointSet(5)))
 	}
+
+	// When Entry.Endpoints lists endpoints only for other providers, the
+	// candidate has no endpoints of its own and checkBillability must not
+	// reject it with managed_model_not_allowed.
+	onlyOther := managedIn(nil, entry(other))
+	v2 := Check(&onlyOther)
+	if !v2.OK {
+		t.Fatalf("candidate with only other-provider endpoints refused: %+v", v2)
+	}
+	if v2.Endpoint != nil || len(v2.EndpointSet(5)) != 0 {
+		t.Fatalf("expected empty endpoint set when only other providers have endpoints, got %+v", v2.EndpointSet(5))
+	}
 }
 
 func TestPriceCardOfEndpoint(t *testing.T) {
