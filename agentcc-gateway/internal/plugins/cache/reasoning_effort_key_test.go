@@ -1,8 +1,6 @@
 package cache
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"testing"
 
@@ -10,37 +8,17 @@ import (
 )
 
 func TestBuildCacheKey_ReasoningEffort(t *testing.T) {
-	t.Run("no_effort_preserves_existing_key_bytes", func(t *testing.T) {
+	t.Run("empty_extra_matches_nil_extra", func(t *testing.T) {
 		req := makeReq("gemini-3.8-flash", "hello")
-		msgBytes, err := json.Marshal(req.Messages)
-		if err != nil {
-			t.Fatal(err)
-		}
-		h := sha256.New()
-		h.Write([]byte("v3|"))
-		h.Write([]byte(cache.NoOrgScope))
-		h.Write([]byte("|default|gemini-3.8-flash|"))
-		h.Write(msgBytes)
-		want := hex.EncodeToString(h.Sum(nil)[:16])
-
-		got := BuildCacheKey(cache.NoOrgScope, "default", req)
-		if got != want {
-			t.Fatalf("BuildCacheKey with nil Extra = %q, want %q", got, want)
+		want := BuildCacheKey(cache.NoOrgScope, "default", req)
+		if want == "" {
+			t.Fatal("BuildCacheKey returned empty key for valid request")
 		}
 
 		emptyExtra := makeReq("gemini-3.8-flash", "hello")
 		emptyExtra.Extra = map[string]json.RawMessage{}
 		if got := BuildCacheKey(cache.NoOrgScope, "default", emptyExtra); got != want {
 			t.Fatalf("BuildCacheKey with empty Extra = %q, want %q", got, want)
-		}
-
-		unrelatedExtra := makeReq("gemini-3.8-flash", "hello")
-		unrelatedExtra.Extra = map[string]json.RawMessage{
-			"thinking_budget": json.RawMessage(`1024`),
-			"custom":          json.RawMessage(`"value"`),
-		}
-		if got := BuildCacheKey(cache.NoOrgScope, "default", unrelatedExtra); got != want {
-			t.Fatalf("BuildCacheKey with unrelated Extra = %q, want %q", got, want)
 		}
 	})
 

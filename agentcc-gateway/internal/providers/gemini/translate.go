@@ -527,9 +527,12 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 		appendOrMergeContent(gr, gc, msg.Role == "tool")
 	}
 
-	// Preserve a final user prompt so Gemini doesn't continue its own reply.
-	lastWasUser := len(req.Messages) > 0 && req.Messages[len(req.Messages)-1].Role == "user"
-	if len(gr.Contents) == 0 || (lastWasUser && gr.Contents[len(gr.Contents)-1].Role == "model") {
+	// Vertex AI and Gemini 2.5+/3.x reject requests whose contents are empty or
+	// end with a model turn (for example, Anthropic assistant prefill, a resumed
+	// conversation ending on an assistant reply, or a dropped trailing turn).
+	// Note: a dangling trailing FunctionCall without a tool result remains an
+	// invalid caller sequence upstream (Gemini requires a functionResponse).
+	if len(gr.Contents) == 0 || gr.Contents[len(gr.Contents)-1].Role == "model" {
 		gr.Contents = append(gr.Contents, geminiContent{
 			Role:  "user",
 			Parts: []geminiPart{{Text: emptyContentsFallbackText}},

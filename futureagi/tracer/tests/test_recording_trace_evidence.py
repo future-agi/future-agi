@@ -358,8 +358,9 @@ def test_evidence_statement_has_no_row_or_time_bound(store):
     cap = simulation_recordings.EVIDENCE_CAP
     assert sent == [probe_statement(), evidence_statement(cap)]
     for sql in sent:
-        assert not re.search(r"\bLIMIT\b", sql, flags=re.IGNORECASE)
-        assert not re.search(r"\bFINAL\b", sql, flags=re.IGNORECASE)
+        code = re.sub(r"'(?:[^'\\]|\\.)*'", "''", sql)
+        assert not re.search(r"\bLIMIT\b", code, flags=re.IGNORECASE)
+        assert not re.search(r"\bFINAL\b", code, flags=re.IGNORECASE)
         assert "start_time" not in sql
         assert "GROUP BY project_id, trace_id" in sql
     for _sql, params, settings in store.sent:
@@ -813,16 +814,41 @@ class _Driver:
 
     def execute(self, query, params, *, with_column_types, settings):
         self.sent.append((query, params, settings))
+        setting_cols = [
+            *(
+                (name, "String")
+                for name, _ in simulation_recordings.PROBE_OVERFLOW_SETTINGS
+            ),
+            ("ev_final", "UInt8"),
+            ("ev_table_filters", "String"),
+            ("ev_limit", "UInt64"),
+            ("ev_offset", "UInt64"),
+            ("ev_result_filter", "String"),
+        ]
+        setting_vals = (
+            *("throw" for _ in simulation_recordings.PROBE_OVERFLOW_SETTINGS),
+            0,
+            "{}",
+            0,
+            0,
+            "",
+        )
         if "AS ev_rows" in query:
-            columns = [("ev_project_id", "String"), ("ev_trace_id", "String")]
-            return [(self.project, self.trace, 3)], [*columns, ("ev_rows", "UInt64")]
+            columns = [
+                ("ev_project_id", "String"),
+                ("ev_trace_id", "String"),
+                ("ev_rows", "UInt64"),
+                *setting_cols,
+            ]
+            return [(self.project, self.trace, 3, *setting_vals)], columns
         columns = [
             ("ev_project_id", "String"),
             ("ev_trace_id", "String"),
             ("evidence_rows", "UInt64"),
             ("evidence", "Array(String)"),
+            *setting_cols,
         ]
-        return [(self.project, self.trace, 0, [])], columns
+        return [(self.project, self.trace, 0, [], *setting_vals)], columns
 
 
 def _clause(statement):
@@ -866,7 +892,11 @@ def test_each_statement_reaches_the_server_with_its_own_settings(monkeypatch):
         "max_result_bytes": simulation_recordings.EVIDENCE_MAX_RESULT_BYTES,
         "max_result_rows": 1,
         "read_overflow_mode": "throw",
+        "read_overflow_mode_leaf": "throw",
         "result_overflow_mode": "throw",
+        "timeout_overflow_mode": "throw",
+        "timeout_overflow_mode_leaf": "throw",
+        "final": 0,
         "allow_simdjson": 1,
         "short_circuit_function_evaluation": "force_enable",
     }
@@ -1046,3 +1076,56 @@ def test_a_session_page_scope_reads_itself_under_the_callers_deadline():
 
     assert read_trace_evidence(scope, execute=execute, deadline=deadline) is answer
     assert asked == [(execute, deadline)]
+
+
+# --- What strict mode leaves as it is -----------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("value", "alike"),
+    [
+        ({"input": "plain text", "metadata": {"note": "kept", "turn": 2}}, True),
+        ("plain text", True),
+        ({"output": "heard https://recordings.example.test/a.wav"}, False),
+        ({"metadata": {"page": "https://docs.example.test/page"}}, False),
+        ({"recording_url": "https://recordings.example.test/a.wav"}, False),
+        ({"recording_available": True}, False),
+        ({"fi.attachment.0": "kept"}, False),
+        ({"input": {"uri": "fi-attachment:abc"}}, False),
+        ("see https://docs.example.test/page", False),
+    ],
+    ids=[
+        "plain-payload",
+        "plain-text",
+        "url-in-text",
+        "url-in-metadata",
+        "recording-named-key",
+        "recording-available",
+        "attachment-key",
+        "attachment-reference",
+        "url-text",
+    ],
+)
+def test_served_alike_in_strict_mode_is_strict_mode_leaving_a_value_unchanged(
+    value, alike
+):
+    original = json.loads(json.dumps(value))
+
+    assert simulation_recordings.served_alike_in_strict_mode(value) is alike
+    # The value asked about is never changed.
+    assert value == original
+    # It agrees with strict mode itself.
+    strict = (
+        simulation_recordings.strict_mode_payload(json.loads(json.dumps(value)))
+        if isinstance(value, dict)
+        else simulation_recordings.strict_mode_value(value)
+    )
+    assert (strict == value) is alike
+
+
+def test_a_value_too_deep_to_copy_needs_a_verdict():
+    deep: dict = {"note": "plain"}
+    for _ in range(5_000):
+        deep = {"child": deep}
+
+    assert simulation_recordings.served_alike_in_strict_mode({"input": deep}) is False

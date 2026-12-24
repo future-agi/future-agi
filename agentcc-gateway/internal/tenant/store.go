@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/privacy"
 )
 
@@ -21,6 +22,7 @@ type Store struct {
 	orgConfigsLoaded    atomic.Bool // see OrgConfigsLoaded
 	syncMu              sync.Mutex  // one control-plane load at a time (SyncFromControlPlane)
 	syncOversize        bool        // the last load was above orgSyncWarnBytes; guarded by syncMu
+	syncMaxBytes        int         // the most bytes of one load (SetOrgSyncMaxBytes); guarded by syncMu
 	metadataWarnings    map[string]bool
 	mu                  sync.RWMutex
 	configs             map[string]*storedConfig
@@ -59,6 +61,7 @@ type Store struct {
 // NewStore creates a new empty tenant config store.
 func NewStore() *Store {
 	s := &Store{
+		syncMaxBytes:     config.DefaultOrgSyncMaxBytes,
 		configs:          make(map[string]*storedConfig),
 		metadataWarnings: make(map[string]bool),
 		configHash:       make(map[string][32]byte),
@@ -67,6 +70,15 @@ func NewStore() *Store {
 	}
 	s.self = s
 	return s
+}
+
+// SetOrgSyncMaxBytes sets the most bytes of org configs that one control-plane
+// load may read. NewStore sets config.DefaultOrgSyncMaxBytes; main sets
+// config's EffectiveOrgSyncMaxBytes.
+func (s *Store) SetOrgSyncMaxBytes(n int) {
+	s.syncMu.Lock()
+	defer s.syncMu.Unlock()
+	s.syncMaxBytes = n
 }
 
 // Generation is the number of the last push (Set, Delete or LoadBulk). A
