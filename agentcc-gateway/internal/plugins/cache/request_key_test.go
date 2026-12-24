@@ -184,7 +184,7 @@ func TestCutAnswerWithALoweredLimitIsNotStored(t *testing.T) {
 		{"max_tokens", "", []string{"stop"}, 1, 1}, {"max_tokens", "mine", []string{"stop"}, 1, 0},
 		{"max_completion_tokens", "", []string{"length"}, 0, 0},
 		{"max_tokens", "", []string{"stop", "length"}, 0, 0}, {"max_tokens", "", []string{"stop", "stop"}, 1, 1},
-		// Some adapters report tool_calls for a cut answer too.
+		// The Gemini adapter reports tool_calls for a cut answer too.
 		{"max_tokens", "", []string{"tool_calls"}, 0, 0}, {"", "", []string{"tool_calls"}, 1, 1},
 		{"max_tokens", "", []string{""}, 0, 0}, {"max_tokens", "", nil, 0, 0},
 	} {

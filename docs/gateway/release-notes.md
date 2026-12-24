@@ -996,7 +996,7 @@ rolling back to such a release, set it and run
 - Known limit: when an organization lowers its output limit for a model, longer
   answers stored before the change are served until they expire.
 - Known limit: under an output limit that the gateway set or lowered, an answer
-  with a tool call is not stored. Two provider adapters report a tool call that
+  with a tool call is not stored. The Gemini adapter reports a tool call that
   the limit cut as complete.
 - Known limit: when a call without `max_tokens` falls back to an Anthropic or a
   Bedrock model, the gateway sends a limit of 4,096 tokens there. An answer that
@@ -1026,6 +1026,7 @@ Proof: `TestResponseCacheKeyCoversEverySetting`,
 `TestResponseCacheKeepsOpenRouterFieldsApart`,
 `TestResponseCacheLeavesOutCallsWithALoweredLimit`,
 `TestResponseCacheLeavesOutMessagesWithALoweredLimit`,
+`TestResponseCacheLeavesOutCallsLimitedByAStrictBudget`,
 `TestResponseCacheKeepsCompleteAnswersUnderTheOrgModelLimit`,
 `TestResponseCacheHitKeepsTheShapeOfTheEndpoint`,
 `TestChatCacheHitFromNativeCompletion`.
