@@ -25,6 +25,7 @@ from agentcc.services.key_metadata import (
 )
 
 REFUSED_CODE = "key_cannot_be_replaced"
+CHANGED_CODE = "key_changed_meanwhile"
 
 # Fields of the create request that a key holds in its metadata.
 _FIELDS_IN_METADATA = ("log_content", "rate_limit_rpm", "rate_limit_tpm")

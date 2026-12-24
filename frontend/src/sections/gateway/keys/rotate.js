@@ -17,9 +17,11 @@ export const ROTATE_REVOCATION_COPY = {
     "Revocation was requested but not confirmed; use the new key and revoke the old one if needed.",
 };
 
-// The server's code for a key that only a new secret can renew. Its message
-// says why, and what to do.
+// The server's codes for a replacement that it refused before any change; the
+// message says why. The first key can only get a new secret, the second one can
+// be tried again.
 export const KEY_CANNOT_BE_REPLACED = "key_cannot_be_replaced";
+export const KEY_CHANGED_MEANWHILE = "key_changed_meanwhile";
 
 // Canonical user IDs establish ownership; the contact label never does.
 export function canRotate(key, actingUserId) {

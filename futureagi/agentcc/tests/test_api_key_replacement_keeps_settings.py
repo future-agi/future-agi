@@ -19,7 +19,7 @@ from agentcc.models import (
 )
 from agentcc.models.mcp_service_provisioning import AgentccEEAgentKey
 from agentcc.models.mcp_upstream_oauth import AgentccMCPPersonalKey
-from agentcc.services.key_replacement import REFUSED_CODE
+from agentcc.services.key_replacement import CHANGED_CODE, REFUSED_CODE
 from conftest import WorkspaceAwareAPIClient
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
@@ -382,6 +382,7 @@ def test_a_limit_that_changes_meanwhile_is_not_lost(
 
     assert response.status_code == 409, response.json()
     assert "Try again" in response.json()["message"]
+    assert response.json()["code"] == CHANGED_CODE
     assert gateway.revoked == [NEW_ID]
     old_key.refresh_from_db()
     assert (old_key.status, old_key.metadata) == (AgentccAPIKey.ACTIVE, narrower)

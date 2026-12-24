@@ -12,6 +12,7 @@ import React, {
 import PropTypes from "prop-types";
 import { ROW_HEIGHT } from "src/theme/sizes";
 import {
+  Alert,
   Box,
   Button,
   Chip,
@@ -71,6 +72,7 @@ import { useKeyRevocation } from "./useKeyRevocation";
 import {
   canRotate,
   KEY_CANNOT_BE_REPLACED,
+  KEY_CHANGED_MEANWHILE,
   ROTATE_DIALOG_MESSAGE,
   ROTATE_REVOCATION_COPY,
 } from "./rotate";
@@ -737,9 +739,16 @@ export default function KeyManagementSection() {
         });
       },
       onError: (err) => {
+        if (
+          err?.code === KEY_CANNOT_BE_REPLACED ||
+          err?.code === KEY_CHANGED_MEANWHILE
+        ) {
+          // Nothing changed. The dialog is still open: it says why, and stays.
+          setRotateTarget((open) => open && { ...open, refused: err });
+          return;
+        }
         enqueueSnackbar(
           getGatewayAuthenticationErrorMessage(err) ||
-            (err?.code === KEY_CANNOT_BE_REPLACED && err.message) ||
             `Rotation could not be confirmed: ${err?.message || "the new key could not be retrieved"}. Check the key list before you try again.`,
           { variant: "error" },
         );
@@ -781,6 +790,11 @@ export default function KeyManagementSection() {
     },
     [canRevoke],
   );
+
+  // The server refused a new key for this one: a new secret is what is left.
+  const onlySecret =
+    rotateTarget?.refused?.code === KEY_CANNOT_BE_REPLACED &&
+    canRotateSecret(rotateTarget, canRevoke);
 
   const gridContext = useMemo(
     () => ({
@@ -1161,12 +1175,23 @@ export default function KeyManagementSection() {
             ? `Rotate ${keyReferenceName(rotateTarget)}?`
             : "Rotate key"
         }
-        message={ROTATE_DIALOG_MESSAGE}
-        confirmLabel="Rotate key"
+        message={rotateTarget?.refused ? undefined : ROTATE_DIALOG_MESSAGE}
+        confirmLabel={onlySecret ? "Rotate secret" : "Rotate key"}
         isLoading={rotateMutation.isPending}
-        onConfirm={confirmRotate}
+        onConfirm={
+          onlySecret
+            ? () => {
+                setRotateTarget(null);
+                requestRotateSecret(rotateTarget);
+              }
+            : confirmRotate
+        }
         showClose
-      />
+      >
+        {rotateTarget?.refused && (
+          <Alert severity="warning">{rotateTarget.refused.message}</Alert>
+        )}
+      </ConfirmDialog>
 
       <ConfirmDialog
         open={Boolean(revokeTarget)}

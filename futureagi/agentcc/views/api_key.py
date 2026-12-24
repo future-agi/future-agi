@@ -293,7 +293,8 @@ class AgentccAPIKeyViewSet(
                     ) != key_replacement.settings_of(source_key):
                         refusal = self._not_replaced(
                             "This key was changed while it was being replaced, so "
-                            "it was not replaced. Try again."
+                            "it was not replaced. Try again.",
+                            key_replacement.CHANGED_CODE,
                         )
                     else:
                         locked_source.status = AgentccAPIKey.REVOKED
@@ -389,9 +390,9 @@ class AgentccAPIKeyViewSet(
             logger.exception("api_key_create_error", error=str(e))
             return self._gm.bad_request(str(e))
 
-    def _not_replaced(self, reason):
+    def _not_replaced(self, reason, code=key_replacement.REFUSED_CODE):
         return self._gm.custom_error_response(
-            status.HTTP_409_CONFLICT, reason, code=key_replacement.REFUSED_CODE
+            status.HTTP_409_CONFLICT, reason, code=code
         )
 
     def _gateway_failed(self, event, error):

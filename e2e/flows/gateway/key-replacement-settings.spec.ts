@@ -38,7 +38,7 @@ test('GW-E2E-081: A replaced gateway key works like the old one, and a key that 
     browserChecks: [
       'the Rotate dialog says that a new key replaces the old one',
       'the page shows the new key once and no warning about its expiry',
-      'for the key with a policy the page says why it is not replaced and names Rotate secret',
+      'for the key with a policy the dialog says why it is not replaced and offers Rotate secret',
     ],
   }),
 }, async ({ page, actor }, testInfo) => {
@@ -81,6 +81,7 @@ test('GW-E2E-081: A replaced gateway key works like the old one, and a key that 
     expect(refused.status()).toBe(409);
     await expect(page.getByText(/^This key cannot be replaced: .*a guardrail policy.* Use Rotate secret instead/))
       .toBeVisible();
+    await expect(page.getByRole('button', { name: 'Rotate secret', exact: true })).toBeVisible();
     expect((await actor.api.get<{ result: Key }>(`${KEYS}${guarded.id}/`)).result.status).toBe('active');
     const named = (await actor.api.get<{ result: Key[] }>(KEYS)).result.filter(key => key.name === guarded.name);
     expect(named.map(key => key.id)).toEqual([guarded.id]);
