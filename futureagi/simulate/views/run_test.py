@@ -63,6 +63,7 @@ from model_hub.utils.function_eval_params import (
     normalize_eval_runtime_config,
     params_with_defaults_for_response,
 )
+from model_hub.utils.workspace_scope import request_organization
 from simulate.models import (
     AgentDefinition,
     CallExecution,
@@ -188,6 +189,7 @@ from simulate.services.agent_definition import resolve_api_key_for_version
 from simulate.services.call_provider import (
     call_agent_provider_expression,
     execution_agent_provider,
+    public_provider_call_data,
 )
 from simulate.services.call_rerun import (
     EVAL_ONLY_CLAIM_KEY,
@@ -702,6 +704,14 @@ def _bounded_run_test_list_read(view_method):
     return wrapped
 
 
+def _skipped_dataset_row_count(execution_metadata) -> int:
+    """How many saved dataset rows a run skipped when it started, else 0."""
+    count = (execution_metadata or {}).get("skipped_dataset_row_count")
+    if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+        return 0
+    return count
+
+
 def _empty_call_log_summary(reason: str) -> dict:
     return {
         "total_entries": 0,
@@ -847,9 +857,7 @@ class RunTestListView(APIView):
         """
         try:
             # Get the organization of the logged-in user
-            user_organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            user_organization = request_organization(request)
 
             if not user_organization:
                 return self.gm.not_found("Organization not found for the user.")
@@ -931,9 +939,7 @@ class CreateRunTestView(APIView):
             validated_data = request.validated_data
 
             # Get the organization of the logged-in user
-            user_organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            user_organization = request_organization(request)
 
             if not user_organization:
                 return self.gm.not_found("Organization not found for the user.")
@@ -1077,6 +1083,7 @@ class CreateRunTestView(APIView):
                                 ),
                                 model=eval_config_data.get("model", None),
                                 eval_group=eval_group,
+                                kb_id_id=eval_config_data.get("kb_id") or None,
                             )
 
                 # Add existing evaluation configs if provided
@@ -1133,10 +1140,9 @@ class RunTestDetailView(APIView):
     def get(self, request, run_test_id, *args, **kwargs):
         """Retrieve a specific RunTest"""
         try:
-            user_organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
-
+            user_organization = request_organization(request)
+            if not user_organization:
+                return self.gm.not_found("Organization not found for the user.")
             run_test = get_object_or_404(
                 _run_test_read_queryset(
                     _readable_run_tests(request, user_organization),
@@ -1172,10 +1178,9 @@ class RunTestDetailView(APIView):
     def patch(self, request, run_test_id, *args, **kwargs):
         """Update a specific RunTest"""
         try:
-            user_organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
-
+            user_organization = request_organization(request)
+            if not user_organization:
+                return self.gm.not_found("Organization not found for the user.")
             run_test = get_object_or_404(
                 RunTest,
                 run_test_workspace_filter(request),
@@ -1265,10 +1270,9 @@ class RunTestDetailView(APIView):
     def delete(self, request, run_test_id, *args, **kwargs):
         """Delete a specific RunTest (soft delete)"""
         try:
-            user_organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
-
+            user_organization = request_organization(request)
+            if not user_organization:
+                return self.gm.not_found("Organization not found for the user.")
             run_test = get_object_or_404(
                 RunTest,
                 run_test_workspace_filter(request),
@@ -1326,9 +1330,7 @@ class RunTestExecutionView(APIView):
         """Execute a test run"""
         try:
             # Get the organization of the logged-in user
-            user_organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            user_organization = request_organization(request)
 
             if not user_organization:
                 return self.gm.not_found("Organization not found for the user.")
@@ -1526,6 +1528,9 @@ class RunTestExecutionView(APIView):
                         "status": result["status"],
                         "total_scenarios": result["total_scenarios"],
                         "total_calls": result.get("total_calls", 0),
+                        "skipped_dataset_row_count": result.get(
+                            "skipped_dataset_row_count", 0
+                        ),
                         "scenario_ids": [
                             str(scenario_id) for scenario_id in final_scenario_ids
                         ],
@@ -1556,6 +1561,8 @@ class RunTestExecutionView(APIView):
 
         Creates TestExecution record and starts TestExecutionWorkflow.
         The workflow handles all orchestration (setup, call creation, execution).
+        It runs every live row of each scenario's dataset, so the run test's saved
+        row selection (``dataset_row_ids``) neither stops the run nor skips a row.
         """
         from simulate.services.alk_simulate_ingestion import (
             NATIVE_TEMPORAL_RESULT_SINK,
@@ -1810,9 +1817,7 @@ class TestExecutionStatusView(APIView):
         """Get test execution status"""
         try:
             # Get the organization of the logged-in user
-            user_organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            user_organization = request_organization(request)
 
             if not user_organization:
                 return _gm.not_found("Organization not found for the user.")
@@ -1882,9 +1887,7 @@ class TestExecutionCancelView(APIView):
         """Cancel a test execution"""
         try:
             # Get the organization of the logged-in user
-            user_organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            user_organization = request_organization(request)
 
             if not user_organization:
                 return self.gm.not_found("Organization not found for the user.")
@@ -2154,9 +2157,7 @@ class AllActiveTestsView(APIView):
         """Get all active tests"""
         try:
             # Get the organization of the logged-in user
-            user_organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            user_organization = request_organization(request)
 
             if not user_organization:
                 return _gm.not_found("Organization not found for the user.")
@@ -2213,9 +2214,7 @@ class RunTestAPIView(APIView):
         """
         try:
             # Get the organization of the logged-in user
-            user_organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            user_organization = request_organization(request)
 
             if not user_organization:
                 return _gm.not_found("Organization not found for the user.")
@@ -2298,9 +2297,7 @@ class TestExecutionAPIView(APIView):
         """
         try:
             # Get the organization of the logged-in user
-            user_organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            user_organization = request_organization(request)
 
             if not user_organization:
                 return _gm.not_found("Organization not found for the user.")
@@ -2466,9 +2463,7 @@ class CallExecutionAPIView(APIView):
         """
         try:
             # Get the organization of the logged-in user
-            user_organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            user_organization = request_organization(request)
 
             if not user_organization:
                 return _gm.not_found("Organization not found for the user.")
@@ -2616,9 +2611,7 @@ class RunTestKPIsView(APIView):
         """
         try:
             # Get the organization of the logged-in user
-            user_organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            user_organization = request_organization(request)
 
             if not user_organization:
                 return _gm.not_found("Organization not found for the user.")
@@ -2918,6 +2911,9 @@ class RunTestKPIsView(APIView):
                     else None
                 ),
                 "total_duration": total_duration,
+                "skipped_dataset_row_count": _skipped_dataset_row_count(
+                    test_executor.execution_metadata
+                ),
             }
 
             # Add evaluation averages to response
@@ -2957,9 +2953,7 @@ class RunTestCallExecutionsView(APIView):
         """
         try:
             # Get the organization of the logged-in user
-            user_organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            user_organization = request_organization(request)
 
             if not user_organization:
                 return _gm.not_found("Organization not found for the user.")
@@ -3361,9 +3355,7 @@ class ExecutionStatusOnlyView(APIView):
     )
     def get(self, request, test_execution_id):
         """Read this execution's grading status without loading call results."""
-        organization = (
-            getattr(request, "organization", None) or request.user.organization
-        )
+        organization = request_organization(request)
         if not organization:
             return _gm.not_found("Organization not found for the user.")
 
@@ -3442,9 +3434,7 @@ class TestExecutionDetailView(APIView):
         """
         try:
             # Get the organization of the logged-in user
-            user_organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            user_organization = request_organization(request)
 
             if not user_organization:
                 return _gm.not_found("Organization not found for the user.")
@@ -3520,6 +3510,14 @@ class TestExecutionDetailView(APIView):
             all_eval_configs_map = {
                 str(config.id): config for config in all_eval_configs
             }
+            # A soft-deleted template still backs this run's column, and an
+            # Admin/Owner on a non-default workspace still reads the
+            # organization's legacy no-workspace templates; other workspaces'
+            # and organizations' templates stay hidden.
+            has_global_access = bool(
+                hasattr(request.user, "has_global_workspace_access")
+                and request.user.has_global_workspace_access(user_organization)
+            )
             visible_template_ids = visible_eval_template_ids(
                 [
                     config.eval_template_id
@@ -3528,9 +3526,9 @@ class TestExecutionDetailView(APIView):
                 ],
                 user_organization.id,
                 getattr(request, "workspace", None),
-                has_global_workspace_access=bool(
-                    getattr(request, "has_global_workspace_access", False)
-                ),
+                has_global_workspace_access=has_global_access,
+                include_deleted=True,
+                include_legacy_org_level=True,
             )
             # The live-only view. The list builds a fresh column order; the map
             # is only what grouping is handed, an argument it accepts and never
@@ -3817,9 +3815,7 @@ class PerformanceSummaryView(APIView):
         """
         try:
             # Get the organization of the logged-in user
-            user_organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            user_organization = request_organization(request)
 
             if not user_organization:
                 return _gm.not_found("Organization not found for the user.")
@@ -4001,9 +3997,7 @@ class TestExecutionAnalyticsView(APIView):
         """
         try:
             # Get the organization of the logged-in user
-            user_organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            user_organization = request_organization(request)
 
             if not user_organization:
                 return _gm.not_found("Organization not found for the user.")
@@ -4266,9 +4260,7 @@ class RunTestAnalyticsView(APIView):
         """
         try:
             # Get the organization of the logged-in user
-            user_organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            user_organization = request_organization(request)
 
             if not user_organization:
                 return _gm.not_found("Organization not found for the user.")
@@ -4433,9 +4425,7 @@ class CallExecutionDetailView(APIView):
         """Get a specific call execution with all its details"""
         try:
             # Get the organization of the logged-in user
-            user_organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            user_organization = request_organization(request)
 
             if not user_organization:
                 return self.gm.not_found("Organization not found for the user.")
@@ -4542,7 +4532,7 @@ class CallExecutionDetailView(APIView):
             # collapsed raw_log tree. `include_call_logs=False` skips the
             # blocking GET against `artifact.logUrl`; CallExecutionLogsView
             # handles that asynchronously via the ingest task.
-            pcd = call_execution.provider_call_data or {}
+            pcd = public_provider_call_data(call_execution.provider_call_data or {})
             vapi_data = pcd.get("vapi") if isinstance(pcd.get("vapi"), dict) else None
             if vapi_data:
                 from tracer.utils.vapi import _extract_eval_attributes
@@ -4625,9 +4615,7 @@ class CallExecutionDetailView(APIView):
             from simulate.views.chat_simulation import exclude_platform_owned_calls
 
             # Get the organization of the logged-in user
-            user_organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            user_organization = request_organization(request)
 
             if not user_organization:
                 return self.gm.bad_request("Organization not found for the user")
@@ -4792,9 +4780,7 @@ class CallExecutionLogsView(APIView):
     )
     def get(self, request, call_execution_id, *args, **kwargs):
         try:
-            user_organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            user_organization = request_organization(request)
             if not user_organization:
                 return self.gm.bad_request("Organization not found for the user.")
             customer_call_id = request.query_params.get(
@@ -5043,9 +5029,7 @@ class TestExecutionColumnOrderView(APIView):
         """Update column order for a test execution"""
         try:
             # Get the organization of the logged-in user
-            user_organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            user_organization = request_organization(request)
 
             if not user_organization:
                 return self.gm.not_found("Organization not found for the user.")
@@ -5105,9 +5089,7 @@ class TestExecutionDeleteView(APIView):
         """Delete a specific test execution"""
         try:
             # Get the organization of the logged-in user
-            user_organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            user_organization = request_organization(request)
 
             if not user_organization:
                 return self.gm.not_found("Organization not found for the user.")
@@ -5176,9 +5158,7 @@ class TestExecutionBulkDeleteView(APIView):
             run_test_id: UUID of the RunTest containing the test executions to delete
         """
         try:
-            user_organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            user_organization = request_organization(request)
 
             if not user_organization:
                 return self._gm.not_found("Organization not found for the user.")
@@ -5310,9 +5290,7 @@ class CallExecutionDeleteView(APIView):
         """
         try:
             # Get the organization of the logged-in user
-            user_organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            user_organization = request_organization(request)
 
             if not user_organization:
                 return _gm.not_found("Organization not found for the user.")
@@ -5367,9 +5345,7 @@ class RunTestDeleteView(APIView):
         """Delete a specific run test"""
         try:
             # Get the organization of the logged-in user
-            user_organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            user_organization = request_organization(request)
 
             if not user_organization:
                 return self.gm.not_found("Organization not found for the user.")
@@ -5438,9 +5414,7 @@ class RunTestComponentsUpdateView(APIView):
     def patch(self, request, run_test_id, *args, **kwargs):
         """Update components of a specific RunTest"""
         try:
-            user_organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            user_organization = request_organization(request)
 
             if not user_organization:
                 return self.gm.not_found("Organization not found for the user.")
@@ -5647,9 +5621,7 @@ class CallExecutionErrorLocalizerTasksView(APIView):
         """Get error localizer tasks for a specific call execution"""
         try:
             # Get the organization of the logged-in user
-            user_organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            user_organization = request_organization(request)
 
             if not user_organization:
                 return _gm.not_found("Organization not found for the user.")
@@ -5728,9 +5700,7 @@ class RunTestScenariosView(APIView):
         """
         try:
             # Get the organization of the logged-in user
-            user_organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            user_organization = request_organization(request)
 
             if not user_organization:
                 return _gm.not_found("Organization not found for the user.")
@@ -5829,9 +5799,7 @@ class AddEvalConfigView(APIView):
         """
         try:
             # Get the organization of the logged-in user
-            user_organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            user_organization = request_organization(request)
 
             if not user_organization:
                 return self.gm.not_found("Organization not found for the user.")
@@ -5934,6 +5902,7 @@ class AddEvalConfigView(APIView):
                         filters=eval_config_data.get("filters", []),
                         error_localizer=eval_config_data.get("error_localizer", False),
                         model=eval_config_data.get("model", None),
+                        kb_id_id=eval_config_data.get("kb_id") or None,
                     )
 
                     # Add the new name to existing_names to prevent duplicates within the same request
@@ -5994,9 +5963,7 @@ class DeleteEvalConfigView(APIView):
         """
         try:
             # Get the organization of the logged-in user
-            user_organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            user_organization = request_organization(request)
 
             if not user_organization:
                 return _gm.not_found("Organization not found for the user.")
@@ -6073,9 +6040,7 @@ class GetEvalConfigStructureView(APIView):
         """
         try:
             # Get the organization of the logged-in user
-            user_organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            user_organization = request_organization(request)
 
             if not user_organization:
                 return self._gm.not_found("Organization not found for the user.")
@@ -6385,9 +6350,7 @@ class UpdateEvalConfigView(APIView):
         """
         try:
             # Get the organization of the logged-in user
-            user_organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            user_organization = request_organization(request)
 
             if not user_organization:
                 return _gm.not_found("Organization not found for the user.")
@@ -6830,9 +6793,7 @@ class RunTestExecutionsView(APIView):
         """
         try:
             # Get the organization of the logged-in user
-            user_organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            user_organization = request_organization(request)
 
             if not user_organization:
                 return _gm.not_found("Organization not found for the user.")
@@ -7378,9 +7339,7 @@ class CSVExportView(APIView):
         """
         try:
             # Get the organization of the logged-in user
-            user_organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            user_organization = request_organization(request)
 
             if not user_organization:
                 return self.gm.not_found("Organization not found for the user.")
@@ -7642,9 +7601,9 @@ class RunTestEvalSummaryView(APIView):
     )
     def get(self, request, run_test_id, *args, **kwargs):
         try:
-            user_organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            user_organization = request_organization(request)
+            if not user_organization:
+                return self._gm.not_found("Organization not found for the user.")
             execution_id = request.validated_query_data.get("execution_id")
 
             run_test = get_object_or_404(
@@ -7701,9 +7660,9 @@ class RunTestEvalSummaryComparisonView(APIView):
         Compare evaluation summary statistics across multiple executions for a single run test
         """
         try:
-            user_organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            user_organization = request_organization(request)
+            if not user_organization:
+                return self._gm.not_found("Organization not found for the user.")
 
             execution_ids = request.validated_query_data["execution_ids"]
 
@@ -7774,9 +7733,9 @@ class RunTestEvalExplanationSummaryView(APIView):
     def get(self, request, test_execution_id, *args, **kwargs):
         """Return the stored summary and its status; write and queue nothing."""
         try:
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = request_organization(request)
+            if not organization:
+                return self._gm.not_found("Organization not found for the user.")
 
             test_execution = get_object_or_404(
                 TestExecution,
@@ -7842,9 +7801,9 @@ class RunTestEvalExplanationSummaryRefreshView(APIView):
         This endpoint triggers the summary calculation task again.
         """
         try:
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = request_organization(request)
+            if not organization:
+                return self._gm.not_found("Organization not found for the user.")
 
             test_execution = get_object_or_404(
                 TestExecution,
@@ -7941,9 +7900,9 @@ class TestExecutionOptimiserAnalysisView(APIView):
         If not present or pending, returns status information.
         """
         try:
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = request_organization(request)
+            if not organization:
+                return self._gm.not_found("Organization not found for the user.")
 
             test_execution = get_object_or_404(
                 user_executions(),
@@ -8012,9 +7971,9 @@ class TestExecutionOptimiserAnalysisRefreshView(APIView):
         Trigger a new agent optimiser analysis run.
         """
         try:
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = request_organization(request)
+            if not organization:
+                return self._gm.not_found("Organization not found for the user.")
 
             test_execution = get_object_or_404(
                 user_executions(),
@@ -8290,6 +8249,7 @@ _CREDENTIALS_RERUN_REFUSALS = frozenset(
         "agent_preflight_failed",
         "credential_blob_too_large",
         "platform_telephony_paused",
+        "usage_limit",
         "version_not_runnable",
         "run_limit_unpriced",
         "run_limit_unavailable",
@@ -9013,9 +8973,7 @@ class CallExecutionRerunView(APIView):
         """
         try:
             # Get the organization of the logged-in user
-            user_organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            user_organization = request_organization(request)
 
             if not user_organization:
                 return self._gm.not_found("Organization not found for the user.")
@@ -9675,9 +9633,7 @@ class TestExecutionRerunView(APIView):
         # One replacement for every verdict this request clears.
         replacement = Replacement.new(request.user)
         try:
-            user_organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            user_organization = request_organization(request)
 
             if not user_organization:
                 return self._gm.not_found("Organization not found for the user.")
@@ -10173,9 +10129,7 @@ class RunNewEvalsOnTestExecutionView(APIView):
         """
         try:
             # Get the organization of the logged-in user
-            user_organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            user_organization = request_organization(request)
 
             if not user_organization:
                 return self._gm.not_found("Organization not found for the user.")

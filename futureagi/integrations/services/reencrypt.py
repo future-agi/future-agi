@@ -22,6 +22,7 @@ Covers every store sharing this key set across installed apps:
   - ``agentcc.AgentccMCPVendorBinding.encrypted_bearer``
   - ``agentcc.AgentccMCPVendorConnection.encrypted_session`` and ``encrypted_endpoint``
   - ``agentcc.AgentccMCPVendorCleanup.encrypted_session``
+  - ``tracer.ProjectOtlpForwarding.headers_encrypted``
 - ``enc::``-prefixed ``TextField`` columns encrypted via
   ``agentcc.services.credential_manager.encrypt_token``:
   - ``agentcc.AgentccManagedUpstreamKey.encrypted_key``

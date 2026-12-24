@@ -2849,10 +2849,12 @@ class UserListQueryBuilder(BaseQueryBuilder):
     def _build_candidate_first(self) -> tuple[str, dict[str, Any]]:
         """Select the user page from rollups, then enrich only page users.
 
-        The raw enrichment replays each candidate physical span identity with
+        The raw enrichment replays each candidate physical span identity (the
+        whole sorting key: a version may move within its hour) with
         ``argMax(_version)`` before accepting it, so a newer tombstone cannot
-        leak into the metrics.  End-user and session ids are resolved through
-        the many-to-one survivor maps before grouping.
+        leak into the metrics, and applies the window to that latest version.
+        End-user and session ids are resolved through the many-to-one survivor
+        maps before grouping.
         """
 
         start_date, end_date = self.parse_time_range(self.filters)
@@ -3109,9 +3111,11 @@ class UserListQueryBuilder(BaseQueryBuilder):
         candidate_span_identities AS (
             SELECT DISTINCT
                 project_id,
+                observation_type,
+                service_name,
+                toStartOfHour(start_time) AS identity_hour,
                 trace_id,
-                id,
-                start_time
+                id
             FROM spans
             PREWHERE {self._project_predicate("spans")}
               AND toDate(start_time) BETWEEN toDate(%(start_date)s) AND toDate(%(end_date)s)
@@ -3124,12 +3128,14 @@ class UserListQueryBuilder(BaseQueryBuilder):
         latest_candidate_spans AS (
             SELECT
                 project_id,
+                observation_type,
+                service_name,
+                toStartOfHour(start_time) AS identity_hour,
                 trace_id,
                 id,
-                start_time,
+                argMax(start_time, _version) AS latest_start_time,
                 argMax(tuple(end_user_id), _version).1 AS latest_end_user_id,
                 argMax(tuple(trace_session_id), _version).1 AS latest_trace_session_id,
-                argMax(observation_type, _version) AS latest_observation_type,
                 argMax(status, _version) AS latest_status,
                 argMax(tuple(end_time), _version).1 AS latest_end_time,
                 argMax(latency_ms, _version) AS latest_latency_ms,
@@ -3137,13 +3143,11 @@ class UserListQueryBuilder(BaseQueryBuilder):
             FROM spans
             PREWHERE {self._project_predicate("spans")}
               AND toDate(start_time) BETWEEN toDate(%(start_date)s) AND toDate(%(end_date)s)
-              AND start_time >= %(start_date)s
-              AND start_time < %(end_date)s
-              AND (project_id, trace_id, id, start_time) IN (
-                  SELECT project_id, trace_id, id, start_time
+              AND (project_id, observation_type, service_name, toStartOfHour(start_time), trace_id, id) IN (
+                  SELECT project_id, observation_type, service_name, identity_hour, trace_id, id
                   FROM candidate_span_identities
-            )
-            GROUP BY project_id, trace_id, id, start_time
+              )
+            GROUP BY project_id, observation_type, service_name, identity_hour, trace_id, id
         ),
         candidate_trace_session_ids AS (
             SELECT DISTINCT latest_trace_session_id AS trace_session_id
@@ -3158,10 +3162,10 @@ class UserListQueryBuilder(BaseQueryBuilder):
                 {resolved_latest_eu} AS end_user_id,
                 {resolved_latest_session} AS trace_session_id,
                 trace_id,
-                start_time,
+                latest_start_time AS start_time,
                 latest_end_time AS end_time,
                 latest_latency_ms AS latency_ms,
-                latest_observation_type AS observation_type,
+                observation_type,
                 latest_status AS status
             FROM latest_candidate_spans
             LEFT JOIN eu_survivor_map AS span_eu_remap
@@ -3169,6 +3173,8 @@ class UserListQueryBuilder(BaseQueryBuilder):
             LEFT JOIN ts_survivor_map AS span_ts_remap
                 ON latest_trace_session_id = span_ts_remap.any_id
             WHERE latest_is_deleted = 0
+              AND latest_start_time >= %(start_date)s
+              AND latest_start_time < %(end_date)s
               AND {resolved_latest_eu} IN (
                   SELECT end_user_id FROM candidate_users
               )

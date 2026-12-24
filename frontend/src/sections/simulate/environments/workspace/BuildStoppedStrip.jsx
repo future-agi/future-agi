@@ -222,7 +222,8 @@ export default function BuildStoppedStrip({
       attribution !== "platform_internal" &&
       failureSummary &&
       (failureSummary.owner === "agent_code" ||
-        failureSummary.owner === "agent_config") &&
+        failureSummary.owner === "agent_config" ||
+        failureSummary.code === "node_native_addon_unsupported") &&
       (failureSummary.message ||
         failureSummary.evidence_excerpt ||
         failureSummary.action_hint),

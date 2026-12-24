@@ -253,32 +253,23 @@ class TraceAnnotationView(ModelViewSet):
                 conditions.append("workspace_id = toUUID(%(workspace_id)s)")
 
         if observation_span_id:
-            # Replicate PG logic: annotations on the span OR trace-level
-            # annotations (observation_span_id IS NULL) for the same trace.
-            try:
-                span_obj = (
-                    ObservationSpan.objects.filter(
-                        _project_workspace_scope_q(request),
-                        id=observation_span_id,
-                    )
-                    .only("trace_id")
-                    .get()
-                )
-                conditions.append(
-                    "(observation_span_id = %(span_id)s"
-                    " OR (trace_id = %(trace_id)s AND observation_span_id IS NULL))"
-                )
-                params["span_id"] = str(observation_span_id)
-                params["trace_id"] = str(span_obj.trace_id)
-            except ObservationSpan.DoesNotExist:
-                conditions.append("observation_span_id = %(span_id)s")
-                params["span_id"] = str(observation_span_id)
+            conditions.append("observation_span_id = %(span_id)s")
+            params["span_id"] = str(observation_span_id)
         elif trace_id:
-            # PG path filters via observation_span__trace_id + root span.
-            # In CH we use trace_id directly (root-span constraint is
-            # relaxed since the annotation table stores trace_id).
-            conditions.append("trace_id = %(trace_id)s")
-            params["trace_id"] = str(trace_id)
+            # Match the Postgres read and trace save path: scope trace-level
+            # reads to the trace's root observation span(s).
+            root_span_ids = tuple(
+                str(span_id)
+                for span_id in ObservationSpan.objects.filter(
+                    _project_workspace_scope_q(request),
+                    trace_id=trace_id,
+                    parent_span_id__isnull=True,
+                ).values_list("id", flat=True)
+            )
+            if not root_span_ids:
+                return []
+            conditions.append("observation_span_id IN %(root_span_ids)s")
+            params["root_span_ids"] = root_span_ids
         else:
             return []
 
@@ -1520,8 +1511,13 @@ class BulkAnnotationView(APIView):
                 if note_key in existing_notes_set:
                     continue
 
+                note_org = _get_request_organization(request) or getattr(
+                    span.project, "organization", None
+                )
                 note = SpanNotes(
                     span_id=span.pk,
+                    organization=note_org,
+                    project=getattr(span, "project", None),
                     notes=note_data["text"],
                     created_by_user=request.user,
                     created_by_annotator=request.user.id,

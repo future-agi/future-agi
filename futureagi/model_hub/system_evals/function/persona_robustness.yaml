@@ -1,0 +1,107 @@
+eval_id: 291
+name: persona_robustness
+display_name: "Persona Robustness"
+description: Measures consistency of pass rates across simulated user personas (equal pass rates across all personas, including all failing, score 1.0). Lower variance across personas yields a higher robustness score.
+criteria: Evaluates how consistently the agent performs across different user personas by penalizing cross-persona pass-rate variance.
+eval_tags:
+- Simulation
+- Agent
+- Voice
+visible_ui: false
+permissions:
+  allow_edit: false
+  allow_copy: true
+output_type_normalized: percentage
+pass_threshold: 0.5
+config:
+  required_keys:
+  - output
+  output: score
+  eval_type_id: CustomCodeEval
+  config: {}
+  config_params_desc:
+    output: Simulation results JSON list (or injected via _simulation_results).
+  code: |
+    def evaluate(input, output, expected, context, **kwargs):
+        import json
+        import math
+
+        def _parse_bool(value, field_name):
+            if isinstance(value, bool):
+                return value
+            if isinstance(value, (int, float)) and value in (0, 1):
+                return bool(value)
+            if isinstance(value, str):
+                norm = value.strip().lower()
+                if norm in ("true", "yes", "1"):
+                    return True
+                if norm in ("false", "no", "0"):
+                    return False
+            raise ValueError(f"Invalid boolean value for {field_name!r}: {value!r}")
+
+        raw = kwargs.get("_simulation_results")
+        if raw is None:
+            raw = output
+        if isinstance(raw, str):
+            text = raw.strip()
+            if not text:
+                raw = []
+            else:
+                try:
+                    raw = json.loads(text)
+                except (json.JSONDecodeError, ValueError) as exc:
+                    raise ValueError(
+                        f"Cannot parse simulation results JSON: {exc}"
+                    ) from exc
+        if not isinstance(raw, list):
+            raw = []
+
+        rows = [row for row in raw if isinstance(row, dict)]
+        if not rows:
+            return {
+                "score": None,
+                "status": "skipped",
+                "reason": "Skipped (N/A): no simulation results provided",
+            }
+
+        by_persona = {}
+        for row in rows:
+            persona = row.get("persona")
+            key = str(persona).strip() if persona is not None else ""
+            if not key or row.get("passed") is None:
+                continue
+            if key not in by_persona:
+                by_persona[key] = [0, 0]
+            by_persona[key][1] += 1
+            if _parse_bool(row["passed"], "passed"):
+                by_persona[key][0] += 1
+
+        if not by_persona:
+            return {
+                "score": None,
+                "status": "skipped",
+                "reason": "Skipped (N/A): no persona outcomes in simulation results",
+            }
+
+        rates = [passed / total for passed, total in by_persona.values()]
+        if len(rates) == 1:
+            return {
+                "score": 1.0,
+                "reason": (
+                    f"Persona robustness: 1.0000 "
+                    f"(single persona, pass rate {rates[0]:.1%})"
+                ),
+            }
+
+        mean_rate = sum(rates) / len(rates)
+        variance = sum((rate - mean_rate) ** 2 for rate in rates) / len(rates)
+        std_dev = math.sqrt(variance)
+        score = max(0.0, min(1.0, 1.0 - 2.0 * std_dev))
+        return {
+            "score": round(score, 4),
+            "reason": (
+                f"Persona robustness: {score:.4f} across {len(rates)} personas "
+                f"(pass rate min {min(rates):.1%}, max {max(rates):.1%}, "
+                f"std {std_dev:.4f}, variance {variance:.4f})"
+            ),
+        }

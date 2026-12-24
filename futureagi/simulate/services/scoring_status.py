@@ -1135,3 +1135,27 @@ def scoring_counts(
             ).status
         counts[status] += 1
     return counts
+
+
+def update_eval_config_status_if_changed(eval_config: Any, target_status: str) -> bool:
+    """Persist ``target_status`` on ``eval_config`` only when its status changes.
+
+    Uses a conditional ``WHERE status != target_status`` UPDATE for persisted
+    ``SimulateEvalConfig`` rows so concurrent graders that loaded a stale
+    in-memory status do not rewrite ``updated_at`` or queue behind a shared
+    row lock. Falls back to ``eval_config.save(...)`` for unsaved or
+    test-double instances.
+    """
+    if getattr(eval_config, "status", None) == target_status:
+        return False
+    eval_config.status = target_status
+    pk = getattr(eval_config, "pk", None)
+    if isinstance(eval_config, SimulateEvalConfig) and pk is not None:
+        updated = (
+            SimulateEvalConfig.all_objects.filter(pk=pk)
+            .exclude(status=target_status)
+            .update(status=target_status, updated_at=timezone.now())
+        )
+        return bool(updated)
+    eval_config.save(update_fields=["status", "updated_at"])
+    return True

@@ -34,6 +34,8 @@ import DatasetTabGate from "./DatasetTabGate";
 import InsightsHubGate from "src/sections/insights-hub/InsightsHubGate";
 import InsightsHubLanding from "src/sections/insights-hub/InsightsHubLanding";
 import { HUB_TABS } from "src/sections/insights-hub/insightsHubLinks";
+import ObserveToHub from "src/sections/insights-hub/ObserveToHub";
+import AddDataSheetMount from "src/sections/common/AddData/AddDataSheetMount";
 
 const DashboardLayout = lazyWithRetry(() => import("src/layouts/dashboard"));
 const EmptyContent = lazyWithRetry(
@@ -122,6 +124,10 @@ const MCPServerPage = lazyWithRetry(
 );
 const IntegrationDetailPage = lazyWithRetry(
   () => import("src/sections/settings/integrations/IntegrationDetail"),
+);
+const WebhookEndpointPage = lazyWithRetry(
+  () =>
+    import("src/sections/settings/integrations/webhooks/WebhookEndpointPage"),
 );
 const ApiKeys = lazyWithRetry(
   () => import("src/pages/dashboard/settings/ApiKeys"),
@@ -855,6 +861,7 @@ const DashboardRoutes = () => {
             <Outlet />
           </Suspense>
         </DashboardLayout>
+        <AddDataSheetMount />
       </Suspense>
     </AuthGuard>
   );
@@ -964,6 +971,10 @@ export const dashboardRoutes = (
       ),
     },
     {
+      path: "keys",
+      element: <Navigate to="/dashboard/keys" replace />,
+    },
+    {
       path: "usage-summary",
       element: (
         <RoleProtection
@@ -1062,6 +1073,22 @@ export const dashboardRoutes = (
       ),
     },
     {
+      path: "integrations/webhooks/:endpointId",
+      element: (
+        <RoleProtection
+          allowedRoles={[
+            "Owner",
+            "Admin",
+            "Member",
+            "workspace_admin",
+            "workspace_member",
+          ]}
+        >
+          <WebhookEndpointPage />
+        </RoleProtection>
+      ),
+    },
+    {
       path: "developer",
       element: (
         <RoleProtection
@@ -1122,14 +1149,15 @@ export const dashboardRoutes = (
     },
   ];
 
-  // Conditionally include billing routes:
+  // Billing routes:
   // - Hidden entirely in OSS mode (no billing infrastructure)
-  // - Role-gated in Cloud/EE mode
+  // - In Cloud mode registered for every role: pages that everybody sees link
+  //   here, and RoleProtection tells the others whom to ask instead of a 404
   const billingAllowedRoles = ["Owner", "Admin", "workspace_admin"];
   const hasBillingAccess =
     isCloud && (isOwner || billingAllowedRoles.includes(effectiveWsRole));
 
-  if (hasBillingAccess) {
+  if (isCloud) {
     settingsRoute.push(
       ...[
         {
@@ -1273,6 +1301,16 @@ export const dashboardRoutes = (
               ),
             },
             {
+              path: "integrations/webhooks/:endpointId",
+              element: (
+                <WorkspaceRoleProtection
+                  allowedRoles={["workspace_admin", "workspace_member"]}
+                >
+                  <WebhookEndpointPage />
+                </WorkspaceRoleProtection>
+              ),
+            },
+            {
               path: "ai-providers",
               element: (
                 <WorkspaceRoleProtection
@@ -1409,6 +1447,14 @@ export const dashboardRoutes = (
     //   path: "evaluations",
     //   element: <Evals />,
     // },
+    {
+      path: "evaluate",
+      element: <Navigate to="/dashboard/evaluations" replace />,
+    },
+    {
+      path: "evaluate/*",
+      element: <Navigate to="/dashboard/evaluations" replace />,
+    },
     {
       path: "evaluations",
       children: [
@@ -1557,7 +1603,12 @@ export const dashboardRoutes = (
     },
     {
       path: "observe/:observeId",
-      element: <ObserverWrapper />,
+      // With the Insights hub on, its Ask and Insights pages open the hub.
+      element: (
+        <ObserveToHub>
+          <ObserverWrapper />
+        </ObserveToHub>
+      ),
       children: [
         {
           index: true,
@@ -1593,6 +1644,8 @@ export const dashboardRoutes = (
         },
         // Insights and Instant eval are Enterprise: without the capability
         // (e.g. open source) the route shows the upgrade gate, as Error Feed.
+        // With the Insights hub on, both open the project's hub tab instead
+        // (ObserveToHub, around this project's routes).
         {
           path: "insights",
           element: (
@@ -1745,6 +1798,14 @@ export const dashboardRoutes = (
           ],
         },
       ],
+    },
+    {
+      path: "knowledge-base",
+      element: <Navigate to="/dashboard/knowledge" replace />,
+    },
+    {
+      path: "knowledge-base/*",
+      element: <Navigate to="/dashboard/knowledge" replace />,
     },
     {
       path: "knowledge",
@@ -1973,7 +2034,7 @@ export const dashboardRoutes = (
             {
               path: HUB_TABS.TOPICS,
               element: (
-                <CapabilityGate feature={CAPABILITY.INSIGHTS}>
+                <CapabilityGate feature={CAPABILITY.INSIGHTS} preview="topics">
                   <TopicsOverview />
                 </CapabilityGate>
               ),
@@ -1981,7 +2042,7 @@ export const dashboardRoutes = (
             {
               path: `${HUB_TABS.TOPICS}/:lens/:topicId`,
               element: (
-                <CapabilityGate feature={CAPABILITY.INSIGHTS}>
+                <CapabilityGate feature={CAPABILITY.INSIGHTS} preview="topics">
                   <TopicPage />
                 </CapabilityGate>
               ),

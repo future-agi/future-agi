@@ -768,6 +768,21 @@ describe("reviewed run setup", () => {
       competitors: [{ skillId: ids.competitor, version: 4 }],
     });
   });
+  it("keeps the competing-skill search out of PostHog autocapture and replay", async () => {
+    mount(setup());
+    fireEvent.click(screen.getByRole("button", { name: "More options" }));
+    const search = await screen.findByLabelText("Find a competing skill");
+    expect(search.closest(".ph-no-capture")).not.toBeNull();
+    // The select opens once the competing skills have loaded.
+    await waitFor(() =>
+      expect(
+        screen.getByLabelText("Add published competitor"),
+      ).not.toHaveAttribute("aria-disabled", "true"),
+    );
+    fireEvent.mouseDown(screen.getByLabelText("Add published competitor"));
+    const listbox = await screen.findByRole("listbox");
+    expect(listbox.closest(".ph-no-capture")).not.toBeNull();
+  });
   it("binds reviewed start to the plan fingerprint and retries the exact paid request", async () => {
     const onStarted = vi.fn();
     api.create.mockRejectedValueOnce(new Error("Lost response"));

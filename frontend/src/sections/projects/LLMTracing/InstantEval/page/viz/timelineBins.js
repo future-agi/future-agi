@@ -15,7 +15,8 @@ export const BIN_STEPS = [
   15 * MINUTE,
   30 * MINUTE,
   HOUR,
-  2 * HOUR,
+  // No 2-hour step: a week reads in 3-hour columns, as the design and the
+  // summary's bins (the bar mode) do.
   3 * HOUR,
   4 * HOUR,
   6 * HOUR,
@@ -26,7 +27,7 @@ export const BIN_STEPS = [
   7 * DAY,
 ];
 
-// About 90 columns: a day in 15 minutes (96), a week in 2 hours (84), a
+// At most 96 columns: a day in 15 minutes (96), a week in 3 hours (56), a
 // month in 8 hours (90).
 export const MAX_COLUMNS = 96;
 
@@ -346,6 +347,35 @@ export function selectColumns(columns, from, to) {
     },
     label: rangeText(columns[lo].start, columns[hi].end),
   };
+}
+
+/**
+ * Column index band `{ from, to }` whose `[start, end)` intervals overlap
+ * `filter.time_from`..`filter.time_to`, or `null` when `filter` carries no
+ * valid time range or no column overlaps it.
+ */
+export function columnsForTimeRange(columns, filter) {
+  if (!columns?.length || !filter?.time_from || !filter?.time_to) return null;
+  const startMs = Date.parse(filter.time_from);
+  const endMs = Date.parse(filter.time_to);
+  if (
+    !Number.isFinite(startMs) ||
+    !Number.isFinite(endMs) ||
+    endMs <= startMs
+  ) {
+    return null;
+  }
+  let from = -1;
+  let to = -1;
+  for (let i = 0; i < columns.length; i += 1) {
+    const colStart = Number(columns[i].start);
+    const colEnd = Number(columns[i].end);
+    if (colEnd > startMs && colStart < endMs) {
+      if (from === -1) from = i;
+      to = i;
+    }
+  }
+  return from === -1 ? null : { from, to };
 }
 
 // At scale, fewer and wider columns: about 60–90 read as a shape rather than

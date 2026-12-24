@@ -494,6 +494,28 @@ def collector_volume_failures(where: str, doc: dict, docs: list[dict]) -> list[s
     return failed
 
 
+def gateway_grace_failures(where: str, doc: dict, docs: list[dict]) -> list[str]:
+    """After shutdown_timeout the gateway still ends its open requests (up to
+    7 s), then settles credits and sends its logs and traces (up to 28 s).
+    With 10 s of room, the kubelet must not kill it before that."""
+    config_map = next(
+        (d for d in docs if d["kind"] == "ConfigMap" and component(d) == component(doc)),
+        None,
+    )
+    if config_map is None:
+        return []  # existingConfigMap: not ours to check
+    server = yaml.safe_load(config_map["data"]["config.yaml"]).get("server") or {}
+    timeout = re.fullmatch(r"(\d+)s", str(server.get("shutdown_timeout", "30s")))
+    if not timeout:
+        return [f"{where}: server.shutdown_timeout is not whole seconds"]
+    spec = pod_spec(doc)
+    grace = spec.get("terminationGracePeriodSeconds", 30)
+    needed = prestop_seconds(spec["containers"][0]) + int(timeout.group(1)) + 45
+    if grace < needed:
+        return [f"{where}: grace {grace} is less than preStop + shutdown_timeout + 45"]
+    return []
+
+
 def check_scheduling(name: str, docs: list[dict]) -> list[str]:
     """Spread constraints select their own component; worker grace periods
     cover the preStop sleep and the graceful shutdown; the exact-aggregation
@@ -535,6 +557,8 @@ def check_scheduling(name: str, docs: list[dict]) -> list[str]:
                     "sleep and the shutdown drain deadline"
                 )
             failed.extend(collector_volume_failures(where, doc, docs))
+        if own == "agentcc-gateway":
+            failed.extend(gateway_grace_failures(where, doc, docs))
         if not own.startswith("worker"):
             continue
         values = env_values(container)
@@ -2289,6 +2313,9 @@ TRAJECTORY_VARS = (
     "FI_TRAJECTORY_CANARY_PROJECTS",
     "FI_TRAJECTORY_COLLECTOR_HEALTHZ",
     "FI_TRAJECTORY_COLLECTOR_MIN_PODS",
+    "FI_TRAJECTORY_SEEN_REDIS_ADDR",
+    "FI_TRAJECTORY_SEEN_REDIS_PASSWORD",
+    "FI_TRAJECTORY_SEEN_REDIS_TLS",
 )
 TRAJECTORY_PODS_SERVICE = "futureagi-fi-collector-pods"
 
@@ -2345,11 +2372,16 @@ def check_trajectory(docs: list[dict]) -> list[str]:
         )
     # With dedup off the chart renders none of these (the collector refuses
     # any FI_TRAJECTORY_DEDUP_MODE other than off, and any
-    # FI_TRAJECTORY_DEDUP_PROJECTS, at startup).
+    # FI_TRAJECTORY_DEDUP_PROJECTS, at startup). The seen store's own Redis,
+    # set in ci/trajectory.yaml, is read only with dedup on: its address, TLS
+    # flag and secret-backed password render nothing either.
     for key in (
         "FI_TRAJECTORY_DEDUP_MODE",
         "FI_TRAJECTORY_DEDUP_PROJECTS",
         "FI_TRAJECTORY_MAX_REUSE_AGE",
+        "FI_TRAJECTORY_SEEN_REDIS_ADDR",
+        "FI_TRAJECTORY_SEEN_REDIS_PASSWORD",
+        "FI_TRAJECTORY_SEEN_REDIS_TLS",
     ):
         if key in values:
             failed.append(

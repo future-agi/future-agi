@@ -18,6 +18,7 @@ from agent_playground.serializers.node_connection import (
 from agent_playground.services.dataset_bridge import sync_dataset_columns
 from agent_playground.services.node_crud import (
     cascade_soft_delete_node_connection,
+    connect_nodes,
     lock_owner_for_granular_write,
 )
 from agent_playground.utils.graph import get_graph_and_version, require_draft
@@ -82,13 +83,12 @@ class NodeConnectionCrudViewSet(ModelViewSet):
                 if in_version != len(node_ids):
                     raise Node.DoesNotExist
 
-                nc = NodeConnection(
-                    id=data["id"],
-                    graph_version=locked_version,
-                    source_node_id=data["source_node_id"],
-                    target_node_id=data["target_node_id"],
+                nc = connect_nodes(
+                    locked_version,
+                    data["id"],
+                    data["source_node_id"],
+                    data["target_node_id"],
                 )
-                nc.save()  # runs clean()
 
             try:
                 sync_dataset_columns(graph, version)

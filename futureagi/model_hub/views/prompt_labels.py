@@ -43,6 +43,7 @@ from model_hub.services.prompt_label import (
     move_label,
     remove_label,
 )
+from model_hub.utils.workspace_scope import request_organization
 from tfc.utils.api_errors import ApiErrorCode
 from tfc.utils.base_viewset import BaseModelViewSetMixin, limit_to_readable_workspace
 from tfc.utils.general_methods import GeneralMethods
@@ -124,10 +125,9 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         queryset = super().get_queryset()
 
         # Apply special organization filtering for prompt labels
-        org = (
-            getattr(self.request, "organization", None)
-            or self.request.user.organization
-        )
+        org = request_organization(self.request)
+        if org is None:
+            return PromptLabel.no_workspace_objects.none()
         queryset = PromptLabel.no_workspace_objects.filter(
             Q(organization=org, workspace=self.request.workspace)
             | Q(organization__isnull=True, type=LabelTypeChoices.SYSTEM.value)
@@ -162,8 +162,10 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         )
 
     def create(self, request, *args, **kwargs):
+        org = request_organization(request)
+        if org is None:
+            return self.gm.forbidden_response("Organization context is required.")
         if _metadata_sets_protected(request.data):
-            org = getattr(request, "organization", None) or request.user.organization
             if not can_modify_protected_label(
                 request.user, getattr(request, "workspace", None), organization=org
             ):
@@ -173,21 +175,25 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         return super().create(request, *args, **kwargs)
 
     def perform_create(self, serializer):
+        org = request_organization(self.request)
+        if org is None:
+            raise PermissionDenied("Organization context is required.")
         # Create custom label in caller's org
         serializer.save(
-            organization=getattr(self.request, "organization", None)
-            or self.request.user.organization,
+            organization=org,
             workspace=getattr(self.request, "workspace", None),
             type=LabelTypeChoices.CUSTOM.value,
         )
 
     def update(self, request, *args, **kwargs):
+        org = request_organization(request)
+        if org is None:
+            return self.gm.forbidden_response("Organization context is required.")
         # System labels are immutable
         instance: PromptLabel = self.get_object()
         if instance.type == LabelTypeChoices.SYSTEM.value:
             return self.gm.bad_request("System labels cannot be modified")
         if is_protected_label(instance) or _metadata_sets_protected(request.data):
-            org = getattr(request, "organization", None) or request.user.organization
             if not can_modify_protected_label(
                 request.user, getattr(request, "workspace", None), organization=org
             ):
@@ -197,18 +203,22 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         return super().update(request, *args, **kwargs)
 
     def perform_update(self, serializer):
+        org = request_organization(self.request)
+        if org is None:
+            raise PermissionDenied("Organization context is required.")
         serializer.save(
-            organization=getattr(self.request, "organization", None)
-            or self.request.user.organization,
+            organization=org,
             workspace=getattr(self.request, "workspace", None),
         )
 
     def destroy(self, request, *args, **kwargs):
+        org = request_organization(request)
+        if org is None:
+            return self.gm.forbidden_response("Organization context is required.")
         instance: PromptLabel = self.get_object()
         if instance.type == LabelTypeChoices.SYSTEM.value:
             return self.gm.bad_request("System labels cannot be deleted")
         if is_protected_label(instance):
-            org = getattr(request, "organization", None) or request.user.organization
             if not can_modify_protected_label(
                 request.user, getattr(request, "workspace", None), organization=org
             ):
@@ -221,13 +231,15 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
     @transaction.atomic
     def remove_label_from_version(self, request):
         """Detach label from a prompt version."""
+        org = request_organization(request)
+        if org is None:
+            return self.gm.forbidden_response("Organization context is required.")
         label_id = request.data.get("label_id")
         version_id = request.data.get("version_id")
         if not label_id or not version_id:
             return self.gm.bad_request("'label_id' and 'version_id' are required")
 
         try:
-            org = getattr(request, "organization", None) or request.user.organization
             label = PromptLabel.no_workspace_objects.get(
                 Q(organization=org, workspace=request.workspace)
                 | Q(organization__isnull=True, type=LabelTypeChoices.SYSTEM.value),
@@ -241,7 +253,6 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             return self.gm.bad_request(
                 "You don't have permission to modify this template"
             )
-        org = getattr(request, "organization", None) or request.user.organization
         # The template is resolved the way assign-label-by-id resolves it: through the
         # workspace-scoped manager, in the caller's organization. Both paths then accept
         # and refuse the same templates (a same-org template with no workspace is visible
@@ -307,9 +318,10 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
     @action(detail=False, methods=["post"], url_path="create-system-labels")
     def create_system_labels(self, request):
         """Create (idempotently) Production, Staging, Development system labels for the caller's org."""
-        created = PromptLabel.create_default_system_labels(
-            getattr(request, "organization", None) or request.user.organization
-        )
+        org = request_organization(request)
+        if org is None:
+            return self.gm.forbidden_response("Organization context is required.")
+        created = PromptLabel.create_default_system_labels(org)
         return self.gm.success_response(
             {
                 "created": [lbl.name for lbl in created],
@@ -339,7 +351,9 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         if not name:
             return self.gm.bad_request("'name' is required")
 
-        organization = getattr(request, "organization", None)
+        organization = request_organization(request)
+        if organization is None:
+            return self.gm.forbidden_response("Organization context is required.")
         try:
             template = get_object_or_404(
                 limit_to_readable_workspace(
@@ -357,8 +371,7 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
         base_qs = PromptVersion.objects.filter(
             original_template=template,
-            original_template__organization=getattr(request, "organization", None)
-            or request.user.organization,
+            original_template__organization=organization,
             deleted=False,
         )
 
@@ -431,14 +444,17 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 "'template_id', 'version' and 'label_id' are required"
             )
 
+        org = request_organization(request)
+        if org is None:
+            return self.gm.forbidden_response("Organization context is required.")
+
         # Lock the template row first, as assign_labels_to_version does, so label
         # changes on one template run one at a time and the before/after reads
         # below see only this request's writes.
         template = get_object_or_404(
             PromptTemplate.objects.select_for_update(of=("self",)).filter(
                 id=template_id,
-                organization=getattr(request, "organization", None)
-                or request.user.organization,
+                organization=org,
                 deleted=False,
             )
         )
@@ -446,8 +462,7 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         try:
             target_version = PromptVersion.objects.get(
                 original_template=template,
-                original_template__organization=getattr(request, "organization", None)
-                or request.user.organization,
+                original_template__organization=org,
                 template_version=version,
                 deleted=False,
             )
@@ -459,17 +474,14 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         label_obj = get_object_or_404(
             PromptLabel.no_workspace_objects.filter(
                 Q(
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
+                    organization=org,
                     workspace=request.workspace,
                 )
                 | Q(organization__isnull=True, type=LabelTypeChoices.SYSTEM.value),
                 id=label_id,
             )
         )
-        if label_obj.organization and label_obj.organization != (
-            getattr(request, "organization", None) or request.user.organization
-        ):
+        if label_obj.organization and label_obj.organization != org:
             return self.gm.bad_request("You don't have permission to use this label")
 
         try:
@@ -486,7 +498,6 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             if actor_kind == PromptLabelEventActorKind.SYSTEM_KEY
             else request_actor(request)
         )
-        org = getattr(request, "organization", None) or request.user.organization
         allow_protected = can_modify_protected_label(
             request.user, getattr(request, "workspace", None), organization=org
         )
@@ -548,14 +559,17 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         if not template_name or not version_name:
             return self.gm.bad_request("'template_name' and 'version' are required")
 
+        org = request_organization(request)
+        if org is None:
+            return self.gm.forbidden_response("Organization context is required.")
+
         # Lock the parent template row so two set-default calls on one template
         # cannot each clear the other's default and leave two defaults.
         try:
             template = get_object_or_404(
                 PromptTemplate.objects.filter(
                     name__exact=template_name,
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
+                    organization=org,
                     deleted=False,
                 ).select_for_update(of=("self",))
             )

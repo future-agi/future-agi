@@ -17,7 +17,12 @@ import {
   formatPercent,
 } from "src/sections/projects/Insights/insightsFormat";
 import { categoryResolution } from "./topicsFromInsights";
-import { detailMarker, detailTrend, priorCategory } from "./topicDetailData";
+import {
+  detailMarker,
+  detailTrend,
+  priorCategory,
+  rateAxis,
+} from "./topicDetailData";
 import { insightsKeys } from "src/sections/projects/Insights/insightsApi";
 import { useRunUnits } from "./useRunUnits";
 import { FLOOR_SESSIONS, MIN_CELL } from "./api/splitApi";
@@ -174,36 +179,30 @@ TopicNumbers.propTypes = {
   run: PropTypes.object.isRequired,
 };
 
-const pointLabel = ({ day, resolution, sessions }) =>
+// "+3 pts", "−1 pt": a day's resolution against the day before. A move of
+// under half a point says nothing, as the design's chart tip does.
+function dayChange(point, before) {
+  if (point?.resolution == null || before?.resolution == null) return null;
+  const diff = (point.resolution - before.resolution) * 100;
+  if (Math.abs(diff) < 0.5) return null;
+  const points = Math.round(diff);
+  const sign = points > 0 ? "+" : "−";
+  const unit = Math.abs(points) === 1 ? "pt" : "pts";
+  return `${sign}${Math.abs(points)} ${unit} vs the day before`;
+}
+
+const pointLabel = ({ day, resolution, sessions }, before, lineName) =>
   [
     dayLabel(day),
     `${formatCount(sessions)} ${sessions === 1 ? "session" : "sessions"}`,
-    resolution != null && `${formatPercent(resolution)} resolved`,
+    resolution != null &&
+      (lineName
+        ? `${lineName} ${formatPercent(resolution)}`
+        : `${formatPercent(resolution)} resolved`),
+    dayChange({ resolution }, before),
   ]
     .filter(Boolean)
     .join(" · ");
-
-const FULL_AXIS = { floor: 0, marks: [0, 0.25, 0.5, 0.75, 1] };
-
-// The rate axis: 0-100% by default. A fitted axis starts at the tens below
-// the lowest reading (less 5 points), so a 92% → 61% fall fills the chart
-// (50-100%); readings near zero keep the full axis.
-export function rateAxis(values, fit = false) {
-  if (!fit) return FULL_AXIS;
-  const finite = values.filter(Number.isFinite);
-  if (!finite.length) return FULL_AXIS;
-  // Rounded before the floor: (0.85 - 0.05) * 10 is 7.999999999999999, and
-  // the server's rates (4 places) often land on such exact values.
-  const tens = Number(((Math.min(...finite) - 0.05) * 10).toFixed(6));
-  const floor = Math.floor(tens) / 10;
-  if (floor < 0.4) return FULL_AXIS;
-  // In whole points, so the marks land on 100% exactly.
-  const step = 1 - floor > 0.3 ? 10 : 5;
-  const marks = [];
-  for (let point = Math.round(floor * 100); point <= 100; point += step)
-    marks.push(point / 100);
-  return { floor, marks };
-}
 
 // The line through the daily rates. A gap day starts a new stretch. Smooth
 // segments are cubics with flat handles at both ends, so a curve never
@@ -223,13 +222,125 @@ function linePath(series, x, y, smooth) {
     .join(" ");
 }
 
+// One value of the hovered day: its key (a line or a bar), its name and the
+// value, which leads.
+function TipRow({ mark, name, value }) {
+  return (
+    <Stack direction="row" alignItems="center" spacing={0.75}>
+      {mark}
+      <Typography variant="s1" color="text.secondary" sx={{ flexGrow: 1 }}>
+        {name}
+      </Typography>
+      <Typography variant="s1" sx={{ ...numbers, fontWeight: 600, pl: 1.5 }}>
+        {value}
+      </Typography>
+    </Stack>
+  );
+}
+
+TipRow.propTypes = {
+  mark: PropTypes.node.isRequired,
+  name: PropTypes.string.isRequired,
+  value: PropTypes.string.isRequired,
+};
+
+/**
+ * The hovered day beside the crosshair, as a hover card: its date (and the
+ * release first seen that day), its resolution with the change against the
+ * day before, and its sessions. It stays clear of the pointer and flips to
+ * the left of the crosshair in the chart's right half. The slider's value
+ * text says the same to a screen reader.
+ */
+function PointTip({
+  point,
+  before,
+  marker,
+  left,
+  stroke,
+  rate,
+  lineName = "Resolved",
+  volumeName = "Sessions",
+}) {
+  const theme = useTheme();
+  const change = dayChange(point, before);
+  return (
+    <Box
+      aria-hidden="true"
+      data-testid="detail-chart-tip"
+      sx={{
+        position: "absolute",
+        top: 0,
+        left: `${left}%`,
+        transform:
+          left > 55 ? "translateX(calc(-100% - 12px))" : "translateX(12px)",
+        zIndex: 2,
+        pointerEvents: "none",
+        minWidth: 150,
+        p: 1.5,
+        borderRadius: "8px",
+        bgcolor: "background.paper",
+        border: "1px solid",
+        borderColor: theme.palette.border?.default || "divider",
+        boxShadow: theme.customShadows?.dropdown,
+        whiteSpace: "nowrap",
+      }}
+    >
+      <Typography
+        variant="s1"
+        sx={{ display: "block", fontWeight: 600, mb: 0.5 }}
+      >
+        {dayLabel(point.day)}
+        {marker ? ` · ${marker.label}` : ""}
+      </Typography>
+      <Stack spacing={0.5}>
+        {rate && point.resolution != null && (
+          <TipRow
+            mark={
+              <Box
+                component="span"
+                sx={{ width: 12, height: 2, borderRadius: 1, bgcolor: stroke }}
+              />
+            }
+            name={lineName}
+            value={formatPercent(point.resolution)}
+          />
+        )}
+        {change && (
+          <Typography variant="s3" color="text.secondary">
+            {change}
+          </Typography>
+        )}
+        <TipRow
+          mark={<Swatch size={8} color={theme.palette.status.neutral.border} />}
+          name={volumeName}
+          value={formatCount(point.sessions)}
+        />
+      </Stack>
+    </Box>
+  );
+}
+
+PointTip.propTypes = {
+  point: PropTypes.object.isRequired,
+  before: PropTypes.object,
+  marker: PropTypes.object,
+  left: PropTypes.number.isRequired,
+  stroke: PropTypes.string.isRequired,
+  rate: PropTypes.bool,
+  lineName: PropTypes.string,
+  volumeName: PropTypes.string,
+};
+
 /**
  * The daily resolution chart. By default it reads as it always has. On the
  * live topic page, `period` puts the period's own figures in the header
  * ({from, to, worse, tip}: the compared period's rate, this period's and
  * whether the change is a clear worsening, true, or improvement, false),
  * `fit` fits the rate axis to the readings and `smooth` draws a smooth line
- * with a dot only where it is read.
+ * with a dot only where it is read. Any other rate draws the same way:
+ * `title` heads it ("Ended badly over time") and `lineName` names its line
+ * ("Ended"). `threshold` ({value, label}) draws an alert's dashed line
+ * ("Alert below 85%").
  */
 export function DetailChart({
   series,
@@ -239,6 +350,12 @@ export function DetailChart({
   period,
   fit = false,
   smooth = false,
+  title,
+  lineName,
+  threshold,
+  endpoints = true,
+  volumeName = "Sessions",
+  plotHeight = 170,
 }) {
   const theme = useTheme();
   const stroke = seriesColor(theme, 0);
@@ -251,10 +368,12 @@ export function DetailChart({
   const rate = valid.length > 0;
   const periodShown =
     Number.isFinite(period?.from) && Number.isFinite(period?.to);
+  const line = Number.isFinite(threshold?.value) ? threshold : null;
   const axis = rateAxis(
     [
       ...valid.map((p) => p.resolution),
       ...(periodShown ? [period.from, period.to] : []),
+      ...(line ? [line.value] : []),
     ],
     fit && rate,
   );
@@ -306,7 +425,10 @@ export function DetailChart({
       setHover(Math.max(0, Math.min(series.length - 1, point)));
   };
   const marks = axis.marks;
-  const lineLabel = rate ? "Resolution rate over time" : "Sessions over time";
+  const lineLabel = rate
+    ? title || "Resolution rate over time"
+    : "Sessions over time";
+  const legend = lineName || "Resolved";
   return (
     <Box sx={{ ...area, p: 2 }} component="section" aria-label={lineLabel}>
       <Stack
@@ -320,11 +442,9 @@ export function DetailChart({
         <Typography component="h3" variant="m3" sx={{ fontWeight: 600 }}>
           {lineLabel}
         </Typography>
-        {selection ? (
-          <Typography variant="s1" sx={numbers}>
-            {pointLabel(selection)}
-          </Typography>
-        ) : periodShown && rate ? (
+        {/* The hovered day, with its release, reads in the card beside the
+            crosshair (PointTip). */}
+        {periodShown && rate ? (
           <Typography
             variant="s1"
             sx={numbers}
@@ -343,6 +463,7 @@ export function DetailChart({
             </Box>
           </Typography>
         ) : (
+          endpoints &&
           !comparable &&
           valid.length >= 2 && (
             <Typography variant="s1" sx={numbers}>
@@ -368,19 +489,19 @@ export function DetailChart({
               sx={{ width: 14, height: 2, bgcolor: stroke }}
             />
             <Typography variant="s1" color="text.secondary">
-              Resolved
+              {legend}
             </Typography>
           </Stack>
         )}
         <Stack direction="row" alignItems="center" spacing={0.5}>
           <Swatch size={8} color={theme.palette.status.neutral.border} />
           <Typography variant="s1" color="text.secondary">
-            Sessions
+            {volumeName}
           </Typography>
         </Stack>
       </Stack>
-      <Box sx={{ position: "relative", height: 170, mx: 4.5, mb: 3 }}>
-        {markers.map(({ date, label, index: firstSeen }, i) => (
+      <Box sx={{ position: "relative", height: plotHeight, mx: 4.5, mb: 3 }}>
+        {markers.map(({ date, label, index: firstSeen, onOpen }, i) => (
           <Box
             key={date}
             sx={{
@@ -393,10 +514,18 @@ export function DetailChart({
               pointerEvents: "none",
             }}
           >
+            {/* A release with an explanation to open: its label opens it. */}
             <Typography
               variant="s1"
               color="text.secondary"
               noWrap
+              {...(onOpen && {
+                component: "button",
+                type: "button",
+                onClick: onOpen,
+                title: `See why this changed around ${label}`,
+                "data-testid": "topic-release-why",
+              })}
               sx={{
                 position: "absolute",
                 top: -23,
@@ -406,12 +535,57 @@ export function DetailChart({
                   : "none",
                 maxWidth: { xs: "25vw", sm: "20vw" },
                 fontSize: 10,
+                ...(onOpen && {
+                  pointerEvents: "auto",
+                  cursor: "pointer",
+                  border: 0,
+                  p: 0,
+                  bgcolor: "transparent",
+                  textDecoration: "underline dotted",
+                  "&:hover": { color: "text.primary" },
+                  "&:focus-visible": {
+                    outline: "2px solid",
+                    outlineColor: "border.focus",
+                  },
+                }),
               }}
             >
-              {label} · first seen {dayLabel(date)}
+              {/* A recorded release names its day; a version a sample
+                  showed, the day the sample first saw it. */}
+              {markers[i].release
+                ? `${label} · ${dayLabel(date)}`
+                : `${label} · first seen ${dayLabel(date)}`}
             </Typography>
           </Box>
         ))}
+        {line && rate && (
+          <Box
+            data-testid="detail-chart-threshold"
+            sx={{
+              position: "absolute",
+              insetInline: 0,
+              bottom: `${share(line.value) * 100}%`,
+              borderTop: "1px dashed",
+              borderColor: "error.main",
+              zIndex: 1,
+              pointerEvents: "none",
+            }}
+          >
+            <Typography
+              variant="s3"
+              color="error.main"
+              sx={{
+                position: "absolute",
+                right: 0,
+                bottom: 2,
+                bgcolor: "background.paper",
+                px: 0.5,
+              }}
+            >
+              {line.label}
+            </Typography>
+          </Box>
+        )}
         {marks.map((mark) => (
           <Box
             key={mark}
@@ -546,7 +720,11 @@ export function DetailChart({
           aria-valuemin={1}
           aria-valuemax={series.length}
           aria-valuenow={cursor + 1}
-          aria-valuetext={pointLabel(series[cursor])}
+          aria-valuetext={pointLabel(
+            series[cursor],
+            series[cursor - 1],
+            lineName,
+          )}
           tabIndex={0}
           onPointerMove={inspect}
           onPointerDown={inspect}
@@ -579,6 +757,18 @@ export function DetailChart({
             },
           }}
         />
+        {selection && (
+          <PointTip
+            point={selection}
+            before={series[hover - 1]}
+            marker={markers.find((group) => group.date === selection.day)}
+            left={x(hover)}
+            stroke={stroke}
+            rate={rate}
+            lineName={legend}
+            volumeName={volumeName}
+          />
+        )}
       </Box>
       {comparable && (
         <Box sx={{ pt: 1.5 }}>
@@ -704,6 +894,17 @@ DetailChart.propTypes = {
   }),
   fit: PropTypes.bool,
   smooth: PropTypes.bool,
+  title: PropTypes.string,
+  lineName: PropTypes.string,
+  threshold: PropTypes.shape({
+    value: PropTypes.number,
+    label: PropTypes.string,
+  }),
+  // Without a period, show the first and last days' rates in its place.
+  endpoints: PropTypes.bool,
+  // The bars' name in the legend and the crosshair card: "Calls", "Runs".
+  volumeName: PropTypes.string,
+  plotHeight: PropTypes.number,
 };
 
 export default function TopicDetailSummary({ topic, run }) {

@@ -6,6 +6,9 @@ from decimal import Decimal
 from tracer.services.eval_quality import pg_scored_q
 
 SPEND_REASON = "weekly spend limit reached"
+SPEND_UNKNOWN_REASON = "spend unknown"
+# Every reason ``spend_gate`` gives: the entry was held back unevaluated.
+SPEND_SKIP_REASONS = (SPEND_REASON, SPEND_UNKNOWN_REASON)
 MAX_UPSTREAM_ATTEMPTS = 3  # Same bounded activity attempts as the workflow.
 UPSTREAM_MISSING = "upstream result missing"
 # The upstream entry exists and is still pending or running. Never recorded:
@@ -136,7 +139,7 @@ def spend_gate(task, *, now=None, reader=None):
         return None
     total = (reader or recorded_spend)(task.id, week_start(now or datetime.now(UTC)))
     if total is None:
-        return "spend unknown"
+        return SPEND_UNKNOWN_REASON
     return SPEND_REASON if total >= Decimal(str(limit)) else None
 
 

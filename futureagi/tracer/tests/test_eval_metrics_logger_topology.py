@@ -15,6 +15,7 @@ from unittest import mock
 import pytest
 
 from tracer.models.custom_eval_config import CustomEvalConfig
+from tracer.services.clickhouse.eval_logger_table import eval_completed_predicate
 from tracer.services.clickhouse.query_builders.eval_metrics import (
     CHOICES,
     PASS_FAIL,
@@ -166,6 +167,30 @@ def test_v2_raw_terminal_graph_uses_configured_authoritative_logger(
     assert params["start_date"] == START
     assert params["end_date"] == END
     assert EVAL_CONFIG_ID not in query
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "logger_table", ["tracer_eval_logger", "tracer_eval_logger_v2"]
+)
+def test_choice_percentages_divide_by_completed_rows(settings, logger_table):
+    """Rows without a result yet are on neither side of a choice percentage."""
+
+    settings.CH25_EVAL_LOGGER_TABLE = logger_table
+    completed = eval_completed_predicate(logger_table)
+    answered = (
+        f"{completed} AND (notEmpty(JSONExtract(output_str_list, 'Array(String)')) "
+        "OR output_str IN (%(choice_0)s, %(choice_1)s))"
+    )
+
+    query, _ = _raw_builder("CHOICES").build()
+    normalized = " ".join(query.split())
+
+    assert f"countIf({answered}) AS answered_count" in normalized
+    assert normalized.count(f"countIf({answered} AND (has(") == 2
+    for index in range(2):
+        divided = f"/ nullIf(answered_count, 0) AS `choice_{index}`"
+        assert divided in normalized
 
 
 @pytest.mark.unit

@@ -178,6 +178,7 @@ def test_boxd_health_says_public_callbacks_are_unsupported(settings):
 def test_daytona_health_preserves_public_provider_name(settings):
     settings.HOSTED_SANDBOX_PROVIDER = "daytona"
     settings.DAYTONA_API_KEY = "configured"
+    settings.ALK_DAYTONA_DOCKERFILE = ""
     settings.ALK_DAYTONA_SNAPSHOT = "alk-hosted-v1"
     settings.ALK_DAYTONA_SNAPSHOT_DIGEST = "sha256:digest"
 
@@ -6096,11 +6097,13 @@ def test_source_upload_empty_after_skip_dirs_uses_common_error_envelope():
     data = QueryDict("", mutable=True)
     data.setlist("paths", ["node_modules/pkg/idx.js"])
     data["name"] = "agent"
+    org = SimpleNamespace(id="org-1")
     request = SimpleNamespace(
         META={},
         FILES=files,
         data=data,
-        user=SimpleNamespace(organization=SimpleNamespace(id="org-1")),
+        organization=org,
+        user=SimpleNamespace(organization=org),
     )
 
     response = HostedHarnessProvider().source_upload(request)

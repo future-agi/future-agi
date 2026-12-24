@@ -13,7 +13,7 @@
 #                               database (makemigrations, migrate, create_user…)
 #   ./bin/dev rebuild [what]    rebuild images after a dependency, Go or
 #                               deploy/standalone change. what: all (default),
-#                               backend, frontend, collector, gateway
+#                               backend, frontend, collector, gateway, executor
 #   ./bin/dev ps | down [-v]    status / stop (-v also deletes the data)
 #
 # The first run builds every image from this checkout and installs through
@@ -94,6 +94,8 @@ case "$CMD" in
       ./bin/install --from-source "${INSTALL_ARGS[@]+"${INSTALL_ARGS[@]}"}" "$@"
     fi
     step "Starting the $MODE stack with hot reload"
+    # The dev overlays run the code executor built from this checkout.
+    docker image inspect futureagi/code-executor:local >/dev/null 2>&1 || build_local_code_executor
     if [[ "$MODE" == standalone ]]; then
       docker image inspect futureagi/standalone:local >/dev/null 2>&1 || build_local_images standalone
       dc up -d --build --wait --wait-timeout 900
@@ -116,7 +118,12 @@ case "$CMD" in
   rebuild)
     target="${1:-all}"
     step "Rebuilding: $target"
-    if [[ "$MODE" == standalone ]]; then
+    if [[ "$target" == all || "$target" == executor ]]; then
+      build_local_code_executor
+    fi
+    if [[ "$target" == executor ]]; then
+      :
+    elif [[ "$MODE" == standalone ]]; then
       build_local_images standalone "$target"
       if [[ "$target" == all || "$target" == frontend ]]; then
         dc rm -sf frontend >/dev/null 2>&1 || true

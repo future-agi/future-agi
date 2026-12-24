@@ -6447,7 +6447,9 @@ def test_eval_task_project_version_enrichments_share_deadline_and_caps() -> None
         )
 
     assert status_name == "ok"
-    assert len(analytics.calls) == 3
+    # 1 page-0 aggregate query + 3 page enrichment queries (content + 2 user lookups),
+    # all sharing the same request deadline and read settings.
+    assert len(analytics.calls) == 4
     assert all(
         0 < call["timeout_ms"] <= TRACE_LIST_ENRICHMENT_TIMEOUT_MS
         for call in analytics.calls
@@ -10940,6 +10942,18 @@ def test_trace_list_is_unavailable_where_a_recording_lookup_fails(
         raise OperationalError("recording lookup timed out")
 
     monkeypatch.setattr(f"simulate.utils.recording_visibility.{lookup}", unavailable)
+
+    content = _trace_list_content
+
+    def url_holding_content(query: str, params: Any = None, **kwargs: Any) -> Any:
+        result = content(query, params, **kwargs)
+        for row in result.data:
+            # A row strict mode leaves as it is needs no verdict and asks no
+            # lookup: this one holds a URL, so its trace is decided.
+            row["output"] = "heard https://recordings.example.test/a.wav"
+        return result
+
+    monkeypatch.setitem(globals(), "_trace_list_content", url_holding_content)
 
     response = _trace_list_page(surface)
 

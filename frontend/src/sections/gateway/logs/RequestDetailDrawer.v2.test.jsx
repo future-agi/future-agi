@@ -277,7 +277,7 @@ describe("RequestDetailDrawer, request explorer v2", () => {
       billing: { ...OLD_LOG.billing, mode: "byok" },
     };
     openDrawer();
-    expect(screen.getByText("· openrouter")).toBeInTheDocument();
+    expect(screen.getByText("· OpenRouter")).toBeInTheDocument();
   });
 
   it("shows readable agent context without printing the agent reference", async () => {

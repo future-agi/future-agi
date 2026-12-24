@@ -30,6 +30,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
 from accounts.authentication import is_browser_session
+from accounts.services.simulate_access import restrict_simulate_to_environments
 from model_hub.models.develop_dataset import Dataset
 from model_hub.models.evals_metric import EvalTemplateVersion
 from model_hub.views.utils.dataset_limit import (
@@ -58,7 +59,17 @@ from tracer.services.clickhouse.read_budget import (
 from tracer.services.clickhouse.v2 import get_reader
 from tracer.services.clickhouse.v2.query_builders import why_behaviour
 from tracer.services.dataset_export_scope import export_scope, workspace_scope_q
-from tracer.services.why import behaviour, events, explain, explanations, lanes
+from tracer.services.why import (
+    behaviour,
+    compare,
+    events,
+    explain,
+    explanations,
+    lanes,
+    pairs,
+    topic_pairs,
+    topic_series,
+)
 from tracer.tasks import CHUNK_SIZE, process_spans_chunk_task
 from tracer.views._license import InsightsLicenseRequired
 from tracer.views.dataset import (
@@ -104,9 +115,9 @@ NOT_COMPLETED = "This explanation hasn't finished yet."
 NOT_AN_EVAL_CHANGE = "This answer names no eval change to revert."
 EVAL_GONE = "This eval is no longer in the project."
 TOO_MANY_REVERTS = "Too many reverts this hour. Try again later."
-GUARD_SCOPED = "Not available for answers inside filters or a topic yet."
+GUARD_SCOPED = "Not available for answers inside filters or a saved report yet."
 NO_GUARD_LEAD = (
-    "This answer names no prompt or model change to test the next version on."
+    "This answer names no prompt, model or release change to test the next version on."
 )
 NO_PROMPT = "This prompt version can't be found in Prompts."
 NOTHING_TO_GUARD = "No failing runs to save for this change."
@@ -174,7 +185,8 @@ def _scoped(asked: dict) -> bool:
         return False
     nested = scope.get("topic")
     topic = nested if isinstance(nested, dict) else scope
-    return bool(topic.get("topic_id"))
+    # Every topic of a lens (All topics) reads Topics' sessions, not spans.
+    return bool(topic.get("topic_id") or topic.get("lens"))
 
 
 def _explanation(request, explanation_id):
@@ -376,6 +388,48 @@ def _root_span_ids(project, trace_ids: list[str]) -> list[str]:
     return [first[trace] for trace in trace_ids if trace in first]
 
 
+def _closed_until(result: dict, until: datetime) -> datetime:
+    """``until``, no later than the last closed bucket the series read, as
+    the topic's matched pairs read it."""
+    as_of = _when((result.get("series") or {}).get("as_of"))
+    return min(until, as_of) if as_of is not None else until
+
+
+def _unit_root_span_ids(project, unit: str, failing: list[dict], window) -> list[str]:
+    """One retained root span per failing unit of a topic, in ``failing``
+    order: a run's own root, or for a session the root of the exchange it
+    broke on (its ``broke_turn``), else of its last."""
+    from tracer.services import analysis_retention
+    from tracer.services.topics import unit_data
+
+    since, until = window
+    ids = [str(item["unit_id"]) for item in failing]
+    found = unit_data.roots_for_units(
+        str(project.id), unit, ids, (since, until + pairs.TRANSCRIPT_SPAN)
+    )
+    every = [root for roots in found.values() for root in roots]
+    kept = {
+        (str(root.trace_id), str(root.id))
+        for root in analysis_retention.retained_spans(project.id, every)
+    }
+    picked: list[str] = []
+    for item in failing:
+        # A later stored copy of a trace's root wins, as the transcript reads.
+        latest: dict[str, Any] = {}
+        for root in found.get(str(item["unit_id"])) or []:
+            if (str(root.trace_id), str(root.id)) in kept:
+                latest[str(root.trace_id)] = root
+        roots = sorted(latest.values(), key=lambda root: root.start_time)
+        if not roots:
+            continue
+        turn = item.get("broke_turn")
+        at = len(roots) - 1
+        if isinstance(turn, int) and 1 <= turn <= len(roots):
+            at = turn - 1
+        picked.append(str(roots[at].id))
+    return picked
+
+
 def _agent_for(project):
     """The newest agent whose production traces land in the project."""
     return (
@@ -475,38 +529,78 @@ class WhyGuardView(InsightsLicenseRequired, APIView):
                 status.HTTP_409_CONFLICT, NOT_COMPLETED, "not_completed"
             )
         conflict = status.HTTP_409_CONFLICT
-        # Behaviour is not read for answers inside filters or a topic, and
-        # neither are the runs a guard would save.
-        if _scoped(explanation.request or {}):
+        asked = explanation.request or {}
+        metric = asked.get("metric") or {}
+        in_topic = metric.get("type") == topic_series.TYPE
+        # Behaviour is not read for answers inside filters or a report's
+        # sample, and neither are the runs a guard would save. A topic's
+        # answer saves the topic's own sessions (``topic_pairs``).
+        if explanations.scope_filters(asked) or (
+            metric.get("run_id") if in_topic else _scoped(asked)
+        ):
             return self._refused(conflict, GUARD_SCOPED, "guard_unavailable")
         result = explanation.result or {}
         lead = _lead(result)
-        if lead is None or not explanations._comparable(lead):
+        usable = explanations._topic_lead if in_topic else explanations._comparable
+        if lead is None or not usable(lead):
             return self._refused(conflict, NO_GUARD_LEAD, "guard_unavailable")
         read = _read_window(explanation, result, lead)
         if read is None:
             return self._refused(conflict, NOTHING_TO_GUARD, "nothing_to_guard")
         since, until, days = read
         project = explanation.project
-        ref = str(lead["ref"])
-        if lead["kind"] == "prompt":
-            candidate = behaviour.prompt_candidate(project, ref)
-        else:
-            candidate = behaviour.model_candidate(ref)
-        if candidate is None:
-            return self._refused(conflict, NO_PROMPT, "guard_unavailable")
         unavailable = status.HTTP_503_SERVICE_UNAVAILABLE
-        try:
-            rows = events.connected_rows(
-                *why_behaviour.pairs_query(project.id, since, until, candidate, days)
-            )
-        except events.NotConnected:
-            return self._refused(unavailable, READ_UNAVAILABLE, "read_unavailable")
-        except Exception as exc:
-            if not is_clickhouse_api_read_unavailable_error(exc):
-                raise
-            return self._refused(unavailable, READ_UNAVAILABLE, "read_unavailable")
-        failing = _failing(rows, data["max_sessions"])
+        topic_failing: list[dict] = []
+        if in_topic:
+            peers: list[str] | None = []
+            if lead["kind"] == "prompt":
+                peers = compare.prompt_peers(project, str(lead["ref"]))
+            if peers is None:
+                return self._refused(conflict, NO_PROMPT, "guard_unavailable")
+            until = _closed_until(result, until)
+            try:
+                # Only the failing sessions whose spans are still there can
+                # be saved as runs.
+                topic_failing = topic_pairs.failing_units(
+                    project,
+                    explanations._topic_metric(explanation, metric),
+                    since,
+                    until,
+                    lead,
+                    peers,
+                    data["max_sessions"],
+                    run=events.connected_rows,
+                )
+            except (ValueError, events.NotConnected):
+                # A filtered topic whose sessions could not all be resolved,
+                # or no cluster to read the runs from.
+                return self._refused(unavailable, READ_UNAVAILABLE, "read_unavailable")
+            except Exception as exc:
+                if not is_clickhouse_api_read_unavailable_error(exc):
+                    raise
+                return self._refused(unavailable, READ_UNAVAILABLE, "read_unavailable")
+            failing = [unit["unit_id"] for unit in topic_failing]
+        else:
+            ref = str(lead["ref"])
+            if lead["kind"] == "prompt":
+                candidate = behaviour.prompt_candidate(project, ref)
+            else:
+                candidate = behaviour.model_candidate(ref)
+            if candidate is None:
+                return self._refused(conflict, NO_PROMPT, "guard_unavailable")
+            try:
+                rows = events.connected_rows(
+                    *why_behaviour.pairs_query(
+                        project.id, since, until, candidate, days
+                    )
+                )
+            except events.NotConnected:
+                return self._refused(unavailable, READ_UNAVAILABLE, "read_unavailable")
+            except Exception as exc:
+                if not is_clickhouse_api_read_unavailable_error(exc):
+                    raise
+                return self._refused(unavailable, READ_UNAVAILABLE, "read_unavailable")
+            failing = _failing(rows, data["max_sessions"])
         if not failing:
             return self._refused(conflict, NOTHING_TO_GUARD, "nothing_to_guard")
         organization = project.organization
@@ -522,7 +616,13 @@ class WhyGuardView(InsightsLicenseRequired, APIView):
                 status.HTTP_429_TOO_MANY_REQUESTS, TOO_MANY_SAVES, "rate_limited"
             )
         try:
-            span_ids = _root_span_ids(project, failing)
+            if in_topic:
+                unit = str(metric.get("unit") or "sessions")
+                span_ids = _unit_root_span_ids(
+                    project, unit, topic_failing, (since, until)
+                )
+            else:
+                span_ids = _root_span_ids(project, failing)
         except Exception as exc:
             if not is_clickhouse_api_read_unavailable_error(exc):
                 raise
@@ -547,7 +647,11 @@ class WhyGuardView(InsightsLicenseRequired, APIView):
             raise
         try:
             mapping = create_new_columns(dataset, GUARD_COLUMNS)
-            agent = _agent_for(project)
+            agent = (
+                None
+                if restrict_simulate_to_environments(organization)
+                else _agent_for(project)
+            )
             if agent is not None:
                 _write_cells_now(
                     dataset, mapping, span_ids, project, organization, scope
@@ -615,7 +719,11 @@ class WhyGuardView(InsightsLicenseRequired, APIView):
         ).first()
         if dataset is None:
             return None
-        scenario = _scenario_for(name, organization, workspace)
+        scenario = (
+            None
+            if restrict_simulate_to_environments(organization)
+            else _scenario_for(name, organization, workspace)
+        )
         return self._gm.success_response(
             _guard_result(dataset, saved, True, scenario.id if scenario else None)
         )

@@ -6,8 +6,51 @@ them separate from the setting lifetime, including across nested read scopes.
 
 from collections.abc import Callable
 from contextlib import ExitStack, contextmanager
+from contextvars import ContextVar
 
 from django.db import DatabaseError
+
+# Per-connection active scope state for release_after_statement propagation
+# across nested application_postgres_reads scopes. Stored in ContextVars keyed
+# by id(connection) so state stays isolated per thread/async task without
+# requiring weakrefs or mutating connection objects.
+_RELEASE_SCOPE_DEPTH: ContextVar[dict[int, int] | None] = ContextVar(
+    "postgres_read_policy_release_scope_depth", default=None
+)
+_RELEASE_READ_ONLY_DEPTH: ContextVar[dict[int, int] | None] = ContextVar(
+    "postgres_read_policy_release_read_only_depth", default=None
+)
+_RELEASE_REPEATABLE_DEPTH: ContextVar[dict[int, int] | None] = ContextVar(
+    "postgres_read_policy_release_repeatable_depth", default=None
+)
+_IN_RELEASE_STATEMENT_TX: ContextVar[dict[int, bool] | None] = ContextVar(
+    "postgres_read_policy_in_release_statement_tx", default=None
+)
+
+
+def _get_conn_count(var: ContextVar[dict[int, int] | None], conn_id: int) -> int:
+    current = var.get()
+    return current.get(conn_id, 0) if current else 0
+
+
+def _get_conn_flag(var: ContextVar[dict[int, bool] | None], conn_id: int) -> bool:
+    current = var.get()
+    return bool(current.get(conn_id, False)) if current else False
+
+
+def _inc_conn_count(var: ContextVar[dict[int, int] | None], conn_id: int):
+    updated = dict(var.get() or {})
+    updated[conn_id] = updated.get(conn_id, 0) + 1
+    return var.set(updated)
+
+
+def _set_conn_flag(var: ContextVar[dict[int, bool] | None], conn_id: int, value: bool):
+    updated = dict(var.get() or {})
+    if value:
+        updated[conn_id] = True
+    else:
+        updated.pop(conn_id, None)
+    return var.set(updated)
 
 
 class ApplicationPostgresReadError(DatabaseError):
@@ -37,7 +80,9 @@ def application_postgres_reads(
     inside an outer transaction (nor requesting a repeatable-read snapshot),
     each statement commits its own short transaction immediately upon
     completion so no PostgreSQL transaction is held open across subsequent
-    ClickHouse or external I/O.
+    ClickHouse or external I/O. Nested non-repeatable-read scopes inside an
+    active ``release_after_statement`` scope inherit per-statement release so
+    inner helpers never pin an outer transaction open.
     """
 
     def check():
@@ -88,12 +133,13 @@ def application_postgres_reads(
             (previous_timeout,),
         )
 
-    def _apply_characteristics(cursor) -> None:
-        if read_only or repeatable_read:
+    def _apply_characteristics(cursor, *, extra_read_only: bool = False) -> None:
+        effective_read_only = read_only or extra_read_only
+        if effective_read_only or repeatable_read:
             characteristics = []
             if repeatable_read:
                 characteristics.append("ISOLATION LEVEL REPEATABLE READ")
-            if read_only:
+            if effective_read_only:
                 characteristics.append("READ ONLY")
             control(cursor, "SET TRANSACTION " + ", ".join(characteristics))
 
@@ -102,10 +148,30 @@ def application_postgres_reads(
         yield
         return
 
+    conn_id = id(connection)
+    enclosing_release = _get_conn_count(_RELEASE_SCOPE_DEPTH, conn_id) > 0
+    release_candidate = (
+        release_after_statement
+        and not repeatable_read
+        and not connection.in_atomic_block
+    )
     opened = False
     opening = False
     previous_timeout: str | None = None
     with ExitStack() as transactions:
+        if release_candidate:
+            release_token = _inc_conn_count(_RELEASE_SCOPE_DEPTH, conn_id)
+            transactions.callback(_RELEASE_SCOPE_DEPTH.reset, release_token)
+        if (
+            (release_candidate or enclosing_release)
+            and read_only
+            and not repeatable_read
+        ):
+            ro_token = _inc_conn_count(_RELEASE_READ_ONLY_DEPTH, conn_id)
+            transactions.callback(_RELEASE_READ_ONLY_DEPTH.reset, ro_token)
+        if enclosing_release and repeatable_read:
+            rr_token = _inc_conn_count(_RELEASE_REPEATABLE_DEPTH, conn_id)
+            transactions.callback(_RELEASE_REPEATABLE_DEPTH.reset, rr_token)
 
         def execute_read(execute, sql, params, many, context):
             nonlocal opened, opening, previous_timeout
@@ -116,6 +182,28 @@ def application_postgres_reads(
                 # initialize an inner scope before the enclosing one is ready.
                 return execute(sql, params, many, context)
             check()
+
+            # An inner repeatable_read scope inside an outer release scope owns
+            # its own snapshot transaction; let it open and close it without
+            # pinning the outer release scope open after it exits.
+            if (
+                release_after_statement
+                and not opened
+                and not repeatable_read
+                and _get_conn_count(_RELEASE_REPEATABLE_DEPTH, conn_id) > 0
+            ):
+                return execute(sql, params, many, context)
+
+            # Already inside an enclosing per-statement release transaction:
+            # inherit its commit boundary (no dangling savepoint in this inner
+            # scope's ExitStack) and apply this inner scope's statement budget.
+            if (
+                not opened
+                and not repeatable_read
+                and _get_conn_flag(_IN_RELEASE_STATEMENT_TX, conn_id)
+            ):
+                _apply_timeout(context["cursor"].cursor)
+                return execute(sql, params, many, context)
 
             # When release_after_statement is requested outside an outer
             # transaction (and without a multi-statement snapshot), wrap each
@@ -133,12 +221,21 @@ def application_postgres_reads(
                         opening = False
                         check()
                         raw_cursor = context["cursor"].cursor
-                        _apply_characteristics(raw_cursor)
+                        extra_ro = (
+                            _get_conn_count(_RELEASE_READ_ONLY_DEPTH, conn_id) > 0
+                        )
+                        _apply_characteristics(raw_cursor, extra_read_only=extra_ro)
                         _apply_timeout(raw_cursor)
-                        # Nothing may run on this cursor after the statement:
-                        # the caller still has to fetch its rows. The setting
-                        # is transaction-local, so the commit restores it.
-                        return execute(sql, params, many, context)
+                        tx_token = _set_conn_flag(
+                            _IN_RELEASE_STATEMENT_TX, conn_id, True
+                        )
+                        try:
+                            # Nothing may run on this cursor after the statement:
+                            # the caller still has to fetch its rows. The setting
+                            # is transaction-local, so the commit restores it.
+                            return execute(sql, params, many, context)
+                        finally:
+                            _IN_RELEASE_STATEMENT_TX.reset(tx_token)
                 finally:
                     opening = False
 

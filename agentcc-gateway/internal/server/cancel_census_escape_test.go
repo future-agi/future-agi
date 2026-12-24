@@ -25,8 +25,11 @@ import (
 // escapeCensus is every function outside the census packages that returns a
 // context with its cancel and that a census package calls, keyed
 // "<package path under internal>.<function> called from <census file> <caller>",
-// with why its cancel does not reach a record site. There is none today.
-var escapeCensus = map[string]string{}
+// with why its cancel does not reach a record site.
+var escapeCensus = map[string]string{
+	"models.WithStreamLimit called from server/handlers.go withRequestTimeout": "a request's own time limit, as those in cancelCensus: its cancel runs when " +
+		"the handler returns, after the handler's records, and the limit itself ends the context as DeadlineExceeded",
+}
 
 // cancelHelper is a function that returns a context.Context together with a
 // context.CancelFunc (or CancelCauseFunc).

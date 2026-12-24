@@ -378,6 +378,7 @@ class TestHttpConfigValidatedOnEveryWritePath:
     def test_update_config_persists_without_http_bounds_for_other_node_types(
         self, db, graph_version, node_template, user, organization, workspace
     ):
+        """Other templates store config under their own schema, not http bounds."""
         node, _ = create_node(
             graph_version,
             {

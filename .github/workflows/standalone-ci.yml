@@ -52,15 +52,11 @@ on:
     paths:
       - "docker-compose.yml"
       - "docker-compose.distributed.yml"
-      - "deploy/helm/futureagi/**"
+      - "deploy/**"
       - "scripts/update_rehearsal_milestone.py"
       - "scripts/update_rehearsal_shipping.py"
       - ".github/workflows/update-real-boot-smoke.yml"
-      - "deploy/standalone/**"
-      - "deploy/tests/**"
-      - "bin/install*"
-      - "bin/lib/**"
-      - "bin/dev"
+      - "bin/**"
       - ".env.example"
       - "futureagi/**"
       - "frontend/Dockerfile"
@@ -113,6 +109,8 @@ jobs:
     timeout-minutes: 5
     outputs:
       install: ${{ steps.filter.outputs.install || steps.always.outputs.install }}
+      setup: ${{ steps.filter.outputs.setup }}
+      selfhost: ${{ steps.filter.outputs.selfhost || steps.always.outputs.selfhost }}
       telemetry: ${{ steps.filter.outputs.telemetry }}
       distributed_cdc: ${{ steps.filter.outputs.distributed_cdc }}
       arches: ${{ steps.arches.outputs.arches }}
@@ -125,6 +123,10 @@ jobs:
           # Pushes compare with the branch before the push; PRs with their base.
           base: ${{ github.event_name == 'push' && github.ref_name || '' }}
           filters: |
+            setup:
+              - 'deploy/setup.sh'
+              - 'deploy/update/checkout_env.py'
+              - 'deploy/update/envfile.py'
             install:
               - 'docker-compose.yml'
               - 'deploy/standalone/**'
@@ -145,6 +147,29 @@ jobs:
               - 'scripts/reclaim-runner-disk.sh'
               - '.github/workflows/standalone-ci.yml'
               - '.github/actions/pull-pinned-buildkit/**'
+            selfhost:
+              - 'deploy/**'
+              - 'bin/**'
+              - 'docker-compose*.yml'
+              - '.env.example'
+              # What else these tests read.
+              - '.github/workflows/*-ci.yml'
+              - '.release-please-manifest.json'
+              - 'Dockerfile*'
+              - 'agentcc-gateway/internal/config/admin_token.go'
+              - 'e2e/stack/backend/**'
+              - 'e2e/stack/docker-compose.e2e.yml'
+              - 'frontend/Dockerfile'
+              - 'frontend/docker-entrypoint.sh'
+              - 'frontend/nginx.conf'
+              - 'futureagi/.env.example'
+              - 'futureagi/agentcc/admin_token.py'
+              - 'futureagi/docker-compose*.yml'
+              - 'futureagi/tracer/sql_workbench/**'
+              - 'release-please-config.json'
+              - 'scripts/deploy-dev-spa-router.py'
+              - 'services/omega-gateway/**'
+              - 'slots/compose/**'
             distributed_cdc:
               - 'docker-compose.distributed.yml'
               - 'bin/install'
@@ -186,7 +211,7 @@ jobs:
               - '.github/workflows/standalone-ci.yml'
       - id: always
         if: github.event_name == 'workflow_dispatch'
-        run: echo "install=true" >> "$GITHUB_OUTPUT"
+        run: printf '%s\n' install=true selfhost=true >> "$GITHUB_OUTPUT"
       - id: arches
         env:
           ARM64: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.arm64 == 'true' }}
@@ -211,7 +236,7 @@ jobs:
   standalone-unit:
     name: standalone bootstrap unit tests
     needs: changes
-    if: needs.changes.outputs.install == 'true' || needs.changes.outputs.telemetry == 'true'
+    if: needs.changes.outputs.install == 'true' || needs.changes.outputs.telemetry == 'true' || needs.changes.outputs.setup == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -236,6 +261,30 @@ jobs:
           python -m unittest discover -s deploy/tests -p 'test_standalone_*.py' -v
           python -m unittest discover -s deploy/tests -p 'test_production_setup.py' -v
           python -m unittest discover -s scripts -p 'test_install_smoke.py' -v
+
+  # The tests of the installer, the compose files, the chart and the updater
+  # that no other workflow runs (deploy/tests/run_selfhost_tests.py picks
+  # them). They render and call the scripts: no image, no container, no stack.
+  selfhost-tests:
+    name: self-hosted install tests
+    needs: changes
+    if: needs.changes.outputs.selfhost == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: ./.github/actions/setup-helm-tools
+        with:
+          helm: "4"
+      - name: deploy/tests/run_selfhost_tests.py
+        run: |
+          python -m pip install --quiet -r deploy/tests/selfhost-requirements.txt
+          python deploy/tests/run_selfhost_tests.py
 
   standalone-install:
     name: standalone install (${{ matrix.arch }})

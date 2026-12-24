@@ -125,7 +125,12 @@ export function summarizePoints(points) {
   };
 }
 
-export const HOME = { yaw: 0, tilt: 0.4, zoom: 1, left: 0, top: 0 };
+// The full map opens tilted 35°; 2D is the same positions seen from above.
+export const TILT_3D = (35 * Math.PI) / 180;
+export const HOME = { yaw: 0, tilt: TILT_3D, zoom: 1, left: 0, top: 0 };
+export const FLAT = { ...HOME, tilt: 0 };
+export const ZOOM_MIN = 0.6;
+export const ZOOM_MAX = 10;
 
 export function cameraMove(start, dx, dy, orbit) {
   if (orbit) {
@@ -139,7 +144,55 @@ export function cameraMove(start, dx, dy, orbit) {
 }
 
 export function zoomCamera(start, factor) {
-  return { ...start, zoom: Math.min(5, Math.max(0.5, start.zoom * factor)) };
+  return {
+    ...start,
+    zoom: Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, start.zoom * factor)),
+  };
+}
+
+// Zoom by `factor` keeping the screen point `at` (offset from the centre of
+// the view, in pixels) where it is: the wheel zooms toward the cursor.
+export function zoomAround(start, factor, at) {
+  const next = zoomCamera(start, factor);
+  const k = next.zoom / start.zoom;
+  return {
+    ...next,
+    left: at.x - (at.x - start.left) * k,
+    top: at.y - (at.y - start.top) * k,
+  };
+}
+
+// A step of a camera flight: `t` from 0 to 1, eased; the turn takes the
+// short way round.
+export function blendCamera(from, to, t) {
+  const k = t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
+  let turn = to.yaw - from.yaw;
+  while (turn > Math.PI) turn -= 2 * Math.PI;
+  while (turn < -Math.PI) turn += 2 * Math.PI;
+  const mix = (key) => from[key] + (to[key] - from[key]) * k;
+  return {
+    yaw: from.yaw + turn * k,
+    tilt: mix("tilt"),
+    zoom: mix("zoom"),
+    left: mix("left"),
+    top: mix("top"),
+  };
+}
+
+// The camera that frames `target` (a projected group: screen x, y and
+// radius) at about `share` of the view, keeping the turn and tilt.
+export function focusCamera(camera, target, width, height, share = 0.42) {
+  const fit = (Math.min(width, height) * share) / Math.max(12, target.radius);
+  const zoom = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, camera.zoom * fit));
+  const k = zoom / camera.zoom;
+  const dx = target.x - width / 2;
+  const dy = target.y - height / 2;
+  return {
+    ...camera,
+    zoom,
+    left: (camera.left - dx) * k,
+    top: (camera.top - dy) * k,
+  };
 }
 
 // Fit a staggered set of cells to the actual viewport. The report's largest
@@ -239,6 +292,34 @@ export function pointsInBox(projected, from, to) {
   );
 }
 
+const count = (n) => (Number.isFinite(n) ? n : null);
+
+// The map's own facts about a cluster, as the server sends them: exact
+// sizes and outcome mixes (the dots are a sample), last week's size, flags
+// (new, sorting, hidden, merged), the day it started, its failing parts,
+// the region of a behaviour, the lobes of a feeling and its links.
+function clusterFacts(cluster) {
+  return {
+    shortName: cluster.short_name || cluster.name || "Other",
+    size: count(cluster.size),
+    prevSize: count(cluster.prev_size),
+    share: count(cluster.share),
+    outcomeMix: cluster.outcome_mix ?? null,
+    flags: cluster.flags ?? {},
+    since: cluster.since ?? null,
+    // The halo's radius in the map's own units, as its failing parts'
+    // radii are given.
+    worldRadius: Number.isFinite(cluster.radius) ? cluster.radius : null,
+    lobes: cluster.lobes ?? [],
+    parts: cluster.parts ?? [],
+    region: cluster.region ?? null,
+    links: cluster.links ?? [],
+    neighbors: cluster.neighbors ?? [],
+    mergedInto: cluster.merged_into ?? null,
+    subtopics: cluster.subtopics ?? [],
+  };
+}
+
 // Live layouts carry actual server coordinates, unlike report assignments.
 // Translate and uniformly scale the entire cloud once per viewport. No
 // packing, per-cluster normalization, simulated depth or jitter is applied.
@@ -248,29 +329,42 @@ export function semanticCloud(
   basic = false,
   behaviours = [],
 ) {
+  // Every day the server sends is kept (14, both weeks), so the scrubber
+  // can move the week drawn; `days` is the window drawn first, ending on
+  // the last day, and `total` counts the dots in it. Dots the hub's filters
+  // leave out are kept apart (`faded`), to be drawn faded where they sit.
   const dates = payload?.meta?.days ?? [];
-  const keep = dates.slice(-days);
+  const first = new Set(dates.slice(-days));
   const seen = new Set();
+  const faded = new Map();
+  let total = 0;
   const byCluster = new Map();
   const actions = new Map(behaviours.map((item) => [item.id, item.name]));
   const groups = [];
+  // What the AI did is map-only: its groups have no topic page to open.
+  const lens = payload?.meta?.lens ?? null;
+  const pages = lens !== "did";
   for (const cluster of payload?.clusters ?? []) {
     if (!cluster.id || byCluster.has(cluster.id)) continue;
     const group = {
       spatial: true,
       topic: {
         id: cluster.id,
-        topic_id: cluster.topic_id ?? null,
+        topic_id: pages ? cluster.topic_id ?? null : null,
+        lens,
         name: cluster.name || "Other",
         chips: cluster.kind === "emerging" ? ["new"] : [],
         emerging: cluster.emerging ?? null,
         sampled: true,
         basic,
         kind: cluster.kind,
+        ...clusterFacts(cluster),
       },
+      // The server names colours data-1…data-8 (1 is violet, kept for new
+      // groups, and 8 grey, for Other); the palette counts from 0.
       index:
-        Number.isInteger(cluster.color_index) && cluster.color_index >= 0
-          ? cluster.color_index
+        Number.isInteger(cluster.color_index) && cluster.color_index >= 1
+          ? cluster.color_index - 1
           : groups.length,
       points: [],
       children: new Map(
@@ -287,14 +381,18 @@ export function semanticCloud(
       !g ||
       !p.id ||
       seen.has(p.id) ||
-      p.matches === false ||
       ![p.x, p.y, p.z].every(Number.isFinite)
     )
       continue;
     const day = dates[p.day];
-    if (!day || !keep.includes(day)) continue;
+    if (!day) continue;
     seen.add(p.id);
-    g.points.push({
+    let into = g.points;
+    if (p.matches === false) {
+      if (!faded.has(g.topic.id)) faded.set(g.topic.id, []);
+      into = faded.get(g.topic.id);
+    } else if (first.has(day)) total += 1;
+    into.push({
       id: p.id,
       source: g.topic,
       attrs: p.attrs ?? {},
@@ -303,6 +401,16 @@ export function semanticCloud(
       y: p.y,
       z: p.z,
       day,
+      // Its own date, as its card names it: its day of the 14 runs from
+      // the read's hour, so it can hold the end of the date before.
+      date: p.date || day,
+      // Placed by its neighbours since the nightly layout: drawn hollow.
+      placed: Boolean(p.placed),
+      lobeId: p.lobe_id ?? null,
+      sessions: count(p.sessions),
+      links: p.links ?? {},
+      feeling: p.feeling || null,
+      topicId: p.topic_id ?? null,
       label: p.summary || "",
       outcome:
         !basic &&
@@ -323,11 +431,22 @@ export function semanticCloud(
   }
   return {
     spatial: true,
-    groups: groups.filter((g) => g.points.length),
-    total: seen.size,
-    days: keep,
+    // A group the filters leave no dot of stays, to fade where it sits.
+    groups: groups.filter((g) => g.points.length || faded.has(g.topic.id)),
+    total,
+    days: dates,
+    window: Math.max(1, Math.min(dates.length, days)),
+    faded,
+    meta: payload?.meta ?? {},
+    lens: payload?.meta?.lens ?? null,
+    refreshedAt: payload?.refreshed_at ?? null,
+    // The layout drawn: a group's explain read is kept per layout.
+    layoutVersion: payload?.layout_version ?? null,
   };
 }
+
+// How far the islands' one scale is raised, at most, to hold their dots.
+const ISLAND_FIT_MAX = 2;
 
 function layoutCloud(groups, width, height) {
   const all = groups.flatMap((g) => g.points);
@@ -335,11 +454,20 @@ function layoutCloud(groups, width, height) {
     const values = all.map((p) => p[axis]);
     return (Math.min(...values) + Math.max(...values)) / 2;
   });
-  const dist = (p) =>
-    Math.hypot(p.x - center[0], p.y - center[1], p.z - center[2]);
-  const extent = Math.max(...all.map(dist)) || 1;
-  const factor = Math.max(1, Math.min(width - 40, height - 56) * 0.44) / extent;
-  return groups.map((g) => {
+  // One factor for every axis, the largest that fits the cloud's width and
+  // depth into the frame (a wide frame shows a wide map at full width).
+  const reach = (axis, i) => {
+    let most = 0;
+    for (const p of all) most = Math.max(most, Math.abs(p[axis] - center[i]));
+    return most || 1;
+  };
+  const wide = reach("x", 0);
+  const deep = reach("y", 1);
+  const factor = Math.max(
+    1 / wide,
+    Math.min((width * 0.44) / wide, (height * 0.38) / deep),
+  );
+  const laid = groups.map((g) => {
     const mean = (axis) =>
       g.points.reduce((s, p) => s + p[axis], 0) / g.points.length;
     const x = (mean("x") - center[0]) * factor,
@@ -352,14 +480,30 @@ function layoutCloud(groups, width, height) {
         ((p.y - center[1]) * factor - y) ** 2,
       0,
     );
-    return {
-      ...g,
-      x,
-      y,
-      z,
-      center,
-      factor,
-      radius: Math.max(8, Math.sqrt(r2 / g.points.length) * 1.25),
-    };
+    const spread = Math.sqrt(r2 / g.points.length) * 1.25;
+    return { ...g, x, y, z, center, factor, radius: spread };
   });
+  // A suggestion's island is as big as its share, on one scale for every
+  // island (the server's radius), so a bigger island always reads bigger;
+  // that scale is raised as far as the widest-spread island needs, so each
+  // ring still holds its dots.
+  const islands = laid.filter(
+    (g) => g.topic?.kind === "emerging" && g.topic?.worldRadius > 0,
+  );
+  // At most ISLAND_FIT_MAX, so one island's scattered dots can't blow up
+  // every ring.
+  const fit = Math.min(
+    ISLAND_FIT_MAX,
+    Math.max(
+      1,
+      ...islands.map((g) => g.radius / (g.topic.worldRadius * factor)),
+    ),
+  );
+  return laid.map((g) => ({
+    ...g,
+    radius: Math.max(
+      8,
+      islands.includes(g) ? g.topic.worldRadius * factor * fit : g.radius,
+    ),
+  }));
 }

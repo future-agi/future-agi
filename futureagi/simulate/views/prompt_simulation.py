@@ -353,6 +353,7 @@ class PromptSimulationListCreateView(APIView):
                                     ),
                                     model=eval_config_data.get("model", None),
                                     eval_group=eval_group,
+                                    kb_id_id=eval_config_data.get("kb_id") or None,
                                 )
                             except EvalTemplate.DoesNotExist:
                                 continue
@@ -724,6 +725,9 @@ class ExecutePromptSimulationView(APIView):
                         "status": result["status"],
                         "total_scenarios": result["total_scenarios"],
                         "total_calls": result["total_calls"],
+                        "skipped_dataset_row_count": result.get(
+                            "skipped_dataset_row_count", 0
+                        ),
                         "scenario_ids": final_scenario_ids,
                     }
                 )

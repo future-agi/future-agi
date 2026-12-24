@@ -1361,9 +1361,15 @@ function ConnectorDetailPanel({
       // pending when onSaved starts the saved connector's detail read.
       const { createConnector, updateConnector, authenticateConnector } =
         await import("../hooks/useFalconAPI");
-      const payload = { ...form };
-      // Don't send empty optional fields
-      if (!payload.api_key) delete payload.api_key;
+      const payload = { name: form.name, server_url: form.server_url };
+      // The connector API stores a token as a bearer credential; an empty
+      // field sends none, so a saved credential is kept.
+      const token = form.api_key.trim().replace(/^bearer\s+/i, "");
+      if (token) {
+        payload.auth_type = "bearer";
+        payload.auth_header_name = "Authorization";
+        payload.auth_header_value = token;
+      }
 
       let result;
       if (connector?.id) {

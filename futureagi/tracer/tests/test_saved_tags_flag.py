@@ -24,6 +24,7 @@ from clickhouse_driver.errors import ServerException
 from tracer.models.observation_span import ObservationSpan
 from tracer.serializers.observation_span import ObservationSpanSerializer
 from tracer.serializers.trace import TraceSerializer
+from tracer.services import trace_tags
 from tracer.services.clickhouse import filter_value_reads
 from tracer.services.clickhouse.query_builders.filters import ClickHouseFilterBuilder
 from tracer.services.clickhouse.v2 import physical_span_detail_reads, saved_tags_writer
@@ -40,9 +41,14 @@ from tracer.services.clickhouse.v2.saved_tags_flag import (
 )
 from tracer.services.clickhouse.v2.saved_tags_guard import clear_saved_tags_table_cache
 from tracer.services.clickhouse.v2.saved_tags_overlay import parse_ingested_tags
-from tracer.services.clickhouse.v2.saved_tags_writer import SavedTagsError
+from tracer.services.clickhouse.v2.saved_tags_writer import (
+    InvalidTagsError,
+    SavedTagsError,
+)
 from tracer.services.clickhouse.v2.span_reader import CHSpan, CHSpanReader, _ReadScope
 from tracer.services.clickhouse.v2.trace_detail_reads import read_saved_tags
+from tracer.services.public_query import service as public_service
+from tracer.services.public_query.builder import PublicObserveQueryBuilder
 from tracer.views import observation_span as span_views
 from tracer.views import shared_link as shared_link_views
 from tracer.views import trace as trace_views
@@ -591,3 +597,148 @@ def test_flag_on_refused_tags_are_400_and_write_nothing(
     trace.refresh_from_db()
     assert pg_span.tags == [] and trace.tags == []
     assert writes == []
+
+
+# ── the public API ────────────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def public_reads(monkeypatch):
+    """The public reads' statements: ``traces`` rows and, apart, saved rows."""
+    statements: list[str] = []
+
+    def execute(query, params, deadline=None):
+        statements.append(query)
+        if "saved_tags" in query:
+            return [
+                {
+                    "entity_id": "edited",
+                    "latest_tags": '[{"name": "vip", "color": "#abc"}, "x"]',
+                },
+                {"entity_id": "cleared", "latest_tags": "[]"},
+            ]
+        return [
+            {"trace_id": trace_id, "tags": '["ingested"]'}
+            for trace_id in ("edited", "cleared", "untouched")
+        ]
+
+    monkeypatch.setattr(public_service, "_execute", execute)
+    return statements
+
+
+def _public_tags(entity):
+    builder = PublicObserveQueryBuilder(project_id=PROJECT)
+    ids = ("edited", "cleared", "untouched")
+    if entity == "trace":
+        rows = [{"trace_id": trace_id} for trace_id in ids]
+        tags = public_service._trace_tags(builder, rows, ("tags",))
+        return {trace_id: public_service._tags(tags[trace_id]) for trace_id in ids}
+    rows = [{"id": span_id, "tags": '["ingested"]'} for span_id in ids]
+    rows = public_service._with_saved_run_tags(builder, rows, ("tags",))
+    return {row["id"]: public_service._tags(row["tags"]) for row in rows}
+
+
+@pytest.mark.parametrize("entity", ["trace", "span"])
+def test_public_reads_show_the_names_of_the_saved_tags(flag_on, public_reads, entity):
+    assert _public_tags(entity) == {
+        "edited": ["vip", "x"],
+        "cleared": [],
+        "untouched": ["ingested"],
+    }
+
+
+@pytest.mark.parametrize("entity", ["trace", "span"])
+def test_public_reads_send_no_saved_tags_sql_with_the_flag_off(
+    flag_off, public_reads, entity
+):
+    assert set(map(tuple, _public_tags(entity).values())) == {("ingested",)}
+    assert not any("saved_tags" in statement for statement in public_reads)
+
+
+@pytest.fixture
+def saved_store(monkeypatch):
+    """The saved rows ``tag_traces`` starts from, and the batches it writes."""
+    store = SimpleNamespace(saved={}, batches=[], write_error=None)
+
+    def write(**kwargs):
+        if store.write_error is not None:
+            raise store.write_error
+        store.batches.append(kwargs)
+
+    monkeypatch.setattr(
+        trace_tags,
+        "_saved_trace_tags",
+        lambda project_id, ids: {i: store.saved[i] for i in ids if i in store.saved},
+    )
+    monkeypatch.setattr(trace_tags, "write_saved_tags_batch", write)
+    return store
+
+
+@pytest.mark.django_db
+def test_public_tag_edit_starts_from_the_saved_tags_and_is_saved(
+    flag_on, project, trace, saved_store
+):
+    trace_id = str(trace.id)
+    vip = {"name": "vip", "color": "#abc"}
+    saved_store.saved[trace_id] = [vip]
+
+    result = trace_tags.tag_traces(
+        project, [trace_id], add=["billing"], remove=[], updated_by="user-1"
+    )
+
+    assert result.updated == [trace_id]
+    trace.refresh_from_db()
+    assert trace.tags == [vip, "billing"]
+    [batch] = saved_store.batches
+    assert batch["entity_type"] == "trace"
+    assert batch["tags_by_entity"] == {trace_id: [vip, "billing"]}
+    assert batch["updated_by"] == "user-1"
+
+
+@pytest.mark.django_db
+def test_public_tag_edit_that_cannot_be_saved_fails_and_changes_nothing(
+    flag_on, project, trace, saved_store
+):
+    saved_store.write_error = SavedTagsError("saved tags could not be written")
+
+    result = trace_tags.tag_traces(project, [str(trace.id)], add=["lost"], remove=[])
+
+    assert result.failed == [str(trace.id)] and result.updated == []
+    trace.refresh_from_db()
+    assert trace.tags == []
+
+
+@pytest.mark.django_db
+def test_public_tag_edit_does_not_start_from_an_unread_saved_row(
+    flag_on, project, trace, monkeypatch
+):
+    analytics = MagicMock()
+    analytics.execute_ch_query.side_effect = ServerException("memory", code=241)
+    monkeypatch.setattr(trace_tags, "V2AnalyticsQueryService", lambda: analytics)
+
+    result = trace_tags.tag_traces(project, [str(trace.id)], add=["x"], remove=[])
+
+    assert result.failed == [str(trace.id)]
+    trace.refresh_from_db()
+    assert trace.tags == []
+
+
+def test_public_tag_edit_refuses_a_name_the_saved_tags_refuse(flag_on, saved_store):
+    with pytest.raises(InvalidTagsError):
+        trace_tags.tag_traces(MagicMock(), [TRACE], add=["x" * 101], remove=[])
+    assert saved_store.batches == []
+
+
+@pytest.mark.django_db
+def test_public_tag_edit_is_postgres_only_with_the_flag_off(
+    flag_off, project, trace, monkeypatch
+):
+    for name in ("V2AnalyticsQueryService", "write_saved_tags_batch"):
+        monkeypatch.setattr(trace_tags, name, MagicMock(side_effect=AssertionError))
+
+    long_name = "x" * 101
+    result = trace_tags.tag_traces(project, [str(trace.id)], add=[long_name], remove=[])
+
+    assert result.updated == [str(trace.id)]
+    trace.refresh_from_db()
+    assert trace.tags == [long_name]

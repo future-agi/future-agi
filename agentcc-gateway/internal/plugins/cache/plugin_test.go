@@ -462,7 +462,7 @@ func TestBuildCacheKey_ResponseShapeAffectsKey(t *testing.T) {
 
 func newTestSemanticPlugin() (*Plugin, *cache.Store, *cache.SemanticStore) {
 	store := cache.NewStore(1000)
-	sem := cache.NewSemanticStore(0.8, 256, 1000)
+	sem := cache.NewSemanticStore(1000)
 	p := NewFromStore(store, 5*time.Minute)
 	p.SetSemanticStoreFromConcrete(sem)
 	return p, store, sem
@@ -480,10 +480,10 @@ func TestPlugin_SemanticCacheHit(t *testing.T) {
 	p.ProcessResponse(context.Background(), rc1)
 	rc1.Release()
 
-	// Query with a similar prompt — should hit semantic cache.
+	// The same words written another way — should hit semantic cache.
 	rc2 := models.AcquireRequestContext()
 	defer rc2.Release()
-	rc2.Request = makeReq("gpt-4o", "what is the capital of france?")
+	rc2.Request = makeReq("gpt-4o", "What is the capital of France.")
 	rc2.Model = "gpt-4o"
 
 	result := p.ProcessRequest(context.Background(), rc2)
@@ -496,8 +496,8 @@ func TestPlugin_SemanticCacheHit(t *testing.T) {
 	if rc2.Response == nil || rc2.Response.ID != "france-resp" {
 		t.Error("should return semantically cached response")
 	}
-	if rc2.Metadata["cache_similarity"] == "" {
-		t.Error("cache_similarity should be set")
+	if got := rc2.Metadata["cache_similarity"]; got != "1.0000" {
+		t.Errorf("cache_similarity = %q, want 1.0000", got)
 	}
 }
 
@@ -513,15 +513,15 @@ func TestPlugin_SemanticCacheMiss(t *testing.T) {
 	p.ProcessResponse(context.Background(), rc1)
 	rc1.Release()
 
-	// Query with a very different prompt — should miss.
+	// Another question, one word apart — should miss.
 	rc2 := models.AcquireRequestContext()
 	defer rc2.Release()
-	rc2.Request = makeReq("gpt-4o", "explain quantum computing in detail with examples of entanglement")
+	rc2.Request = makeReq("gpt-4o", "what is the capital of Spain")
 	rc2.Model = "gpt-4o"
 
 	result := p.ProcessRequest(context.Background(), rc2)
 	if result.Action != pipeline.Continue {
-		t.Error("dissimilar prompt should miss semantic cache")
+		t.Error("another question should miss semantic cache")
 	}
 	if rc2.Metadata["cache_status"] != "miss" {
 		t.Errorf("cache_status = %q, want 'miss'", rc2.Metadata["cache_status"])

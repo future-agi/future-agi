@@ -7,7 +7,9 @@ import (
 
 	authpkg "github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/routing/eligibility"
+	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
 // Request metadata keys holding the presented key's ACL, written by
@@ -51,6 +53,20 @@ func (h *Handlers) keyProviderACL(rc *models.RequestContext) *models.APIError {
 		return nil
 	}
 	return errKeyProviderDenied(rc.Provider)
+}
+
+// admitRoute is the check of an endpoint that resolves a provider without
+// chat's routing, made once p, the instance to call on rc.Provider with
+// model, is final: the key's rules on the routed model and the provider, then
+// the org's on the provider.
+func (h *Handlers) admitRoute(rc *models.RequestContext, orgCfg *tenant.OrgConfig, model string, p providers.Provider) *models.APIError {
+	if apiErr := h.routedModelACL(rc); apiErr != nil {
+		return apiErr
+	}
+	if apiErr := h.keyProviderACL(rc); apiErr != nil {
+		return apiErr
+	}
+	return h.orgPolicyRefusal(rc, orgCfg, rc.Provider, model, p)
 }
 
 // keyAccessGroups is chat's first routing step (resolveRoute step 1) for an

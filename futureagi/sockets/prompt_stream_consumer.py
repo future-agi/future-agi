@@ -1,5 +1,4 @@
 import asyncio
-import uuid
 from urllib.parse import parse_qs
 from uuid import uuid4
 
@@ -15,7 +14,8 @@ from model_hub.utils.async_improve_prompt_runner import improve_prompt_async
 from model_hub.utils.async_prompt_runner import run_template_async
 from model_hub.utils.websocket_direct_manager import WebSocketDirectManager
 from model_hub.views.prompt_template import replace_ids_with_column_name_async
-from sockets.membership import user_socket_group
+from sockets.direct_prompt_job import DirectPromptJob
+from sockets.membership import MEMBERSHIP_CLOSE_CODE, user_socket_group
 from sockets.no_workspace import (
     mark_socket,
     refuse_marked_socket,
@@ -43,10 +43,10 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
     """Workbench WS consumer.
 
     Access model: the workspace (from ``?workspace_id=<uuid>`` query param) is
-    the single source of truth for what org the caller is acting on. Every
-    execute / stop path resolves ``(workspace, org)`` from that query param
-    per-frame and gates on ``user.can_access_workspace(workspace)``. Nothing
-    about the connect-time membership set is used (root of TH-5944).
+    the source of truth for what org the caller is acting on. Direct prompt
+    jobs pin that workspace at admission and revalidate it until settled,
+    including after disconnect. Their stop tokens belong to this socket;
+    template execution and its stop protocol are independent.
 
     No per-consumer ``organization_id`` is mutated across concurrent async
     tasks; each frame derives ``org_id`` locally and passes it as an explicit
@@ -61,6 +61,7 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
         self._guard = SamlSocketGuard(self)
         self._tasks = set()
         self._active_runs: dict[tuple[str, ...], set[asyncio.Task]] = {}
+        self._direct_jobs: dict[str, DirectPromptJob] = {}
 
     async def connect(self):
         self.user = self.scope.get("user")
@@ -79,8 +80,10 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
         if await refuse_marked_socket(self):
             return
 
-        # The per-user group lets a logout or password reset close this socket
-        # while it is idle.
+        # The per-user group lets a logout, password reset, or membership change
+        # close this socket or recheck live jobs promptly. An unavailable channel
+        # layer must not disable local template/direct delivery; the watchdog and
+        # frame checks re-read membership independently of notifications.
         if getattr(self, "channel_layer", None) is not None:
             try:
                 group = user_socket_group(self.user.id)
@@ -100,6 +103,43 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
 
     async def send_json(self, content, close=False):
         if not await self._guard.ensure_live(inbound=False):
+            if (
+                self._guard.pending
+                and isinstance(content, dict)
+                and (content.get("generation_id") or content.get("improve_id"))
+                and (
+                    content.get("status") in ("completed", "error", "stopped")
+                    or content.get("type") == "error"
+                )
+            ):
+                await self.close(code=1013)
+            return
+        # The session check can await. Recheck the local delivery decision
+        # before handing an already-built prompt frame to the transport.
+        job_id = (
+            (content.get("generation_id") or content.get("improve_id"))
+            if isinstance(content, dict)
+            else None
+        )
+        job = self._direct_jobs.get(job_id) if isinstance(job_id, str) else None
+        if (
+            job
+            and job.attached
+            and not job.denied
+            and not await job.ensure_live(count_frame=False)
+        ):
+            raise asyncio.CancelledError
+        if job and (
+            not job.attached
+            or (job.denied and content.get("code") != "prompt_job_denied")
+        ):
+            return
+        if (
+            job
+            and job.stop_requested
+            and content.get("status") not in ("stopped", "error")
+            and content.get("type") != "error"
+        ):
             return
         try:
             await super().send_json(content, close=close)
@@ -108,22 +148,16 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
                 f"Failed to send WebSocket message (connection likely closed): {e}"
             )
 
-    async def membership_changed(self, event):
-        """Recheck the sign-in now; the user's sessions may have ended.
-
-        This socket is not bound to an organization, so the event's
-        ``organization_id`` does not matter here.
-        """
-
-        self._guard.expire()
-        await self._guard.ensure_token_live()
-
     async def disconnect(self, close_code):
         self._guard.stop()
+        for job in tuple(self._direct_jobs.values()):
+            job.attached = False
+        if self._guard.revoked:
+            await self._on_saml_revoked()
         logger.info(
             f"PromptStream connection closed: session={self.session_uuid}, code={close_code}"
         )
-        if self.user_group_name:
+        if self.user_group_name and getattr(self, "channel_layer", None) is not None:
             try:
                 await self.channel_layer.group_discard(
                     self.user_group_name, self.channel_name
@@ -139,6 +173,22 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
         if self._guard.revoked:
             for task in tuple(self._tasks):
                 task.cancel()
+
+    async def _on_saml_revoked(self):
+        for job in tuple(self._direct_jobs.values()):
+            if not job.denied:
+                job.denied = True
+                if job.started and job.task and not (job.outcome or job.stop_requested):
+                    job.task.cancel()
+
+    async def membership_changed(self, event):
+        """Recheck the sign-in and live direct jobs when membership or session state changes."""
+        self._guard.expire()
+        await self._guard.ensure_token_live()
+        for job in tuple(self._direct_jobs.values()):
+            org = event.get("organization_id")
+            if org is None or str(org) == str(job.org_id):
+                await job.ensure_live(force=True)
 
     async def receive_json(self, content):
         if not await self._guard.ensure_live(inbound=True):
@@ -276,11 +326,7 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
         run_key,
         authorize_target=None,
     ):
-        """Shared body for the three stop_* handlers.
-
-        Verifies workspace access (and optional target-resource authorization)
-        before writing any stop flag or acknowledging success.
-        """
+        """Legacy template stop: verify workspace/target access and active run before stopping."""
         gate = self._access_gate()
         if hasattr(gate, "resolve"):
             result = await gate.resolve(require_write=False)
@@ -323,7 +369,7 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
     async def _execute_with_org(
         self, *, correlation, log_context, failure_message, run, resolved=None
     ):
-        """Shared scaffold for the three execute_*_async methods.
+        """Workspace-gated execution scaffold for legacy template runs.
 
         Resolves ``(workspace, org_id)`` via the single access gate, then
         awaits ``run(workspace, org_id)`` — a closure supplying the
@@ -511,168 +557,154 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
             ),
         )
 
-    # ------------------------------------------------------------------
-    # improve_prompt
-    # ------------------------------------------------------------------
-
-    async def handle_improve_prompt(self, content):
-        existing_prompt = content.get("existing_prompt")
-        improvement_requirements = content.get("improvement_requirements", "")
-
-        if not existing_prompt:
-            await self._send_ws_error("Existing Prompt is required")
-            return
-        if not improvement_requirements:
-            await self._send_ws_error("Improvement Requirements are required")
-            return
-
-        improve_id = f"improve_{uuid.uuid4()}"
-        workspace, org_id = await self._resolve_workspace_and_org(
-            correlation={"improve_id": improve_id}
+    @database_sync_to_async
+    def _renew_workspace(self, user_id, workspace_id, org_id):
+        # Re-read the principal as well as the pinned workspace. Never renew
+        # against a newly selected workspace or a cached membership decision.
+        user = User.objects.filter(id=user_id, is_active=True).first()
+        workspace = (
+            Workspace.objects.select_related("organization")
+            .filter(id=workspace_id, organization_id=org_id, is_active=True)
+            .first()
         )
+        return bool(user and workspace and user.can_access_workspace(workspace))
+
+    async def _start_direct(self, kind, payload, runner):
+        key = "generation_id" if kind == "generate" else "improve_id"
+        job_id = f"{kind}_{uuid4()}"
+        correlation = {key: job_id}
+        try:
+            workspace, org = await self._resolve_workspace_and_org(
+                correlation=correlation
+            )
+        except Exception:
+            logger.exception("prompt_job_admission_failed")
+            await self._send_ws_error("Prompt job unavailable", correlation=correlation)
+            await self.close(code=1013)
+            return
         if workspace is None:
             return
-        payload = {
-            "original_prompt": existing_prompt,
-            "improvement_suggestions": improvement_requirements,
-            "improve_id": improve_id,
-            "user_id": str(self.user.id),
-            "mixpanel_uid": None,
-        }
-
-        await self.send_json(
-            {
-                "type": "execution_started",
-                "improve_id": improve_id,
-                "session_uuid": self.session_uuid,
-            }
-        )
-        self._track_run(
-            ("improve", str(improve_id)),
-            self.execute_improve_prompt_async(
-                payload, improve_id, resolved=(workspace, org_id)
-            ),
-        )
-
-    async def execute_improve_prompt_async(self, content, improve_id, *, resolved=None):
-        correlation = {"improve_id": improve_id}
-
-        async def run(workspace, org_id):
+        if kind == "improve":
             try:
                 await database_sync_to_async(check_ee_feature)(
                     EEFeature.OPTIMIZATION,
-                    org_id=str(org_id) if org_id is not None else None,
+                    org_id=str(org) if org is not None else None,
                 )
             except FeatureUnavailable as exc:
                 await self._send_ws_error(str(exc.detail), correlation=correlation)
                 await self.close(code=WS_CLOSE_CODE_PERMISSION_DENIED)
                 return
-
-            # Column IDs resolve within the resolved workspace and organization.
-            original_prompt = await replace_ids_with_column_name_async(
-                content.get("original_prompt", ""), workspace, org_id
-            )
-            await improve_prompt_async(
-                original_prompt=original_prompt,
-                improvement_suggestions=content.get("improvement_suggestions", ""),
-                examples=content.get("examples", ""),
-                improve_id=improve_id,
-                organization_id=org_id,
-                user_id=content.get("user_id"),
-                uid=content.get("mixpanel_uid"),
-                workspace=workspace,
-                ws_manager=self._make_ws_manager(org_id),
-            )
-
-        await self._execute_with_org(
-            correlation=correlation,
-            log_context="execute_improve_prompt_async failed",
-            failure_message="Improve failed. Please retry.",
-            run=run,
-            resolved=resolved,
-        )
-
-    async def handle_stop_improve_prompt(self, content):
-        improve_id = content.get("improve_id")
-        if not improve_id:
-            await self._send_ws_error("improve_id is required")
+        if self.session_uuid is None:
+            await self.close(code=1013)
             return
-        await self._handle_stop(
-            action_name="stop improve",
-            apply_stop=lambda mgr: mgr.set_stop_improve_prompt(improve_id),
-            correlation={"improve_id": improve_id},
-            run_key=("improve", str(improve_id)),
-        )
+        ws_id = workspace.id
+        user_id = self.user.id
 
-    # ------------------------------------------------------------------
-    # generate_prompt
-    # ------------------------------------------------------------------
+        async def denied():
+            if job.attached:
+                await self._send_ws_error(
+                    "You no longer have access to this workspace.",
+                    correlation={**correlation, "code": "prompt_job_denied"},
+                )
+                await self.close(code=MEMBERSHIP_CLOSE_CODE)
+
+        async def renew_grant():
+            await self._guard.validate_job_credential()
+            return await self._renew_workspace(user_id, ws_id, org)
+
+        job = DirectPromptJob(
+            kind,
+            job_id,
+            ws_id,
+            org,
+            self.session_uuid,
+            renew_grant,
+            denied,
+        )
+        manager = self._make_ws_manager(org)
+        manager.direct_job = job
+        self._direct_jobs[job_id] = job
+
+        async def run():
+            watch = asyncio.create_task(job.watch())
+            try:
+                if not await job.ensure_live(force=True):
+                    return
+                if kind == "improve":
+                    payload[
+                        "original_prompt"
+                    ] = await replace_ids_with_column_name_async(
+                        payload["original_prompt"], workspace, org
+                    )
+                if job.denied:
+                    return
+                await runner(
+                    **payload,
+                    **correlation,
+                    organization_id=org,
+                    user_id=str(user_id),
+                    uid=None,
+                    workspace=workspace,
+                    ws_manager=manager,
+                )
+            except Exception:
+                logger.exception("prompt_job_runner_failed", job_id=job_id)
+                if not (job.denied or job.outcome) and job.attached:
+                    await self._send_ws_error(
+                        "Prompt run failed. Please retry.", correlation=correlation
+                    )
+            finally:
+                if job.denial_source is not watch:
+                    watch.cancel()
+                await asyncio.gather(watch, return_exceptions=True)
+
+        job.task = asyncio.create_task(run())
+
+        def forget(_):
+            self._direct_jobs.pop(job_id, None)
+
+        job.task.add_done_callback(forget)
+
+    async def handle_improve_prompt(self, content):
+        prompt = content.get("existing_prompt")
+        requirements = content.get("improvement_requirements")
+        if not isinstance(prompt, str) or not prompt.strip():
+            await self._send_ws_error("Existing Prompt is required")
+            return
+        if not isinstance(requirements, str) or not requirements.strip():
+            await self._send_ws_error("Improvement Requirements are required")
+            return
+        await self._start_direct(
+            "improve",
+            {
+                "original_prompt": prompt,
+                "improvement_suggestions": requirements,
+                "examples": "",
+            },
+            improve_prompt_async,
+        )
 
     async def handle_generate_prompt(self, content):
         statement = content.get("statement")
-        if not statement:
+        if not isinstance(statement, str) or not statement.strip():
             await self._send_ws_error("Statement is required")
             return
-
-        generation_id = f"generate_{uuid.uuid4()}"
-        workspace, org_id = await self._resolve_workspace_and_org(
-            correlation={"generation_id": generation_id}
+        await self._start_direct(
+            "generate", {"description": statement}, generate_prompt_async
         )
-        if workspace is None:
+
+    async def _stop_direct(self, kind, job_id, field):
+        if not isinstance(job_id, str) or not job_id:
+            await self._send_ws_error(f"{field} is required")
             return
-        payload = {
-            "description": statement,
-            "generation_id": generation_id,
-            "user_id": str(self.user.id),
-            "mixpanel_uid": None,
-        }
-
-        await self.send_json(
-            {
-                "type": "execution_started",
-                "generation_id": generation_id,
-                "session_uuid": self.session_uuid,
-            }
-        )
-        self._track_run(
-            ("generate", str(generation_id)),
-            self.execute_generate_prompt_async(
-                payload, generation_id, resolved=(workspace, org_id)
-            ),
-        )
-
-    async def execute_generate_prompt_async(
-        self, content, generation_id, *, resolved=None
-    ):
-        correlation = {"generation_id": generation_id}
-
-        async def run(workspace, org_id):
-            await generate_prompt_async(
-                description=content.get("description", ""),
-                generation_id=generation_id,
-                organization_id=org_id,
-                user_id=content.get("user_id"),
-                uid=content.get("mixpanel_uid"),
-                workspace=workspace,
-                ws_manager=self._make_ws_manager(org_id),
-            )
-
-        await self._execute_with_org(
-            correlation=correlation,
-            log_context="execute_generate_prompt_async failed",
-            failure_message="Generate failed. Please retry.",
-            run=run,
-            resolved=resolved,
-        )
+        job = self._direct_jobs.get(job_id)
+        if job and job.kind == kind and job.attached:
+            job.request_stop()
 
     async def handle_stop_generate_prompt(self, content):
-        generation_id = content.get("generation_id")
-        if not generation_id:
-            await self._send_ws_error("generation_id is required")
-            return
-        await self._handle_stop(
-            action_name="stop generate",
-            apply_stop=lambda mgr: mgr.set_stop_generate_prompt(generation_id),
-            correlation={"generation_id": generation_id},
-            run_key=("generate", str(generation_id)),
+        await self._stop_direct(
+            "generate", content.get("generation_id"), "generation_id"
         )
+
+    async def handle_stop_improve_prompt(self, content):
+        await self._stop_direct("improve", content.get("improve_id"), "improve_id")

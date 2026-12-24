@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"runtime/debug"
 	"slices"
 	"sort"
 	"strings"
@@ -16,6 +17,12 @@ import (
 
 // ProviderFunc is the function that calls the LLM provider.
 type ProviderFunc func(ctx context.Context, rc *models.RequestContext) error
+
+// RequestCommit commits request-side state once every pre-plugin has admitted
+// the request and immediately before the provider call. See
+// ProcessWithRequestCommit and ProcessWithCommits. The error it returns stops
+// provider dispatch and is written to the caller as it is.
+type RequestCommit func(ctx context.Context, rc *models.RequestContext) *models.APIError
 
 // ResponseCommit makes a response durable once the response-side checks have
 // accepted it, for example by storing it for later retrieval. See
@@ -53,7 +60,8 @@ func validateGuardrailPolicyHeader(rc *models.RequestContext) *models.APIError {
 //     Continue with no side effects) are detected: plugins with Priority >= 500
 //     that don't do pre-request work skip the pre-request call entirely.
 type Engine struct {
-	plugins []Plugin
+	plugins   []Plugin
+	preCommit []Plugin // Run sequentially after all pre-plugins admit the request
 
 	// Partitioned post-plugin lists for parallel execution.
 	postSequential []Plugin // Must run sequentially (write shared state)
@@ -75,12 +83,17 @@ func NewEngine(plugins ...Plugin) *Engine {
 	}
 	slog.Info("pipeline initialized", "plugins", names)
 
-	// Partition post-plugins into sequential, publishing and parallel groups.
+	// Partition post-plugins into sequential, publishing and parallel groups,
+	// and collect plugins with a request-side commit step in priority order.
+	var preCom []Plugin
 	var seq, pub, par []Plugin
 	for _, p := range sorted {
+		if _, ok := p.(PreCommit); ok {
+			preCom = append(preCom, p)
+		}
 		if pc, ok := p.(PostCommit); ok && pc.IsPostCommit() {
 			pub = append(pub, p)
-		} else if pp, ok := p.(PostParallel); ok && pp.IsPostParallel() {
+		} else if isObserver(p) {
 			par = append(par, p)
 		} else {
 			seq = append(seq, p)
@@ -101,15 +114,30 @@ func NewEngine(plugins ...Plugin) *Engine {
 
 	return &Engine{
 		plugins:        sorted,
+		preCommit:      preCom,
 		postSequential: seq,
 		postCommit:     pub,
 		postParallel:   par,
 	}
 }
 
-// Process executes the plugin pipeline: pre-plugins → provider call → post-plugins.
+// isObserver reports whether p only reads the request (PostParallel).
+func isObserver(p Plugin) bool {
+	pp, ok := p.(PostParallel)
+	return ok && pp.IsPostParallel()
+}
+
+// Process executes the plugin pipeline: pre-plugins → request commit → provider call → post-plugins.
 func (e *Engine) Process(ctx context.Context, rc *models.RequestContext, providerCall ProviderFunc) error {
-	return e.process(ctx, rc, providerCall, nil)
+	return e.process(ctx, rc, providerCall, nil, nil)
+}
+
+// ProcessWithRequestCommit is Process with a handler-supplied request commit
+// that runs at most once, after every pre-plugin and PreCommit plugin has
+// admitted the request and immediately before the provider call. A commit
+// failure prevents provider dispatch, runs post-plugins, and returns the error.
+func (e *Engine) ProcessWithRequestCommit(ctx context.Context, rc *models.RequestContext, providerCall ProviderFunc, commit RequestCommit) error {
+	return e.process(ctx, rc, providerCall, commit, nil)
 }
 
 // ProcessWithResponseCommit is Process for a handler that makes the response
@@ -124,10 +152,16 @@ func (e *Engine) Process(ctx context.Context, rc *models.RequestContext, provide
 // A refused, short-circuited or streamed request has no accepted response
 // here, so commit does not run for it.
 func (e *Engine) ProcessWithResponseCommit(ctx context.Context, rc *models.RequestContext, providerCall ProviderFunc, commit ResponseCommit) error {
-	return e.process(ctx, rc, providerCall, commit)
+	return e.process(ctx, rc, providerCall, nil, commit)
 }
 
-func (e *Engine) process(ctx context.Context, rc *models.RequestContext, providerCall ProviderFunc, commit ResponseCommit) error {
+// ProcessWithCommits runs both a request-side commit (before provider dispatch)
+// and a response-side commit (after sequential post-plugins accept the answer).
+func (e *Engine) ProcessWithCommits(ctx context.Context, rc *models.RequestContext, providerCall ProviderFunc, reqCommit RequestCommit, respCommit ResponseCommit) error {
+	return e.process(ctx, rc, providerCall, reqCommit, respCommit)
+}
+
+func (e *Engine) process(ctx context.Context, rc *models.RequestContext, providerCall ProviderFunc, reqCommit RequestCommit, commit ResponseCommit) error {
 	// Admission ends before all pre-plugins (including rate consumption and
 	// credit reserve), upstream dispatch, and post-plugin settlement/export.
 	if rc.Flags.AdmissionDryRun != nil {
@@ -152,6 +186,12 @@ func (e *Engine) process(ctx context.Context, rc *models.RequestContext, provide
 				e.RunPostPlugins(ctx, rc)
 				return err
 			}
+		}
+		// A caller let in after its time ran out gets the timeout below. A
+		// plugin from here on would refuse it for a body it cannot read in time.
+		// The observers still see the request: the trace starts its span here.
+		if p.Priority() >= guardrailPolicyPriority && ctx.Err() != nil && !isObserver(p) {
+			continue
 		}
 		if p.Name() == "guardrails" {
 			guardrailPolicyChecked = true
@@ -274,9 +314,57 @@ func (e *Engine) process(ctx context.Context, rc *models.RequestContext, provide
 
 	// Provider call
 	if err := ctx.Err(); err != nil {
-		rc.Flags.Timeout = true
+		ended := models.ErrEndedBeforeCall(ctx)
+		if models.ShutdownError(ctx, err) != nil {
+			rc.AddError(ended)
+		} else {
+			rc.Flags.Timeout = true
+		}
 		e.RunPostPlugins(ctx, rc)
-		return models.ErrRequestTimeout("request timed out before provider call")
+		return ended
+	}
+
+	// Request-side commit step: runs only after all pre-plugins admit the
+	// request and before provider dispatch.
+	for _, p := range e.preCommit {
+		start := time.Now()
+		result := p.(PreCommit).CommitRequest(pluginCtx, rc)
+		elapsed := time.Since(start)
+		rc.RecordTiming("pre_commit_"+p.Name(), elapsed)
+
+		if result.Error != nil {
+			slog.Warn("pre-commit plugin error, short-circuiting",
+				"plugin", p.Name(),
+				"error", rc.RedactForLog(result.Error.Message),
+				"request_id", rc.RequestID,
+				"elapsed", elapsed,
+			)
+			rc.Flags.ShortCircuited = true
+			rc.AddError(result.Error)
+			e.RunPostPlugins(ctx, rc)
+			return result.Error
+		}
+		if result.Action == ShortCircuit {
+			rc.Flags.ShortCircuited = true
+			if result.Response != nil {
+				rc.Response = result.Response
+			}
+			if err := e.RunPostPlugins(ctx, rc); err != nil {
+				return err
+			}
+			return nil
+		}
+	}
+	if reqCommit != nil {
+		start := time.Now()
+		err := reqCommit(ctx, rc)
+		rc.RecordTiming("pre_commit", time.Since(start))
+		if err != nil {
+			rc.Flags.ShortCircuited = true
+			rc.AddError(err)
+			e.RunPostPlugins(ctx, rc)
+			return err
+		}
 	}
 
 	start := time.Now()
@@ -285,6 +373,9 @@ func (e *Engine) process(ctx context.Context, rc *models.RequestContext, provide
 	if err := providerCall(models.WithDispatchTrace(ctx), rc); err != nil {
 		providerElapsed := time.Since(start)
 		rc.RecordTiming("provider", providerElapsed)
+		if cut := models.ShutdownError(ctx, err); cut != nil {
+			err = cut
+		}
 		rc.AddError(err)
 		slog.Warn("provider call failed",
 			"request_id", rc.RequestID,
@@ -531,6 +622,15 @@ func (e *Engine) runPostPlugins(ctx context.Context, rc *models.RequestContext, 
 	ctx = models.WithRequestContext(ctx, rc)
 
 	isCacheHit := rc.Flags.CacheHit || (rc.Flags.ShortCircuited && strings.HasPrefix(rc.Metadata["cache_status"], "hit"))
+	if rc.Response != nil || rc.EmbeddingResponse != nil || rc.ImageResponse != nil ||
+		rc.TranscriptionResp != nil || rc.TranslationResp != nil || rc.RerankResponse != nil ||
+		rc.SearchResponse != nil || rc.OCRResponse != nil || rc.DecisionResponse != nil {
+		rc.Flags.ResponsePayloadObserved = true
+	}
+	// Snapshot provider counters before any policy can withdraw a response.
+	if !isCacheHit {
+		rc.CaptureProviderUsage()
+	}
 	var blocked *models.APIError
 
 	// Phase 1: Sequential post-plugins (e.g., cost → credits dependency chain).
@@ -579,6 +679,10 @@ func (e *Engine) runPostPlugins(ctx context.Context, rc *models.RequestContext, 
 	// race detector fires on read-versus-write regardless of which side holds a
 	// mutex. So each goroutine times itself into its own slot, and the timings
 	// are recorded once the window has closed and execution is serial again.
+	//
+	// The HTTP server's panic recovery does not cover these goroutines, so each
+	// recovers its own plugin: an observer that panics loses its own record of
+	// the request and nothing else.
 	if len(e.postParallel) == 0 {
 		return blocked
 	}
@@ -600,6 +704,16 @@ func (e *Engine) runPostPlugins(ctx context.Context, rc *models.RequestContext, 
 		wg.Add(1)
 		go func(slot int, plug Plugin) {
 			defer wg.Done()
+			defer func() {
+				if r := recover(); r != nil {
+					slog.Error("post-plugin panic",
+						"plugin", plug.Name(),
+						"panic", r,
+						"stack", string(debug.Stack()),
+						"request_id", rc.RequestID,
+					)
+				}
+			}()
 
 			start := time.Now()
 			result := plug.ProcessResponse(ctx, rc)
@@ -673,6 +787,7 @@ func (e *Engine) publish(ctx context.Context, rc *models.RequestContext, isCache
 	}
 	return blocked
 }
+
 // PluginCount returns the number of registered plugins.
 func (e *Engine) PluginCount() int {
 	return len(e.plugins)
@@ -698,6 +813,30 @@ type ModelAdmission interface {
 // a resolved provider ID after the initial pre-plugin pass.
 type ProviderAdmission interface {
 	AdmitProvider(ctx context.Context, rc *models.RequestContext, provider string) *models.APIError
+}
+
+// AttemptHold is an optional interface implemented by plugins that hold a
+// request's cost while it is in flight, to hold that of the attempt about to be
+// sent, which can cost more than the one before it.
+type AttemptHold interface {
+	HoldAttempt(ctx context.Context, rc *models.RequestContext, kind models.AttemptKind, provider, model string) *models.APIError
+}
+
+// HoldAttempt runs the AttemptHold plugins for an attempt of kind, for model
+// on provider (an empty model is the one the request names), and returns the
+// first refusal.
+func (e *Engine) HoldAttempt(ctx context.Context, rc *models.RequestContext, kind models.AttemptKind, provider, model string) *models.APIError {
+	if e == nil {
+		return nil
+	}
+	for _, p := range e.plugins {
+		if hold, ok := p.(AttemptHold); ok {
+			if err := hold.HoldAttempt(ctx, rc, kind, provider, model); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // AdmitModel runs the ModelAdmission checks for model, in priority order, and

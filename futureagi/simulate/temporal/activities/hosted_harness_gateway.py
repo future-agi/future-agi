@@ -130,7 +130,10 @@ async def recover_or_release_hosted_harness_launch(
     from django.db import transaction
 
     from simulate.models import HostedHarnessAttempt, HostedHarnessJob, SandboxSlot
-    from simulate.services.hosted_harness import TERMINAL_JOB_STATES
+    from simulate.services.hosted_harness import (
+        TERMINAL_JOB_STATES,
+        attempt_displaced,
+    )
     from simulate.services.hosted_harness_gateway import (
         _release_remote_browser_semaphore_best_effort,
     )
@@ -168,6 +171,7 @@ async def recover_or_release_hosted_harness_launch(
                     attempt
                     and attempt.provider_ref
                     and attempt.cleanup_verified_at is None
+                    and not attempt_displaced(attempt, job)
                 ):
                     return (
                         HostedHarnessLaunchRecoveryOutput(
@@ -454,6 +458,7 @@ async def record_hosted_harness_launch_failure(
         return HostedHarnessLaunchRecoveryOutput(state=job.state)
 
     def _recover() -> HostedHarnessLaunchRecoveryOutput:
+        from simulate.services.hosted_harness import attempt_displaced
         from simulate.services.hosted_harness_gateway import (
             HostedHarnessGateway,
             _release_remote_browser_semaphore_best_effort,
@@ -513,6 +518,7 @@ async def record_hosted_harness_launch_failure(
                     attempt
                     and attempt.provider_ref
                     and attempt.cleanup_verified_at is None
+                    and not attempt_displaced(attempt, job)
                 ):
                     return HostedHarnessLaunchRecoveryOutput(
                         state=job.state, attempt_id=str(attempt.id)
@@ -723,6 +729,7 @@ async def cancel_hosted_harness_attempt(
 ) -> HostedHarnessPollOutput:
     from simulate.models import HostedHarnessAttempt, HostedHarnessJob
     from simulate.services.harness_cancel import record_overdue_cleanup_failure
+    from simulate.services.hosted_harness import attempt_displaced
     from simulate.services.hosted_harness_gateway import HostedHarnessGateway
 
     def _cancel() -> str:
@@ -735,7 +742,7 @@ async def cancel_hosted_harness_attempt(
             HostedHarnessJob.State.COMPLETED,
             HostedHarnessJob.State.FAILED,
         }
-        if attempt.attempt_number < job.current_attempt_number or (
+        if attempt_displaced(attempt, job) or (
             attempt.cleanup_verified_at is not None
             and job.cancel_requested_at is None
             and job.state not in ended_states

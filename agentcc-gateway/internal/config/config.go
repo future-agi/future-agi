@@ -58,6 +58,7 @@ type Config struct {
 	Routing       RoutingConfig             `yaml:"routing" json:"routing"`
 	RBAC          RBACConfig                `yaml:"rbac" json:"rbac"`
 	Budgets       BudgetsConfig             `yaml:"budgets" json:"budgets"`
+	Batches       BatchesConfig             `yaml:"batches" json:"batches"`
 	Audit         AuditConfig               `yaml:"audit" json:"audit"`
 	OTel          OTelConfig                `yaml:"otel" json:"otel"`
 	Prometheus    PrometheusConfig          `yaml:"prometheus" json:"prometheus"`
@@ -77,6 +78,7 @@ type Config struct {
 	MCP           MCPConfig                 `yaml:"mcp" json:"mcp"`
 	A2A           A2AConfig                 `yaml:"a2a" json:"a2a"`
 	Redis         RedisStateConfig          `yaml:"redis" json:"redis"`
+	StateDir      StateDirConfig            `yaml:"state_dir" json:"state_dir"`
 	Managed       ManagedConfig             `yaml:"managed" json:"managed"`
 	Catalog       CatalogConfig             `yaml:"catalog" json:"catalog"`
 	Generations   GenerationsConfig         `yaml:"generations" json:"generations"`
@@ -868,6 +870,19 @@ type ModelDatabaseConfig struct {
 	Overrides             map[string]ModelOverrideConfig `yaml:"overrides" json:"overrides"`
 	CatalogueURL          string                         `yaml:"catalogue_url" json:"catalogue_url"`
 	CatalogueSyncInterval time.Duration                  `yaml:"catalogue_sync_interval" json:"catalogue_sync_interval"`
+	// FallbackCatalogueURL is a second price list, fetched on the same
+	// interval and read only for a BYOK call the first has no price for.
+	// Empty (the default) is off. Read it through FallbackURL.
+	FallbackCatalogueURL string `yaml:"fallback_catalogue_url" json:"fallback_catalogue_url"`
+}
+
+// FallbackURL is the fallback catalogue to fetch, or "" for none: a URL equal
+// to catalogue_url would fetch the same prices twice.
+func (c *ModelDatabaseConfig) FallbackURL() string {
+	if c.FallbackCatalogueURL == c.CatalogueURL {
+		return ""
+	}
+	return c.FallbackCatalogueURL
 }
 
 // IsValidationEnabled returns whether model validation is enabled (default true).
@@ -1023,12 +1038,40 @@ type ServerConfig struct {
 	ShutdownTimeout    time.Duration `yaml:"shutdown_timeout" json:"shutdown_timeout"`
 	MaxRequestBodySize int64         `yaml:"max_request_body_size" json:"max_request_body_size"`
 	MaxHeaderBytes     int           `yaml:"max_header_bytes" json:"max_header_bytes"`
-	// MaxInFlight caps concurrent data-plane requests; past it the gateway
-	// answers 503 with Retry-After: 1 before any auth or quota Redis work.
+	// MaxInFlight caps concurrent data-plane requests. Past MaxInFlightCeiling
+	// the gateway answers 503 with Retry-After: 1 before any auth or quota
+	// Redis work; the ceiling is MaxInFlight itself when an operator set it.
 	// Defaults to DefaultMaxInFlight(); 0 or less turns the gate off.
 	// AGENTCC_MAX_IN_FLIGHT overrides it.
-	MaxInFlight           int           `yaml:"max_in_flight" json:"max_in_flight"`
-	DefaultRequestTimeout time.Duration `yaml:"default_request_timeout" json:"default_request_timeout"`
+	MaxInFlight int `yaml:"max_in_flight" json:"max_in_flight"`
+	// maxInFlightSet: the file or the environment gave MaxInFlight, also when
+	// it gave the default's number.
+	maxInFlightSet bool
+	// MaxInFlightPerOrg is the number of slots a single authenticated
+	// organization (or orgless key) keeps when the gateway is full, so one
+	// tenant's slow or retrying provider cannot shut the others out: at the
+	// default MaxInFlight, organizations below it still get slots, up to
+	// MaxInFlightCeiling. When 0 (the default), it is a quarter of the default
+	// MaxInFlight and limits nobody below MaxInFlight, so an organization alone
+	// may use every slot. With a MaxInFlight an operator set, 0 means no share:
+	// one organization can hold every slot. A positive value is also a cap that
+	// holds at any time, on an empty gateway too, except for each internal
+	// key without an organization in auth.keys, which can still fill the
+	// gateway. A negative value turns it and the extra slots off.
+	// AGENTCC_MAX_IN_FLIGHT_PER_ORG overrides it.
+	MaxInFlightPerOrg int `yaml:"max_in_flight_per_org" json:"max_in_flight_per_org"`
+	// MaxInFlightBodyBytes caps total request body bytes currently in progress
+	// across all data-plane requests; past it the gateway answers 503 with
+	// Retry-After: 1. Defaults to DefaultMaxInFlightBodyBytes; 0 or less turns
+	// the total body-byte gate off. AGENTCC_MAX_IN_FLIGHT_BODY_BYTES overrides it.
+	MaxInFlightBodyBytes int64 `yaml:"max_in_flight_body_bytes" json:"max_in_flight_body_bytes"`
+	// MaxOrgInFlightBodyBytes caps total request body bytes currently in
+	// progress for a single authenticated org; past it that org's excess
+	// requests get 503 with Retry-After: 1 without affecting other orgs.
+	// Defaults to DefaultMaxOrgInFlightBodyBytes; 0 or less turns the per-org
+	// body-byte gate off. AGENTCC_MAX_ORG_IN_FLIGHT_BODY_BYTES overrides it.
+	MaxOrgInFlightBodyBytes int64         `yaml:"max_org_in_flight_body_bytes" json:"max_org_in_flight_body_bytes"`
+	DefaultRequestTimeout   time.Duration `yaml:"default_request_timeout" json:"default_request_timeout"`
 
 	// MaxRequestTimeout is the longest a request may run, whatever a client
 	// asks for in x-agentcc-timeout or a per-model timeout states. Unset, it
@@ -1244,18 +1287,31 @@ type CacheConfig struct {
 	AzureBlob  AzBlobCacheConfig   `yaml:"azure_blob" json:"azure_blob"`
 	GCS        GCSCacheConfig      `yaml:"gcs" json:"gcs"`
 	Redis      RedisCacheConfig    `yaml:"redis" json:"redis"`
+
+	// MaxSizeBytes caps the memory the replies in the memory backend hold,
+	// beside MaxEntries: the least recently used go first, and a reply larger
+	// than the cap is not stored. 0 = the default, a quarter of the Go memory
+	// limit (80% of the container's memory unless GOMEMLIMIT is set) and at
+	// least 64 MiB; negative = no cap. AGENTCC_CACHE_MAX_SIZE_BYTES.
+	MaxSizeBytes int `yaml:"max_size_bytes" json:"max_size_bytes"`
 }
 
-// SemanticCacheConfig controls semantic similarity caching.
+// SemanticCacheConfig controls the text-match (L2) cache, which answers a
+// prompt from a stored one with the same words in the same order.
 type SemanticCacheConfig struct {
 	Enabled    bool           `yaml:"enabled" json:"enabled"`
 	Backend    string         `yaml:"backend" json:"backend"`     // "memory" (default), "qdrant", "weaviate", "pinecone"
-	Threshold  float64        `yaml:"threshold" json:"threshold"` // 0.0-1.0 cosine similarity
+	Threshold  float64        `yaml:"threshold" json:"threshold"` // accepted, has no effect
 	Dimensions int            `yaml:"dimensions" json:"dimensions"`
 	MaxEntries int            `yaml:"max_entries" json:"max_entries"`
 	Qdrant     QdrantConfig   `yaml:"qdrant" json:"qdrant"`
 	Weaviate   WeaviateConfig `yaml:"weaviate" json:"weaviate"`
 	Pinecone   PineconeConfig `yaml:"pinecone" json:"pinecone"`
+
+	// MaxSizeBytes is CacheConfig.MaxSizeBytes for the semantic memory
+	// backend, which has a cap of its own: the two add up.
+	// AGENTCC_CACHE_SEMANTIC_MAX_SIZE_BYTES.
+	MaxSizeBytes int `yaml:"max_size_bytes" json:"max_size_bytes"`
 }
 
 // DiskCacheConfig configures the local file-based cache backend.
@@ -1408,7 +1464,8 @@ type ComplexityTierConfig struct {
 	Provider string `yaml:"provider" json:"provider"`
 }
 
-// FastestConfig controls fastest-response (race) mode.
+// FastestConfig is the settings of fastest-response (race) mode, which is
+// accepted and does not run.
 type FastestConfig struct {
 	MaxConcurrent     int           `yaml:"max_concurrent" json:"max_concurrent"`
 	CancelDelay       time.Duration `yaml:"cancel_delay" json:"cancel_delay"`
@@ -1586,7 +1643,21 @@ type BudgetsConfig struct {
 	Keys          map[string]BudgetLevelConfig `yaml:"keys" json:"keys,omitempty"`
 	Tags          map[string]BudgetLevelConfig `yaml:"tags" json:"tags,omitempty"`
 	Hold          BudgetHoldConfig             `yaml:"hold" json:"hold"`
+	// DefaultHoldUSD is what a call holds of an org's blocking budgets while
+	// it is in flight when it has a price but its cost cannot be estimated
+	// before it is sent (a transcription, a page count). A call to a trusted
+	// vendor (OpenRouter, Perplexity, xAI) for a model with no price holds it
+	// too, as the answer states the cost. A model with no price at any other
+	// provider holds nothing, also when the answer states a cost.
+	DefaultHoldUSD float64 `yaml:"default_hold_usd" json:"default_hold_usd"`
 }
+
+// DefaultReserveOutputTokens is managed.reserve_default_output_tokens when it
+// is not set.
+const DefaultReserveOutputTokens = 4096
+
+// DefaultBudgetHoldUSD is budgets.default_hold_usd when it is not set.
+const DefaultBudgetHoldUSD = 0.10
 
 // Budget hold policies for an unpriced call (BudgetHoldConfig.Unpriced).
 const (
@@ -1826,6 +1897,13 @@ type ControlPlaneConfig struct {
 	// A longer window also keeps a key the app deleted before any sync listed
 	// it for longer. 0 means DefaultKeySyncGrace.
 	KeySyncGrace time.Duration `yaml:"key_sync_grace" json:"key_sync_grace"`
+
+	// OrgSyncMaxBytes is the most bytes of org configs the gateway reads in
+	// one load. A load above it fails as a whole: the gateway keeps the
+	// configs it has, and one that has just started does not get ready. Raise
+	// it, with the gateway's memory, before the configs of all orgs together
+	// reach it. 0 or less means DefaultOrgSyncMaxBytes.
+	OrgSyncMaxBytes int `yaml:"org_sync_max_bytes" json:"org_sync_max_bytes"`
 }
 
 // LogsWebhookBase is the base URL request logs are posted to: the dedicated
@@ -1869,6 +1947,19 @@ func (c ControlPlaneConfig) EffectiveKeySyncGrace() time.Duration {
 		return c.KeySyncGrace
 	}
 	return DefaultKeySyncGrace
+}
+
+// DefaultOrgSyncMaxBytes is the most bytes of one org config load when none is
+// configured: 50 full pages, five times the size that logs a warning.
+const DefaultOrgSyncMaxBytes = 500 << 20
+
+// EffectiveOrgSyncMaxBytes returns OrgSyncMaxBytes when set, else
+// DefaultOrgSyncMaxBytes.
+func (c ControlPlaneConfig) EffectiveOrgSyncMaxBytes() int {
+	if c.OrgSyncMaxBytes > 0 {
+		return c.OrgSyncMaxBytes
+	}
+	return DefaultOrgSyncMaxBytes
 }
 
 // EnvAllowPrivateProviderURLs names the env var behind
@@ -1953,6 +2044,48 @@ func DefaultMaxInFlight() int {
 	return max(runtime.GOMAXPROCS(0)*64, 512)
 }
 
+// MaxInFlightCeiling is the number of requests past which every caller is
+// refused: the default MaxInFlight and half as much again, which only
+// organizations below their share may use. A MaxInFlight an operator set is
+// never exceeded, and without a per-org share it is MaxInFlight too.
+func (s ServerConfig) MaxInFlightCeiling() int {
+	if s.maxInFlightSet || s.MaxInFlight <= 0 || s.EffectiveMaxInFlightPerOrg() <= 0 {
+		return s.MaxInFlight
+	}
+	return s.MaxInFlight + s.MaxInFlight/2
+}
+
+// EffectiveMaxInFlightPerOrg returns the active per-organization in-flight
+// request share: an explicit positive MaxInFlightPerOrg (capped at MaxInFlight
+// when MaxInFlight > 0), 0 when disabled by a negative value, or, when unset
+// (0), a quarter of the default MaxInFlight and 0 for a MaxInFlight an operator
+// set.
+func (s ServerConfig) EffectiveMaxInFlightPerOrg() int {
+	if s.MaxInFlightPerOrg < 0 {
+		return 0
+	}
+	if s.MaxInFlightPerOrg > 0 {
+		if s.MaxInFlight > 0 && s.MaxInFlightPerOrg > s.MaxInFlight {
+			return s.MaxInFlight
+		}
+		return s.MaxInFlightPerOrg
+	}
+	if s.maxInFlightSet {
+		return 0
+	}
+	return s.MaxInFlight / 4
+}
+
+const (
+	// DefaultMaxInFlightBodyBytes caps total request body bytes in progress
+	// across all data-plane requests (256 MiB).
+	DefaultMaxInFlightBodyBytes int64 = 256 << 20
+	// DefaultMaxOrgInFlightBodyBytes caps request body bytes in progress for a
+	// single authenticated org (64 MiB), keeping one org from saturating the
+	// replica's memory budget for other orgs.
+	DefaultMaxOrgInFlightBodyBytes int64 = 64 << 20
+)
+
 // loadDefaults contains only defaults compatible with an existing deployment.
 func loadDefaults() *Config {
 	return &Config{
@@ -1966,9 +2099,11 @@ func loadDefaults() *Config {
 			IdleTimeout:           120 * time.Second,
 			ShutdownTimeout:       30 * time.Second,
 			MaxRequestBodySize:    50 * 1024 * 1024, // 50MB
-			MaxHeaderBytes:        1 << 20,          // 1MB (matches Go's default)
-			MaxInFlight:           DefaultMaxInFlight(),
-			DefaultRequestTimeout: 60 * time.Second,
+			MaxHeaderBytes:          1 << 20, // 1MB (matches Go's default)
+			MaxInFlight:             DefaultMaxInFlight(),
+			MaxInFlightBodyBytes:    DefaultMaxInFlightBodyBytes,
+			MaxOrgInFlightBodyBytes: DefaultMaxOrgInFlightBodyBytes,
+			DefaultRequestTimeout:   60 * time.Second,
 			// Unset: Load reads it as WriteTimeout, whatever that is set to.
 			MaxRequestTimeout: 0,
 			TLS: ServerTLSConfig{
@@ -2002,7 +2137,7 @@ func loadDefaults() *Config {
 			CatalogRefresh:             6 * time.Hour,
 			RequireRedis:               true,
 			HoldTTL:                    15 * time.Minute,
-			ReserveDefaultOutputTokens: 4096,
+			ReserveDefaultOutputTokens: DefaultReserveOutputTokens,
 			UnpricedReserveUSD:         0.10,
 			UpstreamKeyMode:            UpstreamKeyModeShared,
 			AccountMissingRetryAfter:   30 * time.Second,
@@ -2089,7 +2224,8 @@ func loadDefaults() *Config {
 			},
 		},
 		Budgets: BudgetsConfig{
-			Hold: BudgetHoldConfig{Enabled: true, Unpriced: BudgetUnpricedReserveDefault, UnpricedReserveUSD: 0.10},
+			Hold:           BudgetHoldConfig{Enabled: true, Unpriced: BudgetUnpricedReserveDefault, UnpricedReserveUSD: 0.10},
+			DefaultHoldUSD: DefaultBudgetHoldUSD,
 		},
 		Tools: ToolsConfig{ReserveDefaultUSD: 0.10},
 		Runs: RunsConfig{
@@ -2232,8 +2368,12 @@ func loadFromFile(cfg *Config, path string) error {
 			return err
 		}
 	}
-	// A pointer distinguishes an explicit false from an omitted setting.
+	// A pointer distinguishes an explicit false, or the default's own number,
+	// from an omitted setting.
 	var presence struct {
+		Server struct {
+			MaxInFlight *int `yaml:"max_in_flight"`
+		} `yaml:"server"`
 		MCP struct {
 			Enabled *bool `yaml:"enabled"`
 		} `yaml:"mcp"`
@@ -2242,6 +2382,7 @@ func loadFromFile(cfg *Config, path string) error {
 		return err
 	}
 	cfg.mcpEnabledSet = presence.MCP.Enabled != nil
+	cfg.Server.maxInFlightSet = presence.Server.MaxInFlight != nil
 	return nil
 }
 
@@ -2450,13 +2591,29 @@ func envDuration(name string, dst *time.Duration) {
 	*dst = d
 }
 
-// envInt is envDuration for a plain integer.
-func envInt(name string, dst *int) {
+// envInt is envDuration for a plain integer. It reports whether it set dst.
+func envInt(name string, dst *int) bool {
+	v := os.Getenv(name)
+	if v == "" {
+		return false
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		slog.Warn("ignoring environment variable: not a whole number",
+			"env", name, "value", v)
+		return false
+	}
+	*dst = n
+	return true
+}
+
+// envInt64 is envInt for a 64-bit integer.
+func envInt64(name string, dst *int64) {
 	v := os.Getenv(name)
 	if v == "" {
 		return
 	}
-	n, err := strconv.Atoi(v)
+	n, err := strconv.ParseInt(v, 10, 64)
 	if err != nil {
 		slog.Warn("ignoring environment variable: not a whole number",
 			"env", name, "value", v)
@@ -2495,7 +2652,12 @@ func loadFromEnv(cfg *Config) {
 		cfg.Redis.PoolSize = DefaultRedisPoolSize()
 	}
 	envInt("AGENTCC_REDIS_POOL_SIZE", &cfg.Redis.PoolSize)
-	envInt("AGENTCC_MAX_IN_FLIGHT", &cfg.Server.MaxInFlight)
+	if envInt("AGENTCC_MAX_IN_FLIGHT", &cfg.Server.MaxInFlight) {
+		cfg.Server.maxInFlightSet = true
+	}
+	envInt("AGENTCC_MAX_IN_FLIGHT_PER_ORG", &cfg.Server.MaxInFlightPerOrg)
+	envInt64("AGENTCC_MAX_IN_FLIGHT_BODY_BYTES", &cfg.Server.MaxInFlightBodyBytes)
+	envInt64("AGENTCC_MAX_ORG_IN_FLIGHT_BODY_BYTES", &cfg.Server.MaxOrgInFlightBodyBytes)
 	if v := os.Getenv("AGENTCC_HOST"); v != "" {
 		cfg.Server.Host = v
 	}
@@ -2554,6 +2716,7 @@ func loadFromEnv(cfg *Config) {
 			cfg.ControlPlane.KeySyncGrace = d
 		}
 	}
+	envInt("AGENTCC_ORG_SYNC_MAX_BYTES", &cfg.ControlPlane.OrgSyncMaxBytes)
 	if v := os.Getenv("AGENTCC_WEBHOOK_SECRET"); v != "" {
 		cfg.ControlPlane.WebhookSecret = v
 	}
@@ -2630,7 +2793,12 @@ func loadFromEnv(cfg *Config) {
 		}
 	}
 
+	cfg.StateDir.loadEnv()
+	envInt("AGENTCC_CACHE_MAX_SIZE_BYTES", &cfg.Cache.MaxSizeBytes)
+	envInt("AGENTCC_CACHE_SEMANTIC_MAX_SIZE_BYTES", &cfg.Cache.Semantic.MaxSizeBytes)
+
 	loadCatalogueFamiliesEnv(cfg)
+	cfg.Batches.loadEnv()
 	if v := os.Getenv("AGENTCC_MANAGED_USER_HASH_KEY"); v != "" {
 		cfg.Managed.UpstreamUserHashKey = v
 	}
@@ -2725,6 +2893,9 @@ func (c *Config) Validate() error {
 		slog.Warn("control-plane sync_interval clamped to 60s for revocation freshness")
 		c.ControlPlane.SyncInterval = time.Minute
 	}
+	if err := c.Batches.validate(); err != nil {
+		return err
+	}
 	if err := validateCatalogueFamilies(c.Managed.CatalogueFamilies); err != nil {
 		return err
 	}
@@ -2737,6 +2908,9 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("server.port must be between 1 and 65535, got %d", c.Server.Port)
 	}
 	if err := c.Server.validateListeners(); err != nil {
+		return err
+	}
+	if err := c.StateDir.validate(); err != nil {
 		return err
 	}
 	if err := c.validateAdmin(); err != nil {
@@ -3355,6 +3529,9 @@ func checkPrivateAllowEntry(entry string) error {
 // validateRunAndToolKeys checks the global run, identity, security, response,
 // telemetry and tool keys the splice added.
 func (c *Config) validateRunAndToolKeys() error {
+	if d := c.Budgets.DefaultHoldUSD; !(d >= 0) || math.IsInf(d, 1) {
+		return fmt.Errorf("budgets.default_hold_usd must be a number that is not negative; got %v", d)
+	}
 	h := c.Budgets.Hold
 	switch h.Unpriced {
 	case "", BudgetUnpricedReserveDefault, BudgetUnpricedRefuse:
@@ -3409,11 +3586,28 @@ func (c *Config) validateShippedShellRefusals() error {
 		return fmt.Errorf("routing.scheduled.enabled must be false: scheduled jobs are not org-scoped, not billed and not attributed in this build")
 	}
 	for i, rule := range c.Guardrails.Rules {
+		if math.IsNaN(rule.Threshold) || math.IsInf(rule.Threshold, 0) || rule.Threshold < 0 || rule.Threshold > 1 {
+			return fmt.Errorf("guardrails.rules[%d] %q: threshold must be finite and in [0, 1]", i, rule.Name)
+		}
 		if err := validateFutureAGIAuth(rule.Config); err != nil {
 			return fmt.Errorf("guardrails.rules[%d] %q: %w", i, rule.Name, err)
 		}
 		if field := missingFutureAGIField(rule.Config); field != "" {
 			return fmt.Errorf("guardrails.rules[%d] %q (provider futureagi) is missing %s; a ${VAR} that is not set counts as missing", i, rule.Name, field)
+		}
+	}
+	for i, k := range c.Auth.Keys {
+		if k.Guardrails == nil {
+			continue
+		}
+		for j, ov := range k.Guardrails.Overrides {
+			if ov.Threshold == nil {
+				continue
+			}
+			t := *ov.Threshold
+			if math.IsNaN(t) || math.IsInf(t, 0) || t < 0 || t > 1 {
+				return fmt.Errorf("auth.keys[%d].guardrails.overrides[%d] %q: threshold must be finite and in [0, 1]", i, j, ov.Name)
+			}
 		}
 	}
 	return nil

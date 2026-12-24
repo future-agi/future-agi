@@ -1,6 +1,8 @@
 import React, { useState } from "react";
 import PropTypes from "prop-types";
+import { Link as RouterLink } from "react-router-dom";
 import {
+  Divider,
   IconButton,
   ListItemIcon,
   ListItemText,
@@ -8,14 +10,19 @@ import {
   MenuItem,
   Tooltip,
 } from "@mui/material";
+import { enqueueSnackbar } from "notistack";
 import EnterpriseMark from "src/components/capability-gate/EnterpriseMark";
 import Iconify from "src/components/iconify";
 import { useCanStartRuns } from "src/sections/projects/runPermission";
+import { copyToClipboard } from "src/utils/copyToClipboard";
+import { featureRequest } from "./live/liveModel";
+import { isUnsorted } from "./topic/topicChips";
 
 // A topic row's ⋯ menu on the Topics overview. It sits beside the row's
 // link, never inside it, so opening it never opens the topic. It shows on
 // the row's hover or keyboard focus, and always where there is no hover.
 
+// eslint-disable-next-line react-refresh/only-export-components
 export const ROW_MENU_CLASS = "topic-row-menu";
 
 export default function TopicRowMenu({
@@ -25,9 +32,15 @@ export default function TopicRowMenu({
   onOpen,
   onExplain,
   onCheck,
+  onReport,
+  unitsWord = "sessions",
   live = false,
   whyOn = true,
   onToggle,
+  sessionsLink,
+  listName = "Sessions",
+  onEdit,
+  onHide,
 }) {
   const canWrite = useCanStartRuns();
   const [anchor, setAnchor] = useState(null);
@@ -43,6 +56,28 @@ export default function TopicRowMenu({
   };
   // Nothing to hand over from a topic with no sessions.
   const empty = !topic.sessions;
+  // A topic still sorting opens its list anyway: the list says it is
+  // "Sorting into <topic>…" and fills in as sessions are sorted.
+  const sorting =
+    Boolean(topic.sorting) || (topic.chips ?? []).includes("sorting");
+  // An added topic that finished sorting with nothing in it.
+  const unsorted = isUnsorted(topic);
+  // A topic users ask for that the agent has no tool for: its row copies a
+  // feature request (overview.js:1290), as its card and Fix first row do.
+  const noTool =
+    live &&
+    ((topic.chips ?? []).includes("no_tool") ||
+      topic.action?.id === "copy_request");
+  const copyRequest = async () => {
+    close();
+    const copied = await copyToClipboard(featureRequest(topic));
+    enqueueSnackbar(
+      copied
+        ? `Copied a feature request for ${topic.name}`
+        : "Could not copy the feature request.",
+      { variant: copied ? "success" : "error" },
+    );
+  };
   // A row that stays marked while its menu is open (it passes onToggle) gets
   // the menu to the left of the ⋯, centred on that row, rather than dropping
   // over the rows below. Any other row keeps the menu below the ⋯, clear of
@@ -70,6 +105,7 @@ export default function TopicRowMenu({
   };
   // The surrounding row already opens the topic for read-only members.
   if (!canWrite) return null;
+  const sessionsTo = sessionsLink?.(topic) ?? null;
   return (
     <>
       <Tooltip title="More" arrow>
@@ -101,6 +137,22 @@ export default function TopicRowMenu({
           </ListItemIcon>
           <ListItemText>Open topic</ListItemText>
         </MenuItem>
+        {/* Its sessions in Sessions (Trace for traces), filtered to it. */}
+        {sessionsTo && (
+          <MenuItem
+            component={RouterLink}
+            to={sessionsTo}
+            disabled={empty && !sorting}
+            onClick={close}
+          >
+            <ListItemIcon>
+              <Iconify icon="solar:list-check-linear" width={14} />
+            </ListItemIcon>
+            <ListItemText>
+              Open its {unitsWord} in {listName}
+            </ListItemText>
+          </MenuItem>
+        )}
         {whyOn && (
           <MenuItem disabled={busy || empty} onClick={choose(onExplain)}>
             <ListItemIcon>
@@ -108,6 +160,18 @@ export default function TopicRowMenu({
             </ListItemIcon>
             <ListItemText>
               {live ? "Explain change" : "Explain in Reports"}
+            </ListItemText>
+          </MenuItem>
+        )}
+        {/* A live row hands its sessions to a new report, as the design's
+            row menu does. */}
+        {live && onReport && (
+          <MenuItem disabled={busy || empty} onClick={choose(onReport)}>
+            <ListItemIcon>
+              <Iconify icon="solar:stars-minimalistic-linear" width={14} />
+            </ListItemIcon>
+            <ListItemText secondary={`New report on these ${unitsWord}`}>
+              Explain in Reports
             </ListItemText>
           </MenuItem>
         )}
@@ -120,6 +184,44 @@ export default function TopicRowMenu({
           </ListItemText>
           {askDenied && <EnterpriseMark compact />}
         </MenuItem>
+        {noTool && (
+          <MenuItem disabled={empty} onClick={copyRequest}>
+            <ListItemIcon>
+              <Iconify icon="solar:copy-linear" width={14} />
+            </ListItemIcon>
+            <ListItemText>Copy feature request</ListItemText>
+          </MenuItem>
+        )}
+        {/* Live rows open Edit topics, where the row's own controls
+            rename, merge, split or hide it; Hide topic hides it at once. */}
+        {(onEdit || onHide) && <Divider />}
+        {onEdit && (
+          <MenuItem onClick={choose(onEdit)}>
+            <ListItemIcon>
+              <Iconify icon="solar:pen-2-linear" width={14} />
+            </ListItemIcon>
+            <ListItemText>Rename, merge or split…</ListItemText>
+          </MenuItem>
+        )}
+        {/* An added topic nothing could be sorted into is removed, as its
+            page's Remove topic does, not hidden. */}
+        {onHide && (
+          <MenuItem onClick={choose(onHide)}>
+            <ListItemIcon>
+              <Iconify
+                icon={
+                  unsorted
+                    ? "solar:trash-bin-minimalistic-linear"
+                    : "solar:eye-closed-linear"
+                }
+                width={14}
+              />
+            </ListItemIcon>
+            <ListItemText>
+              {unsorted ? "Remove topic" : "Hide topic"}
+            </ListItemText>
+          </MenuItem>
+        )}
       </Menu>
     </>
   );
@@ -132,6 +234,11 @@ TopicRowMenu.propTypes = {
     id: PropTypes.string.isRequired,
     name: PropTypes.string.isRequired,
     sessions: PropTypes.number,
+    // A live row's chips ("no_tool") and its change card's action.
+    chips: PropTypes.arrayOf(PropTypes.string),
+    action: PropTypes.shape({ id: PropTypes.string }),
+    // Still sorting its last 30 days: {done, total, pct}.
+    sorting: PropTypes.oneOfType([PropTypes.object, PropTypes.bool]),
   }).isRequired,
   busy: PropTypes.bool,
   // Instant eval is Enterprise: Check every session is marked without it.
@@ -139,6 +246,18 @@ TopicRowMenu.propTypes = {
   onOpen: PropTypes.func.isRequired,
   onExplain: PropTypes.func.isRequired,
   onCheck: PropTypes.func.isRequired,
+  // A live row's Explain in Reports: a new report on the topic's sessions.
+  onReport: PropTypes.func,
+  // What the project's units are called ("sessions", "calls").
+  unitsWord: PropTypes.string,
   // Called with true when the menu opens and false when it closes.
   onToggle: PropTypes.func,
+  // The topic's sessions in Sessions (or Trace): topic → address or null.
+  sessionsLink: PropTypes.func,
+  // "Sessions", or "Trace" for a project read by traces.
+  listName: PropTypes.string,
+  // A live row's Rename, merge or split…: the list in Edit topics.
+  onEdit: PropTypes.func,
+  // Hides the topic, with an Undo.
+  onHide: PropTypes.func,
 };
