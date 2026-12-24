@@ -146,13 +146,11 @@ def test_add_connector_does_not_modify_scoped_default_virtual_server():
         }
         assert cfg.mcp["access"] == {"default": "deny"}
 
-        after_del, _, removed_s, removed_vs = (
-            connector_catalog._remove_org_mcp_servers(
-                org,
-                canonical_app_id="tavily",
-                raw_app_id="tavily",
-                actor=user,
-            )
+        after_del, _, removed_s, removed_vs = connector_catalog._remove_org_mcp_servers(
+            org,
+            canonical_app_id="tavily",
+            raw_app_id="tavily",
+            actor=user,
         )
         assert removed_s == ["tavily"]
         assert removed_vs == ["connectors-default"]
@@ -224,13 +222,11 @@ def test_remove_last_connector_deletes_empty_default_virtual_server():
         )
         assert cfg.mcp["virtual_servers"]["default"]["members"] == ["tavily"]
 
-        after_del, _, removed_s, removed_vs = (
-            connector_catalog._remove_org_mcp_servers(
-                org,
-                canonical_app_id="tavily",
-                raw_app_id="tavily",
-                actor=user,
-            )
+        after_del, _, removed_s, removed_vs = connector_catalog._remove_org_mcp_servers(
+            org,
+            canonical_app_id="tavily",
+            raw_app_id="tavily",
+            actor=user,
         )
         assert removed_s == ["tavily"]
         assert removed_vs == ["default"]
