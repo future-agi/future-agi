@@ -413,8 +413,7 @@ class TestResults:
         )
         assert (
             f'href="{settings.APP_BASE_URL}/dashboard/simulate/environments/'
-            f'{environment.id}"'
-            in html_body
+            f'{environment.id}"' in html_body
         )
         assert "Open environment" in html_body
         assert "Open the environment to see the scheduled run" in html_body
