@@ -171,6 +171,5 @@ def test_native_input_malformed_tool_call_function():
 
     assert attrs["llm.input_messages.0.message.tool_calls.0.tool_call.id"] == "c1"
     assert (
-        "llm.input_messages.0.message.tool_calls.0.tool_call.function.name"
-        not in attrs
+        "llm.input_messages.0.message.tool_calls.0.tool_call.function.name" not in attrs
     )
