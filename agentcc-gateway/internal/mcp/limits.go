@@ -130,6 +130,8 @@ func rateLimits(cc *CallContext) (limits []redisstate.ToolCallLimit, scopes, rul
 	return limits, scopes, rules
 }
 
+// Admit counts the call in the minute of its limits. What it returns takes the count
+// back when the call reached no tool.
 func (l *ToolLimits) Admit(cc *CallContext) (func(), *Denial) {
 	limits, scopes, rules := rateLimits(cc)
 	if len(limits) == 0 {
@@ -156,19 +158,19 @@ func (l *ToolLimits) Admit(cc *CallContext) (func(), *Denial) {
 	if index >= 0 {
 		return nil, &Denial{Type: models.ErrTypeRateLimit, Code: "tool_rate_limited", Message: fmt.Sprintf("Tool rate limit reached. Try again in ~%ds", retry), Metadata: map[string]any{"scope": scopes[index], "limit": limits[index].Limit, "window_s": 60, "retry_after_s": retry}}
 	}
-	return func() {}, nil
+	return func() {
+		if !cc.reachedTool() {
+			l.giveBack(cc, limits)
+		}
+	}, nil
 }
 
-// GiveBack takes back what Admit counted for a call that another limit refused.
-// A count that cannot be reached stays, and ends with its minute.
-func (l *ToolLimits) GiveBack(cc *CallContext) {
-	limits, _, _ := rateLimits(cc)
-	if len(limits) == 0 {
-		return
-	}
+// giveBack takes back what Admit counted. A count that cannot be reached stays, and
+// ends with its minute.
+func (l *ToolLimits) giveBack(cc *CallContext, limits []redisstate.ToolCallLimit) {
 	// A caller that hung up gets its count back too.
 	if err := l.store.GiveBack(context.WithoutCancel(cc.Context()), limits); err != nil {
-		slog.Debug("mcp tool limits: a refused call stays counted", "request_id", cc.RequestID, "error", err)
+		slog.Debug("mcp tool limits: a call that reached no tool stays counted", "request_id", cc.RequestID, "error", err)
 	}
 }
 

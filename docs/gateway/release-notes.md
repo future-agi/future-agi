@@ -2401,16 +2401,22 @@ The figures, the machine and the command that reproduces them are in
   at start, and no tool call was ever limited by it. The limits you set now
   apply to tool calls over MCP (not to `/v1/connectors/{serverId}/proxy`). A call
   over one is refused with `tool_rate_limited`, whose `metadata` names the limit
-  and when to try again. A refused call uses up none of the limits.
+  and when to try again. Only a call that is sent to a tool server counts: one
+  that is refused, by these limits or by a later check such as the Run guard, a
+  budget or a guardrail, gives its minute back.
+- The calls a minute of a virtual server count the same way now. Before, a call
+  that a later check refused stayed counted there.
 - The values the gateway filled in by itself (600, 300 and 32) are gone: a limit
   you do not set is off, so a gateway without `mcp.fair_use` limits nothing, as
   before.
 
-**Who notices:** a gateway whose config sets `mcp.fair_use`. **What to do:**
+**Who notices:** a gateway whose config sets `mcp.fair_use`, and an organization
+whose virtual servers limit both the calls a minute and the calls of a run. **What to do:**
 check that the values are the ones you want, before you upgrade.
 
 Proof: `TestFairUseCallsAMinute`, `TestFairUseCallsAtOnce`,
 `TestFairUseRefusedCallLeavesTheOthersTheirLimit`,
+`TestFairUseCallALaterCheckRefusesIsNotCounted`,
 `TestFairUseRefusalGivesTheMinuteBack`, `TestFairUseLimitsFollowAReload`,
 `TestFairUseKeepsTheOrganizationsOwnLimits`, `TestFairUseOnAToolsCall`,
 `TestFairUseLimitsWired`, `TestFairUseLimitsSharedByReplicas`,
@@ -2431,7 +2437,8 @@ Proof: `TestFairUseCallsAMinute`, `TestFairUseCallsAtOnce`,
   - `logging.request_logging.exclude_paths`, while the request log is on:
     `logging.request_logging.enabled` turns the log off, and
     `privacy.default_content_mode` says what it keeps.
-  - `mcp.responses_passthrough.byok: deny`.
+  - `mcp.responses_passthrough.byok: deny`. Nothing applies
+    `mcp.responses_passthrough`, whatever its values.
   - `runtime_tokens.enabled: true`.
   - `cache.azure_blob.sas_token` with no connection string, for an enabled
     Azure cache. That gateway did not start before either.

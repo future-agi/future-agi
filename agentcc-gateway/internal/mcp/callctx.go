@@ -106,6 +106,10 @@ type CallContext struct {
 	parked     *Parked
 }
 
+// reachedTool reports whether the call was sent to a tool server, so that it may
+// have run there.
+func (cc *CallContext) reachedTool() bool { return cc.Dispatched || cc.Executed }
+
 // Principal is who is calling, resolved by hook 1.
 type Principal struct {
 	Kind  PrincipalKind

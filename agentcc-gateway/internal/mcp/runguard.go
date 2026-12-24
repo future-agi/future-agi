@@ -218,7 +218,7 @@ func (g *EnvelopeRunGuard) count(cc *CallContext, org, scope string, max int64, 
 		}
 	}
 	h := &runEnvelopeHold{calls: g.cfg.Calls, id: hold, limits: limits, ttl: ttl}
-	cc.Defer("run-envelope", func() { h.finish(cc.Dispatched || cc.Executed) })
+	cc.Defer("run-envelope", func() { h.finish(cc.reachedTool()) })
 	return nil
 }
 

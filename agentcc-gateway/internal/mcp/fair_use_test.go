@@ -81,17 +81,34 @@ func fairUseCall(org, key string) *CallContext {
 
 func requireAdmitted(t *testing.T, f *FairUse, cc *CallContext) func() {
 	t.Helper()
-	release, d := f.Admit(cc)
+	release, d := admitFairUse(f, cc)
 	if d != nil {
 		t.Fatalf("call refused: %v", d)
 	}
-	return release
+	return func() {
+		cc.Dispatched = true
+		release()
+	}
+}
+
+// admitFairUse passes the limits as a tools/call does: the minute, then the place.
+func admitFairUse(f *FairUse, cc *CallContext) (func(), *Denial) {
+	release, d := f.Admit(cc)
+	if d != nil {
+		return nil, d
+	}
+	leave, d := f.Enter(cc)
+	if d != nil {
+		release()
+		return nil, d
+	}
+	return func() { leave(); release() }, nil
 }
 
 // requireFairUseRefusal checks the refusal against the published contract.
 func requireFairUseRefusal(t *testing.T, f *FairUse, cc *CallContext, scope string) *Denial {
 	t.Helper()
-	_, d := f.Admit(cc)
+	_, d := admitFairUse(f, cc)
 	if d == nil || d.Code != "tool_rate_limited" {
 		t.Fatalf("call over the limit: %v, want tool_rate_limited", d)
 	}
@@ -149,7 +166,7 @@ func TestFairUseRefusedCallHoldsNoPlace(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newFairUse(t, FairUseLimits{KeyRPM: 1, MaxConcurrent: 1}, next)
 			for range 3 {
-				release, d := f.Admit(fairUseCall("org", "a"))
+				release, d := admitFairUse(f, fairUseCall("org", "a"))
 				if d != nil && d.Metadata != nil && d.Metadata.(map[string]any)["scope"] == "concurrency" {
 					t.Fatalf("an earlier call still holds the place: %v", d)
 				}
@@ -226,10 +243,12 @@ func (l *ownLimit) Admit(cc *CallContext) (func(), *Denial) {
 		return nil, &Denial{Code: "own_limit"}
 	}
 	l.calls[cc.Principal.KeyID]++
-	return func() {}, nil
+	return func() {
+		if !cc.reachedTool() {
+			l.calls[cc.Principal.KeyID]--
+		}
+	}, nil
 }
-
-func (l *ownLimit) GiveBack(cc *CallContext) { l.calls[cc.Principal.KeyID]-- }
 
 // A tool test from the platform does not use up what the callers share.
 func TestFairUseCountsToolTestsApart(t *testing.T) {
@@ -284,5 +303,76 @@ func TestFairUseOnAToolsCall(t *testing.T) {
 	raw, _ := json.Marshal(resp)
 	if !strings.Contains(string(raw), "at most 1 a minute for each organization") {
 		t.Errorf("the refusal does not name the limit: %s", raw)
+	}
+}
+
+// A check that comes after the minute can refuse the call. The caller then keeps
+// asking, and leaves the others of its organization their minute and their places.
+func TestFairUseCallALaterCheckRefusesIsNotCounted(t *testing.T) {
+	for name, tc := range map[string]struct {
+		org     string
+		refusal string
+		tool    string // what the caller asks for
+		places  int    // how often its refused calls take a place
+	}{
+		"the run guard": {org: `{"routing":{"agents":{"envelopes":{"defaults":{"max_calls":1}}}}}`, refusal: CodeEnvelopeExceeded, tool: "up_ok"},
+		"the calls per run of a virtual server": {org: `{"mcp":{"virtual_servers":{"vs":{"id":"vs-1","budgets":{"rpm_per_key":3,"max_tool_calls_per_run":1}}}}}`,
+			refusal: "tool_budget_exhausted", tool: "up_ok"},
+		"the limit per tool of the guardrails": {org: `{"mcp":{"guardrails":{"enabled":true,"tool_rate_limits":{"up_big":1}}}}`, refusal: "tool_rate_limited", tool: "up_big", places: 9},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newMeterHarness(t)
+			org, key, run := orgConfig(t, tc.org), "a", "run-a"
+			base := attribute("")
+			h.onHook(func(hook string, cc *CallContext) {
+				base(hook, cc)
+				switch hook {
+				case hookResolvePrincipal:
+					cc.Principal.KeyID = key
+				case hookParseAgent:
+					cc.Agent.RunID = run
+				case hookCheckRateLimit:
+					cc.OrgConfig, cc.VirtualServer = org, "vs-1"
+				}
+			})
+			counts := &fairUseCounts{calls: map[string]int64{}, running: map[string]int64{}}
+			own := NewToolLimits(redisstate.NewMemoryToolCallCounts())
+			deps := h.s.Deps()
+			deps.RateLimiter = NewFairUse(FairUseLimits{OrgRPM: 4, MaxConcurrent: 1}, counts, own)
+			deps.ToolBudget, deps.RunGuard = own, NewRunGuard(RunGuardConfig{Calls: redisstate.NewMemoryToolCallCounts()})
+			h.s.SetDeps(*deps)
+			served := func(caller, in, tool string) {
+				t.Helper()
+				key, run = caller, in
+				h.sink.reset()
+				h.call(t, tool, nil)
+				if rec := h.sink.only(t); rec.Outcome != OutcomeSuccess {
+					t.Fatalf("call of %s in %s: outcome=%q error_code=%q, want success", caller, in, rec.Outcome, rec.ErrorCode)
+				}
+			}
+
+			served("a", "run-a", tc.tool)
+			asked := counts.asked
+			for range 9 {
+				h.sink.reset()
+				h.call(t, tc.tool, nil)
+				if rec := h.sink.only(t); rec.Outcome != OutcomeDenied || rec.ErrorCode != tc.refusal {
+					t.Fatalf("call past the limit: outcome=%q error_code=%q, want %s", rec.Outcome, rec.ErrorCode, tc.refusal)
+				}
+			}
+			if got := counts.asked - asked; got != tc.places {
+				t.Errorf("the refused calls took a place %d times, want %d", got, tc.places)
+			}
+			// Three of the four calls a minute are left. The caller has two of its own
+			// three on the virtual server.
+			served("b", "run-b1", "up_ok")
+			served("a", "run-a2", "up_ok")
+			served("a", "run-a3", "up_ok")
+			key, run = "b", "run-b2"
+			raw, _ := json.Marshal(h.call(t, "up_ok", nil))
+			if !strings.Contains(string(raw), "at most 4 a minute for each organization") {
+				t.Errorf("the fifth call that would reach a tool: %s", raw)
+			}
+		})
 	}
 }

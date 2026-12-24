@@ -30,8 +30,9 @@ type FairUseCounters interface {
 
 // FairUse admits a tool call under next, the limits the organization set itself,
 // and under the operator's. An organization can so lower the operator's limits
-// and never raise them. A call that any of them refuses is counted by none, so
-// it takes nothing from the callers that share a limit with it.
+// and never raise them. Only a call that reached a tool stays counted: one that
+// any limit or any later check refuses takes nothing from the callers that share
+// a limit with it.
 type FairUse struct {
 	limits   atomic.Pointer[FairUseLimits]
 	counters FairUseCounters
@@ -47,9 +48,8 @@ func NewFairUse(limits FairUseLimits, counters FairUseCounters, next RateLimiter
 // SetLimits replaces the limits, for the next call on (a config reload).
 func (f *FairUse) SetLimits(limits FairUseLimits) { f.limits.Store(&limits) }
 
-// rateGiver is a RateLimiter that can take back what its Admit counted.
-type rateGiver interface{ GiveBack(cc *CallContext) }
-
+// Admit counts the call in the minute of its key and its organization. What it
+// returns ends the call: it takes the count back when the call reached no tool.
 func (f *FairUse) Admit(cc *CallContext) (func(), *Denial) {
 	// The organization's own limits come first: what they refuse then never
 	// touches a shared count, not even for a moment.
@@ -57,33 +57,32 @@ func (f *FairUse) Admit(cc *CallContext) (func(), *Denial) {
 	if d != nil {
 		return release, d
 	}
-	limits := *f.limits.Load()
-	refuse := func(d *Denial) (func(), *Denial) {
-		if release != nil {
-			release()
-		}
-		if next, ok := f.next.(rateGiver); ok {
-			next.GiveBack(cc)
-		}
+	if release == nil {
+		release = func() {}
+	}
+	giveBack, d := f.count(cc, *f.limits.Load())
+	if d != nil {
+		release()
 		return nil, d
 	}
-	// The minute comes before the place: a caller over its minute that keeps
-	// asking then takes no place from another.
-	giveBack, d := f.count(cc, limits)
-	if d != nil {
-		return refuse(d)
-	}
-	leave, d := f.enter(cc, limits.MaxConcurrent)
-	if d != nil {
-		giveBack()
-		return refuse(d)
-	}
 	return func() {
-		if release != nil {
-			release()
+		if !cc.reachedTool() {
+			giveBack()
 		}
-		leave()
+		release()
 	}, nil
+}
+
+// placeKeeper is a RateLimiter that also limits how many calls run at once.
+// Enter comes after the run guard and the budgets: a call that they refuse then
+// takes no place from another, not even for a moment.
+type placeKeeper interface {
+	Enter(cc *CallContext) (leave func(), d *Denial)
+}
+
+// Enter takes the call's place among the organization's running calls.
+func (f *FairUse) Enter(cc *CallContext) (func(), *Denial) {
+	return f.enter(cc, f.limits.Load().MaxConcurrent)
 }
 
 // sharedKey is the counter that an organization's calls share. The tool tests of
@@ -95,7 +94,6 @@ func sharedKey(p Principal, unit string) string {
 	return redisstate.OrgScopeKey(p.OrgID, unit)
 }
 
-// enter takes the call's place among the organization's running calls.
 func (f *FairUse) enter(cc *CallContext, limit int) (func(), *Denial) {
 	if limit <= 0 {
 		return func() {}, nil
@@ -151,6 +149,6 @@ func (f *FairUse) count(cc *CallContext, limits FairUseLimits) (giveBack func(),
 }
 
 func fairUseDenial(scope string, limit, window, retry int, message string) *Denial {
-	return &Denial{Type: models.ErrTypeRateLimit, Code: "tool_rate_limited", Message: message,
+	return &Denial{Type: models.ErrTypeRateLimit, Code: "tool_rate_limited", Message: message, Layer: denialLayerRateLimit,
 		Metadata: map[string]any{"scope": scope, "limit": limit, "window_s": window, "retry_after_s": retry}}
 }

@@ -172,16 +172,23 @@ mcp:
   organization on the gateway: `org_rpm` is an organization's calls a minute,
   `key_rpm` one key's calls a minute, and `max_concurrent` an organization's
   calls running at once. Each is off at `0`, the default. A call over a limit
-  is refused with `tool_rate_limited` before it reaches the tool server, and
-  a refused call uses up none of the limits. The limits an organization sets on
-  its own virtual servers apply as well, so it can lower these limits and never
-  raise them.
+  is refused with `tool_rate_limited` before it reaches the tool server. The
+  limits an organization sets on its own virtual servers apply as well, so it can
+  lower these limits and never raise them.
+  - Only a call that is sent to a tool server counts, here and for the calls a
+    minute of a virtual server. One that a limit, the Run guard, a budget or a
+    guardrail refuses gives its minute back. A call takes its place among the
+    running ones after the Run guard and the budgets, and holds it while the
+    guardrails check its arguments.
+  - All workspaces of an organization share `org_rpm` and `max_concurrent`.
   - They hold for tool calls over MCP. Calls through
     `/v1/connectors/{serverId}/proxy` are not counted. Tool tests in the platform
     have the same limits with counts of their own.
   - Keys without an organization share the limits of one.
-  - A minute is a fixed window, not a sliding one, so up to twice the limit can
-    come within 60 seconds where one window ends and the next begins.
+  - With Redis the minute slides: the calls of the last 60 seconds count, weighted,
+    so room comes back little by little. Without Redis each minute starts fresh, so
+    up to twice the limit can come within 60 seconds where one ends and the next
+    begins.
   - With Redis the replicas share the counters. Without Redis each replica counts
     for itself, so set `mcp.ratelimit.replicas` to how many run and each applies
     its share, at least 1; a refusal then names the share. While Redis does not

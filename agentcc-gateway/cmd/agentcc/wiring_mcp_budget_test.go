@@ -94,8 +94,20 @@ func TestFairUseRefusalGivesTheMinuteBack(t *testing.T) {
 				t.Fatal(err)
 			}
 			org := "fair-" + ulid.Make().String()
+			// As a tools/call does: the minute, then the place. The end of a call
+			// that was admitted is the end of one that reached its tool.
 			admit := func(key string) (func(), *mcp.Denial) {
-				return deps.RateLimiter.Admit(&mcp.CallContext{Principal: mcp.Principal{Kind: mcp.PrincipalKey, OrgID: org, KeyID: key}})
+				cc := &mcp.CallContext{Principal: mcp.Principal{Kind: mcp.PrincipalKey, OrgID: org, KeyID: key}}
+				release, d := deps.RateLimiter.Admit(cc)
+				if d != nil {
+					return nil, d
+				}
+				leave, d := deps.RateLimiter.(*mcp.FairUse).Enter(cc)
+				if d != nil {
+					release()
+					return nil, d
+				}
+				return func() { cc.Dispatched = true; leave(); release() }, nil
 			}
 			release, d1 := admit("a")
 			if d1 != nil {
@@ -153,7 +165,9 @@ func TestFairUseLimitsFollowAReload(t *testing.T) {
 	}
 	served := func() (n int) {
 		for range 5 {
-			if release, d := deps.RateLimiter.Admit(&mcp.CallContext{Principal: mcp.Principal{Kind: mcp.PrincipalKey, OrgID: "org", KeyID: "key"}}); d == nil {
+			cc := &mcp.CallContext{Principal: mcp.Principal{Kind: mcp.PrincipalKey, OrgID: "org", KeyID: "key"}}
+			if release, d := deps.RateLimiter.Admit(cc); d == nil {
+				cc.Dispatched = true
 				release()
 				n++
 			}
