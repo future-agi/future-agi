@@ -45,7 +45,7 @@ var registry = func() contract {
 	return r
 }()
 
-var kindKeys = []string{"fi.span.kind", "gen_ai.span.kind", "llm.request.type", "openinference.span.kind"}
+var kindKeys = []string{"fi.span.kind", "gen_ai.span.kind", "traceloop.span.kind", "llm.request.type", "openinference.span.kind"}
 
 func ProfileFor(scope pcommon.InstrumentationScope) *Profile {
 	for i := range registry.Profiles {
