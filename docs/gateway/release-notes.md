@@ -67,19 +67,20 @@ match the new ones.
   gateway's circuit breaker decided, so a provider that failed almost half of
   your requests read Healthy. An open or half-open breaker still counts.
 - `healthy` is false exactly when `status` is `unhealthy`.
-- Guardrail blocks, refusals by your own rate limits and budgets, requests that
-  the caller ended, and requests on Future AGI credits are left out of the
-  status and of the request count, latency and error rate beside it. With log
-  storage off the platform keeps only totals, so there they are still counted.
-- The window that shows a new key, and the Overview quickstart, still offer the
-  models of a degraded provider, after all others. When only unhealthy
-  providers are left, the key window says that most recent requests failed.
+- Guardrail blocks, refusals by your own rate limits and budgets, other requests
+  that the gateway refused, requests that the caller ended, and requests on
+  Future AGI credits are left out of the status and of the request count,
+  latency and error rate beside it.
+- With log storage off the platform keeps only totals, which do not say why a
+  request failed. The numbers beside the status then hold every request, and the
+  status follows the gateway's circuit breaker alone, as before.
 
 Proof: `test_status_follows_the_share_of_failed_requests`,
 `test_status_does_not_need_the_gateways_health_answer`,
 `test_guardrail_blocks_are_not_failures_of_the_provider`,
 `test_requests_the_provider_did_not_fail_are_not_counted`,
-`test_requests_on_credits_say_nothing_about_the_organizations_provider`
+`test_requests_on_credits_say_nothing_about_the_organizations_provider`,
+`test_totals_without_logs_are_shown_and_give_no_status`
 
 **Who notices:** a program that reads `status` or `healthy` of a provider.
 **What to do:** nothing, unless it expects a failing provider to read `healthy`.

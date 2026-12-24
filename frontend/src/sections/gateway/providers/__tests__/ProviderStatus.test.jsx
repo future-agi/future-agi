@@ -102,6 +102,11 @@ describe("Provider status on the Providers list", () => {
       screen.getByText(/fewer than 5 requests read as Too few requests/),
     ).toBeInTheDocument();
     expect(screen.queryByText(/read as Healthy/)).toBeNull();
+    expect(
+      screen.getByText(
+        /Neither are requests that your own limits or the gateway refused, nor requests the caller ended\. With log storage off, requests give no status/,
+      ),
+    ).toBeInTheDocument();
   });
 
   // Requests served by managed models are left out of the status; a

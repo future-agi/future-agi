@@ -34,6 +34,8 @@ export function providerStatusRule({ managedOffered = true } = {}) {
     (managedOffered
       ? "Guardrail blocks and requests served on Future AGI credits are not counted. "
       : "Guardrail blocks are not counted. ") +
+    "Neither are requests that your own limits or the gateway refused, nor requests the caller ended. " +
+    "With log storage off, requests give no status: only totals are kept, and they do not say why a request failed. " +
     "The gateway's circuit breakers belong to the operator's providers and are not shown here."
   );
 }
