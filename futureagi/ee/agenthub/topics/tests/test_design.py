@@ -152,6 +152,44 @@ def test_leftovers_and_topics_that_take_too_few_are_no_topics(world, monkeypatch
     assert orders["sessions"] == 497
 
 
+def test_a_draft_says_what_it_gathers_in_any_language(monkeypatch):
+    late = {"name": "Zu spät"}
+    designs(
+        monkeypatch,
+        [
+            {
+                "name": "Erstattungen",
+                "kind": "theme",
+                "subtopics": [
+                    late,
+                    {"name": "Keine Antwort", "kind": "silence"},
+                    {"name": "Rest", "kind": "leftover"},
+                ],
+            },
+            {"name": "Sonstiges", "kind": "Leftover"},
+            {"name": "Keine Reaktion", "kind": "silence", "subtopics": [late]},
+        ],
+    )
+    refunds, silent = design.design(["Geld zurück"] * 8, context="")
+    assert refunds == design.Draft("Erstattungen", "", [design.Draft("Zu spät")])
+    assert silent == design.Draft("Keine Reaktion", silent=True)
+
+
+def test_silence_is_no_topic(world, monkeypatch):
+    """What says nothing was sorted, so no more topics are designed for it, and
+    is in none."""
+    silent = {"name": "Cancellations", "kind": "silence"}
+    designer = designs(monkeypatch, [ORDERS, ACCOUNT, silent])
+
+    found = _run(lenses=["want"], keep=True)
+
+    assert len(designer.prompts) == 1
+    want = _lens(found, "want")
+    assert {topic["name"] for topic in want} == {"Orders", "Account access"}
+    assert _ids(want) == [sid for i, sid in enumerate(SESSION_IDS[:500]) if i % 4 != 3]
+    assert found["chosen"] == {"want": set(SESSION_IDS[:500])}
+
+
 def test_a_handful_of_sessions_is_too_few_to_design_topics_from(world, monkeypatch):
     monkeypatch.setattr(design, "chat_json", None)
     world.reply = lambda i: _reply(0)

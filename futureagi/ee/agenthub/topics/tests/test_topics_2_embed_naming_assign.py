@@ -212,7 +212,11 @@ class TestNaming:
         assert naming.name_group(
             ["  refund   status ", ""], OUTSIDE, context="Support bot", spend=None
         ) == ("Refund status", "Asks where a refund is", "model")
-        assert seen == [(["refund status"], OUTSIDE, "Support bot")]
+        # It is told that a group of silence is none, and to say so in one word
+        # ``is_leftover`` knows, whatever language names are written in.
+        context = f"Support bot\n{naming.NO_THEME}"
+        assert seen == [(["refund status"], OUTSIDE, context)]
+        assert "no reaction" in naming.NO_THEME and '"Mixed"' in naming.NO_THEME
 
     def test_a_blank_model_name_falls_back_to_words(self, monkeypatch):
         monkeypatch.setattr(clustering, "name_cluster", lambda *a, **k: ("  ", "x"))

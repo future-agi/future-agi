@@ -241,7 +241,7 @@ def _step(project, config, lens, pool: _Pool, window, now, spend) -> tuple[int, 
                 if not choice.under
             ],
         )
-    if drafts:
+    if any(not draft.silent for draft in drafts):
         new = [
             replace(choice, key=f"{NEW}{choice.key}")
             for choice in discover.choices_of(drafts)

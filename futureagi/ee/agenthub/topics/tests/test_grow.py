@@ -264,6 +264,23 @@ def _offered(picker, *names):
     return reply
 
 
+def test_silence_gets_no_topic(project, refunds, monkeypatch):
+    add(project, 60, "reaction", E2)
+    add(project, 60, "card", E3)
+    silent = {"name": "No reaction", "kind": "silence"}
+    prompts = models(
+        monkeypatch,
+        {"reaction": "No reaction", "card": "Cards"},
+        [silent, {"name": "Cards"}],
+    )
+    monkeypatch.setattr(
+        choose, "chat_json", _offered(choose.chat_json, "No reaction", "Cards")
+    )
+    assert grow.grow(project.pk, "want") == 1 and len(prompts) == 1
+    places = Counter(top for top, _ in where(project).values())
+    assert places == {"Cards": 60, None: 60}
+
+
 @pytest.mark.parametrize("why", ["few", "small share", "no model", "basic", "paused"])
 def test_nothing_grows(project, refunds, monkeypatch, why):
     monkeypatch.setattr(choose, "chat_json", None)

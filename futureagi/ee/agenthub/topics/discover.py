@@ -520,7 +520,11 @@ def _designed(
         for top, members, subs in folded(drafts, held, design.least(len(items)))
     ]
     if nodes and chosen_for is not None:
-        chosen_for.update(held.get(None, []), *(top.members for top, _ in nodes))
+        silent = [str(t) for t, draft in enumerate(drafts) if draft.silent]
+        for key in (None, *silent):
+            chosen_for.update(held.get(key, []))
+        for top, _ in nodes:
+            chosen_for.update(top.members)
     return nodes or None
 
 
@@ -528,9 +532,12 @@ def folded(drafts: list[design.Draft], held: dict, least: int) -> list[tuple]:
     """[(topic, its members, [(subtopic, its members)])] of the drafts, from
     what each holds under its ``choices_of`` key. A subtopic holding fewer
     than ``least`` is folded into its topic, a topic holding fewer is left
-    out, and one subtopic alone is too: it says nothing its topic doesn't."""
+    out, and one subtopic alone is too: it says nothing its topic doesn't. The
+    draft that gathers silence is no topic."""
     kept = []
     for t, top in enumerate(drafts):
+        if top.silent:
+            continue
         members = list(held.get(str(t), []))
         subs = []
         for s, sub in enumerate(top.subtopics):

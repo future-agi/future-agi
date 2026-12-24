@@ -7,6 +7,12 @@ the whole sample at once and says which topics they fall into, so no two mean
 the same and none is made of leftovers; ``choose`` then sorts the answers
 into them. ``existing`` topics are named to it when more are needed for the
 answers none of them took.
+
+Silence is no topic: answers that only say there was nothing to see or tell
+("the user gave no reaction") are no answer to a lens's question. The model
+puts them in a draft of their own, which says so whatever it is called and in
+whatever language (``Draft.silent``): they are sorted into it like any other,
+and it then becomes no topic (``discover.folded``).
 """
 
 from __future__ import annotations
@@ -29,6 +35,9 @@ MAX_NEW = 4
 MAX_TOKENS = 8000
 # The share of the answers a topic must hold.
 MIN_SHARE = 0.01
+# What a draft gathers, beside "theme".
+SILENCE = "silence"
+LEFTOVER = "leftover"
 
 _SYSTEM = (
     "You design the topics a product team sorts its AI agent's conversations "
@@ -42,6 +51,7 @@ class Draft:
     name: str
     description: str = ""
     subtopics: list[Draft] = field(default_factory=list)
+    silent: bool = False
 
 
 def least(count: int) -> int:
@@ -86,29 +96,39 @@ def _prompt(statements: list[str], context: str, existing: list[Draft]) -> str:
         "which one it goes in.\n"
         "- No leftover topic (Mixed, Miscellaneous, General, Other, Various): "
         "statements without a shared theme are left out.\n"
+        "- Statements that only say there was nothing to see or tell (no reaction, "
+        "no feedback, nothing said) are no answer to the report question. If there "
+        "are any, put them all in one more topic without sub-topics, of kind "
+        f'"{SILENCE}".\n'
         "- A name is specific, at most 6 words, Title Case, and does not list its "
         "sub-topics.\n"
         "- A description is one or two sentences: what belongs there, and what goes "
         "to the topic it is closest to instead.\n"
         "- Never include personal data.\n"
-        'Return {"topics": [{"name": "...", "description": "...", "subtopics": '
-        '[{"name": "...", "description": "..."}]}]}.'
+        'Return {"topics": [{"name": "...", "description": "...", "kind": "theme", '
+        '"subtopics": [{"name": "...", "description": "...", "kind": "theme"}]}]}. '
+        f'"kind" is "theme", "{SILENCE}" (see above), or "{LEFTOVER}" for one that '
+        "only gathers what fits no other, whatever its name."
     )
 
 
 def _drafts(entries, taken: set[str], limit: int, *, nested: bool) -> list[Draft]:
-    """The named topics of a reply, each name once; a leftover is dropped."""
+    """The named topics of a reply, each name once; a leftover is dropped, and
+    so is a part that gathers silence."""
     drafts: list[Draft] = []
     for entry in model_list(entries):
         if not isinstance(entry, dict) or len(drafts) >= limit:
             continue
         name = " ".join(str(entry.get("name") or "").split())[:NAME_CHARS]
+        kind = str(entry.get("kind") or "").strip().casefold()
         if not name or is_leftover(name) or name.casefold() in taken:
+            continue
+        if kind == LEFTOVER or (kind == SILENCE and not nested):
             continue
         taken.add(name.casefold())
         description = " ".join(str(entry.get("description") or "").split())
-        draft = Draft(name, description[:DESCRIPTION_CHARS])
-        if nested:
+        draft = Draft(name, description[:DESCRIPTION_CHARS], silent=kind == SILENCE)
+        if nested and not draft.silent:
             draft.subtopics = _drafts(
                 entry.get("subtopics"), taken, MAX_SUBTOPICS, nested=False
             )

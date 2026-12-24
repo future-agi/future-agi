@@ -43,6 +43,12 @@ LEFTOVERS = frozenset(
 LEFTOVER_FIRST = frozenset(
     {"misc", "miscellaneous", "other", "uncategorized", "uncategorised"}
 )
+# Said to the namer beside its own rule for a group without a theme.
+NO_THEME = (
+    "Statements that only say there was nothing to see or tell (no reaction, no "
+    'feedback, nothing said) share no theme. Write "Mixed" as it stands, never '
+    "translated."
+)
 
 
 def is_leftover(name) -> bool:
@@ -113,7 +119,7 @@ def name_group(
     inside: list[str], outside: list[str], *, context: str, spend
 ) -> tuple[str, str, str]:
     """``(name, description, named_by)`` for a group of answers. Without
-    answers it is Other."""
+    answers it is Other, and one of silence is "Mixed" (``NO_THEME``)."""
     inside = _clean(inside)
     if not inside:
         return OTHER, "", KEYWORDS
@@ -121,7 +127,7 @@ def name_group(
         from ee.agenthub.insights.clustering import name_cluster
 
         name, description = name_cluster(
-            inside, _clean(outside), context=context, spend=spend
+            inside, _clean(outside), context=f"{context}\n{NO_THEME}", spend=spend
         )
     except InsightModelError:
         return keyword_name(inside, outside)

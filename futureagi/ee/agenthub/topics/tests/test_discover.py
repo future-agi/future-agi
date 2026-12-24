@@ -471,7 +471,7 @@ class TestTopicsPerLens:
         language = "Write every name and description in German."
         assert contexts
         assert all(c.startswith("Agent: A parcel helper\n") for c in contexts)
-        assert all(c.endswith(language) for c in contexts)
+        assert all(f"\n{language}\n" in c for c in contexts)
         assert any(
             "Report question: What are users trying to do?" in c for c in contexts
         )
