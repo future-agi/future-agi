@@ -420,7 +420,7 @@ def _capped_session_class():
         over_cap = False
 
         def _read_stream(self, max_bytes: int) -> bytes:
-            data = super()._read_stream(max_bytes)
+            data: bytes = super()._read_stream(max_bytes)
             self.wire_bytes += len(data)
             if self.wire_bytes > MAX_REPLY_BYTES:
                 self.over_cap = True
