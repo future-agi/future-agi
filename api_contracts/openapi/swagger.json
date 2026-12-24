@@ -149359,7 +149359,8 @@
                 },
                 "tags": [
                     "tracer"
-                ]
+                ],
+                "x-runtime-request-validation": true
             },
             "parameters": [
                 {
@@ -208168,6 +208169,11 @@
                     "items": {
                         "$ref": "#/definitions/SpanAttributeTopValue"
                     }
+                },
+                "top_values_omitted": {
+                    "title": "Top values omitted",
+                    "type": "integer",
+                    "minimum": 1
                 },
                 "min": {
                     "title": "Min",

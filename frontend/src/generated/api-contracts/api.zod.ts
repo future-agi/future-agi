@@ -19970,6 +19970,7 @@ export const ApiTracesSpanAttributeDetailListResponse = zod.object({
       }),
     )
     .optional(),
+  top_values_omitted: zod.number().min(1).optional(),
   min: zod.number().optional(),
   max: zod.number().optional(),
   avg: zod.number().optional(),

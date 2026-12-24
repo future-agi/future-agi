@@ -10948,6 +10948,8 @@ export interface SpanAttributeDetailResponseApi {
   unique_values?: number;
   types?: SpanAttributeTypeSummaryApi[];
   top_values?: SpanAttributeTopValueApi[];
+  /** @minimum 1 */
+  top_values_omitted?: number;
   min?: number;
   max?: number;
   avg?: number;
