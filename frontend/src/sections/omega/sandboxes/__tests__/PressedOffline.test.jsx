@@ -21,6 +21,8 @@ vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
 
 const NO_CONNECTION =
   "Your browser has no connection, so nothing was sent. Try again when it is back.";
+const WAITS =
+  "Your browser has no connection, and no answer has come yet. The page waits for the connection.";
 const sandbox = sandboxView();
 const copy = sandboxView({ id: "sbx_00000000000000000000000c" });
 const snapshot = {
@@ -182,41 +184,51 @@ describe("a button that is pressed without a connection", () => {
     await click("sandbox-fork");
     await pass(15_000);
     expect(net.sent).toHaveLength(1);
-    const waits =
-      "Your browser has no connection, and no answer has come yet. The page waits for the connection.";
-    expect(screen.getByText(waits)).toBeInTheDocument();
+    expect(screen.getByText(WAITS)).toBeInTheDocument();
     await connection(true);
     await pass(1_000);
     await waitFor(() =>
       expect(screen.getByTestId("location")).toHaveTextContent(copy.id),
     );
-    await waitFor(() => expect(screen.queryByText(waits)).toBeNull());
+    await waitFor(() => expect(screen.queryByText(WAITS)).toBeNull());
     expect(net.sent).toHaveLength(2);
     expect(net.sent[1].key).toBe(net.sent[0].key);
   });
 
-  it("a copy that was sent is not called unsent when only the repeat gets no key", async () => {
-    renderSandboxes(actions, { api: realClient() });
-    // The browser sent the request twice by itself: the key was used before.
-    net.onSend = async () => {
-      net.onSend = null;
-      net.noKey = true;
-      onlineManager.setOnline(false);
-      return new Response(JSON.stringify({ retryable: true }), {
-        status: 401,
-        headers: { "Content-Type": "application/json" },
-      });
-    };
-    await click("sandbox-fork");
-    await pass(8_000);
-    expect(screen.queryByText(NO_CONNECTION)).toBeNull();
-    net.noKey = false;
-    await connection(true);
-    await pass(1_000);
-    await waitFor(() =>
-      expect(screen.getByTestId("location")).toHaveTextContent(copy.id),
-    );
-    expect(net.sent).toHaveLength(2);
-    expect(net.sent[1].key).toBe(net.sent[0].key);
-  });
+  it.each([
+    // The browser had sent it twice by itself: the key was used before.
+    ["sent once", 1, "sandbox-fork"],
+    ["whose first answer was lost", 2, "sandbox-fork"],
+    ["whose first answer was lost", 2, "sandbox-quick-snapshot"],
+  ])(
+    "a request %s is not called unsent when only the repeat gets no key (send %i, %s)",
+    async (_, refused, button) => {
+      renderSandboxes(actions, { api: realClient() });
+      net.onSend = async () => {
+        if (net.sent.length < refused) throw new TypeError("Failed to fetch");
+        net.onSend = null;
+        net.noKey = true;
+        onlineManager.setOnline(false);
+        return new Response(JSON.stringify({ retryable: true }), {
+          status: 401,
+          headers: { "Content-Type": "application/json" },
+        });
+      };
+      await click(button);
+      await pass(8_000);
+      expect(net.sent).toHaveLength(refused);
+      expect(screen.queryByText(NO_CONNECTION)).toBeNull();
+      expect(screen.getByText(WAITS)).toBeInTheDocument();
+      net.noKey = false;
+      await connection(true);
+      await pass(1_000);
+      await waitFor(() => expect(net.sent).toHaveLength(refused + 1));
+      await waitFor(() => expect(screen.queryByText(WAITS)).toBeNull());
+      if (button === "sandbox-fork")
+        await waitFor(() =>
+          expect(screen.getByTestId("location")).toHaveTextContent(copy.id),
+        );
+      expect(new Set(net.sent.map(({ key }) => key)).size).toBe(1);
+    },
+  );
 });
