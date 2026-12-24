@@ -10,6 +10,8 @@ from time import monotonic
 
 import numpy as np
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from ee.agenthub.insights.llm import InsightModelError
@@ -527,6 +529,21 @@ def test_every_unsorted_answer_is_looked_at_in_the_end(
     # Nothing is left to ask about.
     monkeypatch.setattr(choose, "chat_json", None)
     assert grow.grow(project.pk, "want") == 0
+
+
+def test_a_step_reads_only_what_it_uses(project, refunds):
+    """It holds thousands of sessions at once."""
+    add(project, 60, "invoice", [0.0, 2.0, 0.0], quotes=[{"quote": "My invoice"}])
+    window = (timezone.now() - timedelta(days=30), timezone.now())
+    with CaptureQueriesContext(connection) as asked:
+        pool = grow._unsorted(project, "want", window)
+    (read,) = [query["sql"] for query in asked if "LIMIT" in query["sql"]]
+    unused = ("quotes", "evals", "attrs", "summary")
+    assert not [column for column in unused if f'"{column}"' in read]
+    assert len(pool.facts) == 60
+    fact = pool.facts[0]
+    assert fact.said["answer"].startswith("invoice") and fact.language == "English"
+    assert fact.vector.tolist() == E2 and fact.vector.nbytes == 3 * 4
 
 
 def test_an_answer_that_gets_a_topic_takes_every_session_that_gave_it(

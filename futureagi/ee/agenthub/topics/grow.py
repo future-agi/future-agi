@@ -36,8 +36,9 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass, replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 from time import monotonic
+from uuid import UUID
 
 import numpy as np
 import structlog
@@ -90,11 +91,24 @@ def _tried_key(project, lens_id: str) -> str:
     return f"topics_grow_tried:{project.pk}:{lens_id}"
 
 
+@dataclass(frozen=True, slots=True)
+class _Fact:
+    """What a step uses of a session's fact: of the readings and the vectors
+    (unit-length here) the lens's own alone. A step holds MAX_UNITS of these."""
+
+    id: UUID
+    said: dict
+    vector: np.ndarray | None
+    embed_model: str
+    started_at: datetime
+    language: str
+
+
 @dataclass
 class _Pool:
     """The unsorted answers one step looks at."""
 
-    facts: list
+    facts: list[_Fact]
     # About how many of the lens's answers are in no topic, and their share.
     without: float = 0.0
     share: float = 0.0
@@ -106,6 +120,7 @@ def _unsorted(project, lens_id: str, window, after: str = "") -> _Pool:
     """The next MAX_UNITS unsorted answers of the lens behind ``after``.
     Sessions without an answer to its question are neither read nor counted,
     however many there are."""
+    from django.db.models.fields.json import KeyTransform
     from django.db.models.functions import MD5
 
     rows = store.assignments(project, lens_id, window=window).exclude(
@@ -116,21 +131,37 @@ def _unsorted(project, lens_id: str, window, after: str = "") -> _Pool:
     if count < MIN_UNITS and not after:
         return _Pool([])
     in_topics = rows.filter(topic__isnull=False).count()
-    ordered = left.select_related("fact").annotate(order_hash=MD5("unit_id"))
+    ordered = left.annotate(order_hash=MD5("unit_id"))
     if after:
         ordered = ordered.filter(order_hash__gt=after)
-    picked = ordered.order_by("order_hash", "unit_id")[:MAX_UNITS]
+    picked = (
+        ordered.order_by("order_hash", "unit_id")
+        .annotate(
+            said=KeyTransform(lens_id, "fact__lens_readings"),
+            vector=KeyTransform(lens_id, "fact__embeddings"),
+        )
+        .values_list(
+            "order_hash",
+            "fact__failure_present",
+            "fact_id",
+            "said",
+            "vector",
+            "fact__embed_model",
+            "fact__started_at",
+            "fact__language",
+        )[:MAX_UNITS]
+    )
     seen = 0
     last = ""
     facts = []
     for row in picked.iterator(chunk_size=500):
+        last, failed, pk, said, vector, *rest = row
         seen += 1
-        last = row.order_hash
-        fact = row.fact
-        reading = (fact.lens_readings or {}).get(lens_id) or {}
-        answer = str(reading.get("answer") or "")
-        if assign.takes_part(lens_id, answer, bool(fact.failure_present)):
-            facts.append(fact)
+        answer = str((said or {}).get("answer") or "")
+        if assign.takes_part(lens_id, answer, bool(failed)):
+            unit = _unit(vector)
+            small = None if unit is None else unit.astype(np.float32)
+            facts.append(_Fact(pk, said, small, *rest))
     without = count * len(facts) / max(1, seen)
     share = without / max(1.0, in_topics + without)
     return _Pool(facts, without, share, last if seen == MAX_UNITS else "")
@@ -245,8 +276,7 @@ def _step(
     which topics there are fit: nothing was written then."""
     lens_id = lens["id"]
     facts = pool.facts
-    readings = {fact.id: (fact.lens_readings or {}).get(lens_id) for fact in facts}
-    texts = {pk: choose.statement(reading) for pk, reading in readings.items()}
+    texts = {fact.id: choose.statement(fact.said) for fact in facts}
     question = choose.question_of(lens)
     open_topics = assign.topic_choices(project, lens_id)
     there = [*open_topics, *_turned_away(project, lens_id, open_topics)]
@@ -308,7 +338,7 @@ def _step(
         for fact in members
     }
     answers = {
-        str((readings[fact.id] or {}).get("answer") or "")
+        str(fact.said.get("answer") or "")
         for _, _, members in spots
         for fact in members
     }
@@ -404,10 +434,9 @@ def _write(
                 first_seen_at=min(fact.started_at for fact in members),
             )
             vectors = [
-                vector
+                fact.vector
                 for fact in members
-                if (fact.embed_model or "") == model
-                and (vector := _unit((fact.embeddings or {}).get(lens_id))) is not None
+                if (fact.embed_model or "") == model and fact.vector is not None
             ]
             centre = _unit(np.mean(vectors, axis=0)) if vectors else None
             if centre is not None:
