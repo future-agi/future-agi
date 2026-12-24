@@ -1,0 +1,20 @@
+case_key: retell_existing_voice
+name: Retell connected voice agent (quick voice canary)
+tiers:
+- quick
+- full
+source:
+  kind: provider
+agent:
+  connector: retell
+  mode: connect_only
+  credentials:
+  - retell
+  config:
+    agent_id: agent_4e7d90be6a405c3eae9d65ca78
+    inbound: true
+    target_speaks_first: false
+    voice_call_timeout_seconds: 300
+authorization: provider_test
+expect:
+  outcome: completed

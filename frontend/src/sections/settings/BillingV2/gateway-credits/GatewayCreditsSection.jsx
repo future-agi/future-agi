@@ -14,6 +14,7 @@ import { ClosableDialog } from "src/components/custom-dialog";
 import { useDeploymentMode } from "src/hooks/useDeploymentMode";
 
 import { reloadReasonText } from "../reloadReason";
+import { chargedCardGone, useReloadSettings } from "../reloadSettings";
 import { hasVisibleWallet } from "../useCentralBilling";
 import { useGatewayCreditSummary } from "./api";
 import AutoReloadForm from "./AutoReloadForm";
@@ -26,6 +27,7 @@ import CreditLedger from "./CreditLedger";
 import CreditStatement from "./CreditStatement";
 import TopUpDialog from "./TopUpDialog";
 import { CREDITS_ANCHOR } from "./links";
+import { lowBalanceStatus } from "./lowBalanceAlert";
 import { balanceTooltip, formatAmount, formatBalance } from "./format";
 import { useCheckoutReturn } from "./useCheckoutReturn";
 
@@ -88,18 +90,19 @@ Figure.propTypes = {
 };
 
 // One line saying what the saved low-balance and auto-reload settings do,
-// read from the summary only. Nothing here is a default.
-function autoReloadStatus(summary) {
+// read from the summary. Only `cardGone` is not in it: it does not ask for the
+// card a reload charges. Nothing here is a default.
+function autoReloadStatus(summary, cardGone) {
   const reload = summary.auto_reload || {};
   if (autoReloadUnavailable(summary)) {
     return reload.enabled === true
       ? AUTO_RELOAD_NOT_RUNNING_TEXT
       : AUTO_RELOAD_UNAVAILABLE_TEXT;
   }
-  const reason = reloadReasonText(reload.disabled_reason, {
-    enabled: reload.enabled === true,
-    canTurnOn: false,
-  });
+  const reason = reloadReasonText(
+    cardGone ? "payment_method_removed" : reload.disabled_reason,
+    { enabled: reload.enabled === true && !cardGone, canTurnOn: false },
+  );
   if (reason) return reason;
   if (reload.enabled === true) {
     const amount = reload.amount_usd;
@@ -109,12 +112,6 @@ function autoReloadStatus(summary) {
       : "Auto-reload on";
   }
   return "Auto-reload off";
-}
-
-function lowBalanceStatus(summary) {
-  const value = summary.low_balance_threshold_usd;
-  if (value == null || value === "") return "No low-balance alert";
-  return `Low-balance alert below ${formatAmount(value)}`;
 }
 
 // AI Gateway credits, inside the central Settings > Billing page: the
@@ -134,6 +131,9 @@ export default function GatewayCreditsSection({ variant = "full" }) {
   const { isCloud } = useDeploymentMode();
   const { data: summary, isError } = useGatewayCreditSummary();
   const { confirming } = useCheckoutReturn();
+  const reloadRuns =
+    summary?.auto_reload?.enabled === true && !autoReloadUnavailable(summary);
+  const { data: reload } = useReloadSettings({ enabled: reloadRuns });
 
   if (isError || !hasVisibleWallet(summary, isCloud)) return null;
 
@@ -316,7 +316,8 @@ export default function GatewayCreditsSection({ variant = "full" }) {
           data-testid="auto-reload-status"
         >
           <Typography typography="s2" color="text.secondary">
-            {autoReloadStatus(summary)} · {lowBalanceStatus(summary)}
+            {autoReloadStatus(summary, reloadRuns && chargedCardGone(reload))} ·{" "}
+            {lowBalanceStatus(summary)}
           </Typography>
           <Button
             size="small"
@@ -362,79 +363,79 @@ export default function GatewayCreditsSection({ variant = "full" }) {
           alignItems={{ xs: "flex-start", sm: "center" }}
           gap={1.5}
         >
-        <Box>
-          <Typography
-            id={titleId}
-            component="h2"
-            variant="subtitle1"
-            fontWeight={600}
-          >
-            AI Gateway credits
-          </Typography>
-          <Typography typography="s1" color="text.secondary">
-            Direct model credits at provider list price · 1 credit = $1.
-          </Typography>
-        </Box>
-        {addCreditsButton}
-      </Stack>
+          <Box>
+            <Typography
+              id={titleId}
+              component="h2"
+              variant="subtitle1"
+              fontWeight={600}
+            >
+              AI Gateway credits
+            </Typography>
+            <Typography typography="s1" color="text.secondary">
+              Direct model credits at provider list price · 1 credit = $1.
+            </Typography>
+          </Box>
+          {addCreditsButton}
+        </Stack>
 
-      {alerts}
-      <Box
-        sx={{
-          display: "grid",
-          gridTemplateColumns: {
-            xs: "1fr 1fr",
-            md: `repeat(${fourth ? 4 : 3}, minmax(0, 1fr))`,
-          },
-          gap: 2,
-        }}
-      >
-        <Box sx={{ gridColumn: { xs: "1 / -1", md: "auto" } }}>
-          <Figure
-            large
-            label="Available"
-            value={formatBalance(summary.available_usd)}
-            title={balanceTooltip(summary.available_usd)}
-            caption={availableCaption}
-          />
-        </Box>
-        {/* granted_usd is the ledger's credit total: grants and top-ups, net
+        {alerts}
+        <Box
+          sx={{
+            display: "grid",
+            gridTemplateColumns: {
+              xs: "1fr 1fr",
+              md: `repeat(${fourth ? 4 : 3}, minmax(0, 1fr))`,
+            },
+            gap: 2,
+          }}
+        >
+          <Box sx={{ gridColumn: { xs: "1 / -1", md: "auto" } }}>
+            <Figure
+              large
+              label="Available"
+              value={formatBalance(summary.available_usd)}
+              title={balanceTooltip(summary.available_usd)}
+              caption={availableCaption}
+            />
+          </Box>
+          {/* granted_usd is the ledger's credit total: grants and top-ups, net
             of operator adjustments. */}
-        <Figure
-          label="Credited"
-          value={formatAmount(summary.granted_usd)}
-          caption="Grants and top-ups, after any adjustments"
-        />
-        <Figure
-          label="Spent"
-          value={formatAmount(summary.settled_spend_usd)}
-          title={
-            summary.settled_spend_usd == null
-              ? undefined
-              : `${summary.settled_spend_usd} USD`
-          }
-        />
-        {pending > 0 && (
           <Figure
-            label="Spent, settling"
-            value={formatAmount(pending)}
-            caption="Charged at the gateway, not yet in the ledger"
+            label="Credited"
+            value={formatAmount(summary.granted_usd)}
+            caption="Grants and top-ups, after any adjustments"
           />
-        )}
-        {pending <= 0 && canBuy && (
           <Figure
-            label="Minimum top-up"
-            value={formatAmount(summary.min_topup_usd)}
+            label="Spent"
+            value={formatAmount(summary.settled_spend_usd)}
+            title={
+              summary.settled_spend_usd == null
+                ? undefined
+                : `${summary.settled_spend_usd} USD`
+            }
           />
-        )}
-      </Box>
-      <Divider />
-      <AutoReloadForm summary={summary} canBuy={canBuy} />
-      <Divider />
-      <CreditLedger />
-      <Divider />
-      <CreditStatement />
-      {topUpDialog}
+          {pending > 0 && (
+            <Figure
+              label="Spent, settling"
+              value={formatAmount(pending)}
+              caption="Charged at the gateway, not yet in the ledger"
+            />
+          )}
+          {pending <= 0 && canBuy && (
+            <Figure
+              label="Minimum top-up"
+              value={formatAmount(summary.min_topup_usd)}
+            />
+          )}
+        </Box>
+        <Divider />
+        <AutoReloadForm summary={summary} canBuy={canBuy} />
+        <Divider />
+        <CreditLedger />
+        <Divider />
+        <CreditStatement />
+        {topUpDialog}
       </Stack>
     </Section>
   );

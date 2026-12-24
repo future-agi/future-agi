@@ -1,12 +1,12 @@
 // Why automatic reload is off or adds nothing, in words. The codes come from
 // the server and are never shown.
 
-// Reload is off. Any other code is the card issuer's own refusal.
+// Reload is off.
 const TURNED_OFF = {
   payment_method_removed: {
     why: "the card it charged was removed",
     next: "Turn it on again to use your default card.",
-    nextWithoutCard: "Add a card, then turn it on again.",
+    nextWithoutCard: "Choose a default card or add one, then turn it on again.",
   },
   authentication_required: {
     why: "your bank asked to confirm the last automatic charge",
@@ -25,13 +25,17 @@ const TURNED_OFF = {
     next: "Update your payment method, then turn it on again.",
   },
 };
-const REFUSED = /^stripe_refused_/;
+// The same two answers when they are learned after the charge was sent.
+TURNED_OFF.payment_intent_requires_action = TURNED_OFF.authentication_required;
+TURNED_OFF.payment_intent_requires_payment_method = TURNED_OFF.refused;
 const UNFINISHED = /^(settings_changed|stale_claim_cleared|payment_intent_)/;
+// The card issuer's own refusal, such as card_declined or incorrect_cvc.
+const DECLINED = /card|cvc|funds|declin/;
 
 function turnedOff(reason) {
   if (TURNED_OFF[reason]) return TURNED_OFF[reason];
-  if (REFUSED.test(reason)) return TURNED_OFF.refused;
-  return TURNED_OFF[UNFINISHED.test(reason) ? "unfinished" : "declined"];
+  if (UNFINISHED.test(reason)) return TURNED_OFF.unfinished;
+  return TURNED_OFF[DECLINED.test(reason) ? "declined" : "refused"];
 }
 
 // Reload is on, but nothing is charged until somebody saves it again.
@@ -73,7 +77,7 @@ ON_BUT_IDLE.dispute_open = ON_BUT_IDLE.receivable_open;
 /**
  * One notice for a reload that is off or adds nothing, or "" without a reason.
  * `canTurnOn` is false where the person cannot act on the second sentence,
- * `hasCard` where there is no card left to turn it on with.
+ * `hasCard` where no default card is left to turn it on with.
  */
 export function reloadReasonText(
   reason,

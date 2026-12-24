@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
+	"github.com/futureagi/agentcc-gateway/internal/statedir"
 )
 
 // DefaultResponseTTL is how long stored responses are kept.
@@ -48,12 +49,18 @@ type StoredResponse struct {
 	// ContinuationBinding is an opaque upstream namespace, never sent to callers.
 	// An empty binding permits retrieval only, not native continuation.
 	ContinuationBinding string
-	ID                  string
-	OrgID               string
-	Body                []byte // Raw JSON response body
-	CreatedAt           time.Time
-	ExpiresAt           time.Time
-	// Refresh is set only while a background response is pending. It captures
+	// ProviderID is the provider that answered; with Redis, a pending response
+	// is refreshed through it.
+	ProviderID string
+	// Pending marks a background response whose final answer has not been stored.
+	Pending   bool
+	ID        string
+	OrgID     string
+	Body      []byte // Raw JSON response body
+	CreatedAt time.Time
+	ExpiresAt time.Time
+	// Refresh is set only while a background response is pending, and only
+	// without Redis: a function cannot be shared between replicas. It captures
 	// its originating provider, never a pooled request context.
 	Refresh func(context.Context) ([]byte, error)
 }
@@ -65,10 +72,12 @@ type StoredResponse struct {
 // response, whatever id its upstream answers with.
 type Store struct {
 	mu        sync.RWMutex
-	responses map[storeKey]*StoredResponse
+	responses map[storeKey]*StoredResponse // unused with Redis
 	ttl       time.Duration
 	redis     *redisBackend
 	dir       *dirBackend
+	// refused holds what RefuseOrg says when only memory keeps the responses.
+	refused statedir.Refused
 }
 
 // storeKey is a response's id within the org that stored it ("" is the
@@ -85,6 +94,7 @@ func NewStore(ttl time.Duration) *Store {
 	return &Store{
 		responses: make(map[storeKey]*StoredResponse),
 		ttl:       ttl,
+		refused:   make(statedir.Refused),
 	}
 }
 
@@ -93,11 +103,7 @@ func NewRedisStore(client *redisstate.Client, prefix string, ttl time.Duration) 
 	if ttl <= 0 {
 		ttl = DefaultResponseTTL
 	}
-	return &Store{
-		responses: make(map[storeKey]*StoredResponse),
-		ttl:       ttl,
-		redis:     newRedisBackend(client, prefix, ttl),
-	}
+	return &Store{ttl: ttl, redis: newRedisBackend(client, prefix, ttl)}
 }
 
 // Shared reports whether the store is backed by Redis rather than local memory.
@@ -121,27 +127,13 @@ func (s *Store) SetMaxPayloadBytes(n int) {
 // the tombstone retention window. Another org's IDs never block or change this
 // org's responses. An existing live response in the same org is replaced.
 func (s *Store) Put(id, orgID string, body []byte) bool {
-	if s.redis != nil {
-		return s.PutErr(id, orgID, body) == nil
-	}
 	return s.PutBound(id, orgID, "", body)
 }
 
 // PutErr stores a response, returning a *StoreError on shared-store failure.
 func (s *Store) PutErr(id, orgID string, body []byte) error {
-	now := time.Now()
-	rec := &StoredResponse{
-		ID:        id,
-		OrgID:     orgID,
-		Body:      append([]byte(nil), body...),
-		CreatedAt: now,
-		ExpiresAt: now.Add(s.ttl),
-	}
-	if s.redis != nil {
-		return s.redis.put(rec)
-	}
-	s.PutBound(id, orgID, "", body)
-	return nil
+	_, err := s.PutWithRefreshErr(id, orgID, "", "", append([]byte(nil), body...), nil)
+	return err
 }
 
 // PutBound stores an upstream response and its continuation authority together.
@@ -154,24 +146,20 @@ func (s *Store) PutBound(id, orgID, binding string, body []byte) bool {
 // PutWithRefresh stores a bound snapshot with an optional background retrieval
 // call. Published snapshots are immutable, including their refresh function.
 func (s *Store) PutWithRefresh(id, orgID, binding string, body []byte, refresh func(context.Context) ([]byte, error)) bool {
-	ok, _ := s.PutWithRefreshErr(id, orgID, binding, body, refresh)
+	ok, _ := s.PutWithRefreshErr(id, orgID, binding, "", body, refresh)
 	return ok
 }
 
 // PutWithRefreshErr stores a bound snapshot with an optional background retrieval
-// call and returns any shared-store write error instead of swallowing it.
-func (s *Store) PutWithRefreshErr(id, orgID, binding string, body []byte, refresh func(context.Context) ([]byte, error)) (bool, error) {
+// call and returns any shared-store write error instead of swallowing it. With
+// Redis the call itself is not kept: the response is marked pending, and any
+// replica makes the call again from providerID and binding.
+func (s *Store) PutWithRefreshErr(id, orgID, binding, providerID string, body []byte, refresh func(context.Context) ([]byte, error)) (bool, error) {
 	now := time.Now()
-	key := storeKey{orgID: orgID, id: id}
-	s.mu.RLock()
-	if current := s.responses[key]; current != nil && current.deleted && !now.After(current.ExpiresAt) {
-		s.mu.RUnlock()
-		return false, nil
-	}
-	s.mu.RUnlock()
-
 	rec := &StoredResponse{
 		ContinuationBinding: binding,
+		ProviderID:          providerID,
+		Pending:             refresh != nil,
 		ID:                  id,
 		OrgID:               orgID,
 		Body:                body,
@@ -179,14 +167,14 @@ func (s *Store) PutWithRefreshErr(id, orgID, binding string, body []byte, refres
 		ExpiresAt:           now.Add(s.ttl),
 		Refresh:             refresh,
 	}
-	if s.redis != nil && len(body) > 0 {
-		if err := s.redis.put(rec); err != nil {
-			return false, err
-		}
+	if s.redis != nil {
+		return s.redis.put(rec)
 	}
 
+	key := storeKey{orgID: orgID, id: id}
 	s.mu.Lock()
-	if current := s.responses[key]; current != nil && current.deleted && !time.Now().After(current.ExpiresAt) {
+	current := s.responses[key]
+	if current != nil && current.deleted && !time.Now().After(current.ExpiresAt) || s.refused.Has(orgID) {
 		s.mu.Unlock()
 		return false, nil
 	}
@@ -211,7 +199,11 @@ func (s *Store) Get(id, orgID string) *StoredResponse {
 // GetErr retrieves a response by ID with org isolation, returning a *StoreError on backend failure.
 func (s *Store) GetErr(id, orgID string) (*StoredResponse, error) {
 	if s.redis != nil {
-		return s.redis.get(id, orgID)
+		r, err := s.redis.get(id, orgID)
+		if r == nil || len(r.Body) == 0 {
+			return nil, err
+		}
+		return r, nil
 	}
 	s.mu.RLock()
 	r := s.responses[storeKey{orgID: orgID, id: id}]
@@ -232,13 +224,23 @@ func (s *Store) GetErr(id, orgID string) (*StoredResponse, error) {
 // namespace. Records from Put (without a binding), expired and deleted records
 // cannot authorize provider-side context, even when the ID still exists upstream.
 func (s *Store) CanContinue(id, orgID, binding string) bool {
+	ok, _ := s.CanContinueErr(id, orgID, binding)
+	return ok
+}
+
+// CanContinueErr is CanContinue, returning a *StoreError on backend failure.
+func (s *Store) CanContinueErr(id, orgID, binding string) (bool, error) {
 	if binding == "" {
-		return false
+		return false, nil
+	}
+	if s.redis != nil {
+		stored, err := s.redis.binding(id, orgID)
+		return err == nil && stored == binding, err
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	r := s.responses[storeKey{orgID: orgID, id: id}]
-	return r != nil && !r.deleted && r.ContinuationBinding == binding && !time.Now().After(r.ExpiresAt)
+	return r != nil && !r.deleted && r.ContinuationBinding == binding && !time.Now().After(r.ExpiresAt), nil
 }
 
 // Update replaces only the snapshot that was polled. A concurrent refresh or
@@ -246,19 +248,43 @@ func (s *Store) CanContinue(id, orgID, binding string) bool {
 // Refreshing preserves the original TTL and continuation binding. Terminal
 // responses release the provider reference and need no more upstream calls.
 func (s *Store) Update(previous *StoredResponse, body []byte, pending bool) *StoredResponse {
+	r, _ := s.UpdateErr(previous, body, pending)
+	return r
+}
+
+// UpdateErr is Update, returning a *StoreError on backend failure. Redis does
+// not take a body over its size limit: this caller gets it, and the record
+// stays pending, so that the next GET, on any replica, polls again.
+func (s *Store) UpdateErr(previous *StoredResponse, body []byte, pending bool) (*StoredResponse, error) {
+	if s.redis != nil {
+		first, err := s.redis.update(previous, body, pending)
+		if err != nil {
+			return nil, err
+		}
+		current, err := s.GetErr(previous.ID, previous.OrgID)
+		if current == nil || len(body) <= s.redis.payloadLimit() {
+			return current, err
+		}
+		if first {
+			slog.Warn("a finished background response is too large to store: each GET asks the provider for it", "response_id", previous.ID, "bytes", len(body))
+		}
+		answer := *current
+		answer.Body = body
+		return &answer, nil
+	}
 	key := storeKey{orgID: previous.OrgID, id: previous.ID}
 	updated := s.update(key, previous, body, pending)
 	if s.dir == nil || updated == nil {
-		return updated
+		return updated, nil
 	}
 	if updated.bodyOnDisk {
 		updated, _ = s.readFromDir(updated)
-		return updated
+		return updated, nil
 	}
 	if !pending {
 		s.saveOrKeepInMemory(key)
 	}
-	return updated
+	return updated, nil
 }
 
 func (s *Store) update(key storeKey, previous *StoredResponse, body []byte, pending bool) *StoredResponse {
@@ -273,6 +299,7 @@ func (s *Store) update(key storeKey, previous *StoredResponse, body []byte, pend
 	}
 	updated := *current
 	updated.Body = body
+	updated.Pending = pending
 	if !pending {
 		updated.Refresh = nil
 	}
@@ -324,18 +351,23 @@ func (s *Store) DeleteErr(id, orgID string) (bool, error) {
 	return true, nil
 }
 
-// RefuseOrg makes a folder take no new response of orgID for an hour, or take
-// them again. The other stores know no such refusal.
+// RefuseOrg makes the store take no new response of orgID for an hour, or take
+// them again. Redis goes on taking them, and drops them when they expire.
 func (s *Store) RefuseOrg(orgID string, refuse bool) {
-	if s.dir != nil {
+	switch {
+	case s.redis != nil:
+	case s.dir != nil:
 		s.dir.dir.RefuseOwner(orgID, refuse)
+	default:
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.refused.Set(orgID, refuse)
 	}
 }
 
 // RemoveOrg removes every response of orgID. others is the number of damaged
 // records in the folder that do not say whose they are. After an error the call
-// can be repeated. In Redis the responses stay until they expire; only this
-// process's copies go.
+// can be repeated. In Redis the responses stay until they expire.
 func (s *Store) RemoveOrg(orgID string) (removed, others int, err error) {
 	inFolder := map[storeKey]bool{}
 	if s.dir != nil {
@@ -357,8 +389,8 @@ func (s *Store) RemoveOrg(orgID string) (removed, others int, err error) {
 			continue
 		}
 		delete(s.responses, key)
-		// With Redis this was a copy. In the folder it is counted already.
-		if s.redis == nil && !r.deleted && !inFolder[key] {
+		// In the folder it is counted already.
+		if !r.deleted && !inFolder[key] {
 			removed++
 		}
 	}

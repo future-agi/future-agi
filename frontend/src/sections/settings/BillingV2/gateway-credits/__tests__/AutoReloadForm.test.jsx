@@ -65,7 +65,11 @@ describe("AutoReloadForm heading", () => {
           enabled: false,
           wallet_enabled: true,
           billing_available: true,
-          auto_reload: { enabled: false, threshold_usd: null, amount_usd: null },
+          auto_reload: {
+            enabled: false,
+            threshold_usd: null,
+            amount_usd: null,
+          },
         }}
         canBuy
       />,
@@ -424,6 +428,7 @@ describe("AutoReloadForm and the card it agrees to", () => {
   it.each([
     ["no card is saved", { data: { ...RELOAD, enabled: false, next_payment_method: null } }, /add a card or make a saved one the default/],
     ["the card cannot be read", { data: undefined, isError: true }, /could not be read/],
+    ["billing cannot say which cards are saved", { data: { ...RELOAD, payment_method_unread: true, next_payment_method: null } }, /could not be read/],
     ["the card is still being read", { data: undefined }, /^Reading your saved card/],
   ])("offers no agreement while %s, but reload can be turned off", async (_when, answer, words) => {
     const user = userEvent.setup();
@@ -440,7 +445,7 @@ describe("AutoReloadForm and the card it agrees to", () => {
 
   it.each([
     ["another card is left", CARD, /Turn it on again to use your default card/],
-    ["no card is left", null, /Add a card, then turn it on again/],
+    ["no card is left", null, /Choose a default card or add one, then/],
   ])(
     "says that the card was removed, which only cloud billing knows: %s",
     (_when, left, advice) => {
@@ -456,8 +461,27 @@ describe("AutoReloadForm and the card it agrees to", () => {
         /turned off because the card it charged was removed/,
       );
       expect(notice).toHaveTextContent(advice);
+      // The summary still says on. The switch must not contradict the notice.
+      expect(autoReload()).not.toBeChecked();
     },
   );
+
+  it("keeps what somebody types when the removed card becomes known", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(<AutoReloadForm summary={ENABLED} canBuy />);
+    await user.clear(screen.getByLabelText("Reload amount (USD)"));
+    await user.type(screen.getByLabelText("Reload amount (USD)"), "45");
+    reload.data = {
+      ...RELOAD,
+      enabled: false,
+      last_failure_reason: "payment_method_removed",
+      reload_payment_method: null,
+    };
+    rerender(<AutoReloadForm summary={ENABLED} canBuy />);
+    expect(autoReload()).not.toBeChecked();
+    await user.click(autoReload());
+    expect(screen.getByLabelText("Reload amount (USD)")).toHaveValue(45);
+  });
 });
 
 // This release runs no automatic reload, and the server says so for every
@@ -547,5 +571,101 @@ describe("AutoReloadForm when automatic reloads are not available", () => {
     await user.click(saveButton());
     expect(screen.getByRole("alert").textContent).toBe(TURN_OFF_TO_SAVE);
     expect(save.mutate).not.toHaveBeenCalled();
+  });
+});
+
+describe("AutoReloadForm low-balance email", () => {
+  const OFF_RELOAD = {
+    enabled: false,
+    threshold_usd: null,
+    amount_usd: null,
+  };
+  const DEFAULT = {
+    ...SUMMARY,
+    low_balance_threshold_usd: null,
+    low_balance_alert_enabled: true,
+    low_balance_default_usd: "10.00",
+  };
+  const OFF = { ...DEFAULT, low_balance_alert_enabled: false };
+  const radio = (name) => screen.getByRole("radio", { name });
+  const LEVEL = "Alert when balance falls below (USD)";
+
+  it("shows the default level in dollars and saves it as the default", async () => {
+    const user = userEvent.setup();
+    render(<AutoReloadForm summary={DEFAULT} canBuy />);
+    expect(radio("Default: below $10.00")).toBeChecked();
+    expect(radio("Default: below $10.00")).toHaveAccessibleDescription(
+      /^20% of your last top-up/,
+    );
+    expect(screen.queryByLabelText(LEVEL)).toBeNull();
+    await user.click(saveButton());
+    expect(save.mutate.mock.calls[0][0]).toEqual({
+      low_balance_threshold_usd: null,
+      low_balance_alert_enabled: true,
+      auto_reload: OFF_RELOAD,
+    });
+  });
+
+  it("says when the default starts before the first credit", () => {
+    render(
+      <AutoReloadForm
+        summary={{ ...DEFAULT, low_balance_default_usd: null }}
+        canBuy
+      />,
+    );
+    expect(radio("Default: starts with your first credit")).toBeChecked();
+  });
+
+  it("shows an own level and changes it to off", async () => {
+    const user = userEvent.setup();
+    render(
+      <AutoReloadForm
+        summary={{ ...DEFAULT, low_balance_threshold_usd: "7.00" }}
+        canBuy
+      />,
+    );
+    expect(radio("Your own level")).toBeChecked();
+    expect(screen.getByLabelText(LEVEL)).toHaveValue(7);
+    await user.click(radio("Off"));
+    expect(screen.queryByLabelText(LEVEL)).toBeNull();
+    await user.click(saveButton());
+    expect(save.mutate.mock.calls[0][0]).toEqual({
+      low_balance_threshold_usd: null,
+      low_balance_alert_enabled: false,
+      auto_reload: OFF_RELOAD,
+    });
+  });
+
+  it("shows off, and refuses an own level that is empty", async () => {
+    const user = userEvent.setup();
+    render(<AutoReloadForm summary={OFF} canBuy />);
+    expect(radio("Off")).toBeChecked();
+    await user.click(radio("Your own level"));
+    await user.click(saveButton());
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Enter your own alert level, or choose another option.",
+    );
+    expect(save.mutate).not.toHaveBeenCalled();
+    await user.type(screen.getByLabelText(LEVEL), "12.5");
+    await user.click(saveButton());
+    expect(save.mutate.mock.calls[0][0]).toEqual({
+      low_balance_threshold_usd: 12.5,
+      auto_reload: OFF_RELOAD,
+    });
+  });
+
+  it("says when the default sends an email while auto-reload is on", async () => {
+    const user = userEvent.setup();
+    render(
+      <AutoReloadForm
+        summary={{ ...DEFAULT, auto_reload: ENABLED.auto_reload }}
+        canBuy
+      />,
+    );
+    const paused =
+      /With auto-reload on, this email is sent only if the reload doesn't come in time\./;
+    expect(screen.getByText(paused)).toBeInTheDocument();
+    await user.click(autoReload());
+    expect(screen.queryByText(paused)).toBeNull();
   });
 });

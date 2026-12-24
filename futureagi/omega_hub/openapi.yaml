@@ -1684,6 +1684,36 @@ paths:
                   type: string
               required:
                 - reason
+  /omega-hub/v1/review/versions/{publisher}/{name}/{version}/unyank:
+    post:
+      summary: Undo a yank
+      tags: *id003
+      security:
+        - bearerJwt: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: "#/components/responses/Error"
+      parameters:
+        - $ref: "#/components/parameters/publisher"
+        - $ref: "#/components/parameters/name"
+        - $ref: "#/components/parameters/version"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note:
+                  type: string
+              required:
+                - note
   /omega-hub/v1/review/picks:
     get:
       summary: Picks

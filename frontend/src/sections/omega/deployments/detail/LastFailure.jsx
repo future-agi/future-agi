@@ -6,8 +6,14 @@ import Button from "@mui/material/Button";
 import Typography from "@mui/material/Typography";
 
 import LogViewer from "../components/LogViewer";
-import { deriveDeploymentStatus, lastFailureOf } from "../lib/deploymentStatus";
+import {
+  deriveDeploymentStatus,
+  isClosing,
+  lastFailureOf,
+} from "../lib/deploymentStatus";
 import { relativeTime } from "../lib/format";
+import { holdFailureOf } from "../lib/holdState";
+import { isHostOnly } from "../lib/reach";
 import { useLogStream } from "../lib/useLogStream";
 
 function BuildLog({ id, revision }) {
@@ -28,24 +34,34 @@ BuildLog.propTypes = {
   revision: PropTypes.number.isRequired,
 };
 
-const HELD_WORDS = {
-  deleting: "is being deleted",
-  undeleted: "was not fully deleted",
-};
+/** What a held deployment is, in a sentence; the note above says the rest. */
+function heldNow(hold, deployment) {
+  if (isClosing(deployment))
+    return "This deployment is being stopped. It may still answer for a moment.";
+  // A stop holds calls at the public address. One without it still answers on
+  // the machine it runs on.
+  if (hold === "stopped" && isHostOnly(deployment) && !deployment.suspended)
+    return "This deployment is stopped.";
+  const words = {
+    deleting: "is being deleted",
+    starting: "is starting again",
+    undeleted: "was not fully deleted",
+  };
+  return `Nothing is serving: this deployment ${words[hold] ?? `is ${hold}`}.`;
+}
 
 /**
  * What serves now, and whether calls are answered. The live revision alone
  * does not say: the server keeps it while the deployment is stopped or paused.
  */
-function servingNow({ hold, isLive, servingRevision, replicas, health }) {
-  if (hold)
-    return {
-      text: `Nothing is serving: this deployment ${HELD_WORDS[hold] ?? `is ${hold}`}.`,
-      serves: false,
-    };
+function servingNow(status, deployment) {
+  const { hold, isLive, servingRevision, replicas, health } = status;
+  if (hold) return { text: heldNow(hold, deployment), serves: false };
   if (!isLive) return { text: "Nothing is serving.", serves: false };
   const live = `Revision ${servingRevision} is still the live one`;
   if (replicas.asleep) return { text: `${live}. It is asleep.`, serves: true };
+  if (replicas.wake === "waking")
+    return { text: `${live}. It is waking.`, serves: true };
   if (
     health.state === "unreachable" ||
     (replicas.known && replicas.ready === 0 && replicas.total > 0)
@@ -56,6 +72,12 @@ function servingNow({ hold, isLive, servingRevision, replicas, health }) {
   return health.state === "healthy"
     ? { text: `Revision ${servingRevision} keeps serving.`, serves: true }
     : { text: `${live}.`, serves: true };
+}
+
+/** Whether the note above the tabs (HoldNotice) already gives the reason. */
+function isToldAbove(deployment, hold) {
+  const kind = holdFailureOf(deployment)?.kind;
+  return kind === "start" ? hold === "paused" : kind === "pause" && !hold;
 }
 
 /**
@@ -71,7 +93,7 @@ export default function LastFailure({ deployment, healthProbe = null }) {
   const { outcome, word, revision, reason, at } = failure;
   const cancelled = outcome === "cancelled";
   const status = deriveDeploymentStatus(deployment, healthProbe);
-  const { text, serves } = servingNow(status);
+  const { text, serves } = servingNow(status, deployment);
   const severity = serves ? "warning" : "error";
   const servedThen = status.hold || (status.isLive && !serves);
   const canReadLog = Number.isSafeInteger(revision) && revision >= 1;
@@ -100,16 +122,18 @@ export default function LastFailure({ deployment, healthProbe = null }) {
           {`The last ${word}${canReadLog ? ` (revision ${revision})` : ""} ${cancelled ? "was cancelled" : "failed"}${at ? ` ${relativeTime(at)}` : ""}.`}{" "}
           {text}
         </Typography>
-        <Typography
-          typography="s2"
-          sx={{ mt: 0.5, overflowWrap: "anywhere", whiteSpace: "pre-wrap" }}
-        >
-          {/* The reason was written when it failed. Once the deployment is
-              held or does not answer, a "revision 1 keeps serving" in it is
-              no longer so. */}
-          {servedThen && reason ? "Reason at that time: " : ""}
-          {reason || "The server gave no reason."}
-        </Typography>
+        {!isToldAbove(deployment, status.hold) && (
+          <Typography
+            typography="s2"
+            sx={{ mt: 0.5, overflowWrap: "anywhere", whiteSpace: "pre-wrap" }}
+          >
+            {/* The reason was written when it failed. Once the deployment is
+                held or does not answer, a "revision 1 keeps serving" in it is
+                no longer so. */}
+            {servedThen && reason ? "Reason at that time: " : ""}
+            {reason || "The server gave no reason."}
+          </Typography>
+        )}
       </Alert>
       <Box id={logId} hidden={!logOpen}>
         {logOpen && canReadLog && (

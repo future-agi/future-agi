@@ -67,9 +67,11 @@ export function useSaveCreditSettings() {
     onSuccess: () =>
       queryClient.invalidateQueries({ queryKey: creditKeys.all }),
     // The other form on the Billing page shows the same reload. Also after a
-    // refusal: the default card may be another one by now.
-    onSettled: () =>
-      queryClient.invalidateQueries({ queryKey: RELOAD_SETTINGS_KEY }),
+    // refusal: the default card may be another one by now. Not returned: the
+    // answer to this save must not wait for that read.
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: RELOAD_SETTINGS_KEY });
+    },
   });
 }
 

@@ -21,9 +21,13 @@ import axios from "src/utils/axios";
 import { fCurrency } from "src/utils/format-number";
 import { useGatewayAdmin } from "src/sections/gateway/hooks/useGatewayAdmin";
 import { creditKeys } from "./gateway-credits/api";
+import { CARD_UNREADABLE_TEXT } from "./gateway-credits/autoReloadConsent";
 import { reloadReasonText } from "./reloadReason";
 import {
+  cardsUnread,
   dailyLimitText,
+  nextCard,
+  nextLimitText,
   RELOAD_SETTINGS_KEY,
   reloadSettingsEndpoint,
   useReloadSettings,
@@ -171,6 +175,19 @@ export default function AutoReloadSettingsCard() {
       ? ""
       : runningReloadText(data);
 
+  // Said before anybody agrees, unless the save changes neither the card nor the
+  // limits that `runningText` names.
+  const unread = cardsUnread(data);
+  const last4 = nextCard(data)?.last4;
+  const changesTerms =
+    !runningText ||
+    chargesOtherCard(data) ||
+    Number(amountUsd) !== Number(data.amount_usd);
+  const nextText =
+    last4 && changesTerms && Number(amountUsd) > 0
+      ? `After you save, a reload charges your card ending in ${last4}. ${nextLimitText(data, amountUsd)}`.trim()
+      : "";
+
   const handleSave = () => {
     setErrorMessage("");
     if (enabled) {
@@ -306,6 +323,12 @@ export default function AutoReloadSettingsCard() {
         </Alert>
       )}
 
+      {enabled && unread && !isAutoReloadUnavailable && (
+        <Alert severity="warning" sx={{ mb: 2 }}>
+          {CARD_UNREADABLE_TEXT}
+        </Alert>
+      )}
+
       {enabled && !hasPaymentMethod && (
         <Alert severity="warning" sx={{ mb: 2 }}>
           <Link
@@ -341,7 +364,11 @@ export default function AutoReloadSettingsCard() {
               value={thresholdUsd}
               onChange={(e) => setThresholdUsd(e.target.value)}
               disabled={!canEdit}
-              inputProps={{ min: minThreshold, step: "1" }}
+              inputProps={{
+                min: minThreshold,
+                step: "1",
+                "aria-describedby": describedBy,
+              }}
             />
             <TextField
               label="Auto-reload amount (USD)"
@@ -351,7 +378,11 @@ export default function AutoReloadSettingsCard() {
               value={amountUsd}
               onChange={(e) => setAmountUsd(e.target.value)}
               disabled={!canEdit}
-              inputProps={{ min: minAmount, step: "5" }}
+              inputProps={{
+                min: minAmount,
+                step: "5",
+                "aria-describedby": describedBy,
+              }}
             />
           </Stack>
 
@@ -361,7 +392,10 @@ export default function AutoReloadSettingsCard() {
                 checked={consentAccepted}
                 onChange={(e) => setConsentAccepted(e.target.checked)}
                 disabled={!canEdit}
-                inputProps={{ "aria-label": "Authorize automatic credit reload" }}
+                inputProps={{
+                  "aria-label": "Authorize automatic credit reload",
+                  "aria-describedby": describedBy,
+                }}
               />
             }
             label={
@@ -370,6 +404,9 @@ export default function AutoReloadSettingsCard() {
               </Typography>
             }
           />
+          {nextText && !isAutoReloadUnavailable && (
+            <Typography variant="body2">{nextText}</Typography>
+          )}
         </Stack>
       )}
 
@@ -383,7 +420,7 @@ export default function AutoReloadSettingsCard() {
             !canEdit ||
             isAutoReloadUnavailable ||
             saveMutation.isPending ||
-            (enabled && !hasPaymentMethod)
+            (enabled && (!hasPaymentMethod || unread))
           }
         >
           {saveMutation.isPending ? "Saving..." : "Save auto-reload settings"}

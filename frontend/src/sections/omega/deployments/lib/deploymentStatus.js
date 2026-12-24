@@ -38,6 +38,8 @@ const UNHEALTHY_PROBE_STATES = new Set([
 
 // What keeps the agent from answering, in one word (holdState.js).
 export const HOLD_LABELS = {
+  closing: "Stopping",
+  idle: "Not running",
   paused: "Paused",
   pausing: "Pausing",
   starting: "Starting again",
@@ -61,6 +63,15 @@ const lower = (value) =>
     .toLowerCase();
 
 const replicaState = (replica) => lower(replica?.state || replica?.status);
+
+/** The server took a stop, and a container of it may still answer for a moment. */
+export const isClosing = (deployment) =>
+  holdOf(deployment)?.kind === "stopped" &&
+  deployment.stopped?.closing === true;
+
+/** The word and the colour of such a stop, else null. */
+export const closingStatusOf = (deployment) =>
+  isClosing(deployment) ? { label: HOLD_LABELS.closing, role: "info" } : null;
 
 /**
  * Whether a revision serves. The server refuses calls to a deployment that is
@@ -91,6 +102,20 @@ export function isAsleep(deployment) {
 }
 
 /**
+ * What became of the start that a call to a sleeping agent asked for: "waking"
+ * or "failed" while no replica answers, else null. After a change that failed,
+ * a replica that is down is that change's.
+ */
+function wakeOf(deployment, states, ready) {
+  if (deployment?.scale?.min !== 0 || ready > 0) return null;
+  if (states.includes("starting")) return "waking";
+  return states.includes("failed") &&
+    !FAILED_STATUSES.has(lower(deployment.status))
+    ? "failed"
+    : null;
+}
+
+/**
  * Normalize replica readiness counts without inventing 0/0 when the server
  * has not reported replica fields.
  */
@@ -116,7 +141,13 @@ export function normalizeReplicaCounts(deployment) {
     const active = states.filter(
       (state) => !RESTING_REPLICA_STATES.has(state),
     ).length;
-    return { ready, total: Math.max(active, minimum, ready), known: true };
+    const wake = wakeOf(deployment, states, ready);
+    return {
+      ready,
+      total: Math.max(active, minimum, ready),
+      known: true,
+      ...(wake ? { wake } : {}),
+    };
   }
 
   if (typeof rawReplicas === "number" && Number.isFinite(rawReplicas)) {
@@ -142,8 +173,21 @@ export function normalizeReplicaCounts(deployment) {
   return { ready: null, total: null, known: false };
 }
 
+/**
+ * The counts, and `silent` when they are not to be believed: the server calls a
+ * replica "serving" also while a restart replaces it and nothing answers.
+ */
+function countedReplicas(deployment, health) {
+  const replicas = normalizeReplicaCounts(deployment);
+  return health.state === "unreachable" && replicas.ready > 0
+    ? { ...replicas, silent: true }
+    : replicas;
+}
+
 export function formatReplicaSummary(replicas) {
   if (replicas?.asleep) return "Asleep";
+  if (replicas?.silent)
+    return replicas.total === 1 ? "1 replica" : `${replicas.total} replicas`;
   if (replicas?.known) {
     return `${replicas.ready}/${replicas.total} ready`;
   }
@@ -220,15 +264,21 @@ const OPERATION_WORDS = {
   redeploy: "deploy",
   rollback: "rollback",
   restart: "restart",
+  token_rotation: "restart",
   suspend: "pause",
   unsuspend: "start again",
 };
-const RUNNING_OPERATIONS = { rollback: "Rolling back", restart: "Restarting" };
+const RUNNING_OPERATIONS = {
+  rollback: "Rolling back",
+  restart: "Restarting",
+  token_rotation: "Restarting with the new token",
+  push: "Pushing to a registry",
+};
 
 /**
  * What the last operation was: "deploy", "rollback", "restart", "pause",
- * "start again", or "change" for any other. A list row does not name it: there, a revision newer than
- * the live one is a deploy that never came up.
+ * "start again", or "change" for any other. Where a list row does not name it,
+ * a revision newer than the live one is a deploy that never came up.
  */
 function operationWord({ operation, revision, liveRevision }) {
   if (operation?.action) return OPERATION_WORDS[operation.action] || "change";
@@ -264,6 +314,10 @@ export function lastFailureOf(deployment) {
   };
 }
 
+/** The server refuses every call from outside, as a person asked it to. */
+export const inMaintenance = (deployment) =>
+  deployment.maintenance?.enabled === true;
+
 /** The label and colour of a deployment that has a revision serving. */
 function servingStatus(deployment, normalizedStatus, health, replicas) {
   const failed = FAILED_STATUSES.has(normalizedStatus)
@@ -273,6 +327,17 @@ function servingStatus(deployment, normalizedStatus, health, replicas) {
     BUSY_LABELS[normalizedStatus] &&
     (RUNNING_OPERATIONS[deployment.operation?.action] ||
       `Update ${normalizedStatus}`);
+  // What else goes on beside a state that comes first.
+  const beside = failed ? `, ${failed}` : "";
+  const also = doing ? ` · ${doing}` : beside;
+  const unhealthy = health.state === "unhealthy";
+  // Every call from outside is refused, however well the agent runs.
+  if (inMaintenance(deployment))
+    return {
+      label: `Live${unhealthy ? " · Unhealthy" : ""} · Maintenance mode${also}`,
+      role: unhealthy ? "danger" : "warning",
+      canServe: true,
+    };
   if (replicas.asleep) {
     if (doing)
       return { label: `Asleep · ${doing}`, role: "info", canServe: true };
@@ -280,22 +345,31 @@ function servingStatus(deployment, normalizedStatus, health, replicas) {
       ? { label: `Asleep, ${failed}`, role: "warning", canServe: true }
       : { label: "Asleep", role: "neutral", canServe: true };
   }
-  if (health.state === "unhealthy") {
-    return { label: "Live · Unhealthy", role: "danger", canServe: true };
+  // A running change starts containers of its own: that is not a wake.
+  if (replicas.wake && !doing) {
+    return replicas.wake === "waking"
+      ? { label: `Waking${also}`, role: "info", canServe: false }
+      : { label: `Did not wake${also}`, role: "warning", canServe: false };
+  }
+  if (unhealthy) {
+    return {
+      label: `Live · Unhealthy${also}`,
+      role: "danger",
+      canServe: true,
+    };
   }
   if (replicas.known && replicas.ready === 0) {
     return replicas.total > 0
       ? {
-          label: `Live · 0/${replicas.total} ready`,
+          label: `Live · 0/${replicas.total} ready${also}`,
           role: "warning",
           canServe: false,
         }
       : { label: "Live · 0/0 ready", role: "neutral", canServe: true };
   }
   if (["degraded", "draining", "unreachable"].includes(health.state)) {
-    const also = doing ? ` · ${doing}` : failed && `, ${failed}`;
     return {
-      label: `Live · ${health.label}${also || ""}`,
+      label: `Live · ${health.label}${also}`,
       role: "warning",
       canServe: true,
     };
@@ -352,8 +426,8 @@ function idleStatus(deployment, rawStatus, normalizedStatus) {
  */
 export function deriveDeploymentStatus(deployment, healthQueryData = null) {
   const endpointUrl = resolveEndpointUrl(deployment);
-  const replicas = normalizeReplicaCounts(deployment);
   const health = resolveHealthProbe(deployment, healthQueryData);
+  const replicas = countedReplicas(deployment, health);
   const rawStatus =
     typeof deployment?.status === "string" ? deployment.status.trim() : "";
   const normalizedStatus = rawStatus.toLowerCase();
@@ -370,7 +444,11 @@ export function deriveDeploymentStatus(deployment, healthQueryData = null) {
     status = servingStatus(deployment, normalizedStatus, health, replicas);
   else status = idleStatus(deployment, rawStatus, normalizedStatus);
 
-  const { label, role, canServe = false } = status;
+  const {
+    label,
+    role,
+    canServe = false,
+  } = closingStatusOf(deployment) ?? status;
   return {
     label,
     role,
@@ -390,18 +468,26 @@ export function deriveDeploymentStatus(deployment, healthQueryData = null) {
 /**
  * What the list says about one deployment when its status word alone would be
  * wrong, or null when the word is right. A row has no health probe, so this
- * never claims "Healthy". The chip itself has the words for a held one.
+ * never claims "Healthy". A running change has the words of the page. The chip
+ * itself has the word for one that is paused or stopped.
  */
 export function listStatusOf(deployment) {
   const { label, role, isLive, hold, replicas } =
     deriveDeploymentStatus(deployment);
-  if (hold) return null;
+  if (hold)
+    return isClosing(deployment) || hold === "pausing" || hold === "starting"
+      ? { label, role }
+      : null;
   const status = lower(deployment?.status);
   const failed = FAILED_STATUSES.has(status);
   const noneReady =
     replicas.known && replicas.ready === 0 && replicas.total > 0;
   const wordIsWrong = isLive
-    ? replicas.asleep || failed || (noneReady && !BUSY_LABELS[status])
+    ? replicas.asleep ||
+      failed ||
+      noneReady ||
+      BUSY_LABELS[status] ||
+      inMaintenance(deployment)
     : status === "live" || (failed && lastOutcome(deployment) === CANCELLED);
   return wordIsWrong ? { label, role } : null;
 }

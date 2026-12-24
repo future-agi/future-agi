@@ -9715,7 +9715,10 @@ export const AgentccGatewaysTestAlertChannelResponse = zod.object({
 });
 
 /**
- * Org-saved servers have no runtime connection for tool testing yet.
+ * A run is a real call. A 4xx or 503 answer with a ``code`` means that
+the tool did not run; a 200 means that it ran, or may have (see the
+result's ``code``).
+ * @summary Run one of the organization's MCP tools, once.
  */
 export const AgentccGatewaysTestMcpToolParams = zod.object({
   id: zod.string(),
@@ -9748,6 +9751,12 @@ export const AgentccGatewaysTestMcpToolResponse = zod.object({
     guardrail_pre: zod.enum(["pass", "blocked", "skipped"]).optional(),
     guardrail_post: zod.enum(["pass", "blocked", "skipped"]).optional(),
     error: zod.string().optional(),
+    code: zod
+      .enum(["mcp_run_unconfirmed", "mcp_result_withheld"])
+      .optional()
+      .describe(
+        "Set when the tool's result is not here: the tool may have run (mcp_run_unconfirmed), or it ran and the gateway withheld the result (mcp_result_withheld).",
+      ),
     server: zod.string().optional(),
   }),
 });
@@ -10924,7 +10933,19 @@ export const AgentccManagedCreditsListResponse = zod.object({
       .number()
       .describe("Spent at the gateway and not yet settled into the ledger."),
     min_topup_usd: zod.number(),
-    low_balance_threshold_usd: zod.number(),
+    low_balance_threshold_usd: zod
+      .number()
+      .describe(
+        "The organization's own alert level; null when it uses the default level or the alert is off.",
+      ),
+    low_balance_alert_enabled: zod
+      .boolean()
+      .describe("False when an admin turned the low-balance email off."),
+    low_balance_default_usd: zod
+      .number()
+      .describe(
+        "The default alert level: 20% of the last top-up, or of the last credit grant when the organization never topped up. Null before the first credit. While automatic top-up is on, its email is sent only if the top-up does not come in time.",
+      ),
     auto_reload: zod.object({
       enabled: zod.boolean(),
       threshold_usd: zod.number(),
@@ -11457,7 +11478,19 @@ export const AgentccManagedCreditsSettingsListQueryParams = zod.object({
 export const AgentccManagedCreditsSettingsListResponse = zod.object({
   status: zod.boolean(),
   result: zod.object({
-    low_balance_threshold_usd: zod.number(),
+    low_balance_threshold_usd: zod
+      .number()
+      .describe(
+        "The organization's own alert level; null when it uses the default level or the alert is off.",
+      ),
+    low_balance_alert_enabled: zod
+      .boolean()
+      .describe("False when an admin turned the low-balance email off."),
+    low_balance_default_usd: zod
+      .number()
+      .describe(
+        "The default alert level: 20% of the last top-up, or of the last credit grant when the organization never topped up. Null before the first credit. While automatic top-up is on, its email is sent only if the top-up does not come in time.",
+      ),
     auto_reload: zod.object({
       enabled: zod.boolean(),
       threshold_usd: zod.number(),
@@ -11500,7 +11533,16 @@ export const AgentccManagedCreditsSettingsUpdateBody = zod.object({
   low_balance_threshold_usd: zod
     .number()
     .min(agentccManagedCreditsSettingsUpdateBodyLowBalanceThresholdUsdMin)
-    .max(agentccManagedCreditsSettingsUpdateBodyLowBalanceThresholdUsdMax),
+    .max(agentccManagedCreditsSettingsUpdateBodyLowBalanceThresholdUsdMax)
+    .describe(
+      "The organization's own alert level. Null uses the default level.",
+    ),
+  low_balance_alert_enabled: zod
+    .boolean()
+    .optional()
+    .describe(
+      "False turns the low-balance email off, and then takes no level. When omitted, a level turns the email on and null keeps the saved choice.",
+    ),
   auto_reload: zod.object({
     enabled: zod.boolean(),
     consent_version: zod
@@ -11533,7 +11575,19 @@ export const AgentccManagedCreditsSettingsUpdateBody = zod.object({
 export const AgentccManagedCreditsSettingsUpdateResponse = zod.object({
   status: zod.boolean(),
   result: zod.object({
-    low_balance_threshold_usd: zod.number(),
+    low_balance_threshold_usd: zod
+      .number()
+      .describe(
+        "The organization's own alert level; null when it uses the default level or the alert is off.",
+      ),
+    low_balance_alert_enabled: zod
+      .boolean()
+      .describe("False when an admin turned the low-balance email off."),
+    low_balance_default_usd: zod
+      .number()
+      .describe(
+        "The default alert level: 20% of the last top-up, or of the last credit grant when the organization never topped up. Null before the first credit. While automatic top-up is on, its email is sent only if the top-up does not come in time.",
+      ),
     auto_reload: zod.object({
       enabled: zod.boolean(),
       threshold_usd: zod.number(),
@@ -12287,7 +12341,7 @@ export const AgentccMcpApprovalsListResponse = zod.object({
       org_id: zod.string().min(1),
       virtual_server_id: zod.string().min(1),
       tool: zod.string().min(1),
-      args_hash: zod.string().min(1),
+      args_hash: zod.string().min(1).optional(),
       agent_run_id: zod.string().min(1).optional(),
       principal: zod.object({
         kind: zod.string().min(1),
@@ -12375,7 +12429,7 @@ export const AgentccMcpApprovalsReadResponse = zod.object({
     org_id: zod.string().min(1),
     virtual_server_id: zod.string().min(1),
     tool: zod.string().min(1),
-    args_hash: zod.string().min(1),
+    args_hash: zod.string().min(1).optional(),
     agent_run_id: zod.string().min(1).optional(),
     principal: zod.object({
       kind: zod.string().min(1),
@@ -12482,7 +12536,7 @@ export const AgentccMcpApprovalsDecisionCreateResponse = zod.object({
     org_id: zod.string().min(1),
     virtual_server_id: zod.string().min(1),
     tool: zod.string().min(1),
-    args_hash: zod.string().min(1),
+    args_hash: zod.string().min(1).optional(),
     agent_run_id: zod.string().min(1).optional(),
     principal: zod.object({
       kind: zod.string().min(1),
@@ -84700,6 +84754,16 @@ export const OmegaHubV1ReviewSubmissionsTakeOverCreateParams = zod.object({
 export const OmegaHubV1ReviewSubmissionsTakeOverCreateBody = zod
   .looseObject({})
   .describe("No body: send nothing, or {}.");
+
+export const OmegaHubV1ReviewVersionsUnyankCreateParams = zod.object({
+  publisher: zod.string(),
+  name: zod.string(),
+  version: zod.string(),
+});
+
+export const OmegaHubV1ReviewVersionsUnyankCreateBody = zod.object({
+  note: zod.string(),
+});
 
 export const OmegaHubV1ReviewVersionsYankCreateParams = zod.object({
   publisher: zod.string(),
@@ -215199,6 +215263,14 @@ export const UsageV2AddonDeleteResponse = zod.object({
   result: zod.object({
     message: zod.string().min(1),
   }),
+});
+
+/**
+ * POST /usage/v2/addon/preview/ {addon}: the exact charge of adding the
+Security Pack now, for the person to agree to before it is added. Reads
+ */
+export const UsageV2AddonPreviewCreateBody = zod.object({
+  addon: zod.enum(["security_pack"]),
 });
 
 /**

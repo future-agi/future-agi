@@ -138,6 +138,8 @@ if TYPE_CHECKING:
         autoreload_disabled_reason: str
         autoreload_enabled: bool
         low_balance_threshold_micros: int | None
+        low_balance_alert_enabled: bool
+        low_balance_default_micros: int | None
         autoreload_threshold_micros: int | None
         autoreload_amount_micros: int | None
         autoreload_payment_method_id: str
@@ -511,6 +513,11 @@ def _settings(account: "_AccountLike | None", min_topup: Decimal) -> dict:
         "low_balance_threshold_usd": usd(
             account.low_balance_threshold_micros if account else None
         ),
+        "low_balance_alert_enabled": account is None
+        or account.low_balance_alert_enabled,
+        "low_balance_default_usd": usd(
+            account.low_balance_default_micros if account else None
+        ),
         "auto_reload": {
             "enabled": bool(account and account.autoreload_enabled),
             "threshold_usd": usd(
@@ -592,6 +599,8 @@ def credit_summary(ledger: ModuleType, org: Organization) -> dict:
         "pending_settlement_usd": pending,
         "min_topup_usd": settings["min_topup_usd"],
         "low_balance_threshold_usd": settings["low_balance_threshold_usd"],
+        "low_balance_alert_enabled": settings["low_balance_alert_enabled"],
+        "low_balance_default_usd": settings["low_balance_default_usd"],
         "auto_reload": settings["auto_reload"],
         "last_reconciled_at": account.last_reconciled_at if account else None,
         "billing_available": billing_avail,
@@ -806,6 +815,13 @@ def save_settings(
         "autoreload_enabled": auto["enabled"],
         "updated_at": timezone.now(),
     }
+    alert_enabled = data.get("low_balance_alert_enabled")
+    if alert_enabled is None and data["low_balance_threshold_usd"] is not None:
+        # A client that knows no on/off field still asks for a mail at a level.
+        # Its null says nothing about on or off, so it never undoes "off".
+        alert_enabled = True
+    if alert_enabled is not None:
+        fields["low_balance_alert_enabled"] = alert_enabled
     reload = _cloud_reload() if auto["enabled"] else None
     payment_method = ""
     if reload:

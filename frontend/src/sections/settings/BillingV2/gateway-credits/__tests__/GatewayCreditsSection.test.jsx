@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const state = vi.hoisted(() => ({
   isCloud: true,
   summary: null,
+  reload: null,
 }));
 
 vi.mock("src/hooks/useDeploymentMode", () => ({
@@ -27,6 +28,13 @@ vi.mock("../api", () => ({
     data: { items: [] },
     isLoading: false,
     isError: false,
+  }),
+}));
+
+vi.mock("../../reloadSettings", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useReloadSettings: ({ enabled }) => ({
+    data: enabled ? state.reload : undefined,
   }),
 }));
 
@@ -89,6 +97,40 @@ const CLOUD_ZERO_BALANCE_NO_MANAGED_MODELS = {
   gateway_warning: "managed_models_disabled",
   auto_reload: { enabled: false },
 };
+
+beforeEach(() => {
+  state.reload = null;
+});
+
+describe("GatewayCreditsSection auto-reload line", () => {
+  const ON = { enabled: true, amount_usd: "30.00", threshold_usd: "5.00" };
+  const REMOVED =
+    "Automatic reload was turned off because the card it charged was removed.";
+  const shown = (autoReload, reload) => {
+    state.summary = {
+      ...ZERO_BALANCE_NO_MANAGED_MODELS,
+      auto_reload: autoReload,
+    };
+    state.reload = reload;
+    renderSection({ variant: "summary" });
+    return screen.getByTestId("auto-reload-status").textContent;
+  };
+  const gone = { enabled: false, last_failure_reason: "payment_method_removed" };
+
+  it("says that reload is on only while it has a card to charge", () => {
+    expect(shown(ON, { enabled: true })).toMatch(/^Auto-reload on/);
+  });
+
+  it("says that the card was removed, which the summary does not know", () => {
+    const line = shown(ON, gone);
+    expect(line).toContain(REMOVED);
+    expect(line).not.toMatch(/Auto-reload on/);
+  });
+
+  it("does not ask about the card of a reload that is off", () => {
+    expect(shown({ enabled: false }, gone)).toMatch(/^Auto-reload off/);
+  });
+});
 
 describe("GatewayCreditsSection zero-balance banners", () => {
   beforeEach(() => {

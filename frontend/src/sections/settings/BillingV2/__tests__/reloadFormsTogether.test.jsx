@@ -109,8 +109,12 @@ describe("the two forms of automatic reload on one page", () => {
 
     // The person makes another card the default and saves here once more.
     state.default = SECOND;
-    await user.click(card().getByLabelText("Authorize automatic credit reload"));
-    await user.click(card().getByLabelText("Authorize automatic credit reload"));
+    await user.click(
+      card().getByLabelText("Authorize automatic credit reload"),
+    );
+    await user.click(
+      card().getByLabelText("Authorize automatic credit reload"),
+    );
     await user.click(
       card().getByRole("button", { name: "Save auto-reload settings" }),
     );

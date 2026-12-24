@@ -32,6 +32,22 @@ export function dailyLimitText(count, amountUsd, format = fCurrency) {
   return `At most ${count} ${count === 1 ? "reload" : "reloads"} and ${format(amountUsd)} a day.`;
 }
 
+/** The daily limits that the next save stores for `amount`, in words. */
+export function nextLimitText(settings, amount, format = fCurrency) {
+  const count = settings.next_daily_count_cap;
+  const cap = settings.next_daily_amount_cap_usd ?? Number(amount) * count;
+  return dailyLimitText(count, cap, format);
+}
+
+/** Nobody could say which cards are saved: not the same as no saved card. */
+export const cardsUnread = (settings) =>
+  settings?.payment_method_unread === true;
+
+/** The next due reload finds no card and turns itself off. */
+export const chargedCardGone = (settings) =>
+  settings?.enabled === false &&
+  settings.last_failure_reason === "payment_method_removed";
+
 /** The card the next save agrees to: {id, last4?}, or null without a card. */
 export function nextCard(settings) {
   if (!settings) return null;
