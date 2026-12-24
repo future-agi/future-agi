@@ -1242,7 +1242,7 @@ Compose refuses to start the overlay until the first three are set:
 
 | Setting | What it is |
 | --- | --- |
-| `OMEGA_HOST_EVENTS_SECRETS_FILE` | Host path of the secrets file Future AGI, `omega-gateway` and Omega EE share. `OMEGA_GATEWAY_HOST_EVENTS_KEY_ID` picks the key in it, by its whole name (default `selfhost-1`). |
+| `OMEGA_HOST_EVENTS_SECRETS_FILE` | Host path of the secrets file Future AGI, `omega-gateway` and Omega EE share. `OMEGA_GATEWAY_HOST_EVENTS_KEY_ID` picks the key in it, by its whole name (default `selfhost-1`). Future AGI takes the same key unless `OMEGA_HOST_EVENTS_KEY_ID` names another one. |
 | `OMEGA_ASSERTION_JWKS_FILE` | Host path of the public keys (JWKS) people's Omega sessions are checked with. |
 | `OMEGA_GATEWAY_ROUTE_POLICY_FILE` | Host path of the gateway route policy file; `services/omega-gateway/config/selfhost-route-policy.json` is the default one. |
 | `OMEGA_ISSUER_PRIVATE_KEY_PATH` | Host path of the private key Future AGI signs those sessions with. It has to be the other half of a key in the file above, named `OMEGA_SQUAD_DELEGATION_KEY_ID` there (default `selfhost-1`). Without it nobody can open Omega. |
@@ -1278,7 +1278,8 @@ Compose builds the gateway from this checkout's `services/omega-gateway` and
 tags it `futureagi/omega-gateway:local` (add `--build` to `up` to rebuild after
 an update). The Compose `pull` command leaves an Omega image that is on this
 machine as it is; until the gateway is built once, pass it
-`--ignore-buildable`. Set
+`--ignore-buildable`. When a tag has moved to a newer image, add `--policy always` and
+the service's name to fetch it. Set
 `OMEGA_GATEWAY_IMAGE` to run an image you can pull instead (if pulling that tag
 fails, standard Compose `image` + `build` behaviour builds from
 `services/omega-gateway` under that tag).
