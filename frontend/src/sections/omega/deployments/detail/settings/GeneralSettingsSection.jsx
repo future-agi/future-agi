@@ -16,7 +16,6 @@ import { newIdempotencyKey } from "../../api/idempotency";
 import { forgetAccessToken } from "../../lib/accessTokens";
 import { isBusy, liveRevisionOf } from "../../lib/format";
 import { deploymentsPath } from "../../lib/links";
-import GithubPushNotice from "./GithubPushNotice";
 import {
   ConfirmDangerDialog,
   CopyableValue,
@@ -29,6 +28,7 @@ import {
   isFeatureUnavailable,
   metadataVersionOf,
 } from "./SettingsPrimitives";
+import GithubPushNotice from "./GithubPushNotice";
 
 function MetadataCard({ deployment, canManage, onUpdated }) {
   const api = useDeploymentsApi();
