@@ -278,6 +278,10 @@ func TestMaxInFlightPerOrgValueWithTheOperatorsLimit(t *testing.T) {
 	check("organization first", org, 512, "org_overloaded", func() {
 		check("key without an organization beside it", orgless, 512, "server_overloaded", nothing)
 	})
+	// The exempt key can take every place, also from the others.
+	check("the backend's key first", auth.Identity{KeyID: "k-i", Internal: true, FromConfig: true}, 1024, "server_overloaded", func() {
+		check("organization beside it", org, 0, "server_overloaded", nothing)
+	})
 }
 
 // Calls on a license token have no key identity; they count for the customer
