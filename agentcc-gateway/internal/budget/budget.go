@@ -473,7 +473,7 @@ func (t *Tracker) ReserveModelHoldUsers(team string, users []string, keyName, mo
 		}
 		// Check overall and already-spent per-model limits without re-adding
 		// estimatedCost to the overall level hold (already held at request start).
-		t.evaluateLevel(lb, tgt.level, tgt.key, model, now, total, modelSpend, 0, &result)
+		t.evaluateLevel(lb, tgt.level, tgt.key, distinctModels(model), now, total, modelSpend, 0, &result)
 		if !result.Allowed {
 			continue
 		}
