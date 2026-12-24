@@ -100,7 +100,7 @@ func waitForManagedStreamStart(ctx context.Context, chunks <-chan models.StreamC
 		finished, failed, hasTools, hasImages := false, false, false, false
 		hasContinuation := false
 		for _, choice := range chunk.Choices {
-			hasTools = hasTools || len(choice.Delta.ToolCalls) > 0
+			hasTools = hasTools || len(choice.Delta.ToolCalls) > 0 || choice.Delta.FunctionCall != nil
 			if raw := choice.Delta.ReasoningDetails; len(raw) > 0 {
 				var details []struct {
 					Type string          `json:"type"`

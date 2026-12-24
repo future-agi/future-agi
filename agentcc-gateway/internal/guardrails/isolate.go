@@ -70,15 +70,14 @@ func snapshot(input *CheckInput) *CheckInput {
 		resp := *input.Response
 		resp.Choices = append([]models.Choice(nil), input.Response.Choices...)
 		for i := range resp.Choices {
-			resp.Choices[i].Message.ToolCalls = append([]models.ToolCall(nil), resp.Choices[i].Message.ToolCalls...)
+			resp.Choices[i].Message.CloneCalls()
 		}
 		in.Response = &resp
 	}
 	return &in
 }
 
-// copyMessages is msgs in a new slice, each message's tool calls in a new
-// slice too. Contents are shared: a check replaces a message's content, it
+// copyMessages is msgs in a new slice, each message with its own calls. Contents are shared: a check replaces a message's content, it
 // never writes into it.
 func copyMessages(msgs []models.Message) []models.Message {
 	if msgs == nil {
@@ -87,9 +86,7 @@ func copyMessages(msgs []models.Message) []models.Message {
 	out := make([]models.Message, len(msgs))
 	copy(out, msgs)
 	for i := range out {
-		if len(out[i].ToolCalls) > 0 {
-			out[i].ToolCalls = append([]models.ToolCall(nil), out[i].ToolCalls...)
-		}
+		out[i].CloneCalls()
 	}
 	return out
 }

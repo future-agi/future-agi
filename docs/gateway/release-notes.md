@@ -140,6 +140,7 @@ each batch that has to run.
     -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false \
     app python manage.py hard_erase_organization --organization-id ORGANIZATION_ID
   ```
+
 - A download is sent from the disk as it is read. Before, the gateway held the
   whole file in memory for it.
 - Expired responses are now removed from memory too. They were hidden, but
@@ -782,6 +783,38 @@ too, so that a block names its check.
 Proof: `test_only_a_guardrail_block_is_a_guardrail_match_in_the_request_log`,
 `test_guardrail_latency_is_null_when_nothing_was_timed`,
 `TestToolCallRecordNamesItsGuardrailChecks`, `TestToolGuardVerdictNamesItsChecks`.
+
+### Chat completions: the older `function_call` is kept, and every check reads it
+
+- An answer's `message.function_call` and a stream's `delta.function_call` reach
+  the caller, and an assistant message with `function_call` in the history
+  reaches the provider. Before, the gateway left the field out.
+- The guardrails read it as they read `tool_calls`: the checks on text, Tool
+  Permissions and MCP security, on the request, on a plain answer and on a stream.
+  A check that rewrites the request rewrites its arguments. The request log and
+  the traces mask it by the same settings.
+- Tool Permissions, and MCP security with `blocked_tools`, also read the older
+  `functions` list. When a function in it has no name, they refuse the request.
+- The estimate before a call counts `functions`, and the estimate for a stream
+  that ends without usage counts `function_call`.
+- A `function_call` that is not an object with text in `name` and `arguments`
+  answers 400, as in `tool_calls`.
+- This holds for providers with an OpenAI-compatible API. For a provider with
+  another format, such as Anthropic or Gemini, use `tools`: the gateway does not
+  translate the older fields.
+
+**Who notices:** callers that use the older function-calling fields. A rule that
+did not see their calls can now refuse them. **What to do:** nothing, or move to
+`tools`, which OpenAI recommends.
+
+Proof: `TestLegacyFunctionCallReachesTheCaller`,
+`TestLegacyFunctionCallReachesTheCallerInAStream`,
+`TestLegacyFunctionCallInTheHistoryReachesTheProvider`,
+`TestAnswerCheck_AForbiddenCallIsWithheldInEitherForm`,
+`TestRequestCheck_LegacyFunctionCallArguments`,
+`TestRequestCheck_LegacyFunctionsAreHeldToTheToolRules`,
+`TestLogMasksTheLegacyFunctionCall`, `TestSpanMasksTheLegacyFunctionCall`,
+`TestEstimateCountsLegacyFunctions`.
 
 ### MCP analytics: a good tool call is not shown as "Blocked"
 
@@ -3203,7 +3236,8 @@ provider gets the request.
 **C36. A check on the request reads the arguments of the request's tool
 calls, and a rewrite rewrites them.** A check on the request now reads the
 arguments of the request's tool calls as well as each message's content.
-The arguments are a chat request's `tool_calls[].function.arguments`, an
+The arguments are a chat request's `tool_calls[].function.arguments` and its
+older `function_call.arguments`, an
 Anthropic `tool_use` block's `input`, a Gemini `functionCall`'s `args`, and
 on `/v1/responses` a `function_call`'s or `mcp_call`'s `arguments`, a
 `custom_tool_call`'s `input`, a shell call's `action`, an

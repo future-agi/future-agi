@@ -89,8 +89,8 @@ type ChatCompletionRequest struct {
 
 	// HasUnknownMessageFields is set during UnmarshalJSON when any decoded
 	// message object was null or contained a key outside the canonical wire set
-	// (role, content, name, tool_calls, tool_call_id, thinking_blocks,
-	// reasoning_content, annotations), avoiding a second full-body JSON parse.
+	// (role, content, name, tool_calls, function_call, tool_call_id,
+	// thinking_blocks, reasoning_content, annotations), avoiding a second full-body JSON parse.
 	HasUnknownMessageFields bool `json:"-"`
 }
 
@@ -258,6 +258,8 @@ func decodeMessagesWithWireCheck(raw json.RawMessage) ([]Message, bool, error) {
 				err = json.Unmarshal(val, &msg.Name)
 			case "tool_calls":
 				err = json.Unmarshal(val, &msg.ToolCalls)
+			case "function_call":
+				err = json.Unmarshal(val, &msg.FunctionCall)
 			case "tool_call_id":
 				err = json.Unmarshal(val, &msg.ToolCallID)
 			case "thinking_blocks":
@@ -310,7 +312,7 @@ func decodeMessagesWithWireCheck(raw json.RawMessage) ([]Message, bool, error) {
 
 func isFoldedMessageField(k string) bool {
 	for _, name := range [...]string{
-		"role", "content", "name", "tool_calls", "tool_call_id",
+		"role", "content", "name", "tool_calls", "function_call", "tool_call_id",
 		"prefix", "audio", "refusal", "thinking_blocks",
 		"reasoning_content", "reasoning", "reasoning_details",
 		"annotations", "images",
@@ -370,6 +372,9 @@ type Message struct {
 	Name       string          `json:"name,omitempty"`
 	ToolCalls  []ToolCall      `json:"tool_calls,omitempty"`
 	ToolCallID string          `json:"tool_call_id,omitempty"`
+	// FunctionCall is the legacy form of one call. Read calls with
+	// FunctionCalls, which lists both forms.
+	FunctionCall *FunctionCall `json:"function_call,omitempty"`
 	// Prefix marks a last assistant message for the model to continue (Mistral,
 	// DeepSeek beta). Only an upstream that documents it is sent it.
 	Prefix bool `json:"prefix,omitempty"`
