@@ -20,6 +20,7 @@ import {
   countSnapshots,
   deletedLine,
   deleteEach,
+  lateLine,
   selectOldSnapshots,
   stillOld,
   wrongNumber,
@@ -32,8 +33,8 @@ const reasons = (list) =>
   [...new Set(list.map(({ error }) => sandboxErrorText(error)))].join(" ");
 
 /** Why some are still there, or may be. */
-function failedLine({ failed, unknown, left, stopped }) {
-  if (failed.length + unknown.length === 0)
+function failedLine({ failed, unknown, late, left, stopped }) {
+  if (failed.length + unknown.length + late.length === 0)
     return `${countSnapshots(left)} ${wasOrWere(left)} not tried: ${sandboxErrorText(stopped)}`;
   const why = stopped ? sandboxErrorText(stopped) : "";
   const isSaid = reasons([...failed, ...unknown]).includes(why);
@@ -42,6 +43,7 @@ function failedLine({ failed, unknown, left, stopped }) {
       `${countSnapshots(failed.length)} could not be deleted: ${reasons(failed)}`,
     unknown.length > 0 &&
       `It is not known whether ${countSnapshots(unknown.length)} ${wasOrWere(unknown.length)} deleted: ${reasons(unknown)}`,
+    late.length > 0 && lateLine(countSnapshots(late.length)),
     left > 0 &&
       `The other ${left} ${wasOrWere(left)} not tried${isSaid ? "." : `: ${why}`}`,
   ]
@@ -51,7 +53,11 @@ function failedLine({ failed, unknown, left, stopped }) {
 
 const isUnfinished = (result) =>
   Boolean(result) &&
-  result.failed.length + result.unknown.length + result.left > 0;
+  result.failed.length +
+    result.unknown.length +
+    result.late.length +
+    result.left >
+    0;
 
 /** The list could not be read. `before`: what the earlier tries have done. */
 const unreadLine = ({ deleted, unknown }) => {
@@ -87,7 +93,7 @@ function DeleteOldDialog({ sandbox, chosen, numbers, snapshots, onClose }) {
         if (isUnfinished(result)) {
           setBefore(({ deleted }) => ({
             deleted: deleted + result.deleted,
-            unknown: result.unknown.length > 0,
+            unknown: result.unknown.length + result.late.length > 0,
           }));
           return;
         }

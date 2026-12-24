@@ -14,7 +14,12 @@ import { useNavigate } from "react-router-dom";
 
 import { ClosableDialog } from "src/components/custom-dialog";
 
-import { isUnanswered, makeErrorText, useMakeOnce } from "../api/makeOnce";
+import {
+  isMade,
+  isUnanswered,
+  makeErrorText,
+  useMakeOnce,
+} from "../api/makeOnce";
 import { useSandboxMutation, useSnapshots } from "../api/queries";
 import useLinkNotice from "../components/useLinkNotice";
 import SandboxErrorState from "../components/SandboxErrorState";
@@ -24,7 +29,7 @@ import StatePanel from "../components/StatePanel";
 import { formatDateTime, formatDuration, shortId, timeAgo } from "../lib/format";
 import { sandboxPath } from "../lib/links";
 import { sandboxErrorText } from "../lib/offerCopy";
-import { deletedLine, deleteEach } from "../lib/oldSnapshots";
+import { deletedLine, deleteEach, lateLine } from "../lib/oldSnapshots";
 import DeleteOldSnapshots from "./DeleteOldSnapshots";
 import SnapshotTimelineSpine from "./SnapshotTimelineSpine";
 import useStartOnce from "./useStartOnce";
@@ -102,7 +107,7 @@ function RestoreDialog({ sandbox, snapshot, onClose }) {
         {restore.error && (
           <Typography
             typography="s2"
-            color="error.main"
+            color={isMade(restore.error) ? "text.secondary" : "error.main"}
             data-testid="restore-error"
           >
             {makeErrorText(restore.error, {
@@ -145,7 +150,8 @@ function DeleteSnapshotDialog({ sandbox, snapshot, onClose, onDeleted }) {
       }),
     {
       onSuccess: (result) => {
-        if (result.failed.length + result.unknown.length > 0) return;
+        const { failed, unknown, late } = result;
+        if (failed.length + unknown.length + late.length > 0) return;
         enqueueSnackbar(
           result.gone > 0 ? deletedLine(result) : "Snapshot deleted.",
           { variant: "success" },
@@ -159,6 +165,7 @@ function DeleteSnapshotDialog({ sandbox, snapshot, onClose, onDeleted }) {
   const error = remove.data?.failed[0]?.error;
   // No answer, and no list either: it may be gone.
   const unsure = remove.data?.unknown[0]?.error;
+  const isLate = remove.data?.late.length > 0;
   return (
     <ClosableDialog
       open
@@ -176,14 +183,16 @@ function DeleteSnapshotDialog({ sandbox, snapshot, onClose, onDeleted }) {
           </Box>
           ? This cannot be undone.
         </Typography>
-        {(error || unsure) && (
+        {(error || unsure || isLate) && (
           <Typography
             typography="s2"
             color="error.main"
             data-testid="snapshot-delete-error"
           >
             {unsure && "It is not known whether this snapshot was deleted. "}
-            {sandboxErrorText(error ?? unsure)}
+            {isLate
+              ? lateLine("This snapshot")
+              : sandboxErrorText(error ?? unsure)}
           </Typography>
         )}
       </DialogContent>
@@ -222,7 +231,13 @@ export default function SnapshotsTab({ sandbox }) {
     onFailed: (error) =>
       enqueueSnackbar(
         makeErrorText(error, { what: "The snapshot", where: "this list" }),
-        { variant: isUnanswered(error) ? "warning" : "error" },
+        {
+          variant: isMade(error)
+            ? "info"
+            : isUnanswered(error)
+              ? "warning"
+              : "error",
+        },
       ),
   });
   const statement = sandbox.provider?.snapshotStatement;

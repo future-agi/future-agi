@@ -1,3 +1,4 @@
+import { canBeDrawn } from "./drawingSize";
 import { tableOf } from "./htmlTable";
 import { pixelsOf } from "./pictureSize";
 
@@ -11,6 +12,8 @@ import { pixelsOf } from "./pictureSize";
 const BASE64 = /^[A-Za-z0-9+/=\s]+$/;
 // A chart for print has about 20 million.
 const MOST_PIXELS = 40_000_000;
+// One with more is only offered as a file.
+const DRAWN_PIXELS = 100_000_000;
 const PICTURES = new Set(["png", "jpeg", "svg"]);
 
 const filled = (value) => typeof value === "string" && value.length > 0;
@@ -18,7 +21,8 @@ const filled = (value) => typeof value === "string" && value.length > 0;
 /**
  * The page waits while it draws a picture. For a PNG or JPEG its size tells
  * that this is short; an SVG doesn't say. `ask` is true for a picture that is
- * drawn only after a press on its button.
+ * drawn only after a press on its button, `fileOnly` for one that is too much
+ * for the page and can only be downloaded.
  */
 function picture(result) {
   for (const [form, type, extension] of [
@@ -32,6 +36,7 @@ function picture(result) {
         src: `data:${type};base64,${data}`,
         extension,
         ask: pixels === null || pixels > MOST_PIXELS,
+        fileOnly: pixels === null || pixels > DRAWN_PIXELS,
       };
     }
   }
@@ -41,6 +46,7 @@ function picture(result) {
       src: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(result.svg)}`,
       extension: "svg",
       ask: true,
+      fileOnly: !canBeDrawn(result.svg),
     };
   return null;
 }

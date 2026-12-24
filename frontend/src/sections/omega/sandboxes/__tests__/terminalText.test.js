@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   addLine,
   addOutput,
+  asWritten,
   endLines,
   folderAfter,
   isAlone,
@@ -126,6 +127,22 @@ describe("terminal output", () => {
     expect(cut.filter((text) => text === cut[0])).toHaveLength(1);
     expect(cut[cut.length - 1]).toBe("warning 3000\n");
     expect(cut.length).toBeGreaterThan(1500);
+  });
+});
+
+describe("a whole text", () => {
+  it("stands as a terminal leaves it", () => {
+    expect(asWritten("plain\n")).toBe("plain\n");
+    expect(asWritten("a\r\nb\r\r\nc")).toBe("a\nb\nc");
+    expect(asWritten("10%\r50%\r\r100%")).toBe("100%");
+    expect(asWritten("\u001b[1;31mError\u001b[0m: no\u001b[")).toBe(
+      "Error: no",
+    );
+  });
+
+  it("is read at once, also when it only goes back to the start of the row", () => {
+    expect(asWritten("\r".repeat(1_000_000))).toBe("");
+    expect(out("\r".repeat(1_000_000), "end")).toEqual(["end"]);
   });
 });
 

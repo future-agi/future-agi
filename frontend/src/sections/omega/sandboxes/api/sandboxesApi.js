@@ -992,7 +992,7 @@ function attachAuthProxyMeta(body) {
      * on success and returns a JSON refusal before opening the stream when unavailable.
      * `onEvent(name, payload)` hears each event as it comes; the answer holds them all.
      */
-    runCode: (id, input, { signal, onEvent } = {}) =>
+    runCode: (id, input, { signal, onEvent, onAlive } = {}) =>
       new Promise((resolve, reject) => {
         let stdout = "";
         let stderr = "";
@@ -1005,6 +1005,7 @@ function attachAuthProxyMeta(body) {
           json: input,
           resumable: false,
           signal,
+          onAlive,
           ...(omegaFetch !== sharedOmegaFetch ? { omegaFetch } : {}),
           onEvent: (event) => {
             const payload =
@@ -1033,7 +1034,9 @@ function attachAuthProxyMeta(body) {
         });
         Promise.resolve(handle?.done)
           .then((doneResult) => {
-            if (doneResult && doneResult.ok === false) {
+            // Once the sandbox has said how it ended, a connection that breaks
+            // after that changes nothing.
+            if (doneResult?.ok === false && endInfo === null) {
               reject(new OmegaError(doneResult));
               return;
             }

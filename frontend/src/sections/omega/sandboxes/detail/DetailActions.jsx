@@ -13,7 +13,12 @@ import { useNavigate } from "react-router-dom";
 import { ClosableDialog } from "src/components/custom-dialog";
 
 import { useSandboxesApi } from "../api/SandboxesApiContext";
-import { isUnanswered, makeErrorText, useMakeOnce } from "../api/makeOnce";
+import {
+  isMade,
+  isUnanswered,
+  makeErrorText,
+  useMakeOnce,
+} from "../api/makeOnce";
 import { useDeleteSandbox, useSandboxMutation } from "../api/queries";
 import useLinkNotice from "../components/useLinkNotice";
 import SandboxIcon from "../components/SandboxIcon";
@@ -55,7 +60,7 @@ export default function DetailActions({ sandbox, onLeaving }) {
       ? notifyLink(makeErrorText(error, { what, where }), {
           link,
           to,
-          variant: "warning",
+          variant: isMade(error) ? "info" : "warning",
         })
       : notifyError(error);
   const hibernate = useSandboxMutation((api) => api.hibernate(sandbox.id), {

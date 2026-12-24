@@ -312,6 +312,35 @@ describe("deleting snapshots", () => {
     expect(api.deleteSnapshot).toHaveBeenCalledTimes(2);
   });
 
+  it("says that some may still be deleted when the server takes too long", async () => {
+    const tooLong = Object.assign(new Error("Omega took too long to answer."), {
+      status: 504,
+    });
+    const { api, forget } = three();
+    api.deleteSnapshot.mockImplementationOnce(async () => {
+      throw tooLong;
+    });
+    await askToKeep("1");
+    fireEvent.click(screen.getByTestId("snapshot-prune-confirm"));
+    const error = await screen.findByTestId("snapshot-prune-error");
+    expect(error).toHaveTextContent(
+      "Deleted 1 snapshot. 1 snapshot may still be deleted: the server is taking longer than usual. Look at the list again in a few minutes.",
+    );
+    expect(error).not.toHaveTextContent("could not be deleted");
+    fireEvent.click(screen.getAllByRole("button", { name: "Close" })[0]);
+    await waitFor(() =>
+      expect(screen.queryByTestId("snapshot-prune-dialog")).toBeNull(),
+    );
+
+    api.deleteSnapshot.mockRejectedValueOnce(tooLong);
+    fireEvent.click(screen.getAllByTestId("snapshot-delete")[0]);
+    fireEvent.click(await screen.findByTestId("snapshot-delete-confirm"));
+    expect(
+      await screen.findByTestId("snapshot-delete-error"),
+    ).toHaveTextContent(/^This snapshot may still be deleted: /);
+    forget("snap-newest");
+  });
+
   it("gives each different reason once", async () => {
     const { api } = three();
     const reasons = ["Reason one.", "Reason two."];

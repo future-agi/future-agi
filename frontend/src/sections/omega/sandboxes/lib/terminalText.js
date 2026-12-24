@@ -57,7 +57,7 @@ const cleaned = (raw) =>
     .replace(/\u001b\[0?K/g, ERASE_REST)
     .replace(/\u001b\[[01]?G/g, "\r")
     .replace(CODES, "")
-    .replace(/\r+\n/g, "\n");
+    .replace(/\r+(\n?)/g, (_, end) => end || "\r");
 const PARTS = /([\n\r\u0000\u0001])/;
 /** The start of a code whose end may come with the next piece. */
 const UNFINISHED =
@@ -121,6 +121,13 @@ export function addOutput(blocks, kind, raw) {
     : kept([...blocks, { ...newBlock(kind), ...now }]);
 }
 
+/** A whole text as it stands in a terminal when all of it has been written. */
+export function asWritten(raw) {
+  if (!raw.includes("\r") && !raw.includes("\u001b")) return raw;
+  const start = UNFINISHED.exec(raw)?.[0] ?? "";
+  return write("", 0, cleaned(raw.slice(0, raw.length - start.length))).text;
+}
+
 /** The blocks with a line of the page's own, or the typed command. */
 export const addLine = (blocks, kind, text) =>
   kept([...blocks, newBlock(kind, text)]);
@@ -162,8 +169,11 @@ export const startsWithCd = (line) => /^cd(?:\s|;|$)/.test(line.trim());
 /** True when nothing else stands with it: no other command and no other line. */
 export const isAlone = (line) => !/[;&|\n]/.test(line.trim());
 
-const OUT_OF_MEMORY =
-  " A program is killed like this when the sandbox runs out of memory.";
+/** What an end without an exit code says, or 137, which a shell makes of it. */
+export const isKilled = ({ exitCode, signal }) =>
+  signal === "SIGKILL" || exitCode === 137;
+export const OUT_OF_MEMORY =
+  "A program is killed like this when the sandbox runs out of memory.";
 
 /** What the end of a command says that its output does not, line by line. */
 export function endLines(exit, { limit, caps }) {
@@ -195,12 +205,12 @@ export function endLines(exit, { limit, caps }) {
     // Killed: without this it would look like a good end.
     lines.push({
       kind: "stderr",
-      text: `[ended without an exit code${exit.signal ? ` (${exit.signal})` : ""}${took}]${exit.signal === "SIGKILL" ? OUT_OF_MEMORY : ""}`,
+      text: `[ended without an exit code${exit.signal ? ` (${exit.signal})` : ""}${took}]${isKilled(exit) ? ` ${OUT_OF_MEMORY}` : ""}`,
     });
   } else if (exit.exitCode !== 0) {
     lines.push({
       kind: "stderr",
-      text: `[exit ${exit.exitCode}${took}]${exit.exitCode === 137 ? OUT_OF_MEMORY : ""}`,
+      text: `[exit ${exit.exitCode}${took}]${isKilled(exit) ? ` ${OUT_OF_MEMORY}` : ""}`,
     });
   }
   if (exit.truncated) {

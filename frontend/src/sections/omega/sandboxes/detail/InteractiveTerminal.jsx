@@ -17,7 +17,7 @@ import { useSandboxesApi } from "../api/SandboxesApiContext";
 import { sandboxKeys } from "../api/queries";
 import { INCOMPLETE_RUN_MESSAGE } from "../api/sandboxesApi";
 import SandboxIcon from "../components/SandboxIcon";
-import { TERMINAL_ID } from "../lib/terminalPlace";
+import { TERMINAL_FIELD_ID, TERMINAL_ID } from "../lib/terminalPlace";
 import { openSandboxPtySession } from "../lib/channelClient";
 import { END_WAIT_MS, GAVE_UP } from "../lib/execOutput";
 import {
@@ -748,6 +748,7 @@ export default function InteractiveTerminal({
         <Box
           component="textarea"
           ref={inputRef}
+          id={TERMINAL_FIELD_ID}
           // One row for each line, so that pasted lines stay lines.
           rows={Math.min(MAX_ROWS, rows)}
           wrap="off"
