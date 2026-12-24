@@ -1235,7 +1235,7 @@ def attempt_detail(
         "title": title,
         "result": result_label,
         "reward": value,
-        "reward_version": rl_runs.receipt_reward_definition(execution),
+        "reward_version": rl_runs.scored_reward_definition(execution),
         **_weighted_reward_fields(None),
         "credits": rl_credits.format_credits(credits_map.get(execution.id)),
         "round": run_meta.get("round"),

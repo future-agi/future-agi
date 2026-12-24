@@ -373,7 +373,7 @@ def _job_points(job: HostedHarnessJob) -> list[_AttemptPoint]:
                 finished=receipt is not None,
                 opened_at=opened_at,
                 running=result == "running",
-                reward_version=rl_runs.receipt_reward_definition(execution),
+                reward_version=rl_runs.scored_reward_definition(execution),
             )
         )
     return points

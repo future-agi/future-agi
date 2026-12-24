@@ -21,7 +21,7 @@ from simulate.models import (
     RlSession,
     RlTrainingRun,
 )
-from simulate.services import rl_credits, rl_sessions
+from simulate.services import rl_credits, rl_runs, rl_sessions
 from simulate.services.harness_versioning import versions
 from simulate.services.harness_versioning.locked_versions import lock_drift
 from simulate.services.harness_versioning.versions import default_pair, move_default
@@ -2120,8 +2120,8 @@ def test_hosted_run_pass_rate_sparkline_and_auto_held_out_linkage(
     assert tr_ev.training_run is not None
     assert tr_ev.training_run.name == "hosted-tr"
 
-    # 3. Compare and the attempt page name the definition each receipt carries, for
-    # training attempts and for a held-out evaluation played as a hosted run.
+    # 3. A hosted attempt names the definition its reward is scored under, whatever its
+    # receipt names: Compare, the attempt page and the trainer API agree.
     def receipt(job, definition):
         execution = HostedHarnessExecution.no_workspace_objects.filter(job=job).first()
         HostedHarnessReceipt.no_workspace_objects.create(
@@ -2139,7 +2139,7 @@ def test_hosted_run_pass_rate_sparkline_and_auto_held_out_linkage(
         )
         return execution
 
-    tr_ex = receipt(tr_job, "futureagi.reward.v1")
+    scored_under = rl_runs.REWARD_DEFINITION
     held_job = HostedHarnessJob.no_workspace_objects.get(
         id=_start(trainer, {"checkpoint": "ckpt-held"}).json()["run_id"]
     )
@@ -2151,13 +2151,8 @@ def test_hosted_run_pass_rate_sparkline_and_auto_held_out_linkage(
         assert compared.status_code == 200
         return [run["reward_versions"] for run in compared.json()["runs"]]
 
-    # The first run's receipt names no definition, so the run lists none.
-    assert versions() == [[], ["futureagi.reward.v1"]]
-    attempt = signed_in_client.get(
-        _ui_url(env.id, f"attempts/e_{tr_ex.call_execution_id}/")
-    )
-    assert attempt.json()["reward_version"] == "futureagi.reward.v1"
-
+    # The labelled run has no scored attempt yet, so it lists none.
+    assert versions() == [[scored_under], []]
     RlEvaluation.no_workspace_objects.filter(id=tr_ev.id).update(
         run=held_job,
         state=RlEvaluation.State.COMPLETED,
@@ -2166,7 +2161,24 @@ def test_hosted_run_pass_rate_sparkline_and_auto_held_out_linkage(
         graded=1,
         passed=1,
     )
-    assert versions() == [[], ["futureagi.reward.v1", "futureagi.reward.v2"]]
+    # Its held-out evaluation, played as a hosted run, is counted.
+    assert versions() == [[scored_under], [scored_under]]
+
+    tr_ex = receipt(tr_job, "futureagi.reward.v2")
+    attempt = signed_in_client.get(
+        _ui_url(env.id, f"attempts/e_{tr_ex.call_execution_id}/")
+    )
+    episodes = trainer.get(f"/simulate/api/rl/v1/runs/{tr_job.id}/episodes").json()
+    episode = next(
+        one
+        for one in episodes["episodes"]
+        if one["episode_id"] == str(tr_ex.call_execution_id)
+    )
+    assert (
+        attempt.json()["reward_version"]
+        == episode["grading"]["reward_definition"]
+        == scored_under
+    )
 
 
 @pytest.mark.django_db
