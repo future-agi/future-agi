@@ -49,6 +49,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/rotation"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
 	"github.com/futureagi/agentcc-gateway/internal/scheduled"
+	"github.com/futureagi/agentcc-gateway/internal/statedir"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 	"github.com/futureagi/agentcc-gateway/internal/video/lifecycle"
 )
@@ -164,6 +165,14 @@ type Server struct {
 	scheduler    *scheduled.Scheduler
 	catalogue    *modeldb.Catalogue
 	onCloseStep  func(string)
+
+	// stateRoot is the folder that keeps files and responses, nil without one.
+	// It is held here because its lock ends when nothing refers to it.
+	stateRoot    *statedir.Root
+	stateDirUsed bool               // files and responses are in the state folder
+	cleanEvery   time.Duration      // how often expired responses are removed
+	stopCleaning context.CancelFunc // ends their removal
+	cleaningDone chan struct{}
 }
 
 // routeStub is one routes_<concern>.go file's registration function.
@@ -196,6 +205,7 @@ var routeStubs = []routeStub{
 	{"capability_echo", (*Server).registerCapabilityEchoRoutes},
 	{"cap_daily", (*Server).registerCapDailyRoutes},
 	{"alerting", (*Server).registerAlertingRoutes},
+	{"stored_content", (*Server).registerStoredContentRoutes},
 }
 
 // OrgConfigHandlers returns the per-org config admin handlers (PUT, GET and
@@ -221,8 +231,11 @@ func (s *Server) SetEnvelopeNonceStore(store auth.NonceStore) {
 // that took a batch runs it and any replica gets, lists and cancels it; the
 // batch's owner is this node's cluster id.
 func (s *Server) newBatchProcessor(redisClient *redisstate.Client) *batch.Processor {
-	opts := []batch.Option{batch.WithKeyStore(s.keyStore, s.cfg.Auth.Enabled)}
-	handler := batch.RunAsChatRequest(func() http.Handler { return s.httpServer.Handler })
+	opts := []batch.Option{
+		batch.WithKeyStore(s.keyStore, s.cfg.Auth.Enabled),
+		batch.WithRetention(s.cfg.Batches.Retention(redisClient != nil)),
+	}
+	handler := batch.RunAsChatRequest(func() http.Handler { return middleware.BodyWaitsForRoom(s.httpServer.Handler) })
 	if redisClient != nil {
 		prefix := s.cfg.Redis.Prefix
 		if prefix == "" {
@@ -384,6 +397,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		TenantStore:      tenantStore,
 		OrgProviderCache: orgProviderCache,
 		publicPriceFeed:  startupPricePublication(cfg.PublicPriceFeed),
+		cleanEvery:       cleanResponsesEvery,
 	}
 	// The startup config decides: cmd/agentcc starts the control plane sync
 	// once, from it, and a reload does not restart it.
@@ -644,6 +658,9 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 			delete(rc.Metadata, "authorization")
 		}
 		rc.CustomMetadataKeys = append(rc.CustomMetadataKeys[:0], async.CallerMetadataKeysFromContext(ctx)...)
+		if routing := async.RoutingOptionsFromContext(ctx); routing != nil {
+			rc.Routing = *routing
+		}
 
 		handlers.peekKeyOrgID(rc)
 		orgID, orgCfg := handlers.resolveOrgConfig(rc)
@@ -702,6 +719,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		}
 
 		providerCall := func(callCtx context.Context, callRC *models.RequestContext) error {
+			handlers.rewriteUpstreamRouting(callRC, provider, callRC.Request)
 			noteRouteDrops(nil, callRC, provider, callRC.Request)
 			resp, err := provider.ChatCompletion(callCtx, callRC.Request)
 			if err != nil {
@@ -1257,7 +1275,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	handler = enforceCallerMetadataLimits(cfg.Server.MaxRequestBodySize)(handler)
 	// Bound total and per-org in-flight request body bytes after key auth has
 	// resolved the org identity and before any middleware reads r.Body.
-	handler = middleware.MaxInFlightBodyBytes(cfg.Server.MaxInFlightBodyBytes, cfg.Server.MaxOrgInFlightBodyBytes, sessionStreams.match)(handler)
+	handler = middleware.MaxInFlightBodyBytes(cfg.Server.MaxInFlightBodyBytes, cfg.Server.MaxOrgInFlightBodyBytes, cfg.Server.MaxBodyBytesOfOneOrg(), cfg.Server.MaxInFlight, cfg.Server.ReadTimeout, sessionStreams.match)(handler)
 	// One ceiling, server.max_request_timeout, on every route, chat
 	// completions included. The MCP endpoint and its OAuth metadata are the
 	// exception: the GET stream sets its own write deadline on every write,
@@ -1267,9 +1285,9 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	// KeyAuth applies the pipeline's IP rules on every gated path, with its
 	// own ip_acl instance (keyGateIPACL). It also applies a scoped key's
 	// scope on every route (key_scope.go).
-	// Per-org in-flight cap runs right after KeyAuthScoped so one organization's
-	// slow or retrying upstream cannot fill the global MaxInFlight gate.
-	handler = middleware.MaxInFlightPerOrg(cfg.Server.EffectiveMaxInFlightPerOrg(), sessionStreams.match)(handler)
+	// The per-org share runs right after KeyAuthScoped so one organization's
+	// slow or retrying upstream cannot shut the others out of a full gateway.
+	handler = middleware.MaxInFlightPerOrg(cfg.Server.EffectiveMaxInFlightPerOrg(), cfg.Server.MaxInFlight, cfg.Server.MaxInFlightPerOrg > 0, sessionStreams.match)(handler)
 	s.keyScopes = newKeyScopeState(cfg)
 	handler = s.trustedAccountPoolAdminMiddleware(handler)
 	handler = middleware.KeyAuthScoped(authKeyStore, authEnabled, keyGateIPACL(cfg, tenantStore), s.keyScopes.gate(), keyGatedRoots...)(handler)
@@ -1277,8 +1295,10 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	// plugin, when there is one, still exports a span for each.
 	handler = middleware.ObserveGateRefusals(gateRefusalObserver(engine))(handler)
 	// The gate counts neither the /-/ control plane nor the session streams'
-	// GETs (session_streams.go).
-	handler = middleware.MaxInFlight(cfg.Server.MaxInFlight, sessionStreams.match)(handler)
+	// GETs (session_streams.go). It admits up to the ceiling: only the per-org
+	// gate behind it knows which organizations may use the slots past
+	// MaxInFlight.
+	handler = middleware.MaxInFlight(cfg.Server.MaxInFlightCeiling(), sessionStreams.match)(handler)
 	// Every IP rule (KeyAuth's and the pipeline's, through ClientIP) reads the
 	// client IP this resolves: the TCP peer, or with server.trusted_proxies
 	// the X-Forwarded-For entry its trusted proxies vouch for. With neither
@@ -1524,7 +1544,7 @@ func (s *Server) shutdown(ctx context.Context) error {
 	s.keyScopes.stop(ctx)
 	// A listener or worker drain that ran out of time is reported, but never
 	// skips the closes below: they release what the process still holds.
-	shutdownErr := errors.Join(err, drainBatches(), drainAsync(), drainA2A(), drainScheduled())
+	shutdownErr := errors.Join(err, drainBatches(), drainAsync(), drainA2A(), drainScheduled(), s.stopCleaningResponses(ctx))
 	if shutdownErr != nil {
 		slog.Warn("shutdown: listeners or the batch drain did not finish in time; closing the remaining resources")
 	}
@@ -1540,6 +1560,7 @@ func (s *Server) shutdown(ctx context.Context) error {
 	if shutdownErr != nil {
 		return fmt.Errorf("shutdown error: %w", shutdownErr)
 	}
+	s.closeStateDir()
 	slog.Info("gateway shut down cleanly")
 	return nil
 }
@@ -1891,6 +1912,7 @@ func (s *Server) configHandler(w http.ResponseWriter, r *http.Request) {
 			"storage":                 s.batchStorage(),
 			"default_max_concurrency": 10,
 			"max_body_bytes":          10485760,
+			"result_retention_s":      int(s.batchProcessor.Retention().Seconds()),
 		},
 		// The node's defaults for an organization's guardrail checks: without
 		// guardrails.enabled no org check runs; fail_open is the node's
@@ -2180,6 +2202,9 @@ func batchGetResponse(b *batch.Batch) map[string]interface{} {
 	}
 	if snapshot.CompletedAt != nil {
 		resp["completed_at"] = snapshot.CompletedAt
+	}
+	if snapshot.ExpiresAt != nil {
+		resp["expires_at"] = snapshot.ExpiresAt
 	}
 
 	if snapshot.Status == "completed" || snapshot.Status == "cancelled" || snapshot.Status == "failed" {

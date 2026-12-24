@@ -88,6 +88,13 @@ export function estimatedSpend(usd) {
   return `$${usd.toFixed(digits)} est.`;
 }
 
+/**
+ * Whether a spend figure can show for this agent. The hosted registry sends
+ * none yet: a dash there would read as "nothing was spent".
+ */
+export const reportsSpend = (source, activity) =>
+  source !== "hosted" || Number.isFinite(activity?.costUsd24h);
+
 /** failed / runs as "1.5%"; "—" with no runs. */
 export function failureRate(activity) {
   const runs = activity?.runs24h;

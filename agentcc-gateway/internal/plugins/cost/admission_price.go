@@ -96,7 +96,7 @@ func (p *Plugin) listedPrice(ahead *models.RequestContext, a *models.Attempt) (p
 	// estimate is made from such a card, so a call for text is held at the rest
 	// of it. An image model is not: its tokens are a small part of its cost.
 	if text := card; perToken && card.Image > 0 && p.listedForChat(ahead, a) {
-		if text.Image = 0; text.Billable() {
+		if text = text.WithoutImage(); text.Billable() {
 			card = text
 		}
 	}
@@ -106,6 +106,7 @@ func (p *Plugin) listedPrice(ahead *models.RequestContext, a *models.Attempt) (p
 			card = free
 		}
 	}
+	card.OwnKey = true
 	priced = Admission{Basis: PerToken, Card: card}
 	if perToken {
 		priced.Tiered = func(promptTokens, completionTokens int) (float64, bool) {

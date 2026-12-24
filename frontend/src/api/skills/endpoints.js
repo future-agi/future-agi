@@ -19,6 +19,7 @@ const fillRollbackRoute = (template, params) =>
 // every path is checked against the generated backend contract, lazily at use.
 export const endpoints = {
   list: () => apiPath('/model-hub/skills/'),
+  search: () => apiPath('/model-hub/skills/search/'),
   templates: () => apiPath('/model-hub/skills/templates/'),
   limits: () => apiPath('/model-hub/skills/limits/'),
   checks: () => apiPath('/model-hub/skills/checks/'),

@@ -1,4 +1,5 @@
 import React from "react";
+import { useWatch } from "react-hook-form";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   act,
@@ -92,17 +93,50 @@ vi.mock("../components/TaskHeader", () => ({
 }));
 
 vi.mock("../components/TaskConfigPanel", () => ({
-  default: ({ control }) => (
-    <div>
-      <div>task config</div>
-      {control?.register && (
-        <input
-          data-testid="test-start-date"
-          {...control.register("startDate")}
-        />
-      )}
-    </div>
-  ),
+  default: ({ control, setValue }) => {
+    const watchedFilters = useWatch({ control, name: "filters" });
+    return (
+      <div>
+        <div>task config</div>
+        {control?.register && (
+          <>
+            <input
+              data-testid="test-start-date"
+              {...control.register("startDate")}
+            />
+            <input data-testid="test-name" {...control.register("name")} />
+            <input
+              data-testid="test-sampling-rate"
+              {...control.register("samplingRate")}
+            />
+          </>
+        )}
+        <button
+          type="button"
+          data-testid="set-test-filters"
+          onClick={() =>
+            setValue?.(
+              "filters",
+              [
+                {
+                  column_id: "model",
+                  filter_config: {
+                    filter_type: "text",
+                    filter_op: "equals",
+                    filter_value: "gpt",
+                  },
+                },
+              ],
+              { shouldDirty: true },
+            )
+          }
+        >
+          set filters
+        </button>
+        <span data-testid="test-filters">{JSON.stringify(watchedFilters)}</span>
+      </div>
+    );
+  },
 }));
 
 vi.mock("../components/TaskLivePreview", () => {
@@ -993,5 +1027,179 @@ describe("TaskDetailPage", () => {
     });
 
     expect(axiosPostMock).not.toHaveBeenCalled();
+  });
+
+  it("polls only pending tasks and running historical tasks, not running continuous tasks", () => {
+    useGetTaskData.mockReturnValue({
+      data: loadedTask({ status: "running", run_type: "continuous" }),
+      isLoading: false,
+      isError: false,
+    });
+
+    renderTaskDetail("task-1");
+
+    const options = useGetTaskData.mock.calls.at(-1)?.[1];
+    expect(typeof options?.refetchInterval).toBe("function");
+    expect(
+      options.refetchInterval({
+        state: {
+          data: { data: { result: { status: "running", run_type: "continuous" } } },
+        },
+      }),
+    ).toBe(false);
+    expect(
+      options.refetchInterval({
+        state: {
+          data: { data: { result: { status: "running", run_type: "historical" } } },
+        },
+      }),
+    ).toBe(4000);
+    expect(
+      options.refetchInterval({
+        state: {
+          data: { data: { result: { status: "pending", run_type: "continuous" } } },
+        },
+      }),
+    ).toBe(4000);
+  });
+
+  it("does not re-hydrate startDate or wipe edits on a last_run-only refetch", () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-04-01T10:00:00Z"));
+      const first = loadedTask({
+        status: "running",
+        run_type: "continuous",
+        last_run: "2026-04-01T09:55:00Z",
+      });
+      useGetTaskData.mockReturnValue({
+        data: first,
+        isLoading: false,
+        isError: false,
+      });
+
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+      });
+      const renderUi = () => (
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={["/dashboard/tasks/task-1"]}>
+            <Routes>
+              <Route
+                path="/dashboard/tasks/:taskId"
+                element={<TaskDetailPage />}
+              />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>
+      );
+      const view = render(renderUi());
+
+      const initialStartDate = screen.getByTestId("test-start-date").value;
+      fireEvent.change(screen.getByTestId("test-name"), {
+        target: { value: "Edited" },
+      });
+      fireEvent.click(screen.getByTestId("set-test-filters"));
+      expect(screen.getByTestId("test-name").value).toBe("Edited");
+      expect(screen.getByTestId("test-filters").textContent).toContain("gpt");
+
+      vi.setSystemTime(new Date("2026-04-01T10:00:05Z"));
+      useGetTaskData.mockReturnValue({
+        data: loadedTask({
+          status: "running",
+          run_type: "continuous",
+          last_run: "2026-04-01T10:00:05Z",
+        }),
+        isLoading: false,
+        isError: false,
+      });
+      view.rerender(renderUi());
+
+      expect(screen.getByTestId("test-start-date").value).toBe(initialStartDate);
+      expect(screen.getByTestId("test-name").value).toBe("Edited");
+      expect(screen.getByTestId("test-filters").textContent).toContain("gpt");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("re-hydrates the form when saved config fields change", () => {
+    useGetTaskData.mockReturnValue({
+      data: loadedTask({ sampling_rate: 100, name: "Original Task" }),
+      isLoading: false,
+      isError: false,
+    });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const renderUi = () => (
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/dashboard/tasks/task-1"]}>
+          <Routes>
+            <Route path="/dashboard/tasks/:taskId" element={<TaskDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    const view = render(renderUi());
+    expect(screen.getByTestId("test-sampling-rate").value).toBe("100");
+
+    useGetTaskData.mockReturnValue({
+      data: loadedTask({ sampling_rate: 50, name: "Renamed Inline Task" }),
+      isLoading: false,
+      isError: false,
+    });
+    view.rerender(renderUi());
+
+    expect(screen.getByTestId("test-sampling-rate").value).toBe("50");
+    expect(screen.getByTestId("test-name").value).toBe("Renamed Inline Task");
+  });
+
+  it("keeps edits across an identical refetch and subsequent last_run-only refetch", () => {
+    const initialTask = loadedTask({
+      status: "running",
+      run_type: "continuous",
+      last_run: "2026-04-01T09:55:00Z",
+    });
+    useGetTaskData.mockReturnValue({
+      data: initialTask,
+      isLoading: false,
+      isError: false,
+    });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const renderUi = () => (
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/dashboard/tasks/task-1"]}>
+          <Routes>
+            <Route path="/dashboard/tasks/:taskId" element={<TaskDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    const view = render(renderUi());
+
+    fireEvent.change(screen.getByTestId("test-name"), {
+      target: { value: "Edited Name" },
+    });
+    expect(screen.getByTestId("test-name").value).toBe("Edited Name");
+
+    // Identical taskDetails object rerender.
+    view.rerender(renderUi());
+    expect(screen.getByTestId("test-name").value).toBe("Edited Name");
+
+    // Subsequent last_run-only refetch.
+    useGetTaskData.mockReturnValue({
+      data: loadedTask({
+        status: "running",
+        run_type: "continuous",
+        last_run: "2026-04-01T10:05:00Z",
+      }),
+      isLoading: false,
+      isError: false,
+    });
+    view.rerender(renderUi());
+    expect(screen.getByTestId("test-name").value).toBe("Edited Name");
   });
 });

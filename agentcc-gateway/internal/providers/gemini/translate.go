@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -506,9 +507,8 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 				continue
 			}
 
-			// Merge into an immediately preceding user turn (including a
-			// functionResponse user turn) to avoid consecutive user turns,
-			// which Gemini's generateContent API rejects.
+			// Joins a preceding text user turn; a functionResponse turn stays
+			// on its own (see appendOrMergeContent).
 			appendOrMergeContent(gr, geminiContent{
 				Role:  "user",
 				Parts: inlineParts,
@@ -526,9 +526,12 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 		appendOrMergeContent(gr, gc, msg.Role == "tool")
 	}
 
-	// Preserve a final user prompt so Gemini doesn't continue its own reply.
-	lastWasUser := len(req.Messages) > 0 && req.Messages[len(req.Messages)-1].Role == "user"
-	if len(gr.Contents) == 0 || (lastWasUser && gr.Contents[len(gr.Contents)-1].Role == "model") {
+	// Vertex AI and Gemini 2.5+/3.x reject requests whose contents are empty or
+	// end with a model turn (for example, Anthropic assistant prefill, a resumed
+	// conversation ending on an assistant reply, or a dropped trailing turn).
+	// Note: a dangling trailing FunctionCall without a tool result remains an
+	// invalid caller sequence upstream (Gemini requires a functionResponse).
+	if len(gr.Contents) == 0 || gr.Contents[len(gr.Contents)-1].Role == "model" {
 		gr.Contents = append(gr.Contents, geminiContent{
 			Role:  "user",
 			Parts: []geminiPart{{Text: emptyContentsFallbackText}},
@@ -717,33 +720,73 @@ func hasAnyUsablePart(parts []geminiPart) bool {
 }
 
 // appendOrMergeContent appends content to req.Contents, coalescing neighbouring
-// turns with the same role so Gemini's role alternation stays valid and keeping
-// functionResponse parts ahead of trailing text in a user turn.
+// turns with the same role, with one exception: a turn holding functionResponse
+// parts takes no other parts. Gemini answers a request that ends in one user
+// turn of functionResponse and text with 400 "Requests ending with a model turn
+// are not supported", and accepts the same two as separate turns.
 func appendOrMergeContent(req *geminiRequest, content geminiContent, isToolResult bool) {
-	if len(req.Contents) > 0 && req.Contents[len(req.Contents)-1].Role == content.Role {
-		last := &req.Contents[len(req.Contents)-1]
-		if isToolResult {
-			last.Parts = insertFunctionResponseParts(last.Parts, content.Parts)
-		} else {
-			last.Parts = append(last.Parts, content.Parts...)
-		}
+	if isToolResult {
+		appendToolResult(req, content)
+		return
+	}
+	if n := len(req.Contents); n > 0 && req.Contents[n-1].Role == content.Role && !hasFunctionResponse(req.Contents[n-1]) {
+		req.Contents[n-1].Parts = append(req.Contents[n-1].Parts, content.Parts...)
 		return
 	}
 	req.Contents = append(req.Contents, content)
 }
 
-// insertFunctionResponseParts places incoming functionResponse parts directly
-// after any leading functionResponse parts and ahead of trailing text parts.
-func insertFunctionResponseParts(existing []geminiPart, incoming []geminiPart) []geminiPart {
-	idx := 0
-	for idx < len(existing) && existing[idx].FunctionResponse != nil {
-		idx++
+// appendToolResult adds a tool result to the turn answering the model's calls.
+// Parallel results share that turn, and text already placed between a call and
+// its result (a mid-conversation system message) stays behind the result. A
+// result that no call is waiting for keeps its place.
+func appendToolResult(req *geminiRequest, content geminiContent) {
+	i := len(req.Contents)
+	for i > 0 && req.Contents[i-1].Role == "user" && !hasFunctionResponse(req.Contents[i-1]) {
+		i--
 	}
-	merged := make([]geminiPart, 0, len(existing)+len(incoming))
-	merged = append(merged, existing[:idx]...)
-	merged = append(merged, incoming...)
-	merged = append(merged, existing[idx:]...)
-	return merged
+	switch {
+	case i > 0 && hasFunctionResponse(req.Contents[i-1]) &&
+		(i == len(req.Contents) || awaitsResults(req.Contents[:i])):
+		req.Contents[i-1].Parts = append(req.Contents[i-1].Parts, content.Parts...)
+	case i > 0 && hasFunctionCall(req.Contents[i-1]):
+		req.Contents = slices.Insert(req.Contents, i, content)
+	default:
+		req.Contents = append(req.Contents, content)
+	}
+}
+
+// awaitsResults reports whether the result turn ending contents holds fewer
+// results than the model turn before it made calls.
+func awaitsResults(contents []geminiContent) bool {
+	n := len(contents)
+	if n < 2 {
+		return false
+	}
+	open := 0
+	for _, part := range contents[n-2].Parts {
+		if part.FunctionCall != nil {
+			open++
+		}
+	}
+	for _, part := range contents[n-1].Parts {
+		if part.FunctionResponse != nil {
+			open--
+		}
+	}
+	return open > 0
+}
+
+func hasFunctionCall(content geminiContent) bool {
+	return slices.ContainsFunc(content.Parts, func(part geminiPart) bool {
+		return part.FunctionCall != nil
+	})
+}
+
+func hasFunctionResponse(content geminiContent) bool {
+	return slices.ContainsFunc(content.Parts, func(part geminiPart) bool {
+		return part.FunctionResponse != nil
+	})
 }
 
 func translateMessage(msg models.Message, toolCallNames map[string]string) geminiContent {

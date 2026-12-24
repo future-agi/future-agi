@@ -110,8 +110,45 @@ export const DEFAULT_SCALING = Object.freeze({
   idleScaleToZeroSeconds: 300,
 });
 
-export function defaultScalingForPlan(plan) {
-  const cap = planMaxReplicasFor(plan);
+/**
+ * How many replicas a deployment may have here. `limit` is the server's own
+ * word (lib/useDeploymentLimits.js): a number, null when scaling is not set up
+ * there, undefined when it says nothing. With `limitedBy` "plan" it is what the
+ * server allows this one deployment, not its limit for all. `plan` is null when
+ * there is no plan to read (lib/useDeploymentPlan.js).
+ * -> { off, cap, from }. A null `cap` is no limit of the page's own: the server
+ * decides, and gives its reason when it refuses.
+ */
+export function replicaCapOf({ limit, limitedBy, plan } = {}) {
+  if (limit === null) return { off: true, cap: null, from: "server" };
+  const server = positiveIntegerOrNull(limit);
+  const planned = plan === null ? null : planMaxReplicasFor(plan);
+  if (
+    server !== null &&
+    (planned === null || isUnlimitedReplicaCap(planned) || server <= planned)
+  )
+    return {
+      off: false,
+      cap: server,
+      from: limitedBy === "plan" ? "deployment" : "server",
+    };
+  return {
+    off: false,
+    cap: planned,
+    from: planned === null ? null : "plan",
+  };
+}
+
+/** What EE gives a deployment whose create names no replica limits. */
+export const SERVER_DEFAULT_SCALING = Object.freeze({
+  minReplicas: 1,
+  maxReplicas: 1,
+});
+
+/** The limits a new deployment starts with, or null where scaling is off. */
+export function defaultScalingFor({ off, cap }) {
+  if (off) return null;
+  if (cap === null) return { ...DEFAULT_SCALING, ...SERVER_DEFAULT_SCALING };
   const maxReplicas = Math.max(
     1,
     clampReplicaCountToCap(DEFAULT_SCALING.maxReplicas, cap),
@@ -130,7 +167,8 @@ export const DEFAULT_TRACING = Object.freeze({
   sampleRate: 1,
 });
 
-export const IDLE_TIMEOUT_PRESETS = [60, 300, 900];
+/** The Observe project EE sends a deployment's traces to. */
+export const tracesProjectOf = (name) => `deploy/${name}`;
 
 export const SAMPLING_OPTIONS = [
   {
@@ -287,7 +325,13 @@ export function normalizeTracing(raw = {}, observeFallback = null) {
 
 export function scalingProblems(
   scaling,
-  { plan, planCap, existingMaxReplicas } = {},
+  {
+    plan,
+    planCap,
+    capFrom = "plan",
+    existingMaxReplicas,
+    existingMinReplicas = undefined,
+  } = {},
 ) {
   const s = scaling || DEFAULT_SCALING;
   const problems = {};
@@ -319,6 +363,21 @@ export function scalingProblems(
   }
   if (!Number.isInteger(maxR) || maxR < 1) {
     problems.maxReplicas = "Max replicas must be at least 1.";
+  } else if (
+    (capFrom === "server" || capFrom === "deployment") &&
+    numericCap !== null
+  ) {
+    // The server's word has no exception: only limits that stay as they are pass.
+    const stays =
+      maxR === Number(existingMaxReplicas) &&
+      minR === Number(existingMinReplicas ?? minR);
+    const who =
+      capFrom === "server" ? "This server allows" : "This deployment may have";
+    const atMost = `${who} at most ${numericCap} ${numericCap === 1 ? "replica" : "replicas"}.`;
+    if (minR > numericCap && !stays) problems.minReplicas = atMost;
+    if (maxR > numericCap && !stays) problems.maxReplicas = atMost;
+    else if (maxR < minR && !problems.minReplicas)
+      problems.maxReplicas = "Max replicas must be at least min replicas.";
   } else if (Number.isInteger(minR) && maxR < minR) {
     problems.maxReplicas = "Max replicas must be at least min replicas.";
   } else if (maxAllowed !== null && maxR > maxAllowed) {

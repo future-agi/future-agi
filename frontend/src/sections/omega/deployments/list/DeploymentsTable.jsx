@@ -17,8 +17,18 @@ import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "src/theme/sizes";
 
 import { StatusChip } from "../components/StatusChip";
 import ManageMenu from "../detail/manage/ManageMenu";
-import { displayUrl, relativeTime } from "../lib/format";
-import { deleteFailureOf } from "../lib/holdState";
+import {
+  lastFailureOf,
+  listStatusOf,
+  servingRevision,
+} from "../lib/deploymentStatus";
+import {
+  UNDELETED,
+  UNDELETED_LABEL,
+  displayUrl,
+  relativeTime,
+} from "../lib/format";
+import { deleteFailureOf, holdOf, startWaitOf } from "../lib/holdState";
 import { deploymentPath } from "../lib/links";
 import { hostOnlyNote, isHostOnly } from "../lib/reach";
 import { observeLinkState } from "../lib/runMetrics";
@@ -35,13 +45,13 @@ import {
 
 const COLUMNS = [
   { label: "Name", width: "15%" },
-  { label: "Status", width: "13%" },
+  { label: "Status", width: "14%" },
   { label: "Live revision", width: "8%" },
   { label: "URL", width: "12%" },
   { label: "Updated", width: "8%" },
   ...RUN_METRICS.map((metric, index) => ({
     label: metric.label,
-    width: ["7%", "7%", "13%", "8%"][index],
+    width: ["7%", "7%", "12%", "8%"][index],
   })),
   { label: "", width: "9%" },
 ];
@@ -50,8 +60,8 @@ const mono = { fontFamily: "monospace", fontSize: 11 };
 const stop = (event) => event.stopPropagation();
 
 function liveText(deployment) {
-  if (!deployment.liveRevision) return EMPTY;
-  return `Revision ${deployment.liveRevision}`;
+  const live = servingRevision(deployment);
+  return live === null ? EMPTY : `Revision ${live}`;
 }
 
 /**
@@ -94,7 +104,7 @@ function UrlLink({ deployment }) {
 
 UrlLink.propTypes = { deployment: PropTypes.object.isRequired };
 
-function NameCell({ deployment, tabIndex }) {
+function NameCell({ deployment, tabIndex, wrap = false }) {
   return (
     <Box sx={{ minWidth: 0 }}>
       <Link
@@ -107,8 +117,8 @@ function NameCell({ deployment, tabIndex }) {
         typography="s1"
         fontWeight="fontWeightMedium"
         color="text.primary"
-        sx={{ display: "block" }}
-        noWrap
+        sx={{ display: "block", overflowWrap: "anywhere" }}
+        noWrap={!wrap}
       >
         {deployment.name}
       </Link>
@@ -122,19 +132,36 @@ function NameCell({ deployment, tabIndex }) {
 NameCell.propTypes = {
   deployment: PropTypes.object.isRequired,
   tabIndex: PropTypes.number,
+  wrap: PropTypes.bool,
 };
 
-/** The status, and under it a delete that left the deployment behind. */
+/**
+ * The status. "Not fully deleted", with the reason as its title, when a delete
+ * failed and the agent does not run; when it runs on, or is paused or stopped,
+ * that comes under its status. An agent that is down and that the server starts
+ * again has the server's words as its title. Under Paused also: that the last
+ * change failed, which the word hides.
+ */
 function StatusCell({ deployment }) {
   const failure = deleteFailureOf(deployment);
+  const lastFailure = lastFailureOf(deployment);
+  if (holdOf(deployment)?.kind === UNDELETED) {
+    return (
+      <Box title={failure} data-testid="delete-failed">
+        <StatusChip status={UNDELETED} />
+      </Box>
+    );
+  }
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 0.25 }}>
-      <Box>
+      <Box title={startWaitOf(deployment) ?? undefined}>
         <StatusChip
           status={deployment.status}
           hostOnly={isHostOnly(deployment)}
           stopped={deployment.stopped}
           paused={deployment.suspended}
+          wrap
+          {...listStatusOf(deployment)}
         />
       </Box>
       {failure && (
@@ -144,7 +171,17 @@ function StatusCell({ deployment }) {
           title={failure}
           data-testid="delete-failed"
         >
-          Not fully deleted
+          {UNDELETED_LABEL}
+        </Typography>
+      )}
+      {deployment.suspended && !deployment.stopped && lastFailure && (
+        <Typography
+          typography="s3"
+          color="error.main"
+          title={`Open ${deployment.name} to see why`}
+          data-testid="last-change-failed"
+        >
+          Last {lastFailure.word} {lastFailure.outcome}
         </Typography>
       )}
     </Box>
@@ -153,7 +190,7 @@ function StatusCell({ deployment }) {
 
 StatusCell.propTypes = { deployment: PropTypes.object.isRequired };
 
-function DeploymentCard({ deployment, metrics, onOpen }) {
+function DeploymentCard({ deployment, metrics, onManage, onOpen }) {
   return (
     <Box
       role="link"
@@ -187,10 +224,18 @@ function DeploymentCard({ deployment, metrics, onOpen }) {
           "& > *:not(:first-of-type), & [data-status]": { flexShrink: 0 },
         }}
       >
-        <NameCell deployment={deployment} tabIndex={-1} />
-        <Box sx={{ display: "flex", alignItems: "flex-start", gap: 0.5 }}>
+        <NameCell deployment={deployment} tabIndex={-1} wrap />
+        <Box
+          sx={{
+            display: "flex",
+            alignItems: "flex-start",
+            gap: 0.5,
+            // A long status goes on in a second line, as a long name does.
+            maxWidth: "60%",
+          }}
+        >
           <StatusCell deployment={deployment} />
-          <ManageMenu deployment={deployment} compact />
+          <ManageMenu deployment={deployment} compact onChoose={onManage} />
         </Box>
       </Box>
       <Box
@@ -214,6 +259,7 @@ function DeploymentCard({ deployment, metrics, onOpen }) {
 DeploymentCard.propTypes = {
   metrics: PropTypes.object.isRequired,
   deployment: PropTypes.object.isRequired,
+  onManage: PropTypes.func.isRequired,
   onOpen: PropTypes.func.isRequired,
 };
 
@@ -251,7 +297,11 @@ const headCell = {
   whiteSpace: "nowrap",
 };
 
-export default function DeploymentsTable({ deployments }) {
+/**
+ * The rows. `onManage(kind, deployment)` opens the dialog of an action chosen
+ * in a row's menu; the page keeps it, as a row can leave the list meanwhile.
+ */
+export default function DeploymentsTable({ deployments, onManage }) {
   const theme = useTheme();
   const narrow = useMediaQuery(theme.breakpoints.down("md"));
   const navigate = useNavigate();
@@ -286,6 +336,7 @@ export default function DeploymentsTable({ deployments }) {
             key={deployment.id}
             deployment={deployment}
             metrics={metricsOf(deployment)}
+            onManage={(kind) => onManage(kind, deployment)}
             onOpen={() => open(deployment)}
           />
         ))}
@@ -383,7 +434,11 @@ export default function DeploymentsTable({ deployments }) {
                 >
                   Open →
                 </Button>
-                <ManageMenu deployment={deployment} compact />
+                <ManageMenu
+                  deployment={deployment}
+                  compact
+                  onChoose={(kind) => onManage(kind, deployment)}
+                />
               </TableCell>
             </TableRow>
           ))}
@@ -395,4 +450,5 @@ export default function DeploymentsTable({ deployments }) {
 
 DeploymentsTable.propTypes = {
   deployments: PropTypes.arrayOf(PropTypes.object).isRequired,
+  onManage: PropTypes.func.isRequired,
 };

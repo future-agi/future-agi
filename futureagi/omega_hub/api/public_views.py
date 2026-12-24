@@ -33,11 +33,11 @@ TEXT_LIMIT = 64 * 1024
 class EntriesView(PublicView):
     def get(self, request):
         params = request.query_params.dict()
-        entries, sort = search.browse(params)
+        entries, sort, kinds = search.browse(params)
         response = paginate(
             request, entries, lambda chunk: card_shapes.cards(chunk, viewer(request))
         )
-        response.data["facets"] = {"kinds": search.kind_counts(params)}
+        response.data["facets"] = {"kinds": kinds}
         response.data["sort"] = (
             sort  # the order applied, so a client that sent none shows the right one
         )
@@ -144,10 +144,12 @@ class EntryRemixesView(PublicView):
 
 class PublishersView(PublicView):
     def get(self, request):
-        publishers, totals = search.list_publishers(request.query_params.dict())
-        return paginate(
-            request, publishers, lambda chunk: [profile(p, totals[p.pk]) for p in chunk]
-        )
+        def render(chunk):
+            totals = search.publisher_totals(chunk)
+            return [profile(p, totals[p.pk]) for p in chunk]
+
+        publishers = search.list_publishers(request.query_params.dict())
+        return paginate(request, publishers, render)
 
 
 class PicksView(PublicView):

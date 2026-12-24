@@ -26,7 +26,7 @@ import EventTime from "../../components/EventTime";
 import CopyReference from "../../logs/CopyReference";
 import { formatEventTime } from "../../utils/eventTime";
 import { formatMs } from "../../logs/logStatus";
-import { deniedByLabel, denialReason } from "../../logs/enforcement";
+import { refuserLabel, denialReason } from "../../logs/enforcement";
 import { useMCPTools } from "../hooks/useMCPConfig";
 import { useMCPToolCall, useMCPToolCalls } from "../hooks/useMCPToolCalls";
 import { useMCPReleaseFeatures } from "../hooks/useMCPReleaseFeatures";
@@ -116,7 +116,9 @@ function OutcomeCell({ value, data }) {
   const chip = <GatewayStatusChip tone={outcome.tone} label={outcome.label} />;
   const held = isHeldForApproval(data);
   const layer =
-    !held && data?.outcome === "denied" ? deniedByLabel(data.denied_by) : "";
+    !held && data?.outcome === "denied"
+      ? refuserLabel(data.error_code, data.denied_by)
+      : "";
   return (
     <Box
       sx={{

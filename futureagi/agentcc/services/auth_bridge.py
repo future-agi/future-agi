@@ -473,6 +473,7 @@ def provision_key(
 
             # Never store a new key over another key's row. A row for this same key
             # can exist: a Sync that raced this create stores it without a hash.
+            raced_without_hash = False
             for existing in AgentccAPIKey.no_workspace_objects.filter(
                 gateway_key_id=result["id"]
             ):
@@ -486,6 +487,8 @@ def provision_key(
                         "belongs to another API key; the new key was discarded. "
                         "Upgrade the gateway so it issues unique key ids, then try again."
                     )
+                if not existing.key_hash:
+                    raced_without_hash = True
 
             stored_metadata = dict(gw_metadata)
             if cleaned_allowed_ips:
@@ -500,33 +503,50 @@ def provision_key(
 
                 encrypted_raw = CredentialManager.encrypt({"api_key": raw_key})
 
+            non_ownership_fields: dict[str, Any] = {
+                "project": project,
+                "key_prefix": (
+                    display_key_prefix(raw_key)
+                    if raw_key
+                    else result.get("key_prefix", "")
+                ),
+                "key_hash": computed_hash,
+                "name": name,
+                "owner": owner,
+                "status": AgentccAPIKey.ACTIVE,
+                "allowed_models": result.get("models") or [],
+                "allowed_providers": result.get("providers") or [],
+                "metadata": stored_metadata,
+                "metadata_enforcement": metadata_enforcement,
+                "is_platform_key": bool(is_platform_key),
+                "encrypted_raw_key": encrypted_raw,
+                "deleted": False,
+                # Key metadata can set an expiry too: store the gateway's.
+                "expires_at": expires_at or _gateway_expires_at(result),
+            }
+            create_fields: dict[str, Any] = {
+                "user": user,
+                "organization": org,
+                "workspace": None,
+                **non_ownership_fields,
+            }
             api_key, created = AgentccAPIKey.no_workspace_objects.update_or_create(
                 gateway_key_id=result["id"],
-                defaults={
-                    "project": project,
-                    "user": user,
-                    "organization": org,
-                    "workspace": None,
-                    "key_prefix": (
-                        display_key_prefix(raw_key)
-                        if raw_key
-                        else result.get("key_prefix", "")
-                    ),
-                    "key_hash": computed_hash,
-                    "name": name,
-                    "owner": owner,
-                    "status": AgentccAPIKey.ACTIVE,
-                    "allowed_models": result.get("models") or [],
-                    "allowed_providers": result.get("providers") or [],
-                    "metadata": stored_metadata,
-                    "metadata_enforcement": metadata_enforcement,
-                    "is_platform_key": bool(is_platform_key),
-                    "encrypted_raw_key": encrypted_raw,
-                    "deleted": False,
-                    # Key metadata can set an expiry too: store the gateway's.
-                    "expires_at": expires_at or _gateway_expires_at(result),
-                },
+                defaults=non_ownership_fields,
+                create_defaults=create_fields,
             )
+            if (
+                not created
+                and raced_without_hash
+                and api_key.user_id is None
+                and user is not None
+            ):
+                # Complete a row that a racing sync stored without key_hash/user,
+                # preserving its established organization and workspace scope.
+                AgentccAPIKey.no_workspace_objects.filter(
+                    pk=api_key.pk, user__isnull=True
+                ).update(user=user)
+                api_key.user = user
         # A workspace delete revokes its keys, deactivates the workspace, then
         # revokes keys stored before that pass. This check runs after the row is
         # stored, so a key the last pass did not see finds the workspace

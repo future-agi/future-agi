@@ -411,7 +411,7 @@ func TestEdgeSemanticHitHasNoETag(t *testing.T) {
 
 	rc2 := models.AcquireRequestContext()
 	defer rc2.Release()
-	rc2.Request = makeReq("gpt-4o", "what is the capital of france?")
+	rc2.Request = makeReq("gpt-4o", "What is the capital of France.")
 	rc2.Model = "gpt-4o"
 	p.ProcessRequest(context.Background(), rc2)
 	if rc2.Metadata["cache_status"] != "hit_semantic" {
