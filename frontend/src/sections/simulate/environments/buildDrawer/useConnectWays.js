@@ -27,8 +27,8 @@ export function connectAvailabilityNote({
 }
 
 /** The ways to connect an agent: the code ones only while agent reading is on, with the note saying why not. */
-export default function useConnectWays() {
-  const { data, isPending, isError } = useConnectAvailability();
+export default function useConnectWays({ enabled = true } = {}) {
+  const { data, isPending, isError } = useConnectAvailability({ enabled });
   const readingEnabled = data?.readingEnabled === true;
   const items = readingEnabled && !isError ? CATALOG_ITEMS : WITHOUT_READING;
   const note = connectAvailabilityNote({ isPending, isError, readingEnabled });

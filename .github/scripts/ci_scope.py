@@ -39,6 +39,8 @@ BACKEND_READS = (
     "docs/readme/**",
     # simulate/tests/test_rl_billing_staging_lane.py checks the fixture runbook.
     "docs/rl-billing-staging-fixture.md",
+    # simulate/tests/test_harness_state_machine_matrix.py loads and runs it.
+    "e2e/lib/customize_park_seed.py",
     # simulate/tests/test_e2e_seed_chat_eval.py loads and runs it.
     "e2e/lib/harness_environment_seed.py",
     "e2e/lib/managed-mock-background.py",
@@ -195,6 +197,10 @@ UPDATE_CI_PR_PATHS = tuple(
     "futureagi/.ci/released_migrations.py",
     # test_update_usage_pending_scope.py reads every migration.
     "futureagi/**/migrations/*.py",
+    # test_gateway_token_rotation.py compares bin/update's list of published
+    # gateway tokens with the gateway's and the app's.
+    "agentcc-gateway/internal/config/admin_token.go",
+    "futureagi/agentcc/admin_token.py",
     # Product files the update tests read from the checkout: the seeded models
     # (deploy/tests/reference_inventory_sources.py MODEL_FILES) and the files
     # test_execution.py imports, which this list's derivation follows.

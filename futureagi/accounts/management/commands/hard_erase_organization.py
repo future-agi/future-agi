@@ -4,8 +4,13 @@ import json
 import uuid
 
 from django.core.management.base import BaseCommand, CommandError
+from django.db import DatabaseError, transaction
 
 from accounts.models.organization import Organization
+from accounts.services.gateway_content import (
+    remove_gateway_content,
+    resume_gateway_content,
+)
 from accounts.services.hard_erase import HardEraseRefused
 from accounts.services.offboarding import hard_erase_organization
 
@@ -22,7 +27,8 @@ def _parse_uuid(raw: str, label: str) -> uuid.UUID:
 
 class Command(BaseCommand):
     help = (
-        "Fail-closed hard erasure of an organization and all of its scoped credentials."
+        "Fail-closed hard erasure of an organization, all of its scoped credentials, "
+        "and its uploaded files and stored responses in the LLM gateway."
     )
 
     def add_arguments(self, parser):
@@ -36,6 +42,14 @@ class Command(BaseCommand):
             "--dry-run",
             action="store_true",
             help="Validate organization resolution without erasing any rows.",
+        )
+        parser.add_argument(
+            "--skip-gateway",
+            action="store_true",
+            help=(
+                "Erase without the LLM gateway, for an install that has none. "
+                "Files and responses in a gateway's state folder stay there."
+            ),
         )
 
     def handle(self, *args, **options):
@@ -58,16 +72,34 @@ class Command(BaseCommand):
             return
 
         target_id = str(org.pk)
+        gateway: dict | str = "skipped"
         try:
-            hard_erase_organization(org)
+            with transaction.atomic():
+                hard_erase_organization(org)
+                if not options["skip_gateway"]:
+                    gateway = remove_gateway_content(target_id)
         except HardEraseRefused as exc:
             raise CommandError(str(exc), returncode=1) from None
+        except BaseException as exc:
+            if gateway == "skipped":
+                raise
+            # The gateway confirmed, and the commit failed.
+            resume_gateway_content(target_id)
+            if not isinstance(exc, DatabaseError):
+                raise
+            raise CommandError(
+                "The database did not take the erase, so the organization is still "
+                "there, but its files and responses in the gateway are gone. "
+                f"Run this again to finish. {exc}",
+                returncode=1,
+            ) from exc
 
         self.stdout.write(
             json.dumps(
                 {
                     "dry_run": False,
                     "erased": True,
+                    "gateway": gateway,
                     "organization_id": target_id,
                 },
                 sort_keys=True,

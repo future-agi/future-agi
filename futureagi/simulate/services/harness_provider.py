@@ -935,7 +935,10 @@ def get_harness_provider():
 def _refuse_while_workflow_exits(job: HostedHarnessJob) -> None:
     """Refuse to continue a parked copy while its paused gateway workflow is still exiting:
     starting that workflow id again would attach to it instead of launching the copy."""
-    from simulate.services.hosted_harness import HostedHarnessError
+    from simulate.services.hosted_harness import (
+        HostedHarnessError,
+        still_stopping_error,
+    )
     from simulate.temporal.client import hosted_harness_gateway_workflow_running
 
     try:
@@ -948,11 +951,9 @@ def _refuse_while_workflow_exits(job: HostedHarnessJob) -> None:
             retryable=True,
         ) from exc
     if workflow_running:
-        raise HostedHarnessError(
-            "customization_still_stopping",
+        raise still_stopping_error(
+            "customization",
             "This copy is still stopping. Try again in a moment.",
-            status_code=409,
-            retryable=True,
         )
 
 
@@ -1837,11 +1838,22 @@ def serialize_job(
     from simulate.services.harness_usage import harness_consumption
     from simulate.services.harness_versioning.read import versioning_flags
     from simulate.services.harness_versioning.upgrade_state import backfill_state
+    from simulate.services.hosted_harness_read_scrub import (
+        JOB_METADATA_SAFE_KEYS,
+        resolve_job_read_scrub_context,
+        scrub_text_for_read,
+        scrub_value_for_read,
+    )
 
     attr_on = attribution_enabled()
     customer_view = attr_on and audience != "staff"
 
     attempt = job.attempts.order_by("-attempt_number").first()
+    scrub_ctx = resolve_job_read_scrub_context(
+        job,
+        attempt_id=attempt.id if attempt else None,
+        has_attempt=attempt is not None,
+    )
     cycle_start = (job.payload.get("metadata") or {}).get("attempt_cycle_start")
     if type(cycle_start) is not int or cycle_start < 1:
         cycle_start = 1
@@ -1877,6 +1889,9 @@ def serialize_job(
                     pub_failure=pub_failure,
                     can_retry=(retry_from_val is not None),
                 )
+            event_dict["payload"] = scrub_value_for_read(
+                event_dict.get("payload"), scrub_ctx
+            )
             events.append(event_dict)
     # Stage outputs — persisted authoritative snapshots from verified bundle.
     stage_outputs_qs = HostedHarnessStageOutput.no_workspace_objects.filter(
@@ -1925,6 +1940,7 @@ def serialize_job(
                         id=job.id, updated_at=job.updated_at
                     ).update(stage_outputs=world_cache_value(stage_outputs))
     stage_outputs = _filter_registered_scenario_stage_outputs(job, stage_outputs)
+    stage_outputs = scrub_value_for_read(stage_outputs, scrub_ctx)
     # Scenarios — bounded to job.scenario_count.
     scenario_regs = list(
         HostedHarnessScenario.no_workspace_objects.filter(job=job)
@@ -1943,6 +1959,7 @@ def serialize_job(
         if sanitize_receipts
         else [r.body for r in receipt_rows]
     )
+    receipts = scrub_value_for_read(receipts, scrub_ctx)
     # A receipt and a started event name a trial by its execution key where the job runs executions.
     registered_keys = {reg.scenario_key for reg in scenario_regs} | set(
         HostedHarnessExecution.no_workspace_objects.filter(job=job).values_list(
@@ -2007,7 +2024,9 @@ def serialize_job(
                 diagnostics = {
                     "size": attempt.diagnostics_size or 0,
                     "final": bool(attempt.diagnostics_final),
-                    "error": attempt.diagnostics_error or "",
+                    "error": scrub_text_for_read(
+                        attempt.diagnostics_error or "", scrub_ctx
+                    ),
                 }
                 if attempt.diagnostics_object_key:
                     diagnostics["object_key"] = attempt.diagnostics_object_key
@@ -2075,15 +2094,24 @@ def serialize_job(
 
     capacity_queue = get_capacity_queue_summary(job)
     consumption = harness_consumption(job, turn_totals=turn_totals)
-    sanitized_failure = (
-        job.failure if audience == "staff" else _public_failure(job.failure)
+    sanitized_failure = scrub_value_for_read(
+        job.failure if audience == "staff" else _public_failure(job.failure),
+        scrub_ctx,
+    )
+    scrubbed_pub_failure = (
+        scrub_value_for_read(pub_failure, scrub_ctx)
+        if pub_failure is not None
+        else None
     )
     failure_summary = (
         None
         if customer_view
         else (
-            diagnose_build_failure(
-                sanitized_failure, attempt_id=attempt.id if attempt else None
+            scrub_value_for_read(
+                diagnose_build_failure(
+                    sanitized_failure, attempt_id=attempt.id if attempt else None
+                ),
+                scrub_ctx,
             )
             if _is_environment_build(job)
             else None
@@ -2094,7 +2122,12 @@ def serialize_job(
             "job_id": str(job.id),
             "run_id": str(job.run_id),
             "source": _source_for_read(job.payload["source"]),
-            "metadata": public_metadata,
+            "metadata": scrub_value_for_read(
+                public_metadata,
+                scrub_ctx,
+                safe_keys=JOB_METADATA_SAFE_KEYS,
+                redact_sensitive_keys=False,
+            ),
             **(
                 {
                     "source_review": {
@@ -2155,9 +2188,13 @@ def serialize_job(
             "cancel_status": cancel_status(job),
             "failure": None if customer_view else sanitized_failure,
             "failure_summary": failure_summary,
-            "input_request": build_input_request_of(job),
-            "checkpoint": _public_build_checkpoint(job),
-            **({"public_failure": pub_failure} if attr_on else {}),
+            "input_request": scrub_value_for_read(
+                build_input_request_of(job), scrub_ctx
+            ),
+            "checkpoint": scrub_value_for_read(
+                _public_build_checkpoint(job), scrub_ctx
+            ),
+            **({"public_failure": scrubbed_pub_failure} if attr_on else {}),
             "retry_from": retry_from_val,
         },
         "events": events,
@@ -2168,8 +2205,9 @@ def serialize_job(
         "consumption": consumption,
         "cost": run_cost_detail(job, consumption=consumption),
         "usage_limit": (job.payload.get("metadata") or {}).get("usage_limit"),
-        "adjustments": list(
-            (job.payload.get("metadata") or {}).get("adjustments") or []
+        "adjustments": scrub_value_for_read(
+            list((job.payload.get("metadata") or {}).get("adjustments") or []),
+            scrub_ctx,
         ),
         "platform": platform,
         "credentials": {"detected_connectors": detected_connectors},
@@ -2178,6 +2216,7 @@ def serialize_job(
                 conversation,
                 events_after=events_after,
                 audience=audience,
+                scrub_ctx=scrub_ctx,
             )
             if conversation is not None
             else None

@@ -306,6 +306,51 @@ def test_the_maintainer_who_decided_cannot_record_the_appeal(world):
         format="json",
     )
     assert other.status_code == 201 and other.json()["action"] == "appeal.upheld"
+    assert (other.json()["state"], other.json()["nextStep"]) == ("unranked", None)
+
+
+def _appeal(client, target_type, target_id, outcome="granted"):
+    data = {"targetType": target_type, "targetId": str(target_id), "outcome": outcome}
+    response = client.post(
+        "/omega-hub/v1/review/appeals", {**data, "note": "A mistake."}, format="json"
+    )
+    assert response.status_code == 201, response.content
+    return response.json()["state"], response.json()["nextStep"]
+
+
+def test_a_granted_appeal_says_what_is_still_to_do(world):
+    """Recording it changes nothing by itself, so the answer names the state and the next step."""
+    publish(world, "notes-plugin", token=world.token_c, publisher="c-test")
+    entry = Entry.objects.select_related("publisher").get()
+    page = "/omega-hub/v1/review/entries/c-test/notes-plugin"
+    note = {"note": "It sends mail."}
+
+    world.b.post(
+        f"{page}/unrank", {**note, "reason": "misleading listing"}, format="json"
+    )
+    assert _appeal(world.a, "entry", entry.pk) == (
+        "unranked",
+        "Rank the entry again on its page.",
+    )
+    world.b.post(
+        f"{page}/remove", {**note, "category": "breaks Hub rules"}, format="json"
+    )
+    removed = ("removed", "Restore the entry on its page.")
+    assert _appeal(world.a, "entry", entry.pk) == removed
+    assert _appeal(world.a, "entry", entry.pk, "upheld") == ("removed", None)
+    assert Entry.objects.get().status == "removed"
+    assert world.a.post(f"{page}/restore", note, format="json").status_code == 200
+    state, step = _appeal(world.a, "entry", entry.pk)
+    assert state != "removed" and step != removed[1]
+
+    publisher = "/omega-hub/v1/review/publishers/c-test"
+    world.b.post(f"{publisher}/suspend", note, format="json")
+    assert _appeal(world.a, "publisher", entry.publisher_id) == (
+        "suspended",
+        "Unsuspend the publisher on the Publishers page.",
+    )
+    world.a.post(f"{publisher}/unsuspend", note, format="json")
+    assert _appeal(world.a, "publisher", entry.publisher_id) == ("active", None)
 
 
 def test_suspension_removes_entries_and_revokes_tokens(world):
@@ -322,6 +367,25 @@ def test_suspension_removes_entries_and_revokes_tokens(world):
         world.c.get("/omega-hub/v1/blocklist").json()["entries"][0]["category"]
         == "breaks Hub rules"
     )
+
+
+def test_a_removed_pick_can_be_picked_again_the_same_week(world):
+    publish(world, "first-agent")
+    path = "/omega-hub/v1/review/picks"
+    first = {
+        "entry": "future-agi/first-agent",
+        "week": "2027-03-01",
+        "why": "It reads a table and explains it.",
+    }
+    pick = world.b.post(path, first, format="json")
+    assert pick.status_code == 201, pick.content
+    assert world.b.delete(f"{path}/{pick.json()['id']}").status_code == 204
+    assert world.b.get(path).json() == []
+    again = {**first, "why": "It is the clearest first agent."}
+    assert world.b.post(path, again, format="json").status_code == 201
+    (row,) = world.b.get(path).json()
+    assert row["why"] == again["why"]
+    assert world.b.post(path, again, format="json").status_code == 409
 
 
 def test_picks_cap_at_six_a_week(world):

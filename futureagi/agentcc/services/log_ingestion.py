@@ -18,6 +18,7 @@ from agentcc.models import (
     AgentccRequestOutcome,
     AgentccSession,
 )
+from agentcc.services.cost_pricing import is_unpriced
 from agentcc.services.key_metadata import (
     KEY_BILLING_METADATA,
     PLATFORM_FUNDED_BILLING,
@@ -37,6 +38,8 @@ _BUDGET_PERIODS = ("daily", "weekly", "monthly", "total")
 # agent: names the administrative binding, never a caller-supplied run scope.
 _BUDGET_LEVEL_PREFIXES = ("team:", "user:", "key:", "tag:", "agent:", "key_id:")
 MAX_BUDGET_LEVEL_LEN = 256
+# The callers choose the model names, so one batch can hold any number of them.
+MAX_UNPRICED_MODELS_LOGGED = 20
 # A period start later than the request itself (beyond clock skew) is not the
 # request's period; the entry falls back to the per-day key.
 _BUDGET_PERIOD_SKEW = timedelta(days=1)
@@ -368,6 +371,19 @@ class _EntryKeys:
         return key_id, self._names.get(key_id, "")
 
 
+def _event_cost(entry):
+    """The cost a webhook reports: the one of the stored request log, or None
+    when nothing priced the request, so that a receiver cannot read it as free."""
+    if entry.get("cache_hit"):
+        return 0.0
+    metadata = entry.get("metadata")
+    source = entry.get("cost_source") or (
+        metadata.get("cost_source") if isinstance(metadata, dict) else None
+    )
+    cost = _compute_cost(entry)
+    return None if is_unpriced(source, cost) else float(cost)
+
+
 def _dispatch_webhook_events(org, logs, keys=None):
     from agentcc.models.webhook import AgentccWebhook, AgentccWebhookEvent
     from agentcc.services.notification_filters import matches, route_fields
@@ -425,9 +441,7 @@ def _dispatch_webhook_events(org, logs, keys=None):
             # says separately whether the match was Monitor-only.
             "guardrail_triggered": bool(entry.get("guardrail_triggered", False)),
             "guardrail_monitored": _monitor_only(entry),
-            "cost": 0.0
-            if bool(entry.get("cache_hit", False))
-            else float(entry.get("cost", 0) or 0),
+            "cost": _event_cost(entry),
         }
 
         for event_type in _event_types(entry):
@@ -653,7 +667,25 @@ def _sanitize_headers(headers):
     return {k: "***" if k.lower() in sensitive_keys else v for k, v in headers.items()}
 
 
-def _compute_cost(entry):
+def _warn_unpriced_models(org, models: set[str]) -> None:
+    """Name the models of a batch that have no known price, in one warning.
+
+    A warning for each request made a batch wait for the log handler's lock.
+    """
+    if models:
+        logger.warning(
+            "gateway_unknown_model_pricing",
+            org_id=str(org.id),
+            model_count=len(models),
+            models=sorted(models)[:MAX_UNPRICED_MODELS_LOGGED],
+        )
+
+
+def _compute_cost(entry, unpriced_models: set[str] | None = None):
+    """Return the cost of one request, 0 when nothing prices it.
+
+    A model without a known price is added to ``unpriced_models``.
+    """
     gateway_cost = entry.get("cost", 0)
     metadata = entry.get("metadata") or {}
     if not isinstance(metadata, dict):
@@ -768,19 +800,22 @@ def _compute_cost(entry):
             token_usage["quality"] = quality
 
         try:
-            result = calculate_total_cost(model, token_usage, at=priced_at) or {}
+            result = (
+                calculate_total_cost(
+                    model, token_usage, at=priced_at, warn_missing=False
+                )
+                or {}
+            )
             # Do not store generic default fallback estimates (such as the
             # $15/1M character TTS default) as a known request cost; leave
             # unpriced requests at 0 so they stay marked unpriced.
-            if result.get("pricing_source") == "default":
+            is_default = result.get("pricing_source") == "default"
+            if is_default or cost_is_unknown(result):
+                if unpriced_models is not None:
+                    unpriced_models.add(str(model))
                 continue
             total = result.get("total_cost")
-            if cost_is_unknown(result):
-                logger.warning(
-                    "gateway_unknown_model_pricing model=%s pricing_source=unknown",
-                    model,
-                )
-            elif total:
+            if total:
                 return total
         except Exception:
             pass
@@ -1220,6 +1255,7 @@ def _ingest_org_logs(org, logs):
 
     objects = []
     entries = []
+    unpriced_models: set[str] = set()
     for entry in logs:
         try:
             is_cache_hit = bool(entry.get("cache_hit", False))
@@ -1249,7 +1285,7 @@ def _ingest_org_logs(org, logs):
                     entry.get("completion_tokens") or entry.get("output_tokens") or 0
                 ),
                 total_tokens=int(entry.get("total_tokens", 0)),
-                cost=_compute_cost(entry),
+                cost=_compute_cost(entry, unpriced_models),
                 status_code=int(entry.get("status_code", 0)),
                 is_stream=bool(entry.get("is_stream", False)),
                 is_error=_entry_is_error(entry),
@@ -1285,6 +1321,8 @@ def _ingest_org_logs(org, logs):
                 ),
                 model=entry.get("model", "") if isinstance(entry, dict) else "",
             )
+
+    _warn_unpriced_models(org, unpriced_models)
 
     if objects:
         _save_request_logs(org, objects)
@@ -1376,13 +1414,15 @@ def _ingest_unstored_logs(org, logs):
     entries = request_metrics.first_sighting(
         org, [e for e in logs if isinstance(e, dict)]
     )
+    unpriced_models: set[str] = set()
     request_metrics.record_unstored_requests(
         org,
         entries,
         parse_datetime=_parse_datetime,
-        compute_cost=_compute_cost,
+        compute_cost=lambda e: _compute_cost(e, unpriced_models),
         key_id_of=lambda e: _entry_key_id(e) or "",
     )
+    _warn_unpriced_models(org, unpriced_models)
     metering_keys = _non_billed_platform_key_ids(
         _entry_key_id(e) or "" for e in entries
     )
@@ -1412,6 +1452,25 @@ def _ingest_unstored_logs(org, logs):
     return 0
 
 
+# The codes the gateway refuses a request with when the plan's own request
+# allowance is used up or a usage budget has paused requests
+# (plugins/quota/quota.go). It checks both before it calls a provider.
+_USAGE_REFUSAL_CODES = frozenset({"quota_exceeded", "usage_paused"})
+
+
+def _refused_by_usage_limit(entry) -> bool:
+    """The gateway refused the request because usage had reached a limit.
+
+    A provider can answer with the same words, and that request was made, so
+    the error has to be the gateway's own.
+    """
+    return (
+        _text(entry.get("error_code")) in _USAGE_REFUSAL_CODES
+        and _error_source(entry) == "gateway"
+        and _error_category(entry) != "provider"
+    )
+
+
 def _meter_requests(org, *, entries, stored_bytes, storage_mode):
     """Emit usage events for gateway requests, semantic cache hits, and stored payload bytes."""
     if not entries and stored_bytes <= 0:
@@ -1435,7 +1494,13 @@ def _meter_requests(org, *, entries, stored_bytes, storage_mode):
             for e in entries
             if _classify_cache_hit(e) in ("hit_exact", "hit_conditional")
         )
-        regular_requests = len(entries) - semantic_hits
+        # A refused try is not a use. Counted, it would push the usage further
+        # over the very limit that refused it.
+        regular_requests = sum(
+            1
+            for e in entries
+            if not _is_semantic_cache_hit(e) and not _refused_by_usage_limit(e)
+        )
 
         if regular_requests > 0:
             props: dict[str, Any] = {"batch_size": len(entries)}
@@ -1466,6 +1531,12 @@ def _meter_requests(org, *, entries, stored_bytes, storage_mode):
             storage_mode=storage_mode,
             rows=len(entries),
         )
+        if any(_refused_by_usage_limit(e) for e in entries):
+            # The gateway reads limits that expire after an hour, and only
+            # counted usage renews them. An organization that is refused has none.
+            from ee.usage.services.metering import publish_quotas_for_org
+
+            publish_quotas_for_org(str(org.id))
     except Exception:  # noqa: BLE001 - metering failure must not break log ingestion
         logger.warning(
             "gateway_usage_metering_failed",

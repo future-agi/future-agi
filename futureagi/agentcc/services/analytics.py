@@ -45,6 +45,7 @@ from django.utils.dateparse import parse_datetime
 from agentcc.models.request_log import RequestLogTag
 from agentcc.services.attribution_enrichment import resolve_api_keys
 from agentcc.services.cost_pricing import (
+    ESTIMATED_COST_LOG_Q,
     PRICED_LOG_Q,
     UNPRICED_LOG_Q,
     priced_total_or_none,
@@ -357,7 +358,7 @@ def get_overview_kpis(queryset, period_start, period_end, metric_buckets=None):
 
     ``metric_buckets`` holds the counters of requests whose log is not stored
     (Gateway log storage off). They add to every count, sum and average here.
-    P95 latency is read from stored rows only.
+    P95 latency and ``estimated_cost_requests`` are read from stored rows only.
     """
     current_qs = queryset.filter(
         started_at__gte=period_start, started_at__lte=period_end
@@ -368,6 +369,7 @@ def get_overview_kpis(queryset, period_start, period_end, metric_buckets=None):
         total_requests=Count("id"),
         priced_requests=Count("id", filter=PRICED_LOG_Q),
         unpriced_requests=Count("id", filter=UNPRICED_LOG_Q),
+        estimated_cost_requests=Count("id", filter=ESTIMATED_COST_LOG_Q),
         total_tokens=Coalesce(
             Sum("total_tokens"), Value(0), output_field=IntegerField()
         ),
@@ -482,6 +484,7 @@ def get_overview_kpis(queryset, period_start, period_end, metric_buckets=None):
             "trend": cost_trend,
             "priced_requests": current["priced_requests"],
             "unpriced_requests": current["unpriced_requests"],
+            "estimated_cost_requests": current["estimated_cost_requests"],
         },
         "avg_latency_ms": {
             "value": round(current["avg_latency_ms"], 2),
@@ -763,6 +766,7 @@ def get_cost_breakdown(
         ),
         priced_request_count=Count("id", filter=PRICED_LOG_Q),
         unpriced_request_count=Count("id", filter=UNPRICED_LOG_Q),
+        estimated_cost_requests=Count("id", filter=ESTIMATED_COST_LOG_Q),
     )
     grand_total = grand_total_agg["grand_total"]
     grand_priced = grand_total_agg["priced_request_count"]
@@ -783,6 +787,7 @@ def get_cost_breakdown(
             request_count=Count("id"),
             priced_request_count=Count("id", filter=PRICED_LOG_Q),
             unpriced_request_count=Count("id", filter=UNPRICED_LOG_Q),
+            estimated_cost_requests=Count("id", filter=ESTIMATED_COST_LOG_Q),
             total_tokens=Coalesce(
                 Sum("total_tokens"), Value(0), output_field=IntegerField()
             ),
@@ -843,6 +848,7 @@ def get_cost_breakdown(
                 "priced_request_count": priced_count,
                 "unpriced_request_count": unpriced_count,
                 "unpriced_requests": unpriced_count,
+                "estimated_cost_requests": row["estimated_cost_requests"],
                 "total_tokens": row["total_tokens"],
                 "avg_cost_per_request": avg_cost,
             }
@@ -874,6 +880,9 @@ def get_cost_breakdown(
                 "priced_request_count": other_priced,
                 "unpriced_request_count": other_unpriced,
                 "unpriced_requests": other_unpriced,
+                "estimated_cost_requests": sum(
+                    r["estimated_cost_requests"] for r in remaining_rows
+                ),
                 "total_tokens": sum(r["total_tokens"] for r in remaining_rows),
                 "avg_cost_per_request": other_avg,
             }
@@ -888,6 +897,7 @@ def get_cost_breakdown(
         "priced_request_count": grand_priced,
         "unpriced_request_count": grand_unpriced,
         "unpriced_requests": grand_unpriced,
+        "estimated_cost_requests": grand_total_agg["estimated_cost_requests"],
         "breakdown": breakdown,
     }
 
@@ -1127,6 +1137,7 @@ def get_model_comparison(queryset, period_start, period_end, models_list=None):
             request_count=Count("id"),
             priced_request_count=Count("id", filter=PRICED_LOG_Q),
             unpriced_request_count=Count("id", filter=UNPRICED_LOG_Q),
+            estimated_cost_requests=Count("id", filter=ESTIMATED_COST_LOG_Q),
             total_tokens=Coalesce(
                 Sum("total_tokens"), Value(0), output_field=IntegerField()
             ),
@@ -1212,6 +1223,7 @@ def get_model_comparison(queryset, period_start, period_end, models_list=None):
                 "priced_request_count": priced_count,
                 "unpriced_request_count": unpriced_count,
                 "unpriced_requests": unpriced_count,
+                "estimated_cost_requests": row["estimated_cost_requests"],
                 "total_tokens": row["total_tokens"],
                 "avg_input_tokens": round(row["avg_input_tokens"], 1),
                 "avg_output_tokens": round(row["avg_output_tokens"], 1),
@@ -1283,7 +1295,7 @@ def get_guardrail_overview(queryset, start, end):
                 latency_count += 1
 
     top_rule = max(rule_counts, key=rule_counts.get) if rule_counts else None
-    avg_latency = round(total_latency / latency_count, 2) if latency_count > 0 else 0.0
+    avg_latency = round(total_latency / latency_count, 2) if latency_count > 0 else None
 
     return {
         "total_requests": total,
@@ -1352,7 +1364,7 @@ def get_guardrail_rules(queryset, start, end):
         avg_lat = (
             round(data["total_latency_ms"] / data["latency_samples"], 2)
             if data["latency_samples"] > 0
-            else 0.0
+            else None
         )
         result_list.append(
             {

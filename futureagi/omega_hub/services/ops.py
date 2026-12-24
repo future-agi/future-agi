@@ -7,7 +7,14 @@ from django.utils import timezone
 
 from omega_hub import conf
 from omega_hub.models import Report
-from omega_hub.services import checks, metrics, notify, storage_provision, support_hours
+from omega_hub.services import (
+    checks,
+    metrics,
+    notify,
+    storage_provision,
+    support_hours,
+    waiting,
+)
 
 CHECKER_STALL_SECONDS = 10 * 60
 SECURITY_REPORT_SLA_HOURS = 8
@@ -48,6 +55,16 @@ def alerts(*, now=None) -> list[dict]:
                 "bundles": int(current["omega_hub_bundle_locks_overdue"]),
             }
         )
+    if current["omega_hub_email_outbox_dead_1h"]:
+        result.append(
+            {
+                "id": "omega_hub_email_dead",
+                "severity": "warning",
+                "message": "Hub emails were given up after every attempt, so the people they are for were not told. List and replay them with `manage.py omega_hub_outbox`",
+                "lastHour": int(current["omega_hub_email_outbox_dead_1h"]),
+                "waitingForReplay": int(current["omega_hub_email_outbox_dead"]),
+            }
+        )
     oldest = (
         Report.objects.filter(reason=Report.Reason.SECURITY, status=Report.Status.OPEN)
         .order_by("created_at")
@@ -55,6 +72,8 @@ def alerts(*, now=None) -> list[dict]:
         .first()
     )
     if oldest is not None:
+        # Asking the publisher starts the clock again; it does not stop it.
+        oldest = waiting.oldest_step(Report.Reason.SECURITY) or oldest
         calendar = support_hours.current()
         open_hours = support_hours.business_hours(oldest, now, calendar)
         if open_hours >= SECURITY_REPORT_SLA_HOURS:
