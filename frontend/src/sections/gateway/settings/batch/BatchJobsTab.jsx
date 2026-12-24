@@ -67,7 +67,7 @@ import {
 import { GATEWAY_MONO } from "../../utils/fonts";
 import { FIELD_LABEL_OFFSET } from "../../components/frame/fieldRow";
 import CopyButton from "../ui/CopyButton";
-import { batchEndReason, batchStorageText } from "./batchEnd";
+import { ALL_FAILED, batchEndReason, batchStorageText } from "./batchEnd";
 import { batchResultsExport } from "./batchResultsExport";
 
 const NotReported = ({ what }) => (
@@ -84,9 +84,6 @@ const BATCH_INTRO =
 // cancelled while the gateway's reported batch settings remain visible.
 const BATCH_SUBMIT_OFF =
   "Batch submission from the console is not available yet.";
-
-const ALL_FAILED =
-  "Every request in it failed. The results below say why.";
 
 const SAMPLE_REQUEST = {
   model: "gpt-5-mini",

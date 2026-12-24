@@ -12,6 +12,10 @@ const STORAGE = {
 export const batchStorageText = (storage) =>
   STORAGE[storage] || storage || NOT_REPORTED;
 
+// For a failed batch without a reason of its own.
+export const ALL_FAILED =
+  "Every request in it failed. The results below say why.";
+
 const NOT_CONFIRMED =
   "The gateway stopped this batch because it could not confirm the access it was submitted with.";
 
