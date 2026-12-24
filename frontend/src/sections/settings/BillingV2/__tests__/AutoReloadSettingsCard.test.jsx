@@ -193,7 +193,9 @@ describe("AutoReloadSettingsCard", () => {
       reload_payment_method: { id: "pm_card_4242", last4: "4242" },
     });
 
-    expect(screen.getByText(/not your default card/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/next change you save moves automatic reload to your/i),
+    ).toBeInTheDocument();
     const save = screen.getByRole("button", {
       name: /Save auto-reload settings/i,
     });
@@ -211,6 +213,24 @@ describe("AutoReloadSettingsCard", () => {
         expect.objectContaining({ payment_method_id: "pm_card_5555" }),
       ),
     );
+  });
+
+  it("says when a reload that is on charges nothing, and asks to agree again", async () => {
+    await showSettings({
+      enabled: true,
+      threshold_usd: 5,
+      amount_usd: 25,
+      idle_reason: "consent_actor_not_admin",
+      reload_payment_method: { id: "pm_card_4242", last4: "4242" },
+    });
+
+    expect(
+      screen.getByText(/on but adds nothing because the person who agreed/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Charges your card/i)).not.toBeInTheDocument();
+    expect(
+      screen.getByLabelText("Authorize automatic credit reload"),
+    ).not.toBeChecked();
   });
 
   it("shows no failure notice when auto-reload has not failed", async () => {

@@ -1,0 +1,51 @@
+import { describe, expect, it } from "vitest";
+
+import { reloadReasonText } from "../reloadReason";
+
+const text = (reason, enabled, canTurnOn = true) =>
+  reloadReasonText(reason, { enabled, canTurnOn });
+
+describe("why automatic reload is off or adds nothing", () => {
+  it.each([
+    ["payment_method_removed", /card it charged was removed.*default card/],
+    ["authentication_required", /bank asked to confirm/],
+    ["settings_changed", /did not finish/],
+    ["stale_claim_cleared", /did not finish/],
+    ["payment_intent_canceled", /did not finish/],
+    ["card_declined", /card was declined/],
+    ["expired_card", /card was declined/],
+  ])("%s turned it off", (reason, words) => {
+    expect(text(reason, false)).toMatch(words);
+    expect(text(reason, false)).toMatch(
+      /^Automatic reload was turned off because /,
+    );
+  });
+
+  it.each([
+    ["daily_caps_required", /no daily limit yet.*Accept/],
+    ["consent_actor_not_admin", /no longer an owner or admin.*Accept/],
+    ["auto_reload_consent_required", /needs your agreement again.*Accept/],
+    ["consent_missing", /needs your agreement again.*Accept/],
+    ["amount_not_priced", /amount is no longer offered.*Choose another/],
+    ["receivable_open", /payment is still open/],
+    ["dispute_open", /payment is still open/],
+    ["no_billing_customer", /cannot be charged right now/],
+  ])("%s keeps it from adding credits while it is on", (reason, words) => {
+    expect(text(reason, true)).toMatch(words);
+    expect(text(reason, true)).toMatch(
+      /^Automatic reload is on but adds nothing because /,
+    );
+  });
+
+  it("never shows a code, and gives no advice that cannot be followed", () => {
+    for (const enabled of [true, false]) {
+      expect(text("some_new_code", enabled)).not.toContain("some_new_code");
+      expect(text("some_new_code", enabled, false).split(". ")).toHaveLength(1);
+    }
+  });
+
+  it("says nothing without a reason", () => {
+    expect(text("", true)).toBe("");
+    expect(text(undefined, false)).toBe("");
+  });
+});

@@ -19,27 +19,10 @@ import LoadFailedState from "src/components/load-failed-state";
 import Section from "src/components/section";
 import axios from "src/utils/axios";
 import { fCurrency } from "src/utils/format-number";
+import { reloadReasonText } from "./reloadReason";
 import { getBillingV2Endpoint, getHttpStatus } from "./retentionConstants";
 
 const AUTO_RELOAD_ENDPOINT = () => getBillingV2Endpoint("autoReload");
-
-// Reasons the server stores when a reload charge fails and turns it off.
-// Stripe card codes (card_declined, insufficient_funds, ...) mean a decline.
-const GENERIC_FAILURE_REASON =
-  /^(settings_changed|payment_intent_|stripe_refused_)/;
-
-function reloadFailureMessage(reason) {
-  if (reason === "payment_method_removed") {
-    return "Automatic reload was turned off because the card it charged was removed. Turn it back on to use your default card.";
-  }
-  if (reason === "authentication_required") {
-    return "Automatic reload was turned off because your bank asked to confirm the last automatic charge. Add credits manually or use another card, then turn automatic reload back on.";
-  }
-  if (GENERIC_FAILURE_REASON.test(reason)) {
-    return "Automatic reload was turned off because the last automatic charge did not go through. Check your payment method, then turn automatic reload back on.";
-  }
-  return "Automatic reload was turned off because your card was declined. Update your payment method, then turn automatic reload back on.";
-}
 
 // The card and the daily limits of a reload that is on.
 function runningReloadText(data) {
@@ -97,7 +80,10 @@ export default function AutoReloadSettingsCard() {
     if (data.amount_usd != null) {
       setAmountUsd(String(data.amount_usd));
     }
-    setConsentAccepted(Boolean(data.enabled) && !chargesOtherCard(data));
+    // Given before, for this card, by a person whose word still counts.
+    setConsentAccepted(
+      Boolean(data.enabled) && !data.idle_reason && !chargesOtherCard(data),
+    );
   }, [data]);
 
   const saveMutation = useMutation({
@@ -152,8 +138,16 @@ export default function AutoReloadSettingsCard() {
     data.available === false ||
     data.auto_reload_available === false ||
     isManagedModelsDisabled;
-  const lastFailureReason =
-    !isAutoReloadUnavailable && !data.enabled ? data.last_failure_reason : null;
+  const reasonText = isAutoReloadUnavailable
+    ? ""
+    : reloadReasonText(
+        data.enabled ? data.idle_reason : data.last_failure_reason,
+        { enabled: data.enabled, canTurnOn: true },
+      );
+  const runningText =
+    isAutoReloadUnavailable || !data.enabled || data.idle_reason
+      ? ""
+      : runningReloadText(data);
 
   const handleSave = () => {
     setErrorMessage("");
@@ -259,9 +253,9 @@ export default function AutoReloadSettingsCard() {
         </Alert>
       )}
 
-      {lastFailureReason && (
+      {reasonText && (
         <Alert severity="warning" sx={{ mb: 2 }}>
-          {reloadFailureMessage(lastFailureReason)}
+          {reasonText}
         </Alert>
       )}
 
@@ -271,16 +265,17 @@ export default function AutoReloadSettingsCard() {
         </Alert>
       )}
 
-      {!isAutoReloadUnavailable && data.enabled && runningReloadText(data) && (
+      {runningText && (
         <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-          {runningReloadText(data)}
+          {runningText}
         </Typography>
       )}
 
       {!isAutoReloadUnavailable && enabled && chargesOtherCard(data) && (
         <Alert severity="info" sx={{ mb: 2 }}>
-          This is not your default card. To charge your default card instead,
-          accept the authorization below and save.
+          This is not your default card. The next change you save moves
+          automatic reload to your default card, so it needs the authorization
+          below.
         </Alert>
       )}
 
