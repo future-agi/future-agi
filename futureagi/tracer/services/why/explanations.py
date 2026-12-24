@@ -86,6 +86,10 @@ METRIC_NAMES = {
 # Changes compared with the sessions on the same days that did not have them,
 # nearest the onset first. Each comparison is one bounded read.
 MAX_COMPARED = 3
+# A question that sets two stretches of days apart has every change in them to
+# choose from: beside those that landed where the number broke, it compares
+# some that the two ran most unequally.
+MAX_ACROSS = 5
 COMPARED_KINDS = ("prompt", "model")
 # The one lane an events read can answer without a part of
 # (``model_lane.SPEECH_PART``).
@@ -1092,11 +1096,13 @@ def _topic_picks(explanation, metric, found, at, bucket):
     those nearest its onset, and says nothing of the others.
 
     Two stretches meet where the range asked about starts, which says nothing
-    of where the number broke, so their changes go by how much more, or less,
-    of the sessions ran them in the second: one read tells all of them. The
-    ones that differ at least half as much as the most come first, nearest
-    the day the number shifted most, as an agent that ships every day has
-    many that ran as much as each other."""
+    of where the number broke. So the changes that fit the day it shifted most
+    by timing, as they would fit an onset, come first, at most MAX_COMPARED:
+    one that came late holds a small share of the second stretch, however much
+    it broke, while any that landed early and stayed holds nearly all of it.
+    The rest go by how much more, or less, of the sessions had what they did
+    in the second (``explain.differs``), which one read tells for all of them,
+    so a version whose place an equal one took comes last."""
     stretch = _compared_stretch(explanation)
     if stretch is None:
         return topic_candidates(found, at, bucket), [], {}
@@ -1108,21 +1114,30 @@ def _topic_picks(explanation, metric, found, at, bucket):
     others = _topic_changes(saved, at, bucket, stretch)
     others = [event for event in others if event["id"] not in held]
     shares = _stretch_shares(explanation, metric, [*named, *others])
-    differs = {key: abs(ran["after"] - ran["before"]) for key, ran in shares.items()}
-    most = max(differs.values(), default=0.0)
-    broke = at
-    if len(named) > MAX_COMPARED:
-        broke = _broke_at(explanation) or at
+    broke = _broke_at(explanation) if len(named) > MAX_ACROSS else None
 
-    def rank(event) -> tuple[bool, float, float]:
-        differ = differs.get(event["id"], 0.0)
-        away = abs(lanes.utc(event["at"]) - broke).total_seconds()
-        if differ >= most / 2:
-            return False, away, 0.0
-        return True, -differ, away
+    def away(event) -> timedelta:
+        return abs(lanes.utc(event["at"]) - (broke or at))
 
-    named.sort(key=rank)
-    return named[:MAX_COMPARED], named[MAX_COMPARED:], shares
+    def ran(event) -> bool:
+        # A release of another service than the topic's sessions ran is none
+        # of its changes, whenever it landed.
+        found = shares.get(event["id"]) or {}
+        own = found.get("before") or found.get("after")
+        return not shares or bool(own or explain.differs(found))
+
+    near: list[dict] = []
+    if broke is not None:
+        near = [event for event in named if ran(event) and _fits(event, broke, "day")]
+    first = {event["id"] for event in sorted(near, key=away)[:MAX_COMPARED]}
+    named.sort(
+        key=lambda event: (
+            event["id"] not in first,
+            -explain.differs(shares.get(event["id"])),
+            away(event),
+        )
+    )
+    return named[:MAX_ACROSS], named[MAX_ACROSS:], shares
 
 
 def _named_release(event: dict) -> bool:

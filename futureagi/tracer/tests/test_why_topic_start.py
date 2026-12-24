@@ -12,6 +12,7 @@ from uuid import uuid4
 import pytest
 from django.utils import timezone
 
+from model_hub.models.run_prompt import PromptTemplate, PromptVersion
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.topics import Topic, TopicAssignment, TopicSessionFact
 from tracer.models.why import RELEASE, WhyExplanation
@@ -283,30 +284,38 @@ def _decided(row) -> dict:
     return kept
 
 
-def _seeded(project, subject, now, sides, model=None, release=None):
+def _seeded(project, subject, now, sides, model=None, release=None, prompt=None):
     """``sides``: ``(days ago, sessions, resolved)`` each."""
+    facts = []
     for ago, sessions, resolved in sides:
         for i in range(sessions):
             at = now - timedelta(days=ago) + timedelta(minutes=i)
             attrs = {"model": model(at)} if model else {}
             if release:
                 attrs["service_version"] = release
-            unit = str(uuid4())
-            fact = TopicSessionFact.no_workspace_objects.create(
-                project=project,
-                unit_id=unit,
-                started_at=at,
-                outcome="resolved" if i < resolved else "unresolved",
-                attrs=attrs,
+            if prompt:
+                attrs["prompt_version"] = prompt
+            facts.append(
+                TopicSessionFact(
+                    project=project,
+                    unit_id=str(uuid4()),
+                    started_at=at,
+                    outcome="resolved" if i < resolved else "unresolved",
+                    attrs=attrs,
+                )
             )
-            TopicAssignment.no_workspace_objects.create(
-                project=project,
-                lens="want",
-                fact=fact,
-                unit_id=unit,
-                started_at=at,
-                topic=subject,
-            )
+    TopicSessionFact.no_workspace_objects.bulk_create(facts)
+    TopicAssignment.no_workspace_objects.bulk_create(
+        TopicAssignment(
+            project=project,
+            lens="want",
+            fact=fact,
+            unit_id=fact.unit_id,
+            started_at=fact.started_at,
+            topic=subject,
+        )
+        for fact in facts
+    )
 
 
 def _on_the_page(project, subject, now, days):
@@ -748,12 +757,160 @@ def test_the_changes_the_later_month_ran_most_more_of_are_compared(
     result, _ = _explained(row, monkeypatch, [*small, switch])
 
     assert result["cause_event_id"] == switch["id"]
-    assert len(result["comparisons"]) == explanations.MAX_COMPARED
+    assert len(result["comparisons"]) == explanations.MAX_ACROSS
     skipped = result["compare_skipped"]
-    assert list(skipped.values()) == [explanations.LEFT_OUT] * 3
+    assert list(skipped.values()) == [explanations.LEFT_OUT]
     assert set(skipped) < {release["id"] for release in small}
     same_days = next(c for c in result["checks"] if c["id"] == "same_days")
-    assert same_days["text"].endswith(" 3 more changes were not compared.")
+    assert same_days["text"].endswith(" 1 more change was not compared.")
+
+
+@pytest.fixture
+def prompts(organization, user, workspace):
+    """``prompts(template, version, at)``: that version as the prompt lane
+    reads it, new at ``at``."""
+    templates = {}
+
+    def version(name, number, at):
+        if name not in templates:
+            templates[name] = PromptTemplate.objects.create(
+                name=name,
+                organization=organization,
+                workspace=workspace,
+                created_by=user,
+            )
+        made = PromptVersion.objects.create(
+            original_template=templates[name], template_version=number
+        )
+        ref = str(made.id)
+        label = f"Prompt {number}"
+        event = lanes.event("prompt", ref, at, label, "from Prompts", ref)
+        return {**event, "prompt_label": f"{name} {number}"}
+
+    return version
+
+
+def test_a_late_switch_is_compared_beside_what_came_early_and_stayed(
+    auth_client, observe_project, subject, prompts, monkeypatch
+):
+    """A release and a version of each of two prompts came in on the second
+    day of the later month and stayed, so it ran far more of them than the
+    month before. The model switched ten days before the end, which is a third
+    of the month, brought the number down that day."""
+    now = timezone.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    came, switched = now - timedelta(days=28, hours=12), now - timedelta(days=9.5)
+    for ago in range(59, 0, -1):
+        for part in (0, 12):
+            at = now - timedelta(days=ago, hours=-part)
+            fresh = at >= came
+            model, good = ("new", 5) if at >= switched else ("old", 9)
+            versions = ("v2", "v7") if fresh else ("v1", "v6")
+            for i, version in enumerate(versions):
+                _seeded(
+                    observe_project,
+                    subject,
+                    at + timedelta(minutes=10 * i),
+                    [(0, 10, good)],
+                    lambda at, model=model: model,
+                    "2.1" if fresh else "2.0",
+                    version,
+                )
+    early = [
+        _release("2.1", came),
+        prompts("Support", "v2", came + timedelta(hours=1)),
+        prompts("Billing", "v7", came + timedelta(hours=2)),
+    ]
+    switch = _arrival("new", switched)
+
+    row = _asked_across(auth_client, observe_project, subject, days=30, now=now)
+    result, _ = _explained(row, monkeypatch, [*early, switch])
+
+    assert switch["id"] in result["comparisons"]
+    shares = result["comparisons"][switch["id"]]["shares"]
+    assert shares["before"] == 0.0 and shares["after"] == pytest.approx(1 / 3, abs=0.02)
+    assert result["cause_event_id"] == switch["id"]
+    assert result["verdict"]["sentence"].startswith("new caused all of the drop")
+    assert "not compared" not in json.dumps(result["checks"])
+
+
+def test_a_late_switch_is_compared_beside_versions_that_were_replaced(
+    auth_client, observe_project, subject, prompts, monkeypatch
+):
+    """A release and a prompt version ship together at the start of each week,
+    each pair taking the place of the last. The model switched three days
+    before the end is what broke the number."""
+    now = timezone.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    first, second = (now - timedelta(days=ago, hours=-10) for ago in (14, 7))
+    switched = now - timedelta(days=3, hours=-12)
+    for ago in range(14, 0, -1):
+        for part in (0, 12):
+            at = now - timedelta(days=ago, hours=-part)
+            week = (at >= first) + (at >= second)
+            model, good = ("new", 10) if at >= switched else ("old", 18)
+            _seeded(
+                observe_project,
+                subject,
+                at,
+                [(0, 20, good)],
+                lambda at, model=model: model,
+                ("Agent 1.7", "Agent 1.8", "Agent 1.9")[week],
+                ("v4", "v5", "v6")[week],
+            )
+    pairs = [
+        change
+        for at, release, version in (
+            (first, "Agent 1.8", "v5"),
+            (second, "Agent 1.9", "v6"),
+        )
+        for change in (_release(release, at), prompts("Support", version, at))
+    ]
+    switch = _arrival("new", switched)
+
+    row = _asked_across(auth_client, observe_project, subject, days=7, now=now)
+    result, _ = _explained(row, monkeypatch, [*pairs, switch])
+
+    assert switch["id"] in result["comparisons"]
+    assert result["cause_event_id"] == switch["id"]
+    assert result["verdict"]["sentence"].startswith("new caused all of the drop")
+
+
+def test_what_landed_where_the_number_broke_keeps_its_place(
+    auth_client, observe_project, subject, monkeypatch
+):
+    """However many changes the later month ran far more of, one that landed
+    just before the number broke, or that day, is compared: first, and at most
+    as many as for any other question. A release none of the topic's sessions
+    ran is not, wherever it landed."""
+    now = timezone.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    broke = now - timedelta(days=10)
+    row = _asked_across(auth_client, observe_project, subject, days=30, now=now)
+    stayed = [_release(f"s{i}", now - timedelta(days=29, hours=-i)) for i in range(6)]
+    late = [
+        _arrival("same-day", broke + timedelta(hours=20)),
+        _release("day-before", broke - timedelta(hours=9)),
+        _release("two-days-before", broke - timedelta(days=2)),
+        _release("three-days-before", broke - timedelta(days=3)),
+        _release("day-after", broke + timedelta(days=1)),
+    ]
+    elsewhere = _release("another service", broke - timedelta(hours=1))
+    ran = {event["id"]: {"before": 0.0, "after": 0.95} for event in stayed}
+    ran |= {event["id"]: {"before": 0.0, "after": 0.33} for event in late}
+    ran[elsewhere["id"]] = {"before": 0.0, "after": 0.0}
+    monkeypatch.setattr(explanations, "_stretch_shares", lambda *args: ran)
+
+    def picked(at):
+        monkeypatch.setattr(explanations, "_broke_at", lambda explanation: at)
+        split = now - timedelta(days=30)
+        found = [*stayed, *late, elsewhere]
+        picks, left, _ = explanations._topic_picks(row, {}, found, split, "day")
+        assert len(picks) + len(left) == len(found)
+        return [event["label"] for event in picks]
+
+    assert set(picked(broke)[:3]) == {"same-day", "day-before", "two-days-before"}
+    assert set(picked(broke)[3:]) < {event["label"] for event in stayed}
+    assert len(picked(broke)) == explanations.MAX_ACROSS
+    # With no day it broke on, those that differ the most.
+    assert set(picked(None)) < {event["label"] for event in stayed}
 
 
 def test_an_agent_that_ships_every_day_is_compared_where_the_number_broke(
@@ -773,8 +930,8 @@ def test_an_agent_that_ships_every_day_is_compared_where_the_number_broke(
     broke = releases["r4"]
     read = result["comparisons"][broke["id"]]
     assert read["effect"] < 0 and read["p"] < 0.01
-    assert len(result["comparisons"]) == explanations.MAX_COMPARED
-    assert "11 more changes were not compared." in json.dumps(result["checks"])
+    assert len(result["comparisons"]) == explanations.MAX_ACROSS
+    assert "9 more changes were not compared." in json.dumps(result["checks"])
     # r4 ran one day of the seven. Each release since kept what it broke, so
     # the whole drop is its own and not a seventh of the days.
     assert read["shares"]["after"] == pytest.approx(1 / 7)
@@ -803,6 +960,24 @@ def _shipped_daily(project, subject, now, *, bad) -> dict:
             )
         releases[f"r{ago}"] = _release(f"r{ago}", now - timedelta(days=ago, hours=-12))
     return releases
+
+
+def test_a_release_that_was_put_right_holds_only_the_days_until_then(
+    auth_client, observe_project, subject, monkeypatch
+):
+    """r4 broke the number, r3 went out on top of it and r2 put it right: the
+    drop is r4's, with the sessions of r4 and r3 and of none after them."""
+    now = timezone.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    releases = _shipped_daily(observe_project, subject, now, bad=("r4", "r3"))
+
+    row = _asked_across(auth_client, observe_project, subject, days=7, now=now)
+    result, _ = _explained(row, monkeypatch, list(releases.values()))
+
+    shares = result["comparisons"][releases["r4"]["id"]]["shares"]
+    assert shares["lasted"] == pytest.approx({"before": 0.0, "after": 2 / 7})
+    assert shares["kept"] == [releases["r3"]["id"]]
+    assert result["cause_event_id"] == releases["r4"]["id"]
+    assert result["waterfall"][1]["d"] == pytest.approx(-55 * 2 / 7)
 
 
 def test_a_new_version_as_good_as_the_last_is_not_its_going(

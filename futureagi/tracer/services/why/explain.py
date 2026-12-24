@@ -418,6 +418,12 @@ def _mores(cmp: dict | None) -> list[float]:
     return [0.0 if _same(pair) else pair[1] - pair[0] for pair in _held(cmp)]
 
 
+def differs(shares: dict | None) -> float:
+    """How far apart two stretches of days are in the sessions that had what a
+    change did, at the least: what it can explain goes by that."""
+    return min((abs(more) for more in _mores({"shares": shares})), default=0.0)
+
+
 def _in_both(cmp: dict | None) -> bool:
     """Whether both stretches ran the change, and about as much, as far as any
     later version can have carried it on."""
