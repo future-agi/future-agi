@@ -4,13 +4,14 @@ from datetime import datetime
 from unittest.mock import patch
 
 import pytest
-from django.db import connection
+from django.db import DatabaseError, connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from accounts.models.audit_log import AuditLog
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from agentcc.models.org_config import AgentccOrgConfig
 from conftest import WorkspaceAwareAPIClient
@@ -161,6 +162,83 @@ class TestOrgConfigHistory:
         response = auth_client.post(f"/agentcc/org-configs/{active.id}/activate/")
         assert response.status_code == 200, response.json()
         assert self._list(auth_client)[1]["last_activation"] is None
+
+    def test_a_version_that_somebody_else_just_put_back_gets_no_second_entry(
+        self, mock_push, auth_client, user
+    ):
+        older = _make_config(user.organization, version=1, is_active=False)
+        newer = _make_config(user.organization, version=2, is_active=True)
+
+        def somebody_else(*args, **kwargs):
+            # After this request read the version, before it takes the lock.
+            versions = AgentccOrgConfig.no_workspace_objects
+            versions.filter(pk=newer.pk).update(is_active=False)
+            versions.filter(pk=older.pk).update(is_active=True)
+
+        with patch(
+            "agentcc.views.org_config.validate_inline_key_policies", somebody_else
+        ):
+            response = auth_client.post(f"/agentcc/org-configs/{older.id}/activate/")
+        assert response.status_code == 200, response.json()
+        assert response.json()["result"]["is_active"] is True
+        assert self._list(auth_client)[1]["last_activation"] is None
+
+    def test_without_its_entry_a_version_is_not_put_back(
+        self, mock_push, auth_client, user
+    ):
+        older = _make_config(user.organization, version=1, is_active=False)
+        newer = _make_config(user.organization, version=2, is_active=True)
+        with patch(
+            "agentcc.services.org_config_history.AuditLog.objects.create",
+            side_effect=DatabaseError,
+        ):
+            response = auth_client.post(f"/agentcc/org-configs/{older.id}/activate/")
+        assert response.status_code == 400, response.json()
+        mock_push.assert_not_called()
+        newer.refresh_from_db()
+        assert newer.is_active is True
+
+    def test_only_owners_and_admins_read_an_email(
+        self, mock_push, auth_client, user, workspace
+    ):
+        User.objects.filter(pk=user.pk).update(name="")
+        older = _make_config(
+            user.organization, version=1, is_active=False, created_by=user
+        )
+        _make_config(user.organization, version=2, is_active=True)
+        auth_client.post(f"/agentcc/org-configs/{older.id}/activate/")
+
+        member = User.objects.create_user(
+            email="history-member@example.com",
+            password="synthetic-only",  # noqa: S106
+            name="Member",
+            organization=user.organization,
+        )
+        membership = OrganizationMembership.no_workspace_objects.create(
+            user=member,
+            organization=user.organization,
+            role=OrganizationRoles.MEMBER,
+            level=Level.MEMBER,
+            is_active=True,
+        )
+        WorkspaceMembership.objects.create(
+            workspace=workspace,
+            user=member,
+            role=OrganizationRoles.WORKSPACE_MEMBER,
+            level=Level.WORKSPACE_MEMBER,
+            organization_membership=membership,
+            is_active=True,
+        )
+        client = WorkspaceAwareAPIClient()
+        client.force_authenticate(user=member)
+        client.set_workspace(workspace)
+        try:
+            for reader, name in ((auth_client, user.email), (client, None)):
+                row = self._list(reader)[1]
+                assert row["created_by_name"] == name
+                assert row["last_activation"]["by"] == name
+        finally:
+            client.stop_workspace_injection()
 
     def test_another_organization_reads_none_of_it(
         self, mock_push, auth_client, user, secondary_org_context, secondary_org_client

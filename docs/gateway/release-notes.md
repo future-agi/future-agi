@@ -276,9 +276,11 @@ script must follow `next_before_version`, or leave `limit` out.
 - **Last updated** on the settings page is the time of that change too. It kept
   the day on which the version was first saved.
 - `GET /agentcc/org-configs/` returns `created_by_name` and `last_activation`
-  (`at`, `by`, `from_version`) with each version. The name is the person's email
-  when the account has no name, and null when the account no longer exists.
-- The same fact is kept in the audit log as `gateway_settings.activated`.
+  (`at`, `by`, `from_version`) with each version. When the account has no name,
+  Owners and Admins get the person's email and others null. It is null for
+  everybody when the account no longer exists.
+- The same fact is kept in the audit log as `gateway_settings.activated`. A
+  version is not put back without that entry.
 
 Proof: `TestOrgConfigHistory`, `ConfigHistoryDrawer.test.jsx`,
 `OrgConfigSection.test.jsx`.

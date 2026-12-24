@@ -1108,8 +1108,8 @@ class OrgConfigActivationSerializer(serializers.Serializer):
     at = serializers.DateTimeField()
     by = serializers.CharField(
         allow_null=True,
-        help_text="The person's name, or email without one. Null when the "
-        "account no longer exists.",
+        help_text="The person's name. Without one, Owners and Admins get the "
+        "email and others null. Null when the account no longer exists.",
     )
     from_version = serializers.IntegerField(
         allow_null=True, help_text="The version that was in use before."
@@ -1122,7 +1122,7 @@ class OrgConfigVersionSerializer(AgentccOrgConfigSerializer):
     created_by_name = serializers.CharField(
         read_only=True,
         allow_null=True,
-        help_text="Who saved the version: the person's name, or email without one.",
+        help_text="Who saved the version, by the same rule as last_activation.by.",
     )
     last_activation = OrgConfigActivationSerializer(
         read_only=True,

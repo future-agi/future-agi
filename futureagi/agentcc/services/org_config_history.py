@@ -12,7 +12,6 @@ from accounts.models.audit_log import AuditAction, AuditLog, AuditScope
 from accounts.models.organization import Organization
 from accounts.models.user import User
 from agentcc.models import AgentccOrgConfig
-from tfc.utils.audit import log_audit
 
 
 def record_activation(
@@ -22,8 +21,12 @@ def record_activation(
     before: AgentccOrgConfig | None,
     after: AgentccOrgConfig,
 ) -> None:
-    """Note that ``user`` put the stored version ``after`` back into use."""
-    log_audit(
+    """Note that ``user`` put the stored version ``after`` back into use.
+
+    Belongs in the transaction of that change: without the entry there is no
+    change, so an error is not swallowed here as ``log_audit`` does.
+    """
+    AuditLog.objects.create(
         organization=organization,
         actor=user,
         action=AuditAction.GATEWAY_SETTINGS_ACTIVATED,
@@ -36,16 +39,21 @@ def record_activation(
     )
 
 
-def _person(user: User | None) -> str | None:
-    return (user.name or user.email) if user else None
-
-
-def with_history(versions: Sequence[AgentccOrgConfig]) -> Sequence[AgentccOrgConfig]:
+def with_history(
+    versions: Sequence[AgentccOrgConfig], *, with_emails: bool
+) -> Sequence[AgentccOrgConfig]:
     """``versions`` with the two fields OrgConfigVersionSerializer adds.
 
     ``last_activation`` is None for a version that was never put back into use
-    since these entries are kept.
+    since these entries are kept. A person without a name is given by email only
+    ``with_emails``: for those who may read the member list.
     """
+
+    def person(user: User | None) -> str | None:
+        if user is None:
+            return None
+        return user.name or (user.email if with_emails else None)
+
     entries = (
         AuditLog.objects.filter(
             organization_id__in={version.organization_id for version in versions},
@@ -59,7 +67,7 @@ def with_history(versions: Sequence[AgentccOrgConfig]) -> Sequence[AgentccOrgCon
     last = {
         entry.target_id: {
             "at": entry.created_at,
-            "by": _person(entry.actor),
+            "by": person(entry.actor),
             "from_version": (entry.changes.get("version") or {}).get("old"),
         }
         for entry in entries
@@ -67,6 +75,6 @@ def with_history(versions: Sequence[AgentccOrgConfig]) -> Sequence[AgentccOrgCon
     for version in versions:
         # Any: the two are fields of the serializer, not of the model.
         row: Any = version
-        row.created_by_name = _person(version.created_by)
+        row.created_by_name = person(version.created_by)
         row.last_activation = last.get(version.id)
     return versions

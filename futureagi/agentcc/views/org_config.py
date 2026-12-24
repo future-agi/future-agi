@@ -31,6 +31,7 @@ from agentcc.org_config_defaults import default_cost_tracking_config
 from agentcc.permissions import (
     GatewaySettingsWritePermissionMixin,
     IsOrgGatewayAdmin,
+    is_gateway_admin,
 )
 from agentcc.serializers.contracts import AgentccErrorResponseSerializer
 from agentcc.serializers.guardrail_policy import (
@@ -259,7 +260,7 @@ class AgentccOrgConfigViewSet(
                 versions = versions.filter(version__lt=query["before_version"])
             # One more than the page, to know whether older versions remain.
             rows = list(versions[: limit + 1] if limit else versions)
-            page = with_history(rows[:limit])
+            page = with_history(rows[:limit], with_emails=is_gateway_admin(request))
             serializer = OrgConfigVersionSerializer(page, many=True)
             response = self._gm.success_response(serializer.data)
             if limit and len(rows) > limit:
@@ -732,6 +733,11 @@ class AgentccOrgConfigViewSet(
                 # alongside concurrent writes.
                 validate_org_config(instance)
                 active = lock_active_org_config(org)
+                if active is not None and active.pk == instance.pk:
+                    # Another request put it back since it was read above.
+                    return self._gm.success_response(
+                        AgentccOrgConfigSerializer(active).data
+                    )
                 # Compare with what runs now. The version is pushed as stored,
                 # so a selection that only works once rewritten is refused.
                 previous = active.guardrails if active else {}
@@ -754,8 +760,7 @@ class AgentccOrgConfigViewSet(
                 # Activate the selected version
                 instance.is_active = True
                 instance.save(update_fields=["is_active", "updated_at"])
-
-            record_activation(org, request.user, before=active, after=instance)
+                record_activation(org, request.user, before=active, after=instance)
 
             # Push to gateway
             synced = self._push_config_to_gateway(org.id, instance)
