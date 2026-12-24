@@ -81,13 +81,17 @@ function open(
   const deployment = detailView({ scale, ...(limits && { limits }) });
   // Reads the deployment again, as the page does every few seconds.
   let read;
+  let leave;
   function Page() {
     const [current, setCurrent] = useState(deployment);
+    const [isLeft, setIsLeft] = useState(false);
     read = setCurrent;
+    leave = () => setIsLeft(true);
+    if (isLeft) return "Another tab";
     return <DeploymentEnvSecretsPane deployment={current} plan={plan} />;
   }
   renderDeployments(<Page />, { api });
-  return { sent, deployment, read: (next) => read(next) };
+  return { sent, deployment, read: (next) => read(next), leave: () => leave() };
 }
 
 const typeMaximum = (value) =>
@@ -329,6 +333,92 @@ describe("a lower maximum number of replicas", () => {
     expect(await screen.findByTestId("scaling-save-error")).toHaveTextContent(
       SCALE_CONFLICT_COPY,
     );
+  });
+
+  it("sends the same change again when its answer got lost after a yes", async () => {
+    let plain = 0;
+    const { sent } = open((body) => {
+      if (body.keepConversations) return held();
+      plain += 1;
+      if (plain === 1) throw new TypeError("Failed to fetch");
+      return saved(body);
+    });
+    await lower();
+    await userEvent.click(
+      within(await readQuestion()).getByRole("button", {
+        name: "Lower the maximum",
+      }),
+    );
+    await screen.findByTestId("scaling-save-error");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await save();
+    await screen.findByText("Scaling settings saved.");
+    expect(sent.map((s) => Boolean(s.body.keepConversations))).toEqual([
+      true,
+      false,
+      false,
+    ]);
+    expect(sent[2].key).toBe(sent[1].key);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it.each([
+    [
+      "was refused",
+      () => refusal(403, "forbidden", "Only an admin may do this."),
+      1,
+    ],
+    [
+      "was for another number",
+      () => refusal(502, "bad_gateway", "Bad gateway"),
+      2,
+    ],
+  ])("asks again when the change after a yes %s", async (_, fail, next) => {
+    const { sent } = open((body) => (body.keepConversations ? held() : fail()));
+    await lower();
+    await userEvent.click(
+      within(await readQuestion()).getByRole("button", {
+        name: "Lower the maximum",
+      }),
+    );
+    await screen.findByTestId("scaling-save-error");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await lower(next);
+    await question();
+    expect(sent.at(-1).body).toEqual({
+      min: 0,
+      max: next,
+      expectedGeneration: 7,
+      keepConversations: true,
+    });
+  });
+
+  it("asks over another section of the settings when the server took its time", async () => {
+    let answer;
+    open(() => new Promise((resolve) => (answer = () => resolve(held()))));
+    await lower();
+    await userEvent.click(screen.getByTestId("settings-subtab-domains"));
+    expect(screen.queryByTestId("scaling-max-replicas")).toBeNull();
+    await act(async () => answer());
+    expect(await question()).toHaveTextContent(
+      "Lower the maximum of greeter to 1 replica?",
+    );
+  });
+
+  it("says that nothing was lowered when the settings are closed by then", async () => {
+    let answer;
+    const { leave } = open(
+      () => new Promise((resolve) => (answer = () => resolve(held()))),
+    );
+    await lower();
+    act(leave);
+    await act(async () => answer());
+    expect(
+      await screen.findByText(
+        "The maximum of greeter is not lowered yet: there is a question to answer first. Save it again in the settings.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("keeps the typed number when the deployment is read again", async () => {

@@ -1,6 +1,6 @@
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act } from "@testing-library/react";
+import { fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "src/utils/test-utils";
 import { useTabStore } from "src/sections/projects/LLMTracing/tabStore";
@@ -43,7 +43,7 @@ describe("TraceDetailDrawerV2 Save as new view", () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  it("asks the tab bar for the personal save popover through the shared tab store", () => {
+  it("does not pass onSaveAsNewView or raise the shared tab store flag", () => {
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
@@ -58,10 +58,46 @@ describe("TraceDetailDrawerV2 Save as new view", () => {
       </QueryClientProvider>,
     );
 
-    act(() => displayPanelProps.current.onSaveAsNewView());
-
-    expect(useTabStore.getState().saveAsNewRequested).toBe(true);
+    expect(displayPanelProps.current.onSaveAsNewView).toBeUndefined();
+    expect(useTabStore.getState().saveAsNewRequested).toBe(false);
     unmount();
+    client.clear();
+  });
+
+  it("renders the disabled Share with project item in TraceDisplayPanel without Save as new view", async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const drawer = render(
+      <QueryClientProvider client={client}>
+        <TraceDetailDrawerV2
+          open
+          traceId="trace-1"
+          projectId="project-1"
+          onClose={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+    const captured = displayPanelProps.current;
+    drawer.unmount();
+
+    const { default: RealTraceDisplayPanel } = await vi.importActual(
+      "../TraceDisplayPanel",
+    );
+    const anchorEl = document.createElement("button");
+    document.body.appendChild(anchorEl);
+    const panel = render(
+      <RealTraceDisplayPanel {...captured} open anchorEl={anchorEl} />,
+    );
+
+    expect(screen.queryByText(/Save as new view/i)).not.toBeInTheDocument();
+    const shareBtn = screen.getByRole("button", { name: /Share with project/i });
+    expect(shareBtn).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(shareBtn);
+    expect(useTabStore.getState().saveAsNewRequested).toBe(false);
+
+    panel.unmount();
+    anchorEl.remove();
     client.clear();
   });
 });

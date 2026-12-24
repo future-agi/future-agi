@@ -20,7 +20,7 @@ import { formatBytes, PROJECT_MANIFEST } from "../lib/bundle";
 import { TRACE_ENV_NAMES } from "../lib/envNames";
 import { envTooLargeCopy } from "../lib/envSize";
 import { isBusy, shortDigest } from "../lib/format";
-import { startWaitOf } from "../lib/holdState";
+import { startWaitWords } from "../lib/holdState";
 import { deploymentPath } from "../lib/links";
 import { redeployChanges } from "../lib/redeploy";
 import { replicaFilesNote } from "../lib/replicaFiles";
@@ -204,6 +204,23 @@ function trackedStatus(detail, revision) {
   };
 }
 
+/** After the deploy: the server, or somebody, starts the revision afresh. */
+const isRestarting = ({ status, operation }) =>
+  isBusy(status) && ["restart", "token_rotation"].includes(operation?.action);
+
+/** What became of the deploy, in one line. */
+function trackerTitle({ detail, revision, live, failed, waits, restarts }) {
+  if (waits) return `${detail.name} is down`;
+  if (restarts) return `${detail.name} is restarting`;
+  if (live)
+    return isHostOnly(detail)
+      ? `${detail?.name} is running on this host`
+      : `${detail?.name} is live`;
+  return failed
+    ? `Revision ${revision} did not go live`
+    : `Deploying ${detail?.name ?? ""} · revision ${revision}`;
+}
+
 /** Live progress of one accepted deploy: status line, build log, then the result. */
 export function DeployTracker({ id, revision, onEdit }) {
   const navigate = useNavigate();
@@ -214,7 +231,8 @@ export function DeployTracker({ id, revision, onEdit }) {
   const live = status === "live";
   const failed = status === "failed";
   // It went live and is down since: the server starts it again by itself.
-  const waits = live ? startWaitOf(detail) : null;
+  const waits = live ? startWaitWords(detail) : null;
+  const restarts = live && isRestarting(detail);
 
   return (
     <Box
@@ -231,22 +249,20 @@ export function DeployTracker({ id, revision, onEdit }) {
         }}
       >
         <Typography typography="m3" fontWeight="fontWeightMedium" role="status">
-          {waits
-            ? `${detail.name} is down`
-            : live
-              ? isHostOnly(detail)
-                ? `${detail?.name} is running on this host`
-                : `${detail?.name} is live`
-              : failed
-                ? `Revision ${revision} did not go live`
-                : `Deploying ${detail?.name ?? ""} · revision ${revision}`}
+          {trackerTitle({ detail, revision, live, failed, waits, restarts })}
         </Typography>
       </Box>
-      {waits ? (
+      {waits && (
         <Alert severity="warning" variant="outlined" data-testid="deploy-waits">
-          {waits} Until it runs, it answers no calls.
+          {waits}
         </Alert>
-      ) : (
+      )}
+      {restarts && (
+        <Alert severity="info" variant="outlined" data-testid="deploy-restarts">
+          Calls may get no answer until it has started again.
+        </Alert>
+      )}
+      {!waits && !restarts && (
         <DeployProgress
           status={status}
           message={isBusy(status) || failed ? message : null}
