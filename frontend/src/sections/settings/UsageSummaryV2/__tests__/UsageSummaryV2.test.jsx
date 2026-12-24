@@ -569,6 +569,153 @@ describe("UsageSummaryV2", () => {
       screen.getByText("Usage by workspace — Simulation (Voice)"),
     ).toBeInTheDocument();
   });
+
+  describe("simulation on an older plan", () => {
+    // What the server sends for the old meters: allowances of 1,000,000 tokens
+    // and 60 minutes, and the price steps once something was used.
+    const textSim = {
+      key: "text_sim_tokens",
+      display_name: "Text Simulation",
+      display_unit: "tokens",
+      current_usage: 200000,
+      current_usage_raw: 200000,
+      projected_usage: 200000,
+      free_allowance: 1000000,
+      estimated_cost: 0,
+      tier_breakdown: [
+        {
+          range: "0 to 1,000,000 tokens",
+          rate: "$0.00",
+          usage: 200000,
+          cost: 0,
+        },
+      ],
+    };
+    const voiceSim = {
+      key: "voice_sim_minutes",
+      display_name: "Voice Simulation",
+      display_unit: "minutes",
+      current_usage: 95,
+      current_usage_raw: 95,
+      projected_usage: 95,
+      free_allowance: 60,
+      estimated_cost: 2.8,
+      tier_breakdown: [
+        { range: "0 to 60 minutes", rate: "$0.00", usage: 60, cost: 0 },
+        { range: "60 to 1,000 minutes", rate: "$0.08", usage: 35, cost: 2.8 },
+      ],
+    };
+
+    it("shows a paying customer the allowance and price steps of each meter", async () => {
+      const { default: UsageSummaryV2 } = await import("../UsageSummaryV2");
+      mockUsageOverview({
+        ...BASE_OVERVIEW,
+        plan: "payg",
+        dimensions: [textSim, voiceSim],
+      });
+      renderWithQuery(<UsageSummaryV2 />);
+
+      // One card and one tab in the details for each meter.
+      expect(await screen.findAllByText("Text Simulation")).toHaveLength(2);
+      expect(screen.getAllByText("Voice Simulation")).toHaveLength(2);
+      expect(
+        screen.queryByTestId("simulation-unified-usage-summary"),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.getByText(/^20\s*% of free tier used$/),
+      ).toBeInTheDocument();
+      expect(screen.getByText("Over free tier")).toBeInTheDocument();
+      expect(screen.getByText("(60 free + 35 billed)")).toBeInTheDocument();
+      expect(screen.getByText("Range (tokens)")).toBeInTheDocument();
+      expect(screen.getByText("Range (minutes)")).toBeInTheDocument();
+      expect(screen.getByText("35 minutes")).toBeInTheDocument();
+      expect(screen.getByText("$0.08/minute")).toBeInTheDocument();
+      expect(screen.queryByText(/USD/)).not.toBeInTheDocument();
+    });
+
+    it("shows a free organization how much of each allowance is left", async () => {
+      const { default: UsageSummaryV2 } = await import("../UsageSummaryV2");
+      mockUsageOverview({
+        ...BASE_OVERVIEW,
+        plan: "developer",
+        plan_v2: "developer",
+        dimensions: [
+          { ...textSim, current_usage: 0, current_usage_raw: 0 },
+          {
+            ...voiceSim,
+            current_usage: 54,
+            current_usage_raw: 54,
+            projected_usage: 54,
+            estimated_cost: 0,
+          },
+        ].map((dim) => ({ ...dim, tier_breakdown: [] })),
+      });
+      renderWithQuery(<UsageSummaryV2 />);
+
+      expect(await screen.findAllByText("Voice Simulation")).toHaveLength(2);
+      expect(
+        screen.getByText(/^90\s*% of free tier used$/),
+      ).toBeInTheDocument();
+      expect(screen.getByText("of 60 minutes free")).toBeInTheDocument();
+      expect(screen.getByText("of 1,000,000 tokens free")).toBeInTheDocument();
+    });
+
+    it("keeps one card on a new plan and names tokens as tokens in its price steps", async () => {
+      const { default: UsageSummaryV2 } = await import("../UsageSummaryV2");
+      mockUsageOverview({
+        ...BASE_OVERVIEW,
+        plan: "team",
+        dimensions: [
+          {
+            key: "rl_environment_model_usd",
+            display_name: "RL environment model credits",
+            display_unit: "credit",
+            current_usage: 3,
+            current_usage_raw: 3,
+            projected_usage: 3,
+            free_allowance: 0,
+            estimated_cost: 3,
+            tier_breakdown: [],
+          },
+          {
+            key: "simulate_text_tokens",
+            display_name: "Text Simulation",
+            display_unit: "token",
+            current_usage: 5000,
+            current_usage_raw: 5000,
+            projected_usage: 5000,
+            free_allowance: 0,
+            estimated_cost: 0.01,
+            tier_breakdown: [
+              {
+                range: "0 to 10000000 token",
+                rate: "$0.000002",
+                usage: 5000,
+                cost: 0.01,
+              },
+            ],
+          },
+          {
+            ...voiceSim,
+            free_allowance: 0,
+            estimated_cost: 0,
+            tier_breakdown: [],
+          },
+        ],
+      });
+      renderWithQuery(<UsageSummaryV2 />);
+
+      expect(
+        await screen.findByTestId("simulation-unified-usage-summary"),
+      ).toHaveTextContent("Voice: 95 minutes");
+      expect(screen.queryByText("Voice Simulation")).not.toBeInTheDocument();
+      expect(screen.getByText("Range (tokens)")).toBeInTheDocument();
+      expect(screen.getByText("0 to 10000000 tokens")).toBeInTheDocument();
+      expect(screen.getByText("5,000 tokens")).toBeInTheDocument();
+      expect(screen.getByText(/\/token$/)).toBeInTheDocument();
+      expect(screen.queryByText(/USD/)).not.toBeInTheDocument();
+    });
+  });
 });
 
 describe("WorkspaceBreakdown", () => {

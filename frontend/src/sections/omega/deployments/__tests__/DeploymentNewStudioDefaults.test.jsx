@@ -227,7 +227,8 @@ describe("New deployment Studio & scale-to-zero reconciliation (C1194)", () => {
     await userEvent.click(screen.getByTestId("wizard-continue"));
     const review = screen.getByTestId("deploy-review");
     expect(review).toHaveTextContent("Off ($0 zero-retention)");
-    expect(review).toHaveTextContent("0–2 replicas");
+    // A self-hosted page: no Cloud plan lowers the default of 5.
+    expect(review).toHaveTextContent("0–5 replicas");
     expect(review).not.toHaveTextContent("10/replica server default");
     expect(review).not.toHaveTextContent("300s server default");
     expect(review).not.toHaveTextContent("concurrent");

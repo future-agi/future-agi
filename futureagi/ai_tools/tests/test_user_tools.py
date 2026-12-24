@@ -1957,6 +1957,65 @@ def test_a_second_invite_for_a_new_address_keeps_its_level(tool_context):
         assert invite.level == Level.MEMBER
 
 
+def test_an_admin_repeats_their_own_expired_admin_invite_for_a_new_address(
+    tool_context, mocker
+):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+    from accounts.models.user import User
+    from tfc.constants.levels import INVITE_VALIDITY_DAYS, Level
+
+    send = mocker.patch("accounts.utils.send_invite_email")
+    actor = _actor_at(tool_context, "Admin")
+    email = f"new-{uuid.uuid4().hex[:8]}@example.com"
+    params = {"emails": [email], "role": "Admin"}
+    first = run_tool("invite_users", params, actor)
+    assert first.data["errors"] == [], first.content
+    account = User.objects.get(email=email)
+    membership = _org_membership_of(account, tool_context.organization)
+    assert (membership.level, membership.is_active) == (Level.ADMIN, False)
+    invite = OrganizationInvite.objects.get(
+        organization=tool_context.organization, target_email=email
+    )
+    OrganizationInvite.objects.filter(pk=invite.pk).update(
+        created_at=timezone.now() - timedelta(days=INVITE_VALIDITY_DAYS + 1)
+    )
+    invite.refresh_from_db()
+    assert invite.is_expired
+    send.reset_mock()
+
+    # Never accepted, so not a removed Admin: the invite is sent again.
+    second = run_tool("invite_users", params, actor)
+
+    assert second.data["errors"] == [], second.content
+    assert [r["status"] for r in second.data["results"]] == ["pending"]
+    invite.refresh_from_db()
+    assert not invite.is_expired
+    assert (invite.status, invite.level) == (InviteStatus.PENDING, Level.ADMIN)
+    send.assert_called_once_with(email, tool_context.organization, actor.user)
+    assert not _has_active_access(account, tool_context.organization)
+
+
+def test_an_invite_takes_as_many_addresses_as_the_members_page(tool_context):
+    from accounts.serializers.rbac import InviteCreateSerializer
+    from ai_tools.tools.users.invite_users import InviteUsersInput
+
+    limit = InviteCreateSerializer().fields["emails"].max_length
+    emails = [f"bulk-{i}@example.com" for i in range(limit + 1)]
+    before = _members_and_keys(tool_context.organization)
+
+    refused = run_tool("invite_users", {"emails": emails}, tool_context)
+
+    assert refused.is_error, refused.content
+    assert refused.error_code == "VALIDATION_ERROR", refused.content
+    assert f"at most {limit} per call" in refused.content
+    assert _members_and_keys(tool_context.organization) == before
+    assert len(InviteUsersInput(emails=emails[:limit]).emails) == limit
+
+
 def _miss_account_lookups(mocker, email, *, times, queries=None):
     """The invite tool's account lookup for ``email`` misses its first
     ``times`` calls, as a read made before another request's account insert

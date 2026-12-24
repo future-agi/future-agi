@@ -6580,7 +6580,7 @@ def send_rule_completion_email(
     queue = rule.queue
     queue_id = str(queue.id)
     # This install's UI: a self-hosted one never names app.futureagi.com.
-    queue_url = f"{settings.FRONTEND_BASE_URL}/annotation-queues/{queue_id}"
+    queue_url = f"{settings.FRONTEND_BASE_URL}/dashboard/annotations/queues/{queue_id}"
 
     triggered_by_name = "the rule schedule"
     if triggered_by_user_id:

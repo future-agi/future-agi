@@ -1,12 +1,16 @@
 import { useQuery } from "@tanstack/react-query";
 
 import { PLANS_QUERY_KEY } from "src/hooks/use-plans-and-addons";
+import { useCapabilities } from "src/hooks/useCapabilities";
 import axios, { endpoints } from "src/utils/axios";
 
 import {
   DEFAULT_UNKNOWN_DEPLOYMENT_PLAN,
+  SELF_HOSTED_DEPLOYMENT_PLAN,
   normalizeDeploymentPlan,
 } from "./scalingTracing";
+
+const SELF_HOSTED_MODES = new Set(["oss", "oss_locked", "enterprise"]);
 
 export function extractWorkspacePlan(data) {
   if (!data || typeof data !== "object") return null;
@@ -32,12 +36,16 @@ export function extractWorkspacePlan(data) {
  * shares the cached plans-and-addons query and fails safe to `"developer"`
  * when the plan is loading, unavailable, or unrecognized (matching server-side
  * replica cap enforcement instead of silently assuming `"team"`).
+ * A self-hosted installation has no plans (the route is Cloud only), so it
+ * asks for none and resolves to `"self_hosted"`: its engine sets the limit.
  */
 export function useDeploymentPlan(overridePlan = null) {
   const endpoint = endpoints?.settings?.v2?.plansAndAddons;
   const trimmedOverride =
     typeof overridePlan === "string" ? overridePlan.trim() : "";
-  const shouldFetch = !trimmedOverride && Boolean(endpoint);
+  const { data: capabilities } = useCapabilities({ enabled: !trimmedOverride });
+  const isSelfHosted = SELF_HOSTED_MODES.has(capabilities?.display_mode);
+  const shouldFetch = !trimmedOverride && !isSelfHosted && Boolean(endpoint);
   const { data } = useQuery({
     queryKey: PLANS_QUERY_KEY,
     queryFn: () => axios.get(endpoint),
@@ -46,6 +54,7 @@ export function useDeploymentPlan(overridePlan = null) {
     staleTime: 60_000,
     meta: { errorHandled: true },
   });
+  if (!trimmedOverride && isSelfHosted) return SELF_HOSTED_DEPLOYMENT_PLAN;
   const rawPlan = trimmedOverride || extractWorkspacePlan(data);
   return normalizeDeploymentPlan(rawPlan, DEFAULT_UNKNOWN_DEPLOYMENT_PLAN);
 }

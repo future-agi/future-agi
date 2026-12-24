@@ -949,6 +949,56 @@ class TestEngineModelCalls:
         assert event.amount == float(hold * 100)
         assert event.properties["raw_cost_usd"] == "100"
 
+    @pytest.mark.parametrize("gateway_cost", ["0.0123", "100"], ids=["known", "capped"])
+    @pytest.mark.parametrize(
+        ("old_plan", "markup"),
+        [(True, "1.2"), (False, "1")],
+        ids=["old-plan", "new-plan"],
+    )
+    def test_the_budget_counts_what_the_plan_is_billed(
+        self,
+        api_client,
+        source_run,
+        gateway,
+        billed,
+        monkeypatch,
+        gateway_cost,
+        old_plan,
+        markup,
+    ):
+        """What the usage consumer books is what the Epoch's budget counted, also when
+        the call cost more than its hold."""
+        consumer = pytest.importorskip("ee.cloud.billing.consumer")
+        from simulate.selectors.agent_fix import committed_usd
+
+        monkeypatch.setattr(consumer, "_org_uses_v2_first", lambda *_: not old_plan)
+        fix_run = _armed(_fix_run(source_run))
+        holds = []
+
+        async def reply(*args, **kwargs):
+            holds.append(await sync_to_async(committed_usd)(fix_run))
+            return httpx.Response(
+                200, json={}, headers={"x-agentcc-cost": gateway_cost}
+            )
+
+        gateway.side_effect = reply
+        assert self._complete(api_client, fix_run, max_tokens=32).status_code == 200
+
+        [hold], [event] = holds, billed
+        booked = (
+            consumer._legacy_plan_credits(
+                event.amount, event.event_type, event.properties
+            )
+            if old_plan
+            else event.amount
+        )
+        cost = Decimal(gateway_cost) * Decimal(markup)
+        assert event.properties["raw_cost_usd"] == gateway_cost
+        assert booked == pytest.approx(float(min(cost, hold) * 100))
+        fix_run.refresh_from_db()
+        # The spend column keeps four places, rounded up.
+        assert 0 <= fix_run.spent_usd - Decimal(str(booked)) / 100 < Decimal("0.0001")
+
     @pytest.mark.parametrize("lost", [False, True])
     def test_unmatched_settlement_does_not_bill(
         self, api_client, source_run, gateway, billed, lost

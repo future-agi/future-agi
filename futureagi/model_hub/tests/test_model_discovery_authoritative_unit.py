@@ -476,6 +476,42 @@ def test_authoritative_discovery_drops_stale_bundled_ids_for_that_provider_only(
     assert manager.find_hidden_model(stale)["model_name"] == stale
 
 
+def test_a_gateway_listing_hides_nothing_while_the_org_has_its_own_key():
+    """Calls use the organization's own key first, so the listing of a gateway
+    provider at another address (a proxy) must not replace that key's models."""
+    bundled_openai = _bundled("openai")
+    kept, not_listed = bundled_openai[0], bundled_openai[1]
+    proxy = _FakeCredential(
+        "openai",
+        models_list=[kept, "gpt-saved-on-gateway"],
+        extra_config={
+            "discovered_models": [kept, "gpt-only-on-proxy"],
+            "models_catalog_authoritative": True,
+        },
+    )
+
+    # The gateway provider alone: its listing is the catalog.
+    discovered, authoritative = _snapshot(creds=[proxy])
+    alone = {m["model_name"] for m in _manager_with(discovered, authoritative).models}
+    assert authoritative == {"openai"}
+    assert "gpt-only-on-proxy" in alone and not_listed not in alone
+
+    # With a key of the organization's own that has no stored listing.
+    discovered, authoritative = _snapshot(creds=[proxy], natives=[_native_key()])
+    names = {m["model_name"] for m in _manager_with(discovered, authoritative).models}
+    assert authoritative == set()
+    assert set(bundled_openai) <= names
+    assert "gpt-only-on-proxy" not in names
+    # What was saved on the gateway provider is still offered.
+    assert "gpt-saved-on-gateway" in names
+
+    # A key of another provider changes nothing here.
+    _, authoritative = _snapshot(
+        creds=[proxy], natives=[_native_key(provider="anthropic")]
+    )
+    assert authoritative == {"openai"}
+
+
 @pytest.mark.parametrize("authoritative", [{"openai"}, set()])
 def test_a_listed_bare_id_is_the_bundled_prefixed_model(authoritative):
     """OpenAI lists "tts-1"; the bundled row with its voices is "openai/tts-1"."""

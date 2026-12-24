@@ -84,7 +84,7 @@ vi.mock("src/sections/projects/LLMTracing/useCursorAttributeInventory", () => ({
   attributeInventoryKey: ({ key, type }) => `${key}:${type}`,
 }));
 
-const RAW_LABEL = '<b data-x="1">tier & \'gold\'</b>';
+const RAW_LABEL = "<b data-x=\"1\">tier & 'gold'</b>";
 const ESCAPED_LABEL =
   "&lt;b data-x=&quot;1&quot;&gt;tier &amp; &#039;gold&#039;&lt;/b&gt;";
 

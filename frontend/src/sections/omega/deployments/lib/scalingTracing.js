@@ -9,6 +9,12 @@ import {
 /** Fail-safe default tier when a workspace plan is unknown or missing (never assumes Team). */
 export const DEFAULT_UNKNOWN_DEPLOYMENT_PLAN = "developer";
 
+/** Stands in for a plan on a self-hosted installation, which has none. */
+export const SELF_HOSTED_DEPLOYMENT_PLAN = "self_hosted";
+
+/** The most replicas Omega's deployment API accepts; an engine may allow fewer. */
+export const SELF_HOSTED_MAX_REPLICAS = 16;
+
 const EXTRA_PLAN_ALIASES = Object.freeze({
   dev: "developer",
   pro: "team",
@@ -54,6 +60,7 @@ export function normalizeDeploymentPlan(
   if (typeof rawPlan !== "string") return fallback;
   const key = rawPlan.trim().toLowerCase();
   if (!key) return fallback;
+  if (key === SELF_HOSTED_DEPLOYMENT_PLAN) return key;
   if (Object.hasOwn(EXTRA_PLAN_ALIASES, key)) return EXTRA_PLAN_ALIASES[key];
   if (Object.hasOwn(PLAN_ALIAS_MAP, key)) return PLAN_ALIAS_MAP[key];
   if (Object.hasOwn(DEPLOYMENT_TIER_LIMITS, key)) return key;
@@ -70,6 +77,7 @@ export function planMaxReplicasFor(
   fallback = DEFAULT_UNKNOWN_DEPLOYMENT_PLAN,
 ) {
   const tier = normalizeDeploymentPlan(plan, fallback);
+  if (tier === SELF_HOSTED_DEPLOYMENT_PLAN) return SELF_HOSTED_MAX_REPLICAS;
   return (
     DEPLOYMENT_TIER_LIMITS[tier]?.maxReplicas ??
     DEPLOYMENT_TIER_LIMITS[DEFAULT_UNKNOWN_DEPLOYMENT_PLAN].maxReplicas
@@ -324,7 +332,9 @@ export function scalingProblems(
   } else if (maxAllowed !== null && maxR > maxAllowed) {
     problems.maxReplicas = grandfathered
       ? `Exceeds plan cap of ${numericCap} replicas (existing deployment is grandfathered at ${maxAllowed}).`
-      : `Exceeds plan cap of ${numericCap} replicas.`;
+      : plan === SELF_HOSTED_DEPLOYMENT_PLAN
+        ? `At most ${numericCap} replicas.`
+        : `Exceeds plan cap of ${numericCap} replicas.`;
   }
   if (!Number.isInteger(conc) || conc < 1 || conc > 100) {
     problems.concurrencyPerReplica = "Concurrency must be between 1 and 100.";

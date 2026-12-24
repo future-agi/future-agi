@@ -3769,6 +3769,25 @@ class TestOneAgentPerAssistant:
         assert missing.json()["agent_id"] is None
         assert missing.json()["secret_refs"] == {}
 
+    def test_the_build_form_gets_no_stored_name_a_build_request_refuses(
+        self, auth_client, user
+    ):
+        agent_id = _agents_page_vapi(auth_client).json()["agent"]["id"]
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_definition_id=agent_id
+        ).update(credential_names=["GIT_TOKEN", "NODE_OPTIONS", "VAPI_API_KEY"])
+
+        found = auth_client.get(
+            "/simulate/agents/connected/",
+            {"connector": "vapi", "assistant_id": "asst-1"},
+        )
+
+        assert found.status_code == 200, found.content
+        assert found.json()["secret_refs"] == {
+            name: agent_version_secret_ref(name)
+            for name in ("GIT_TOKEN", "VAPI_API_KEY")
+        }
+
 
 def _agents_page_livekit(auth_client, url="wss://lk.example.test"):
     return auth_client.post(

@@ -96,9 +96,14 @@ from ee.usage.services.managed_credits import (
     settle_spend,
     settlement_shape,
 )
+from tfc.ee_loader import is_cloud_env
 from tfc.logging.sentry import capture_message
 
 logger = structlog.get_logger(__name__)
+
+# Set once this process has said that its self-hosted install has no billing
+# Redis (_report_shared_fallback).
+_shared_fallback_warned = False
 
 GROUP = "django-settlement"
 CONSUMER = "django-drain"
@@ -300,8 +305,25 @@ def _normalized_redis_target(url: str) -> tuple[str, str, int, str]:
     return (scheme, host, port, db)
 
 
+def _report_shared_fallback() -> None:
+    """Log that the drain uses ``REDIS_URL`` because no billing Redis is set.
+
+    On Cloud the setting is missing by mistake: an error on every run until it is
+    there. A self-hosted install runs one Redis on purpose: one warning per
+    process, not one per run. Cloud is what ``CLOUD_DEPLOYMENT`` names, so a Cloud
+    process whose deployment secret is wrong still logs the error.
+    """
+    global _shared_fallback_warned  # noqa: PLW0603 - said once per process
+    event = "managed_settlement_billing_redis_unconfigured_fallback"
+    if is_cloud_env(getattr(settings, "CLOUD_DEPLOYMENT", "") or ""):
+        logger.error(event)
+    elif not _shared_fallback_warned:
+        _shared_fallback_warned = True
+        logger.warning(event)
+
+
 def billing_redis_url() -> str:
-    """Return the dedicated billing Redis URL, or fall back during rollout."""
+    """Return the dedicated billing Redis URL, or the shared one when it is unset."""
     url = (getattr(settings, "AGENTCC_BILLING_REDIS_URL", "") or "").strip()
     shared = (getattr(settings, "REDIS_URL", "") or "").strip()
     required = bool(getattr(settings, "AGENTCC_BILLING_REDIS_REQUIRED", False))
@@ -311,7 +333,7 @@ def billing_redis_url() -> str:
             raise BillingRedisConfigError(
                 "AGENTCC_BILLING_REDIS_URL must be configured for managed settlement."
             )
-        logger.error("managed_settlement_billing_redis_unconfigured_fallback")
+        _report_shared_fallback()
         return shared
     allow_shared = bool(getattr(settings, "AGENTCC_BILLING_REDIS_ALLOW_SHARED", False))
     if (

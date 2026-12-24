@@ -85,7 +85,7 @@ const reasonOf = (row, column, reasonColumn) =>
   null;
 
 // Values typed by the column's data_type, for Parquet and JSON (CSV keeps
-// the cell text byte for byte). A column is typed only when every value in
+// the cell text). A column is typed only when every value in
 // the export parses; otherwise it stays text. Boolean cells read
 // true/false, or Passed/Failed as the grid shows pass/fail evals.
 const NUMBER_RE = /^[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?$/;
@@ -146,11 +146,12 @@ export function rowMetadataKeys(rows) {
  * The file's records and flat columns for one choice.
  * JSON / JSONL records follow the column roles: `{row_id, row, splits,
  * input{}, expected{}, metadata{}, fields{} (no role), generated{},
- * row_metadata{}}`; CSV / Parquet get the same values flat, one column each
- * (eval reasons in `<eval> reason`). `flatRows` hold the cell text (CSV);
- * `typedRows` and the records hold float / integer / boolean columns as
- * numbers and booleans (typedColumnsOf), and those flat columns carry
- * their Parquet `type`.
+ * row_metadata{}}`; Parquet gets the same values flat (`flat`), one column
+ * each (eval reasons in `<eval>-reason`). `csvColumns` are the CSV's: the
+ * dataset's own columns, names and stored order. `flatRows` hold the cell
+ * text (CSV); `typedRows` and the records hold float / integer / boolean
+ * columns as numbers and booleans (typedColumnsOf), and those flat columns
+ * carry their Parquet `type`.
  * @param {{columns: object[], rows: object[], splitNames?: Object<string,string>,
  *   generated?: boolean, rowMetadata?: boolean}} p
  */
@@ -180,7 +181,10 @@ export function datasetRecords({
       isEvalColumn(c)
         ? [
             { key: `g:${c.id}`, label: c.name, ...typeOf(c) },
-            { key: `r:${c.id}`, label: `${c.name} reason` },
+            {
+              key: `r:${c.id}`,
+              label: reasons[c.id]?.name ?? `${c.name}-reason`,
+            },
           ]
         : [{ key: `g:${c.id}`, label: c.name, ...typeOf(c) }],
     ),
@@ -200,6 +204,22 @@ export function datasetRecords({
     return { key, label };
   });
   flat.unshift(...metadataColumns);
+  // The CSV has the shape scripts already read: every column of the dataset
+  // under its stored name, in the stored order, a reason column with its own
+  // cell. Row metadata and splits, when there are any, come after them.
+  const reasonColumns = generated
+    ? (columns ?? []).filter((c) => c?.id && isReasonColumn(c))
+    : [];
+  const csvKeyOf = (c) => {
+    if (isUserColumn(c)) return `u:${c.id}`;
+    return isReasonColumn(c) ? `c:${c.id}` : `g:${c.id}`;
+  };
+  const csvColumns = [
+    ...(columns ?? [])
+      .filter((c) => c?.id && (generated || isUserColumn(c)))
+      .map((c) => ({ key: csvKeyOf(c), label: c.name })),
+    ...flat.filter((c) => c.key.startsWith("m:")),
+  ];
   const flatRows = [];
   const typedRows = [];
   const records = (rows ?? []).map((r) => {
@@ -239,6 +259,9 @@ export function datasetRecords({
         } else rec.generated[c.name] = jsonValue(c, v);
       });
     }
+    reasonColumns.forEach((c) => {
+      flatRow[`c:${c.id}`] = valueOf(r, c);
+    });
     if (metaKeys.length) {
       const meta = r?.row_meta?.metadata ?? {};
       rec.row_metadata = {};
@@ -252,7 +275,9 @@ export function datasetRecords({
     typedRows.push(typedRow);
     return rec;
   });
-  return { records, flat, flatRows, typedRows };
+  if (flatRows.some((r) => r.splits))
+    csvColumns.push(flat.find((c) => c.key === "splits"));
+  return { records, flat, csvColumns, flatRows, typedRows };
 }
 
 /**
@@ -297,13 +322,14 @@ export function formatBlocker(format, roles) {
 
 /**
  * The file for one format: `{data, mime, name}`. `data` is text, or bytes
- * for Parquet. CSV writes the cell text (`flatRows`); Parquet the typed
- * values (`typedRows`).
+ * for Parquet. CSV writes the cell text (`flatRows`) of `csvColumns`; Parquet
+ * the typed values (`typedRows`) of `flat`.
  */
 export function datasetFile({
   format,
   records,
   flat,
+  csvColumns,
   flatRows,
   typedRows,
   rows,
@@ -347,7 +373,7 @@ export function datasetFile({
       data = toOpenAiEvals(messageRows(), messageRoles);
       break;
     default:
-      data = toCsv(flatRows, flat);
+      data = toCsv(flatRows, csvColumns);
   }
   return {
     data,

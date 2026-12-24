@@ -1189,7 +1189,7 @@ class AgentEvaluator:
             "prompt_tokens": 0,
             "completion_tokens": 0,
         }
-        self.cost = {
+        self.cost: dict[str, Any] = {
             "total_cost": 0,
             "prompt_cost": 0,
             "completion_cost": 0,
@@ -3575,7 +3575,15 @@ class AgentEvaluator:
                 completion_tokens=agent.total_output_tokens,
                 total_tokens=agent.total_input_tokens + agent.total_output_tokens,
             )
-            self.cost["total_cost"] = getattr(agent.llm_client, "_gateway_cost", 0) or 0
+            from agentic_eval.core_evals.run_prompt.model_pricing import (
+                platform_model_cost,
+            )
+
+            # Priced by the model that served; its name is not logged.
+            self.cost["total_cost"] = platform_model_cost(
+                getattr(agent, "model_used", "") or self._model or "",
+                getattr(agent.llm_client, "_gateway_cost", 0) or 0,
+            )
 
         logger.info(
             "agent_eval_agent_loop_complete",
@@ -3611,14 +3619,20 @@ class AgentEvaluator:
             from agentic_eval.core_evals.fi_utils.token_count_helper import (
                 calculate_total_cost,
             )
+            from agentic_eval.core_evals.run_prompt.model_pricing import (
+                platform_price_instant,
+            )
 
             # Cost lookup keyed on the configured alias only — never on
             # a gateway-resolved underlying name.
             cost_model = self._model
-            _calculated = calculate_total_cost(cost_model, self.token_usage)
+            _calculated = calculate_total_cost(
+                cost_model, self.token_usage, at=platform_price_instant()
+            )
 
-            # Gateway cost (accumulated across iterations, already factored by service)
-            _gateway_cost = getattr(agent.llm_client, "_gateway_cost", 0) or 0
+            # Gateway cost (accumulated across iterations, already factored by
+            # service), at the price set when the run ended.
+            _gateway_cost = self.cost["total_cost"]
             if _gateway_cost > 0:
                 self.cost.update(
                     {

@@ -207,6 +207,46 @@ describe("invite modal existing org member UX and already_members toasts", () =>
     );
   });
 
+  it("says an Admin invite leaves the existing member on the list as they are", async () => {
+    const user = userEvent.setup();
+    mocks.post.mockResolvedValueOnce({
+      data: {
+        result: {
+          invited: ["newadmin@example.test"],
+          already_members: ["alice@example.test"],
+        },
+      },
+    });
+
+    renderInviteModal();
+
+    await user.type(
+      await screen.findByPlaceholderText("Emails, comma separated"),
+      "alice@example.test,newadmin@example.test,",
+    );
+    await user.selectOptions(screen.getByLabelText("Organization role"), "8");
+
+    expect(
+      screen.getByTestId("existing-org-role-unchanged-note"),
+    ).toHaveTextContent(
+      "Existing organization members keep their current organization role.",
+    );
+
+    const sendButton = screen.getByRole("button", { name: "Send Invite" });
+    await waitFor(() => expect(sendButton).toBeEnabled());
+    await user.click(sendButton);
+
+    await waitFor(() => expect(mocks.enqueueSnackbar).toHaveBeenCalledTimes(2));
+    expect(mocks.enqueueSnackbar).toHaveBeenCalledWith(
+      "Successfully invited 1 user(s)",
+      { variant: "success" },
+    );
+    expect(mocks.enqueueSnackbar).toHaveBeenCalledWith(
+      "1 person is already in this organization. Their role has not changed.",
+      { variant: "info" },
+    );
+  });
+
   it("still blocks emails with an existing pending invitation", async () => {
     const user = userEvent.setup();
     renderInviteModal();

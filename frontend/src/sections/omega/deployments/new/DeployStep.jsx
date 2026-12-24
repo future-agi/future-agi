@@ -107,7 +107,9 @@ export function DeployReview({ bundle, settings, env }) {
         </Box>
       </Row>
       <Row label="Observe tracing">
-        {tracing.enabled ? (
+        {!settings.tracing ? (
+          "Stays as this deployment has it now"
+        ) : tracing.enabled ? (
           <Box component="span" sx={{ fontVariantNumeric: "tabular-nums" }}>
             On →{" "}
             <Box component="span" sx={mono}>

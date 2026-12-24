@@ -567,7 +567,8 @@ class ConfigOnly(ImageTestCase):
         self.assertEqual(only, normal)
         self.assertEqual(
             (out / "tmp" / "futureagi-nginx" / "listen.conf").read_text(),
-            "listen 8080;\nlisten [::]:8080;\n",
+            # Docker lets any uid bind 80, which Compose files up to v1.68 publish.
+            "listen 8080;\nlisten [::]:8080;\nlisten 80;\nlisten [::]:80;\n",
         )
 
     def test_a_normal_start_still_checks_tls(self):

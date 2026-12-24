@@ -88,6 +88,19 @@ def charge_trace_investigation(report: TraceInvestigationReport) -> None:
     if raw_cost == 0:
         return
     try:
+        from agentic_eval.core_evals.run_prompt.model_pricing import (
+            platform_model_cost,
+        )
+
+        # The gateway reports today's price; PLATFORM_AI_PRICES_AT may hold ours.
+        raw_cost = sum(
+            (
+                Decimal(str(call.cost_usd))
+                * Decimal(str(platform_model_cost(call.model_used, 1)))
+                for call in calls
+            ),
+            Decimal("0"),
+        )
         pricing = price_trace_investigation_usage(raw_cost)
         if not pricing.applicable or pricing.credit_amount is None:
             return

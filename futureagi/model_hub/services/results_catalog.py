@@ -421,19 +421,27 @@ def metric_shape(pin):
 def pinned_choice_scores(pin, metric=None):
     """The {label: score} map a choice pin scored with, for labels only, or None.
 
-    The pin's own map with the binding's choice-score edit laid over it, as
-    the evaluator applies them. A native pin keeps only a digest of its
-    binding config, so the live binding counts only while it is the one that
-    ran; a pin with no binding record proves no map. A multi-choice score is
-    the mean of the picked labels, so it never names one label. A label
+    The pin's own map; the binding's map only gives a score to a choice that
+    has none, as the evaluator applies them. A native pin keeps only a digest
+    of its binding config, so the live binding counts only while it is the one
+    that ran; a pin with no binding record proves no map. A multi-choice score
+    is the mean of the picked labels, so it never names one label. A label
     never gives a verdict or a direction.
     """
     from evaluations.engine.instance import choice_score_override
 
+    snapshot = pin.get("config_snapshot")
+    if snapshot is None and pin.get("explicit_pin"):
+        # A native pin names the version it ran and leaves its settings there.
+        version = getattr(metric, "pinned_version", None)
+        if version is not None and str(version.pk) == pin["evaluator_version_id"]:
+            snapshot = version.config_snapshot
     scores = pin.get("choice_scores")
+    if isinstance(snapshot, dict):
+        # As the evaluator reads a version: its own scores come first.
+        scores = scores or snapshot.get("choice_scores")
     if not isinstance(scores, dict) or not scores or "binding_config" not in pin:
         return None
-    snapshot = pin.get("config_snapshot")
     if (isinstance(snapshot, dict) and snapshot.get("multi_choice")) or getattr(
         getattr(metric, "template", None), "multi_choice", False
     ):
@@ -448,7 +456,27 @@ def pinned_choice_scores(pin, metric=None):
             return None
     else:
         config = binding
-    merged = {**scores, **(choice_score_override(config) or {})}
+    choices = snapshot.get("choices") if isinstance(snapshot, dict) else None
+    unscored = {c for c in choices or [] if isinstance(c, str)} - {*scores}
+    saved = choice_score_override(config) or {}
+    merged = {**scores, **{k: v for k, v in saved.items() if k in unscored}}
+    settings = config if isinstance(config, dict) else {}
+    run_config = settings.get("run_config")
+    if not isinstance(run_config, dict):
+        run_config = {}
+    own_map = run_config.get("choice_scores")
+    if isinstance(own_map, dict) and own_map:
+        from evaluations.decision_models import is_decision_model
+
+        template = getattr(metric, "template", None)
+        if is_decision_model(
+            run_config.get("model")
+            or settings.get("model")
+            or getattr(metric, "model", None)
+            or (getattr(template, "config", None) or {}).get("model")
+        ):
+            # A decision model scores with the map of its run settings.
+            merged = own_map
     if len(merged) > 100 or any(
         not isinstance(label, str)
         or not label.strip()

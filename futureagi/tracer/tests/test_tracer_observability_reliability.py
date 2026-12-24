@@ -266,10 +266,12 @@ def test_retire_key_treats_gateway_404_as_revoked() -> None:
     client.revoke_key.side_effect = GatewayClientError("not found", status_code=404)
     api_key = MagicMock(gateway_key_id="gw-missing-404")
 
-    with patch.object(auth_bridge, "get_gateway_client", return_value=client):
+    with (
+        patch.object(auth_bridge, "get_gateway_client", return_value=client),
+        patch.object(auth_bridge, "_mark_revoked") as mark_revoked,
+    ):
         returned = auth_bridge.retire_key(api_key)
 
     assert returned is api_key
-    assert api_key.status == auth_bridge.AgentccAPIKey.REVOKED
-    api_key.save.assert_called_once_with(update_fields=["status", "updated_at"])
+    mark_revoked.assert_called_once_with(api_key)
     api_key.delete.assert_called_once_with()

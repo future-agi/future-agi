@@ -68,9 +68,7 @@ export function evalReadsOnRow(evalItem, row, columns = []) {
         column: null,
         value: null,
         status: "missing",
-        note: isRef
-          ? "No reference column · skipped on every row"
-          : "Not mapped",
+        note: isRef ? "No column chosen" : "Not mapped",
       };
     const [id, ...rest] = String(ref).split("::");
     const col = columns.find((c) => c.id === id || c.name === id);
@@ -139,7 +137,7 @@ export function readsOfInputsUsed(inputsUsed = {}, skipped = null) {
           status: "missing",
           note:
             isRef && skipped === "no_reference_column"
-              ? "No reference column · skipped on every row"
+              ? "No column chosen"
               : "Not mapped",
         };
       const value = used.value ?? null;
@@ -181,14 +179,32 @@ export function mappingWithNames(mapping, columns = []) {
   );
 }
 
+/** A column made by Run prompt: it holds another run's answers. */
+export const isRunPromptColumn = (column) =>
+  String(column?.origin_type ?? column?.originType ?? "").toLowerCase() ===
+  "run_prompt";
+
+/**
+ * The column expected inputs follow: the chosen one, or null when it is a
+ * Run prompt column. That is a baseline to compare with; its answers are
+ * never taken as the expected ones.
+ */
+export const expectedColumnIdOf = (columnId, columns = []) =>
+  (columns ?? []).some((c) => c?.id === columnId && isRunPromptColumn(c))
+    ? null
+    : columnId;
+
 /**
  * W1-5: Expected answers drives every eval's reference-role inputs: when it
  * changes from `prev` to `next`, each reference key that read `prev` (or
- * read no column) reads `next` (null: None, the eval is skipped on every
- * row). Returns the evals, the same array when nothing changed. One rule
- * for the Data step (where the column is picked) and the Evaluations step.
+ * read no column) reads `next` (null: no column, which the Evaluations step
+ * asks for). A Run prompt column as `next` changes no input. Returns the
+ * evals, the same array when nothing changed. One rule for the Data step
+ * (where the column is picked) and the Evaluations step.
  */
-export function remapReference(evals, prev, next) {
+export function remapReference(evals, prevColumnId, next, columns = []) {
+  if (next && !expectedColumnIdOf(next, columns)) return evals;
+  const prev = expectedColumnIdOf(prevColumnId, columns);
   let any = false;
   const out = (evals ?? []).map((f) => {
     const mapping = f?.config?.mapping ?? f?.mapping ?? {};

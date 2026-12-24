@@ -2,8 +2,9 @@
 // gpt-4o-mini unless the OpenAI provider-status entry had a key. The gate is
 // now managed-or-BYOK execution eligibility for whatever model is picked, read
 // from the server's model-list verdict (credential_mode, the pinned
-// ONEKEY-ASSUMED-CONTRACT-r1). Unknown or still-loading eligibility never
-// starts a run. Fixtures are contract-shaped server answers: no provider
+// ONEKEY-ASSUMED-CONTRACT-r1). Unknown eligibility of a named model is left to
+// the server, as before the gate; still-loading eligibility never starts a
+// run. Fixtures are contract-shaped server answers: no provider
 // credential, credit amount or authorization result is faked here.
 import { describe, expect, it, vi } from "vitest";
 import { renderHook } from "@testing-library/react";
@@ -339,12 +340,35 @@ describe("BYOK regression: own provider keys behave as before", () => {
   });
 });
 
-describe("loading or unknown eligibility fails safe", () => {
-  it("a failed lookup refuses and asks to retry", async () => {
+describe("unknown eligibility is left to the server", () => {
+  it.each(PATHS)("%s goes on when the lookup fails", async (path) => {
     const { run, notify } = gate(vi.fn().mockRejectedValue(new Error("x")));
-    await expect(run(BODIES.preview)).resolves.toBe(false);
+    await expect(run(BODIES[path])).resolves.toBe(true);
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  // The server runs these (resolve_model_alias); its list answers the first
+  // under the catalog name and has no row for the second.
+  it.each(["openai/gpt-4o-mini", "openrouter/vendor/new-model"])(
+    "%s, which the list has no row for, goes on",
+    async (model) => {
+      const fetchEntry = vi.fn().mockResolvedValue(null);
+      const { run, notify } = gate(fetchEntry);
+      await expect(
+        run({ ...BODIES["edit/run"], config: { ...runConfig, model } }),
+      ).resolves.toBe(true);
+      expect(fetchEntry).toHaveBeenCalledWith(model);
+      expect(notify).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([undefined, "", "  "])("no model (%j) still stops", async (model) => {
+    const { run, notify } = gate(vi.fn());
+    await expect(
+      run({ ...BODIES.create, config: { ...runConfig, model } }),
+    ).resolves.toBe(false);
     expect(notify).toHaveBeenCalledWith(
-      expect.stringMatching(/^Couldn't confirm access to gpt-4o-mini/),
+      "Select a model before running this prompt.",
       { variant: "warning" },
     );
   });

@@ -281,6 +281,14 @@ fi
   if [ "$http_enabled" = true ]; then
     printf 'listen %s;\nlisten [::]:%s;\n' "$http_port" "$http_port"
   fi
+  # Compose files up to v1.68 follow `latest` and publish container port 80:
+  # answer there too where the runtime lets any uid bind it (Docker sets
+  # ip_unprivileged_port_start to 0).
+  if [ "$http_enabled" = true ] && [ "$http_port" -ne 80 ] \
+    && { [ "$tls_enabled" != true ] || [ "$tls_port" -ne 80 ]; } \
+    && [ "$(cat /proc/sys/net/ipv4/ip_unprivileged_port_start 2>/dev/null || echo 1024)" -le 80 ]; then
+    printf 'listen 80;\nlisten [::]:80;\n'
+  fi
   if [ "$tls_enabled" = true ]; then
     printf 'listen %s ssl;\nlisten [::]:%s ssl;\n' "$tls_port" "$tls_port"
     printf 'ssl_certificate "%s";\nssl_certificate_key "%s";\n' "$cert_file" "$key_file"

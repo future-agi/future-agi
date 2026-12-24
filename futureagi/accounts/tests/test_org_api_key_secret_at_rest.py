@@ -678,12 +678,36 @@ class TestOrgApiKeyBackfillAndRollbackCommand:
             assert rev_summary["status"] == "unsealed"
             assert rev_summary["unsealed"] >= 2
 
-            raw_legacy_after, _, _ = _raw_secret_row(legacy_key.id)
-            raw_retired_after, _, _ = _raw_secret_row(retired_key.id)
+            raw_legacy_after, legacy_hash_after, _ = _raw_secret_row(legacy_key.id)
+            raw_retired_after, retired_hash_after, _ = _raw_secret_row(retired_key.id)
             assert raw_legacy_after == legacy_secret
             assert raw_retired_after == GOLDEN_SECRET
+            assert legacy_hash_after is None
+            assert retired_hash_after is None
+
+        # `helm rollback` deletes a generated pepper and the next upgrade makes
+        # another one: the keys must work before its post-rollout step hashes them.
+        with override_settings(
+            API_SECRET_PEPPER="another-pepper-after-the-next-upgrade-0123456789",
+            API_SECRET_PEPPERS_RETIRED="",
+            ENV_TYPE="production",
+        ):
             _assert_rest_auth_works(legacy_key.api_key, legacy_secret, user.id)
             _assert_rest_auth_works(retired_key.api_key, GOLDEN_SECRET, user.id)
+            _assert_rest_auth_fails(legacy_key.api_key, GOLDEN_SECRET)
+
+            # A plaintext row that still has a hash loses it too.
+            _write_legacy_row(
+                legacy_key.id, legacy_secret, secret_hash=GOLDEN_RETIRED_HASH
+            )
+            again_out = StringIO()
+            call_command("seal_org_api_keys", "--reverse", stdout=again_out)
+            assert json.loads(again_out.getvalue()) == {
+                "status": "clean",
+                "undecryptable": 0,
+                "unsealed": 0,
+            }
+            assert _raw_secret_row(legacy_key.id)[:2] == (legacy_secret, None)
 
     def test_reconcile_org_api_keys_skips_ephemeral_and_seals_when_persistent(
         self, user, organization, workspace
@@ -847,6 +871,10 @@ def test_reverse_migrate_accounts_0044_seal_skips_reconcile_cleanly_in_all_phase
             "updated": 0,
             "status": "skipped_schema_not_migrated",
         }
+        # Run again after the columns are gone, it finds nothing to do.
+        reverse_out = StringIO()
+        call_command("seal_org_api_keys", "--reverse", stdout=reverse_out)
+        assert json.loads(reverse_out.getvalue())["status"] == "clean"
         with connection.cursor() as cursor:
             cursor.execute(
                 "SELECT secret_key FROM accounts_orgapikey WHERE id = %s",

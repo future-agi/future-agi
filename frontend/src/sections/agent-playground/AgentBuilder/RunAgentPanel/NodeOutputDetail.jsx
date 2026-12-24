@@ -88,7 +88,7 @@ const PayloadContent = ({ value }) => {
     );
   }
 
-  // Render image URLs inline with click-to-expand
+  // Render image URLs inline with click-to-expand, under the link itself
   if (typeof value === "string" && IMAGE_URL_RE.test(value.trim())) {
     return (
       <Box
@@ -96,10 +96,15 @@ const PayloadContent = ({ value }) => {
           height: "100%",
           padding: "4px 8px",
           display: "flex",
+          flexDirection: "column",
           alignItems: "flex-start",
+          gap: 0.5,
           overflowY: "auto",
         }}
       >
+        <Typography typography="s2" sx={{ wordBreak: "break-all" }}>
+          {value}
+        </Typography>
         <Box
           component="img"
           src={value.trim()}

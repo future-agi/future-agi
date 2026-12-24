@@ -311,7 +311,7 @@ def judge(monkeypatch):
     monkeypatch.setattr(evaluator_module, "time", SimpleNamespace(time=lambda: 1000.0))
     monkeypatch.setattr(
         "agentic_eval.core_evals.fi_utils.token_count_helper.calculate_total_cost",
-        lambda _model, _usage: dict(ZERO_COST),
+        lambda _model, _usage, at=None: dict(ZERO_COST),
     )
     return sent
 

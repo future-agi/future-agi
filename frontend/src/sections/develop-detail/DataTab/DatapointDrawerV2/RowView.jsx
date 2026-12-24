@@ -962,7 +962,7 @@ const RowView = ({ grid, suppressed = false }) => {
           // The delete's own write mode (useRowActions), not the fields'.
           gridWritesClassic() || actions.deletesNow
             ? `${n ? `Row ${n}` : "This row"} is deleted from the dataset now. This can't be undone.`
-            : `${n ? `Row ${n}` : "This row"} is removed from the dataset when you save the next version. Older versions and the experiments that ran on them keep it. You can undo for 10 seconds.`
+            : `${n ? `Row ${n}` : "This row"} is removed from the dataset when you save the next version. Older versions and the experiments that ran on them keep it. You can undo for a few seconds.`
         }
         confirmLabel="Delete row"
         cancelLabel="Keep row"

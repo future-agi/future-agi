@@ -167,10 +167,16 @@ def largest_sample(
     high: int,
     step: int = 10,
     saved_categories: bool = False,
+    org_id=None,
     **sizing,
 ) -> int | None:
     """The largest sample from ``high`` down to ``low`` (in ``step``s) whose
-    report costs no more than ``credits_left``, or None when none does."""
+    report costs ``org_id``'s plan no more than ``credits_left``, or None when
+    none does."""
+    from ee.usage.services.plan_credits import billed_credits
+
+    # The plan is read once, not for each size: what is left, at model cost.
+    credits_left /= billed_credits(org_id, 100.0, EVENT, {"raw_cost_usd": 1}) / 100
     prices = _step_prices(**sizing)
     for size in range(high, low - 1, -step):
         cost = _run_cost(size, *prices, saved=saved_categories)
@@ -210,22 +216,25 @@ def applies() -> bool:
     return DeploymentMode.is_cloud()
 
 
-def _to_credits(cost_usd: float) -> float:
-    """AI credits for a model cost, by billing's conversion. Raises when the
-    billing config doesn't load."""
+def _to_credits(cost_usd: float, org_id=None) -> float:
+    """AI credits for a model cost, by billing's conversion: what ``org_id``'s
+    plan is billed for it, or without one what its usage event names. Raises
+    when the billing config doesn't load."""
     if not cost_usd or cost_usd <= 0:
         return 0.0
     from ee.usage.services.config import BillingConfig
+    from ee.usage.services.plan_credits import billed_credits
 
-    return round(BillingConfig.get().calculate_ai_credits(cost_usd), 4)
+    amount = round(BillingConfig.get().calculate_ai_credits(cost_usd), 4)
+    return billed_credits(org_id, amount, EVENT, {"raw_cost_usd": cost_usd})
 
 
-def credits(cost_usd: float) -> float:
-    """AI credits for a model cost; 0 for nothing spent (billing's own
-    conversion charges 1 credit for an unknown cost), or when the billing
-    config doesn't load."""
+def credits(cost_usd: float, org_id=None) -> float:
+    """AI credits for a model cost (``org_id``: see ``_to_credits``); 0 for
+    nothing spent (billing's own conversion charges 1 credit for an unknown
+    cost), or when the billing config doesn't load."""
     try:
-        return _to_credits(cost_usd)
+        return _to_credits(cost_usd, org_id)
     except Exception:
         logger.warning("insight_credit_conversion_unavailable", exc_info=True)
         return 0.0
@@ -263,7 +272,7 @@ def check(org, cost_usd: float, *, cap: float | None = None, used: float = 0.0):
         return None
     if cap is not None:
         try:
-            amount = _to_credits(cost_usd)
+            amount = _to_credits(cost_usd, org.id)
         except Exception as exc:
             logger.warning("insight_credit_check_unavailable", exc_info=True)
             raise CreditCheckUnavailable() from exc
@@ -276,7 +285,7 @@ def check(org, cost_usd: float, *, cap: float | None = None, used: float = 0.0):
         # No billing module: this deployment doesn't bill.
         return None
     try:
-        amount = _to_credits(cost_usd)
+        amount = _to_credits(cost_usd, org.id)
         if amount <= 0:
             return None
         result = with_pause_budgets(
@@ -355,7 +364,8 @@ def charge(
     except Exception:
         logger.exception("insight_usage_emit_failed", org_id=str(org_id), source=source)
         return 0.0
-    return amount
+    # A recorded charge is what the plan is billed already.
+    return (credits(cost_usd, org_id) or amount) if recorded is None else amount
 
 
 def charge_run(run) -> float:

@@ -1,7 +1,14 @@
 import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 
 import axios, { endpoints } from "src/utils/axios";
 import {
@@ -13,6 +20,7 @@ import {
 } from "../api";
 import TopUpDialog from "../TopUpDialog";
 
+/* eslint-disable react/prop-types, react/display-name */
 function createWrapper() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -47,12 +55,12 @@ describe("managed-credit endpoints in real axios.js", () => {
   });
 
   it("wires all five real endpoints into gateway-credits/api.js callers", async () => {
-    const getSpy = vi
-      .spyOn(axios, "get")
-      .mockResolvedValue({ data: { result: { entries: [], next_cursor: null } } });
-    const postSpy = vi
-      .spyOn(axios, "post")
-      .mockResolvedValue({ data: { result: { checkout_url: "https://pay.example/1" } } });
+    const getSpy = vi.spyOn(axios, "get").mockResolvedValue({
+      data: { result: { entries: [], next_cursor: null } },
+    });
+    const postSpy = vi.spyOn(axios, "post").mockResolvedValue({
+      data: { result: { checkout_url: "https://pay.example/1" } },
+    });
     const putSpy = vi
       .spyOn(axios, "put")
       .mockResolvedValue({ data: { result: { ok: true } } });
@@ -70,9 +78,12 @@ describe("managed-credit endpoints in real axios.js", () => {
     const wrapper = createWrapper();
     renderHook(() => useCreditStatement("2026-12"), { wrapper });
     await waitFor(() =>
-      expect(getSpy).toHaveBeenCalledWith("/agentcc/managed-credits/statement/", {
-        params: { month: "2026-12" },
-      }),
+      expect(getSpy).toHaveBeenCalledWith(
+        "/agentcc/managed-credits/statement/",
+        {
+          params: { month: "2026-12" },
+        },
+      ),
     );
 
     const { result: checkoutHook } = renderHook(() => useStartCheckout(), {
@@ -100,7 +111,10 @@ describe("managed-credit endpoints in real axios.js", () => {
     vi.spyOn(axios, "post").mockRejectedValueOnce({ status: 400 });
 
     const client = new QueryClient({
-      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
     });
     render(
       <QueryClientProvider client={client}>
@@ -108,13 +122,17 @@ describe("managed-credit endpoints in real axios.js", () => {
       </QueryClientProvider>,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: /continue to payment/i }));
+    fireEvent.click(
+      screen.getByRole("button", { name: /continue to payment/i }),
+    );
     expect(
       await screen.findByText("Could not start checkout. Nothing was charged."),
     ).toBeInTheDocument();
 
     vi.spyOn(axios, "post").mockRejectedValueOnce({ status: 503 });
-    fireEvent.click(screen.getByRole("button", { name: /continue to payment/i }));
+    fireEvent.click(
+      screen.getByRole("button", { name: /continue to payment/i }),
+    );
     expect(
       await screen.findByText(
         "Credit purchase is not available right now. Nothing was charged.",

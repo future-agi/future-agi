@@ -15,6 +15,7 @@ import json
 import logging
 import time
 import uuid
+from datetime import UTC, datetime
 from functools import partial
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -502,6 +503,45 @@ class TestFalconAIConsumer:
         assert event.properties["gateway_cost_usd"] == "0.02"
         assert event.properties["raw_cost_usd"] == "0.02"
         assert event.properties["pricing_source"] == "gateway"
+
+    @pytest.mark.parametrize(
+        ("model", "gateway_cost", "held", "expected"),
+        [
+            ("gemini-3.7-flash", 0.02, True, 0.01),
+            ("gemini-3.7-flash", 0.02, False, 0.02),
+            ("turing_small", 0.02, True, 0.02),
+            # No gateway cost: 1M input tokens at the price of the catalogue.
+            ("gemini-3.7-flash", 0, True, 0.75),
+            ("gemini-3.7-flash", 0, False, 1.5),
+        ],
+    )
+    async def test_emit_chat_usage_keeps_the_held_price(
+        self, settings, monkeypatch, model, gateway_cost, held, expected
+    ):
+        """Gemini 3.7 Flash costs twice as much from 1 January 2027;
+        PLATFORM_AI_PRICES_AT keeps the price of a chat turn."""
+        from agentic_eval.core_evals.run_prompt import model_pricing
+
+        settings.PLATFORM_AI_PRICES_AT = (
+            datetime(2026, 12, 31, 23, 59, 59, tzinfo=UTC) if held else None
+        )
+        monkeypatch.setattr(
+            model_pricing, "_utcnow", lambda: datetime(2027, 1, 2, tzinfo=UTC)
+        )
+        consumer = _make_consumer()
+        consumer.organization_id = "org-123"
+        with (
+            patch("ee.falcon_ai.consumers.emit") as emit,
+            patch("ee.falcon_ai.consumers.BillingConfig") as config,
+        ):
+            credits = config.get.return_value.calculate_ai_credits
+            credits.return_value = 3
+            consumer._emit_chat_usage(1_000_000, 0, model, "conv-123", gateway_cost)
+
+        credits.assert_called_once_with(pytest.approx(expected))
+        properties = emit.call_args.args[0].properties
+        assert float(properties["raw_cost_usd"]) == pytest.approx(expected)
+        assert float(properties["gateway_cost_usd"]) == gateway_cost
 
     @patch("ee.falcon_ai.consumers.check_usage")
     @patch("ee.falcon_ai.url_fetcher.fetch_urls_from_message")

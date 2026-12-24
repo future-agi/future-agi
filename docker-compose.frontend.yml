@@ -15,5 +15,8 @@ services:
     ports:
       - "${FI_UI_BIND-127.0.0.1}:${FRONTEND_PORT:-3000}:8080"
     environment:
+      # The container port published above. UI images v1.60 to v1.68, which
+      # FRONTEND_VERSION can still select, listen on 80 without it.
+      FRONTEND_HTTP_PORT: "8080"
       VITE_HOST_API: ${VITE_HOST_API:?must be set — e.g. https://api.example.com}
     restart: unless-stopped

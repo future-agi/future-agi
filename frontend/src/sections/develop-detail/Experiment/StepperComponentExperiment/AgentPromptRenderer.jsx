@@ -119,7 +119,7 @@ const AgentPromptRenderer = ({
   // v2.1 g4 (card:prompt): a deep link's version that this prompt or agent
   // does not have is said, not silently swapped for the default.
   const wantedVersion = prompt?.wantedVersion;
-  const wantedMissing =
+  const wantedAbsent =
     wantedVersion != null &&
     versions.length > 0 &&
     !versions.some(
@@ -128,13 +128,33 @@ const AgentPromptRenderer = ({
         String(labelOf(v)).replace(/^v/i, "") ===
           String(wantedVersion).replace(/^v/i, ""),
     );
+  // The versions come in pages. Read on until the card's version, or the one
+  // a link names, is in the list. A page that failed ends the search.
+  const {
+    hasNextPage,
+    isFetchingNextPage,
+    isFetchNextPageError,
+    fetchNextPage,
+  } = isPrompt ? promptVersions : agentVersions;
+  const seekingVersion = Boolean(
+    hasNextPage &&
+      !isFetchNextPageError &&
+      (selectedVersionId ? !selected : wantedAbsent),
+  );
+  useEffect(() => {
+    if (seekingVersion && !isFetchingNextPage) fetchNextPage?.();
+  }, [seekingVersion, isFetchingNextPage, fetchNextPage, versions]);
+  const wantedMissing =
+    wantedAbsent &&
+    !seekingVersion &&
+    (!hasNextPage || Boolean(isFetchNextPageError));
 
   // Default: the prompt's default version, else the newest saved one. Never
-  // a draft (it cannot run).
+  // a draft (it cannot run). A version the card already has is never
+  // replaced, also when the list does not hold it.
   useEffect(() => {
     if (!versions.length || readOnlyTarget) return;
-    if (selected && !isDraftVersion(selected)) return;
-    if (selected && isDraftVersion(selected) && selectedVersionId) return;
+    if (selectedVersionId || seekingVersion) return;
     const saved = versions.filter((v) => !isDraftVersion(v));
     // R4 P5: a deep link's `prompt_version=1` picks V1.
     const wanted = prompt?.wantedVersion;
@@ -153,7 +173,7 @@ const AgentPromptRenderer = ({
       null;
     if (pick) setValue(`${fieldPrefix}.${versionField}`, pick.id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [versions, selectedVersionId]);
+  }, [versions, selectedVersionId, seekingVersion]);
 
   // Mirror what the steps need before releasing Continue: the version label,
   // draft flag and variables (mapped on Data), not just the completed query.
@@ -207,7 +227,8 @@ const AgentPromptRenderer = ({
       !readOnlyTarget &&
       (promptVersions.isPending ||
         promptVersions.isLoading ||
-        (!selected && versions.some((v) => !isDraftVersion(v))) ||
+        seekingVersion ||
+        (!selectedVersionId && versions.some((v) => !isDraftVersion(v))) ||
         (selected && mirroredVersion !== selected)),
   );
   useLayoutEffect(() => {
@@ -260,6 +281,13 @@ const AgentPromptRenderer = ({
   const models = (watchModels ?? []).filter((m) => m?.value);
   // The card as it is now, for `Try on one row` (I1 quick test config).
   const card = useWatch({ control, name: fieldPrefix });
+  // The card's own version name, shown while the list does not hold it.
+  const storedVersionLabel =
+    selectedVersionId && card?.versionLabel
+      ? isPrompt
+        ? card.versionLabel
+        : `v${String(card.versionLabel).replace(/^v/i, "")}`
+      : null;
   const evalCount = useWatch({ control, name: "userEvalMetrics" })?.length ?? 0;
   const tryConfig = useMemo(
     () => cardRunConfig({ ...(card ?? {}), targetType: type }),
@@ -422,10 +450,14 @@ const AgentPromptRenderer = ({
               value={selectedVersionId}
               options={versionOptions}
               isPending={
-                isPrompt ? promptVersions.isPending : agentVersions.isPending
+                seekingVersion ||
+                (isPrompt ? promptVersions.isPending : agentVersions.isPending)
               }
               onChange={(v) => setValue(`${fieldPrefix}.${versionField}`, v)}
-              placeholder="Version"
+              placeholder={storedVersionLabel || "Version"}
+              hasMore={Boolean(hasNextPage)}
+              loadingMore={Boolean(isFetchingNextPage)}
+              onLoadMore={() => fetchNextPage?.()}
             />
           )
         }
@@ -451,7 +483,7 @@ const AgentPromptRenderer = ({
             color="warning.dark"
             data-testid="wanted-version-missing"
           >
-            {`The link asked for version ${String(wantedVersion).replace(/^v/i, isPrompt ? "V" : "v")}, which ${prompt?.name ?? "this " + (isPrompt ? "prompt" : "agent")} does not have. Showing ${selected ? labelOf(selected) : "its default version"}; pick another above.`}
+            {`The link asked for version ${String(wantedVersion).replace(/^v/i, isPrompt ? "V" : "v")}, which ${isFetchNextPageError ? "could not be loaded" : `${prompt?.name ?? "this " + (isPrompt ? "prompt" : "agent")} does not have`}. Showing ${selected ? labelOf(selected) : "its default version"}; pick another above.`}
           </Typography>
         ) : null}
         {isPrompt ? (

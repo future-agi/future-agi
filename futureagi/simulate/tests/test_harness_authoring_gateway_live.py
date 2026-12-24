@@ -15,6 +15,7 @@ import httpx
 import pytest
 import redis
 import yaml
+from django.utils import timezone
 
 from agentcc.services.gateway_client import GatewayClient
 from simulate.models import HarnessAuthoringRequest
@@ -203,6 +204,9 @@ def test_real_authoring_gateway_accounts_after_customer_rewrites_ledger(
             )
             if scope == "attempt":
                 meter.revoke_attempt_keys(attempt.id)
+                # Its requests are charged once its cleanup is verified.
+                attempt.cleanup_verified_at = timezone.now()
+                attempt.save(update_fields=["cleanup_verified_at"])
             else:
                 # The chat's new fence must revoke the previous execution's key.
                 issue_conversation_capability(

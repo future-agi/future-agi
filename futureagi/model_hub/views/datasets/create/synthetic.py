@@ -640,15 +640,20 @@ class UpdateSyntheticDatasetConfigView(APIView):
                         # run that failed before start_task cannot leave a stale
                         # error behind.
                         clear_synthetic_generation_error(dataset.id, request_uuid)
-                        create_synthetic_dataset.delay(
-                            validated_data=validated_data,
-                            dataset_id=dataset.id,
-                            organization_id=(
-                                getattr(request, "organization", None)
-                                or request.user.organization
-                            ).id,
-                            creating_synthetic_dataset=True,
-                            request_uuid=request_uuid,
+                        # The dataset stays locked until the job is accepted, so
+                        # the wait for a slow job queue has an end.
+                        create_synthetic_dataset.apply_async(
+                            kwargs={
+                                "validated_data": validated_data,
+                                "dataset_id": dataset.id,
+                                "organization_id": (
+                                    getattr(request, "organization", None)
+                                    or request.user.organization
+                                ).id,
+                                "creating_synthetic_dataset": True,
+                                "request_uuid": request_uuid,
+                            },
+                            dispatch_timeout_seconds=10,
                         )
                     except Exception:
                         # The page must not wait for a run that never started, and

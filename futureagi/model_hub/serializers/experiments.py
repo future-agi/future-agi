@@ -1875,7 +1875,8 @@ def with_full_results(queryset):
         run__metadata__native_identity__execution_id=OuterRef(
             "legacy_prompt_config___http_execution__admission_id"
         ),
-    )
+        # It could not be fully recorded: only the cells have its results.
+    ).exclude(run__metadata___futureagi_run_write__has_key="http_recording_error")
     http_variant = Q(legacy_prompt_config__target_type="http")
     variant_missing_from_runs = ExperimentDatasetTable.no_workspace_objects.filter(
         ~Exists(counted_run_of_variant) | (http_variant & ~Exists(current_http_run)),

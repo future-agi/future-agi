@@ -811,7 +811,6 @@ export default function RunDetail({
           useFlexGap
           gap={2}
           data-testid="run-detail-header-actions"
-          sx={{ flexShrink: 0 }}
         >
           {/* A backed run opens its evals, to grade again or add to; a
             client-only env keeps its store picker. */}

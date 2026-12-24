@@ -82,6 +82,7 @@ class EphemeralSandboxKey:
     models: tuple[str, ...]
     expires_at: datetime
     max_spend_usd: float
+    organization_id: str = ""
 
 
 def _env_truthy(name: str, *, default: bool = False) -> bool:
@@ -765,6 +766,7 @@ def _issue_with_client(
         models=tuple(scoped_models),
         expires_at=expires_at,
         max_spend_usd=spend_cap,
+        organization_id=resolved_org_id,
     )
 
 
@@ -834,6 +836,7 @@ def issue_platform_sandbox_key(
     customer_workspace_id: Any = None,
     ttl_seconds: int | None = None,
     max_spend_usd: float | None = None,
+    extra_metadata: Mapping[str, str] | None = None,
     max_rpm: int | None = None,
     max_tpm: int | None = None,
     max_concurrent_requests: int | None = None,
@@ -853,7 +856,7 @@ def issue_platform_sandbox_key(
     client = _acquire_gateway_admin_client(run_id_str)
     if client is None:
         return None
-    attribution: dict[str, str] = {}
+    attribution: dict[str, str] = dict(extra_metadata) if extra_metadata else {}
     customer_org = str(customer_organization_id or "").strip()
     if customer_org:
         attribution["customer_org_id"] = customer_org

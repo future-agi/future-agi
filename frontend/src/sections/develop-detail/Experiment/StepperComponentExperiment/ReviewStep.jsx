@@ -75,6 +75,7 @@ import {
 } from "../reviewModel";
 import { emptyInputNote, serverSampleRows } from "../scopePreview";
 import { modalityWarnings } from "../variableMapping";
+import { expectedColumnIdOf, isRunPromptColumn } from "../readsOnSampleModel";
 import { useModelInputs } from "../modelInputs";
 import { mediaRunsOf } from "./mediaRuns";
 import { defaultRecipe } from "src/sections/common/RunSources/recipe/recipeModel";
@@ -237,7 +238,11 @@ function R4ReviewBlock({ values, runs, setValue }) {
     values.userEvalMetrics ?? [],
     scopeRows,
     ctx.columns ?? [],
-    { useStats: false, referenceColumnId: values.columnId ?? null },
+    {
+      useStats: false,
+      referenceColumnId:
+        expectedColumnIdOf(values.columnId, ctx.columns) ?? null,
+    },
   );
   const sends = rowsSendLine(cards, ctx.mappingColumns ?? ctx.columns ?? [], {
     inputColumn: ctx.inputColumn,
@@ -643,7 +648,10 @@ const ReviewStep = ({ control, setValue, isEditing = false }) => {
   // every run (each run plays at the smaller of the two), so it sits under
   // Advanced with that meaning instead of claiming to set each run's number.
   const anyOwnNumber = (values.promptConfig ?? []).some((c) => Boolean(c?.r4));
-  const reference = (userColumns ?? []).find((c) => c.id === values.columnId);
+  const isReference = (c) => c.id === values.columnId;
+  const reference =
+    (userColumns ?? []).find(isReference) ??
+    (formCtx.mappingColumns ?? []).find(isReference);
   // options-truth L3 G3 (S5): a run card with its own tries plays those;
   // the experiment's Trials is only for runs that set none (prompt,
   // agent graph, endpoint).
@@ -934,7 +942,7 @@ const ReviewStep = ({ control, setValue, isEditing = false }) => {
             ) : null}
             <Line>
               <Typography typography="s2" color="text.secondary">
-                Expected answers
+                {isRunPromptColumn(reference) ? "Baseline" : "Expected answers"}
               </Typography>
               <Typography typography="s2">
                 {reference ? reference.name : "None"}

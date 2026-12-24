@@ -1121,7 +1121,7 @@ def test_update_synthetic_invalid_regenerate_does_not_mutate_dataset(
     )
     queued_tasks = []
     monkeypatch.setattr(
-        "model_hub.views.datasets.create.synthetic.create_synthetic_dataset.delay",
+        "model_hub.views.datasets.create.synthetic.create_synthetic_dataset.apply_async",
         lambda *args, **kwargs: queued_tasks.append((args, kwargs)),
     )
 

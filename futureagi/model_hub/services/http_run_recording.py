@@ -745,9 +745,12 @@ def record_http_evaluation(runner, row, response, value, status):
         experiment.dataset.organization_id,
         scope.pk if scope else None,
     )
+    # As at admission: only the evaluator's own live pin runs as a version. The
+    # default of an unpinned one stamps the run; its live definition runs.
     if (
         str(resolved.pk) != pin["evaluator_version_id"]
-        or runner._runs_version(resolved) != pin["explicit_pin"]
+        or (runner.user_eval_metric.pinned_version_id == resolved.pk)
+        != pin["explicit_pin"]
     ):
         raise RunWriteError("HTTP evaluator ran a different version than its pin")
     item = _claimed_item(run, link, attempt_id)

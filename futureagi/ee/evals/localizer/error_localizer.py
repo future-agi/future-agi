@@ -814,13 +814,17 @@ class ErrorLocalizer:
         result = asyncio.run(_run())
 
         from agentic_eval.core.utils.json_utils import extract_dict_from_string
+        from agentic_eval.core_evals.run_prompt.model_pricing import (
+            platform_model_cost,
+            platform_price_instant,
+        )
 
         gateway_cost = float(getattr(agent.llm_client, "_gateway_cost", 0) or 0)
         if gateway_cost > 0:
             self._accumulate_cost(
                 stage="agentloop_llm",
                 source="agent.llm_client._gateway_cost",
-                contribution=gateway_cost,
+                contribution=platform_model_cost(self._llm.model_name, gateway_cost),
             )
         else:
             agentloop_cost = 0.0
@@ -846,7 +850,10 @@ class ErrorLocalizer:
                     token_usage["prompt_tokens"] + token_usage["completion_tokens"]
                 )
                 calculated = (
-                    calculate_total_cost(self._llm.model_name, token_usage) or {}
+                    calculate_total_cost(
+                        self._llm.model_name, token_usage, at=platform_price_instant()
+                    )
+                    or {}
                 )
                 agentloop_unknown = cost_is_unknown(calculated)
                 agentloop_cost = float(calculated.get("total_cost", 0) or 0)

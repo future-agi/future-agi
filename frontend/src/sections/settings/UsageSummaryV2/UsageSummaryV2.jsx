@@ -82,14 +82,14 @@ const DIMENSION_CONFIG = {
     label: "Simulation",
   },
   text_sim_tokens: {
-    icon: "solar:play-circle-linear",
+    icon: "solar:file-search-linear",
     colorIndex: 3,
-    label: "Simulation",
+    label: "Text Simulation",
   },
   voice_sim_minutes: {
-    icon: "solar:play-circle-linear",
-    colorIndex: 3,
-    label: "Simulation",
+    icon: "solar:microphone-3-linear",
+    colorIndex: 5,
+    label: "Voice Simulation",
   },
   tracing_events: {
     icon: "solar:chart-2-linear",
@@ -112,6 +112,14 @@ const SIMULATION_SUBLABEL_BY_KEY = {
   rl_environment_model_usd: "Model credits",
 };
 
+const OLD_SIMULATION_KEYS = new Set(["text_sim_tokens", "voice_sim_minutes"]);
+
+// A plan from before Pricing V2 gives each of these meters its own allowance
+// and price steps. The new plans send neither.
+const hasOldPlanTerms = (dim) =>
+  OLD_SIMULATION_KEYS.has(dim.key) &&
+  (Number(dim.free_allowance || 0) > 0 || dim.tier_breakdown?.length > 0);
+
 /**
  * Fold separate Text/Voice/RL Simulation dimensions into a single unified
  * Simulation usage card while retaining every source dimension for drill-down.
@@ -119,13 +127,16 @@ const SIMULATION_SUBLABEL_BY_KEY = {
  * Heterogeneous quantities (tokens, minutes, USD) are never summed together;
  * the folded card aggregates by USD cost while preserving per-source metrics
  * in ``simulation_breakdown`` and ``source_dimensions``.
+ *
+ * Organizations on an older plan keep one card per meter: a card in USD cannot
+ * show an allowance of tokens or minutes.
  */
 export function foldSimulationDimensions(dimensions) {
   if (!Array.isArray(dimensions) || dimensions.length === 0) return [];
   const simDims = dimensions.filter((d) =>
     SIMULATION_DIMENSION_KEYS.has(d?.key),
   );
-  if (simDims.length === 0) return dimensions;
+  if (simDims.length === 0 || simDims.some(hasOldPlanTerms)) return dimensions;
 
   const primary =
     simDims.find((d) => d.key === "rl_environment_model_usd") ||
@@ -175,8 +186,12 @@ export function foldSimulationDimensions(dimensions) {
       free_allowance: 0,
       estimated_cost: totalCost,
       has_activity: hasActivity,
+      // The card is in USD, its price steps are in the unit of their meter.
       tier_breakdown: simDims.flatMap((d) =>
-        Array.isArray(d.tier_breakdown) ? d.tier_breakdown : [],
+        (d.tier_breakdown || []).map((tier) => ({
+          ...tier,
+          unit: d.display_unit,
+        })),
       ),
       simulation_breakdown: subMetrics,
       source_dimensions: simDims,
@@ -395,6 +410,12 @@ function DimensionCard({ dim, periodCaption, periodMonthCount }) {
   const usagePct = freeAllowance > 0 ? (currentUsage / freeAllowance) * 100 : 0;
   const isOverFree = usagePct > 100;
 
+  const tierUnits = new Set(
+    (dim.tier_breakdown || []).map((tier) => tier.unit || dim.display_unit),
+  );
+  const rangeUnit =
+    tierUnits.size === 1 ? formatUsageUnit([...tierUnits][0]) : "";
+
   return (
     <Section variant="panel" sx={{ p: 0, overflow: "hidden" }}>
       <Box sx={{ p: 2.5 }}>
@@ -591,7 +612,7 @@ function DimensionCard({ dim, periodCaption, periodMonthCount }) {
                   }}
                 >
                   <Typography variant="overline" color="text.secondary">
-                    {`Range${dim.display_unit ? ` (${formatUsageUnit(dim.display_unit)})` : ""}`}
+                    {`Range${rangeUnit ? ` (${rangeUnit})` : ""}`}
                   </Typography>
                   <Typography
                     variant="overline"
@@ -640,7 +661,10 @@ function DimensionCard({ dim, periodCaption, periodMonthCount }) {
                     >
                       {fUsage(
                         tier.usage,
-                        formatUsageUnit(dim.display_unit, tier.usage),
+                        formatUsageUnit(
+                          tier.unit || dim.display_unit,
+                          tier.usage,
+                        ),
                       )}
                     </Typography>
                     <Typography
@@ -649,7 +673,8 @@ function DimensionCard({ dim, periodCaption, periodMonthCount }) {
                       sx={{ textAlign: "right" }}
                     >
                       {formatTierRate(tier.rate)}/
-                      {formatUsageUnit(dim.display_unit, 1) || "unit"}
+                      {formatUsageUnit(tier.unit || dim.display_unit, 1) ||
+                        "unit"}
                     </Typography>
                     <Typography
                       variant="caption"
@@ -682,6 +707,7 @@ const dimensionPropType = PropTypes.shape({
     PropTypes.shape({
       range: PropTypes.string,
       rate: PropTypes.string,
+      unit: PropTypes.string,
       cost: PropTypes.number,
     }),
   ),

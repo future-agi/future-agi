@@ -89,7 +89,7 @@ def test_regenerate_soft_deletes_prior_columns_rows_and_cells(
     )
     queued = []
     monkeypatch.setattr(
-        "model_hub.views.datasets.create.synthetic.create_synthetic_dataset.delay",
+        "model_hub.views.datasets.create.synthetic.create_synthetic_dataset.apply_async",
         lambda *args, **kwargs: queued.append(kwargs),
     )
 
@@ -155,20 +155,26 @@ def finished_cell(db, organization, workspace, user, monkeypatch):
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize(
+    "error",
+    [RuntimeError("the job queue is down"), TimeoutError("the job queue is slow")],
+)
 def test_regenerate_that_cannot_start_keeps_the_dataset(
-    auth_client, finished_cell, monkeypatch
+    auth_client, finished_cell, monkeypatch, error
 ):
     cell = finished_cell
     dataset, column, row = cell.dataset, cell.column, cell.row
     config = dataset.synthetic_dataset_config
     queued = []
 
-    def job_queue_is_down(**kwargs):
+    def job_queue_is_down(*, kwargs, dispatch_timeout_seconds):
+        # The dataset is locked meanwhile, so the wait has an end.
+        assert dispatch_timeout_seconds == 10
         queued.append(kwargs)
-        raise RuntimeError("the job queue is down")
+        raise error
 
     monkeypatch.setattr(
-        "model_hub.views.datasets.create.synthetic.create_synthetic_dataset.delay",
+        "model_hub.views.datasets.create.synthetic.create_synthetic_dataset.apply_async",
         job_queue_is_down,
     )
 
@@ -207,7 +213,7 @@ def test_a_job_faster_than_the_commit_waits_for_the_new_rows(
     finished_early = []
     jobs = []
 
-    def start(**kwargs):
+    def start(*, kwargs, **_options):
         def job():
             try:
                 # The first write step of create_synthetic_dataset.
@@ -227,7 +233,7 @@ def test_a_job_faster_than_the_commit_waits_for_the_new_rows(
         finished_early.append(not jobs[0].is_alive())
 
     monkeypatch.setattr(
-        "model_hub.views.datasets.create.synthetic.create_synthetic_dataset.delay",
+        "model_hub.views.datasets.create.synthetic.create_synthetic_dataset.apply_async",
         start,
     )
 

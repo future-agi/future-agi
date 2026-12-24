@@ -61,7 +61,8 @@ import AllowNaSwitch from "./AllowNaSwitch";
 import { createNameErrorOf } from "src/sections/evals/components/createNameError";
 import { allowNaApplies } from "./allowNaModel";
 import { buildCompositeChildConfigs } from "src/sections/evals/Helpers/compositeRuntimeConfig";
-import CodeParamField from "./CodeParamField";
+import CodeParamList from "./CodeParamList";
+import useMappedCodeParams from "./hooks/useMappedCodeParams";
 import {
   contextOptionsForRowType,
   splitCodeEvaluateParams,
@@ -311,16 +312,24 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
     () => Object.entries(liveCodeSplit?.functionParamsSchema || {}),
     [liveCodeSplit],
   );
+  const { mappedParams, setParamMapped, sentMapping } = useMappedCodeParams({
+    configParams: liveCodeSplit?.configParams,
+    mapping: sourceMapping,
+  });
   // Only values for params the code still declares: a value left from a
   // renamed or removed param would fail the backend's unknown-params check.
+  // A mapped param has its value in the mapping.
   const sendableCodeParams = useMemo(() => {
     const declared = new Set(codeParamEntries.map(([key]) => key));
     return Object.fromEntries(
       Object.entries(codeParams).filter(
-        ([key, value]) => declared.has(key) && value !== undefined,
+        ([key, value]) =>
+          declared.has(key) &&
+          !mappedParams.includes(key) &&
+          value !== undefined,
       ),
     );
-  }, [codeParams, codeParamEntries]);
+  }, [codeParams, codeParamEntries, mappedParams]);
   const handleCodeParamChange = useCallback((key, value) => {
     setCodeParams((prev) => ({ ...prev, [key]: value }));
   }, []);
@@ -757,7 +766,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
         evalTemplateId: draftId,
         name: name.trim(),
         model,
-        mapping: sourceMapping,
+        mapping: sentMapping,
         ...(evalType === "code" && Object.keys(sendableCodeParams).length > 0
           ? { params: sendableCodeParams }
           : {}),
@@ -805,6 +814,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
     onSave,
     model,
     sourceMapping,
+    sentMapping,
     sendableCodeParams,
     evalType,
     outputType,
@@ -949,11 +959,13 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
   const variables = useMemo(() => {
     if (evalType === "code") {
       // Live-parse the user's `def evaluate(...)` signature: standard row vars
-      // surface in Variable Mapping while configurable params surface in Parameters.
+      // surface in Variable Mapping while configurable params surface in
+      // Parameters, unless the person maps them too.
       const mappingVars = liveCodeSplit?.mappingVars || [];
       const configParams = liveCodeSplit?.configParams || [];
-      if (mappingVars.length > 0) return [...new Set(mappingVars)];
-      if (configParams.length > 0) return [];
+      if (mappingVars.length > 0 || configParams.length > 0) {
+        return [...new Set([...mappingVars, ...mappedParams])];
+      }
       return ["input", "output", "expected"];
     }
     if (!instructions) return [];
@@ -966,7 +978,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
       vars = matches.map((m) => m.replace(/\{\{|\}\}/g, "").trim());
     }
     return [...new Set(vars)];
-  }, [instructions, evalType, templateFormat, liveCodeSplit]);
+  }, [instructions, evalType, templateFormat, liveCodeSplit, mappedParams]);
 
   if (capabilitiesLoading) {
     return null;
@@ -1629,20 +1641,14 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                 {evalType === "code" &&
                   !isComposite &&
                   codeParamEntries.length > 0 && (
-                    <Box sx={{ mt: 2 }}>
-                      <Typography variant="subtitle2" sx={{ mb: 1 }}>
-                        Parameters
-                      </Typography>
-                      {codeParamEntries.map(([key, schema]) => (
-                        <CodeParamField
-                          key={key}
-                          name={key}
-                          schema={schema}
-                          value={codeParams[key]}
-                          onChange={handleCodeParamChange}
-                        />
-                      ))}
-                    </Box>
+                    <CodeParamList
+                      entries={codeParamEntries}
+                      values={codeParams}
+                      onChange={handleCodeParamChange}
+                      mappableParams={liveCodeSplit.configParams}
+                      mappedParams={mappedParams}
+                      onMappedChange={setParamMapped}
+                    />
                   )}
                 {/* Fallback: no source context (standalone composite create page) */}
                 {isComposite &&

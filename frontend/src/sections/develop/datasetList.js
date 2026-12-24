@@ -262,7 +262,7 @@ export function deleteConfirmCopy(items, options = {}) {
       : options.includeUnknownDownstreamWarning && hasUnknownDownstream
         ? `${unknownDownstreamWarning} `
         : "";
-  const body = `${deletedExperimentsText(list, experiments)}${impactText}You can undo for 10 seconds.`;
+  const body = `${deletedExperimentsText(list, experiments)}${impactText}You can undo for a few seconds.`;
   return {
     title,
     body,

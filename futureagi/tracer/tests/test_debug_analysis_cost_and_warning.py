@@ -239,6 +239,63 @@ def test_get_debug_analysis_returns_actual_cost_from_reports_when_completed(
     }
 
 
+@pytest.mark.parametrize(
+    ("old_plan", "markup"), [(True, 1.2), (False, 1.0)], ids=["old-plan", "new-plan"]
+)
+def test_debug_analysis_shows_the_credits_the_plan_is_billed(
+    organization, workspace, monkeypatch, old_plan, markup
+):
+    # A plan sold before Pricing V2 pays 20% on top of model cost, which only the
+    # usage consumer adds: the price shown before, during and after must include it.
+    consumer = pytest.importorskip("ee.cloud.billing.consumer")
+    monkeypatch.setattr(consumer, "_org_uses_v2_first", lambda *_: not old_plan)
+    monkeypatch.setattr(
+        "tracer.services.simulation_investigation.price_trace_investigation_usage",
+        _fake_cloud_pricing,
+    )
+    execution, calls = _execution_with_calls(
+        organization, workspace, [(TEXT, COMPLETED, None)] * 2
+    )
+
+    def shown():
+        cost = debug_analysis_state(execution)["cost"]
+        return cost["status"], cost["already_run"], cost["credits"], cost["credits_max"]
+
+    estimate = (pytest.approx(1.0 * markup), pytest.approx(3.0 * markup))
+    assert shown() == ("estimated", False, *estimate)
+
+    project = Project.objects.create(
+        organization=organization,
+        workspace=workspace,
+        name=f"Simulation Debug {execution.id}",
+        trace_type="experiment",
+        model_type="Numeric",
+        source=ProjectSourceChoices.SIMULATOR.value,
+        metadata={"simulation_test_execution_id": str(execution.id)},
+    )
+    costs = (Decimal("0.012"), Decimal("0.008"))
+    for call, usd in zip(calls, costs, strict=True):
+        _create_completed_report(
+            organization, workspace, project, execution, call, usd=usd
+        )
+    jobs = TraceInvestigationJob.objects.filter(test_execution=execution)
+    jobs.update(state=TraceInvestigationJobState.WAITING)
+    assert shown() == ("estimated", True, *estimate)
+
+    jobs.update(state=TraceInvestigationJobState.COMPLETED)
+    # charge_trace_investigation sends one event for each report, at cost.
+    booked = [
+        consumer._legacy_plan_credits(
+            float(usd * 100), "trace_error_analysis", {"raw_cost_usd": format(usd, "f")}
+        )
+        if old_plan
+        else float(usd * 100)
+        for usd in costs
+    ]
+    assert sum(booked) == pytest.approx(2.0 * markup)
+    assert shown() == ("actual", True, pytest.approx(sum(booked)), None)
+
+
 def test_get_debug_analysis_returns_unavailable_on_oss_and_on_pricing_error(
     auth_client, organization, workspace
 ):

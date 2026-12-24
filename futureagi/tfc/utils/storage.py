@@ -1149,7 +1149,10 @@ def upload_audio_to_s3_duration(
     duration_seconds=None,
     org_id=None,
     key_prefix=UPLOAD_KEY_PREFIX,
+    count_storage: bool = True,
 ):
+    # ``org_id`` names whose file it may read; ``count_storage=False`` stores the
+    # audio without counting it as the organization's storage usage.
     try:
         bucket_name = UPLOAD_BUCKET_NAME
         _generated_object_key = object_key is None
@@ -1309,7 +1312,7 @@ def upload_audio_to_s3_duration(
         # Generate and return the public URL of the uploaded audio
         url = get_object_url(bucket_name, object_key)
 
-        if org_id:
+        if org_id and count_storage:
             try:
                 try:
                     from ee.usage.schemas.event_types import BillingEventType

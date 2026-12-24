@@ -4,9 +4,9 @@ import { expect, it } from "vitest";
 import axiosInstance, { CREDIT_UNIT_HEADER, endpoints } from "../axios";
 
 const send = (config) =>
-  axiosInstance.interceptors.request.handlers.find(
-    (handler) => handler.fulfilled,
-  ).fulfilled({ headers: new AxiosHeaders(), ...config });
+  axiosInstance.interceptors.request.handlers
+    .find((handler) => handler.fulfilled)
+    .fulfilled({ headers: new AxiosHeaders(), ...config });
 
 const unitOf = async (config) =>
   AxiosHeaders.from((await send(config)).headers).get(CREDIT_UNIT_HEADER);

@@ -7697,7 +7697,7 @@ class TestExecutor:
                             else 0.0
                         )
                         delta_cost = max(0.0, cost_after - cost_before)
-                        tool_credits = ai_credits_for_usd(delta_cost)
+                        tool_credits = ai_credits_for_usd(delta_cost, organization.id)
                         if tool_credits:
                             accrue_run_eval_cost(test_execution.id, tool_credits)
                     except Exception:

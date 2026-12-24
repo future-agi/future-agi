@@ -37,7 +37,9 @@
 #                                      # cold-backup downtime; host tools required
 #   ./bin/install --with-omega         # layer the matching Omega overlay and
 #                                      # enable profiles omega, omega-console-bundle,
-#                                      # and omega-ee in COMPOSE_FILE / COMPOSE_PROFILES
+#                                      # and omega-ee in COMPOSE_FILE / COMPOSE_PROFILES.
+#                                      # Needs images and key files you provide
+#                                      # (deploy/README.md); stops when one is missing
 #   ./bin/install --no-telemetry       # turn deployment telemetry off
 #                                      # (FUTURE_AGI_TELEMETRY_DISABLED=true
 #                                      # in .env;
@@ -818,6 +820,45 @@ append_csv_entry() { # LIST PROFILE
     printf '%s' "$entry"
   fi
 }
+
+# Stops --with-omega before record_mode writes the overlay to .env, unless
+# what the overlay needs is there. Compose refuses every command while one of
+# the three file settings is empty, and no release publishes the two images.
+require_omega_inputs() {
+  local setting value image unset_settings=0 missing=0 fix
+  for setting in OMEGA_ASSERTION_JWKS_FILE OMEGA_HOST_EVENTS_SECRETS_FILE OMEGA_GATEWAY_ROUTE_POLICY_FILE; do
+    value=$(compose_env_value "$setting" "")
+    case "$value" in
+      "")
+        warn "$setting is not set in .env"
+        unset_settings=1
+        continue ;;
+      *'$'*) continue ;; # made of another variable: the render below reads it
+      "~/"*) value="$HOME/${value#"~/"}" ;;
+    esac
+    if [[ ! -f "$value" ]]; then
+      warn "$setting names a file that is not there: $value"
+      missing=1
+    fi
+  done
+  for image in "$(compose_env_value OMEGA_EE_IMAGE futureagi/omega-ee:local)" \
+    "$(compose_env_value OMEGA_CONSOLE_STATIC_IMAGE futureagi/omega-console-static:local)"; do
+    if [[ "$image" == *:local ]] && ! docker image inspect "$image" >/dev/null 2>&1; then
+      warn "Image $image is not on this machine; this checkout cannot build it"
+      missing=1
+    fi
+  done
+  fix="The Compose settings for Omega are not written to .env yet and nothing was started. Once that is fixed (deploy/README.md › Omega gateway), re-run $(install_retry_command), or leave out --with-omega"
+  # Also with --force: the Omega services cannot start without them.
+  if (( unset_settings == 1 || missing == 1 )); then die "--with-omega needs what is named above. $fix"; fi
+  if [[ -z "${COMPOSE_FILE+set}" && "$COMPOSE_RENDERS" == 1 ]] && ! compose_state_render "$new_compose_setting"; then
+    # Its own error: .env does not name the overlay yet, so a later
+    # `docker compose config` would not show it.
+    COMPOSE_FILE="$omega_compose_setting" $DC config --quiet >&2 || :
+    die "Docker Compose cannot read the stack with Omega (${COMPOSE_RENDER_CAUSE}). $fix"
+  fi
+}
+
 distributed_setting=""
 if (( DISTRIBUTED == 1 )); then
   distributed_setting="$compose_file_setting"
@@ -869,6 +910,7 @@ if (( WITH_OMEGA == 1 )); then
   if [[ -z "$(env_value OMEGA_REMOTE_BASE_URL "")" ]]; then
     new_omega_remote_setting="http://omega-ee:8787"
   fi
+  require_omega_inputs
 fi
 
 # A wipe removes this project's containers and volumes first, so there is

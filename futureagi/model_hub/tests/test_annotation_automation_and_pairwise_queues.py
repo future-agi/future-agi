@@ -27,7 +27,7 @@ from model_hub.models.annotation_queues import (
     PairwiseAnnotation,
     QueueItem,
 )
-from model_hub.models.choices import AnnotatorRole, DataTypeChoices
+from model_hub.models.choices import AnnotatorRole, DataTypeChoices, SourceChoices
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.serializers.annotation_queues import (
     AddPairsSerializer,
@@ -626,6 +626,75 @@ class TestDatasetRuleTraceRoots:
     def test_a_programming_error_is_raised(self):
         with pytest.raises(KeyError):
             self._run(_BatchReader(error=KeyError("bug")))
+
+
+class _InputReader(_BatchReader):
+    """``get_reader()`` stand-in for spans whose input is ``value``."""
+
+    def __init__(self, value):
+        super().__init__()
+        self.value = value
+
+    def list_by_ids(self, span_ids, **_scope):
+        return [{"id": sid, "trace_id": f"trace-of-{sid}"} for sid in span_ids]
+
+    def export_fields_by_ids(self, span_ids, _fields, **_scope):
+        return {sid: {"id": sid, "input": self.value} for sid in span_ids}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("enforce", "value", "declared", "cell"),
+    [
+        # Text in a JSON column has to parse in a dataset that rejects.
+        ("reject", "Hello", {"type": "string"}, '"Hello"'),
+        ("reject", '{"text": "Hello"}', {"type": "object"}, '{"text": "Hello"}'),
+        ("reject", "Hello", {"type": "object"}, None),
+        ("off", "Hello", {"type": "string"}, "Hello"),
+    ],
+)
+def test_a_rule_writes_the_cells_an_import_by_hand_writes(
+    enforce, value, declared, cell
+):
+    org, ws, _, project = _setup_tenant()
+    dataset = Dataset.no_workspace_objects.create(
+        name=f"DS-{uuid.uuid4().hex[:8]}",
+        organization=org,
+        workspace=ws,
+        model_type="GenerativeLLM",
+        dataset_config={
+            "schema": {
+                "declared": {
+                    "$schema": "https://json-schema.org/draft/2020-12/schema",
+                    "type": "object",
+                    "properties": {"input": declared},
+                    "required": [],
+                },
+                "enforce": enforce,
+            }
+        },
+    )
+    column = Column.no_workspace_objects.create(
+        dataset=dataset,
+        name="input",
+        data_type=DataTypeChoices.JSON.value,
+        source=SourceChoices.OTHERS.value,
+    )
+
+    with patch(
+        "tracer.services.clickhouse.v2.get_reader", return_value=_InputReader(value)
+    ):
+        result = automation_destinations.write_dataset_spans(
+            ["span-1"],
+            dataset,
+            [{"column_id": str(column.pk), "span_field": "input"}],
+            project,
+        )
+
+    cells = Cell.no_workspace_objects.filter(dataset=dataset)
+    stored = list(cells.values_list("value", flat=True))
+    assert stored == ([] if cell is None else [cell])
+    assert result["left_out"] == (1 if cell is None else 0)
 
 
 @pytest.fixture

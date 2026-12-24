@@ -1444,10 +1444,9 @@ def _run_post_registration(
         ensure_demo_seed_intent(org_id, user.id, dispatch=True)
 
 
-def existing_member_access_will_change(
-    existing_user, organization, org_level, workspace_access
-):
-    """Check if re-inviting an existing active member would actually grant new access."""
+def existing_member_access_will_change(existing_user, organization, workspace_access):
+    """Check if re-inviting an existing active member would actually grant new
+    access. Only workspace access counts: an invite keeps their org role."""
     from accounts.models.workspace import WorkspaceMembership
     from tfc.constants.levels import Level
 
@@ -1457,9 +1456,6 @@ def existing_member_access_will_change(
         is_active=True,
     ).first()
     if not existing_membership:
-        return True
-
-    if org_level > existing_membership.level_or_legacy:
         return True
 
     for ws_entry in workspace_access:

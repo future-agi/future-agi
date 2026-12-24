@@ -3371,6 +3371,8 @@ describe("RunDetail header layout", () => {
     expect(window.getComputedStyle(header).flexWrap).toBe("wrap");
     expect(window.getComputedStyle(identityGroup).minWidth).toMatch(/^0(px)?$/);
     expect(window.getComputedStyle(actionsGroup).flexWrap).toBe("wrap");
+    // A group that may not shrink keeps all its buttons on one line, past a phone's edge.
+    expect(window.getComputedStyle(actionsGroup).flexShrink).not.toBe("0");
 
     expect(
       within(identityGroup).getByRole("button", { name: "Back" }),

@@ -214,6 +214,8 @@ def test_event_types_preview_and_egress(owner, keys):
         and "test" not in env
         and env["data"]["action"] == "moved"
     )
+    # The same page a real event links to (model_hub/services/prompt_events.py).
+    assert "/dashboard/workbench/create/" in env["data"]["links"]["app"]
     assert "canary7" not in json.dumps(res)
     assert (
         owner.post(

@@ -96,7 +96,7 @@ describe("dataset deletion confirmation dependencies (real dev contract)", () =>
     });
     expect(listCopy.blocked).toBe(false);
     expect(listCopy.hasUnknownDownstream).toBe(false);
-    expect(listCopy.body).toBe("You can undo for 10 seconds.");
+    expect(listCopy.body).toBe("You can undo for a few seconds.");
 
     const headerCopy = headerDeleteConfirmCopy([item], {
       leaderboards: 0,

@@ -260,6 +260,14 @@ scenario with the same name, in upper or lower case. Deleted and failed scenario
 count. v1.68.0 accepted any name. If a script creates its scenario under one fixed name
 on every run, give each run its own name or delete the earlier scenario first.
 
+### Adding people to a workspace by script
+
+`POST /accounts/workspaces/<workspace id>/members/` now answers `400` with
+`User does not have an active organization membership` when one of the people has not
+accepted their invitation yet or was removed from the organization. Nobody in that
+request is added. v1.68.0 had no such check. Leave these people out of the request, and
+add a waiting person after they accept.
+
 ### Omega data of a deleted workspace (`omega.enabled=true`)
 
 With Omega enabled, deleting or deactivating a workspace now also asks Omega EE to
@@ -539,6 +547,9 @@ NS=futureagi        # release namespace
 FULL=futureagi      # chart full name: Deployments $FULL-backend, $FULL-fi-collector, $FULL-worker*
 RELEASE=futureagi   # Helm release name
 
+# Going back to v1.68: first wait until no simulation, experiment or agent playground run is
+# running. v1.68 cannot continue one that this release has worked on; it would stay open for good.
+
 # 1. Record the writers' replicas, then scale them to 0.
 kubectl -n "$NS" get deployment -o name | grep -E "^deployment.apps/$FULL-(backend|fi-collector|worker)" > writers.txt
 while read -r d; do echo "$d $(kubectl -n "$NS" get "$d" -o jsonpath='{.spec.replicas}')"; done < writers.txt > writer-replicas.txt
@@ -575,6 +586,8 @@ until phase=$(kubectl -n "$NS" get pod "$FULL-seal-reverse" -o jsonpath='{.statu
 kubectl -n "$NS" logs "pod/$FULL-seal-reverse"
 kubectl -n "$NS" delete pod "$FULL-seal-reverse"
 
+# Before step 3, work through the points from "Generated keys" to "Private files" below.
+
 # 3. Roll back, then bring back any writer the rollback left at 0.
 helm -n "$NS" rollback "$RELEASE" <REVISION> --wait --timeout 20m
 while read -r d n; do
@@ -594,6 +607,24 @@ migration `0044_orgapikey_seal_secret_key`, run step 2 again with the command
 with the operator environment its post-migrate reconciliation runs only the
 expand step.
 
+**Generated keys.** If the chart generates your keys, `helm rollback` to v1.68
+puts back that release's copy of `<release>-secrets`, which has no
+`FI_API_SECRET_PEPPER` and no `FI_COLLECTOR_ADMIN_TOKEN`, and the next upgrade
+generates new ones. Save both from the Secret before step 3 and pass them to
+that upgrade as `secrets.apiSecretPepper` and
+`secrets.extra.FI_COLLECTOR_ADMIN_TOKEN`. With a new token, whatever scrapes the
+collector gets 401 until you change it there. With a new pepper, an upgrade
+after a rollback without step 2 answers the API keys with 401 until its
+`<release>-post-upgrade` Job has finished; step 2 removes the old hashes.
+
+```sh
+# Move this file into your secret manager.
+(umask 077
+ for key in FI_API_SECRET_PEPPER FI_COLLECTOR_ADMIN_TOKEN; do
+   echo "$key=$(kubectl -n "$NS" get secret "$FULL-secrets" -o jsonpath="{.data.$key}" | base64 -d)"
+ done > rollback-keys.txt)
+```
+
 **Model Hub credentials.** This release writes Model Hub provider and BYOK keys,
 dataset secrets and custom model credentials as `enc::` Fernet ciphertext and
 its `<release>-post-upgrade` Job converts older ones. Earlier releases (v1.68.0
@@ -603,6 +634,49 @@ and `{name: "FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET", value: "false"}` added to
 its `env` list. It converts them back to the legacy encoding and prints one
 JSON line; continue only when `mode` is `reverse` and `skipped_undecryptable`
 is `0`. Running it again reports `reversed: 0`.
+
+**Voice calls.** Two Temporal workflows that hand out voice calls never finish
+by themselves, and v1.68 cannot continue one that this release has worked on:
+every voice simulation would then wait without an error. Going back to v1.68,
+let running voice simulations finish before step 1, and end both workflows
+after it. v1.68 starts new ones with its next call. An answer that a workflow is
+not found is fine. With bundled Temporal:
+
+```sh
+for id in call-dispatcher-singleton phone-number-dispatcher-singleton; do
+  kubectl -n "$NS" exec "statefulset/$FULL-temporal" -- temporal workflow terminate \
+    --address 127.0.0.1:7233 --namespace default --workflow-id "$id" --reason "rollback"
+done
+```
+
+With an external Temporal, run the same `temporal workflow terminate` commands
+against `temporal.external.address`. In both cases use the namespace in
+`temporal.namespace`.
+
+**Decision tree evaluators.** v1.68 does not know decision tree evaluators, or
+remote evaluators made through the API, and shows an error instead of its list
+of evaluators. Going back to v1.68, hide them after step 1. With bundled
+PostgreSQL (otherwise run the statement on your own server, in the application's
+database):
+
+```sh
+kubectl -n "$NS" exec -i "statefulset/$FULL-postgres" -- \
+  sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+UPDATE model_hub_evaltemplate SET visible_ui = false
+WHERE eval_type IN ('dag', 'remote') AND visible_ui AND NOT deleted
+RETURNING id;
+SQL
+```
+
+Keep the ids it prints. After the next upgrade, show these evaluators again with
+`UPDATE model_hub_evaltemplate SET visible_ui = true WHERE id IN ('<id>', ...);`.
+
+**Private files.** With bundled object storage, or with
+`objectStorage.privateBucket` set, v1.68 does not find the knowledge base files,
+agent source code, Falcon attachments and other private files saved since the
+upgrade: this release keeps them in the private bucket (`futureagi-private` with
+bundled storage), which v1.68 does not read. They are back after the next
+upgrade, so do not delete that bucket.
 
 ## Argo CD
 

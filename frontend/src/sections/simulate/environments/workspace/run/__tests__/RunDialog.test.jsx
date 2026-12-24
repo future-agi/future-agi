@@ -792,6 +792,26 @@ describe("RunDialog", () => {
     expect(screen.queryByTestId("rerun-fallback")).toBeNull();
   });
 
+  it("starts a re-run of a run that has versions once versioning is off, naming none", async () => {
+    const user = userEvent.setup();
+    const { onSubmit } = renderDialog({
+      env: { ...ENV, versioning: { enabled: false } },
+      initialPicks: { agent: "a3", environment: "e1", suite: "s2" },
+    });
+
+    expect(runButton()).toBeEnabled();
+    expect(runButton()).toHaveTextContent("Run");
+    await user.click(runButton());
+    expect(onSubmit).toHaveBeenCalledWith(
+      {},
+      ["k1", "k2"],
+      {},
+      null,
+      null,
+      undefined,
+    );
+  });
+
   it("falls back to the defaults for a re-run version no longer active", () => {
     renderDialog({ initialPicks: { environment: "e0", suite: "s2" } });
     expect(

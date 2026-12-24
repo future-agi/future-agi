@@ -297,7 +297,9 @@ const TracePhoneCard = React.memo(function TracePhoneCard({
           onChange={(bookmarked) => {
             const row = node?.data || data;
             if (!row || typeof node?.setData !== "function") return;
-            node.setData({ ...row, bookmarked });
+            // The row itself, not a copy: the kept page holds this object.
+            row.bookmarked = bookmarked;
+            node.setData(row);
           }}
           iconSize={14}
           sx={{ p: 0.25, flexShrink: 0 }}
@@ -745,6 +747,9 @@ const TraceGrid = React.forwardRef(
         }
         // A held read has already left the in-flight map; it is still active.
         if (inFlightPageLoads.current.size > 0 || hasHeldRequests()) return;
+        // A paused search keeps its checkpoint until the person continues it
+        // or reloads: a refresh would start it again from the newest trace.
+        if (isPassive && continuationNotice) return;
         refreshGrid(false);
       };
       // Independent freshness fallback when polling is off or TraceGrid is
@@ -754,6 +759,7 @@ const TraceGrid = React.forwardRef(
           !enabled ||
           !sourceConfirmed ||
           page > 1 ||
+          continuationNotice ||
           document.visibilityState !== "visible" ||
           inFlightPageLoads.current.size > 0 ||
           hasHeldRequests() ||
@@ -778,7 +784,14 @@ const TraceGrid = React.forwardRef(
           handleVisibilityRefresh,
         );
       };
-    }, [enabled, hasHeldRequests, page, refreshGrid, sourceConfirmed]);
+    }, [
+      continuationNotice,
+      enabled,
+      hasHeldRequests,
+      page,
+      refreshGrid,
+      sourceConfirmed,
+    ]);
 
     // Keep the explicit reset event aligned with query-bound invalidation: both
     // paths clear AG Grid, the mirrored store, and the local header state.

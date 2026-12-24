@@ -25,8 +25,7 @@ securityContext does:
 Then one Python and one JavaScript eval go through POST /execute. Each must
 answer its expected value, from inside a jail: the Python eval reads its own
 hostname (nsjail's UTS namespace names it NSJAIL) and whether /proc/self exists
-(each run gets an empty /proc); the JavaScript eval runs without ``require``
-(which is undefined inside ``new Function``) and checks ``process.pid === 1``
+(each run gets an empty /proc); the JavaScript eval checks ``process.pid === 1``
 (nsjail's PID namespace) and ``process.cwd() === "/tmp"``. With a token set the
 server never uses the fallback.
 

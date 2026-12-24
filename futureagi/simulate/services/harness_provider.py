@@ -2184,6 +2184,22 @@ def _public_prebuild_gate(gate: Mapping[str, Any] | None) -> dict[str, Any] | No
     }
 
 
+# Model keys v1.68.0 did not know: it only warned when an agent's code read one.
+_MODEL_KEYS_NEW_SINCE_1_68 = frozenset(
+    {
+        "CEREBRAS_API_KEY",
+        "DEEPSEEK_API_KEY",
+        "FIREWORKS_API_KEY",
+        "GOOGLE_GENERATIVE_AI_API_KEY",
+        "MOONSHOT_API_KEY",
+        "OPENROUTER_API_KEY",
+        "PERPLEXITY_API_KEY",
+        "TOGETHER_API_KEY",
+        "XAI_API_KEY",
+    }
+)
+
+
 def _merge_required_env_detectors(
     *,
     source_required: AbstractSet[str],
@@ -2365,6 +2381,15 @@ def _connector_credential_readiness(
             - file_aliases
             - family_aliases
         )
+        if provided & MODEL_PROVIDER_API_KEYS and not provided.intersection(candidates):
+            # Beside a given model key, newer ones only the code reads form no choice.
+            candidates = [
+                name
+                for name in candidates
+                if name not in _MODEL_KEYS_NEW_SINCE_1_68
+                or name in scan_choice_names
+                or name in safe_scan_required
+            ]
         if len(candidates) > 1:
             llm_options = candidates
             required_api_keys -= set(llm_options)
@@ -2379,6 +2404,15 @@ def _connector_credential_readiness(
         required_api_keys -= nullable_model - (
             scan_named if len(scan_named) == 1 else set()
         )
+    if not remote and provided & MODEL_PROVIDER_API_KEYS:
+        # With a model key given, one of these that only the code reads stays optional.
+        newer_model_keys = (
+            (required_api_keys & _MODEL_KEYS_NEW_SINCE_1_68)
+            - provided
+            - safe_scan_required
+        )
+        required_api_keys -= newer_model_keys
+        merged_gate_optional |= newer_model_keys
     other_choice_names = {name for grp in other_choice_groups for name in grp}
     optional_extra = (
         set()

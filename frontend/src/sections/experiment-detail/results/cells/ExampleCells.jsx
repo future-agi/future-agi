@@ -838,7 +838,7 @@ export const ExpectedCell = ({ data, context }) => {
       size="small"
       placement="top"
       arrow
-      title="This experiment has no Expected answers column. Choose one in Edit › Data, under Expected answers column."
+      title="This experiment has no Expected answers column. Choose one in Edit › Data, under Baseline or expected answers column."
     >
       <Box sx={{ minWidth: 0 }} data-testid="expected-no-column">
         <MutedText>No expected column · choose one in Edit › Data</MutedText>

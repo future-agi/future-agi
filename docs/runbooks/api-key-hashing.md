@@ -54,7 +54,7 @@ python manage.py seal_org_api_keys --status --check
 Earlier releases compare `secret_key = <plaintext>` directly and cannot authenticate `enc::` sealed rows. Before rolling back to an image that predates `accounts/0044_orgapikey_seal_secret_key`:
 
 1. Stop this release's writers (`backend`, workers, `fi-collector`).
-2. Restore plaintext `secret_key` values while `INTEGRATION_ENCRYPTION_KEY` is still available:
+2. Restore plaintext `secret_key` values while `INTEGRATION_ENCRYPTION_KEY` is still available. This also clears `secret_key_hash`, so the keys still work if the next upgrade starts with another `FI_API_SECRET_PEPPER`:
 
 ```bash
 python manage.py seal_org_api_keys --reverse

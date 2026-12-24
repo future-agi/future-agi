@@ -71,6 +71,157 @@ def post(log, secret="test-meter-hook"):
     )
 
 
+def settle(attempt, **ending):
+    """Verify the attempt's cleanup: from then on its requests are charged."""
+    from simulate.models import HostedHarnessAttempt
+
+    HostedHarnessAttempt.no_workspace_objects.filter(id=attempt.id).update(
+        cleanup_verified_at=timezone.now(), **ending
+    )
+
+
+FAILED = {"state": "failed", "terminal_stage": "failed"}
+PLATFORM_FAULT = {
+    **FAILED,
+    "failure_attribution": "platform_internal",
+    "terminal_failure": {"code": "sandbox_lost", "evidence_source": "platform"},
+}
+AGENT_FAILURE = {
+    **FAILED,
+    "failure_attribution": "user_actionable",
+    "terminal_failure": {"code": "agent_crashed", "evidence_source": "guest"},
+}
+
+
+@pytest.mark.parametrize("old_plan", [True, False], ids=["old-plan", "new-plan"])
+@pytest.mark.parametrize(
+    ("ending", "charged"),
+    [
+        pytest.param({"state": "completed", "terminal_stage": "completed"}, 1, id="ok"),
+        pytest.param(AGENT_FAILURE, 1, id="agent-failure"),
+        # Settled with no cause found: charged, as v1.68.0 did.
+        pytest.param(FAILED, 1, id="unattributed-failure"),
+        pytest.param(PLATFORM_FAULT, 0, id="platform-fault"),
+    ],
+)
+def test_an_attempt_is_charged_by_how_it_ended(
+    bound, django_capture_on_commit_callbacks, monkeypatch, old_plan, ending, charged
+):
+    """One event per request once the attempt is settled, and none for our own fault,
+    whether the request, a late one or a replay comes; each plan pays it once."""
+    from ee.cloud.billing import consumer
+
+    attempt, key, _, events, _ = bound
+    monkeypatch.setattr(consumer, "_org_uses_v2_first", lambda *_: not old_plan)
+
+    def sent():
+        return {event.event_id: event for event in events}
+
+    with django_capture_on_commit_callbacks(execute=True):
+        assert post(entry(key)).status_code == 200
+    harness_usage.replay_harness_usage(attempt, incremental=True)
+    meter.replay_requests()
+    assert events == [], "how it ends is not known yet"
+
+    settle(attempt, **ending)
+    harness_usage.replay_harness_usage(attempt)
+    assert len(sent()) == charged
+    with django_capture_on_commit_callbacks(execute=True):
+        assert post(entry(key, request_id="late-request")).status_code == 200
+    assert len(sent()) == 2 * charged
+    harness_usage.replay_harness_usage(attempt)
+    meter.replay_requests()
+    assert len(sent()) == 2 * charged
+
+    # Both plans book the credits sent: they carry the markup, so none is added.
+    [record] = HarnessAuthoringRequest.no_workspace_objects.first().report["records"]
+    booked = [
+        consumer._legacy_plan_credits(event.amount, event.event_type, event.properties)
+        if old_plan
+        else event.amount
+        for event in sent().values()
+    ]
+    assert booked == [pytest.approx(record["credits"])] * (2 * charged)
+    assert record["credits"] == pytest.approx(record["cost_usd"] * 100 * 1.2)
+    assert harness_usage.harness_consumption(attempt.job)["ai_credits"] == (
+        pytest.approx(sum(booked))
+    )
+
+
+def test_a_late_result_that_clears_our_fault_charges_the_attempt(
+    bound, django_capture_on_commit_callbacks
+):
+    attempt, key, _, events, _ = bound
+    with django_capture_on_commit_callbacks(execute=True):
+        assert post(entry(key)).status_code == 200
+    settle(attempt, **PLATFORM_FAULT)
+    meter.replay_requests(attempt_id=attempt.id)
+    request = HarnessAuthoringRequest.no_workspace_objects.get()
+    assert events == [] and request.billed_at is not None
+
+    settle(
+        attempt,
+        state="completed",
+        terminal_stage="completed",
+        failure_attribution=None,
+        terminal_failure=None,
+    )
+    meter.replay_requests(attempt_id=attempt.id)
+    [event] = events
+    assert event.amount > 0
+    # Resent until the usage log has it, like any other charge.
+    request.refresh_from_db()
+    assert request.billed_at is None
+
+
+def test_the_sweep_charges_a_settled_attempt_no_seal_reached(
+    bound, django_capture_on_commit_callbacks
+):
+    """Also one deleted since: its row must not stop the sweep for the others."""
+    attempt, key, _, events, _ = bound
+    with django_capture_on_commit_callbacks(execute=True):
+        assert post(entry(key)).status_code == 200
+    meter.sweep_meter()
+    assert events == []
+    settle(attempt, deleted=True)
+    meter.sweep_meter()
+    assert len(events) == 1
+
+
+def test_chat_in_an_attempts_sandbox_is_charged_with_the_attempt(
+    bound, django_capture_on_commit_callbacks
+):
+    """v1.68.0 billed that chat from the attempt's own ledger, or not at all when the
+    attempt ended through our fault."""
+    from simulate.services.hosted_harness_conversation import (
+        ensure_conversation,
+        issue_conversation_capability,
+    )
+
+    attempt, _, values, events, _ = bound
+    lease = issue_conversation_capability(
+        ensure_conversation(attempt.job),
+        endpoint_base_url="https://platform.example",
+        provider_ref="attempt-chat",
+        attempt=attempt,
+        ttl_seconds=60,
+    ).lease
+    meter.bind_authoring_key(attempt.job, values, attempt=attempt, lease=lease)
+    chat = HarnessAuthoringKey.no_workspace_objects.get(
+        scope=f"lease:{lease.id}:{lease.fence_hash}"
+    )
+    assert chat.billable
+    with django_capture_on_commit_callbacks(execute=True):
+        assert post(entry(chat)).status_code == 200
+    assert events == []
+    settle(attempt, **PLATFORM_FAULT)
+    meter.replay_requests(attempt_id=attempt.id)
+    assert events == []
+    settle(attempt, **AGENT_FAILURE)
+    meter.replay_requests(attempt_id=attempt.id)
+    assert len(events) == 1
+
+
 def test_key_is_persisted_encrypted_and_bound_only_to_execution(bound):
     attempt, key, values, _, client = bound
     # Only the authoring identity is set: the run phase's customer and judge keep
@@ -269,6 +420,7 @@ def test_guest_cannot_lower_charge_and_late_duplicate_is_idempotent(
     bound, django_capture_on_commit_callbacks
 ):
     attempt, key, _, events, _ = bound
+    settle(attempt)
     log = entry(key, metadata={"org_id": str(uuid4()), "job_id": str(uuid4())})
     with django_capture_on_commit_callbacks(execute=True):
         assert post(log).status_code == 200
@@ -378,6 +530,7 @@ def test_acknowledged_event_stops_replay(bound, django_capture_on_commit_callbac
     from ee.usage.models.usage import UsageEventLog
 
     attempt, key, _, events, _ = bound
+    settle(attempt)
     with django_capture_on_commit_callbacks(execute=True):
         assert post(entry(key)).status_code == 200
     event = events[0]
@@ -402,6 +555,7 @@ def test_meter_retry_after_emitter_outage(
     from ee.usage.services import emitter
 
     attempt, key, _, events, _ = bound
+    settle(attempt)
     monkeypatch.setattr(emitter, "emit", lambda event: None)
     with django_capture_on_commit_callbacks(execute=True):
         assert post(entry(key)).status_code == 200

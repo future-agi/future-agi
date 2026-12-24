@@ -292,7 +292,12 @@ def call_llm_raw(client, **create_kwargs) -> GatewayRawResult:
     try:
         cost_header = raw.headers.get("x-agentcc-cost") if raw.headers else None
         if cost_header:
+            from agentic_eval.core_evals.run_prompt.model_pricing import (
+                platform_model_cost,
+            )
+
             cost_usd = float(cost_header)
+            cost_usd = platform_model_cost(create_kwargs["model"], cost_usd)
     except (ValueError, TypeError, AttributeError):
         pass
     return GatewayRawResult(response=raw.parse(), cost_usd=cost_usd)

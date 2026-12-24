@@ -86,7 +86,7 @@ def billed(monkeypatch):
         return SimpleNamespace(allowed=True, error_code="", reason="")
 
     monkeypatch.setattr(
-        "tracer.ee_boundary.jev_credits_per_answer", lambda: CREDITS_PER_ANSWER
+        "tracer.ee_boundary.jev_credits_per_answer", lambda org_id: CREDITS_PER_ANSWER
     )
     monkeypatch.setattr("tracer.ee_boundary.check_usage", check_usage)
     return state
@@ -506,7 +506,7 @@ def test_a_credit_refusal_writes_and_starts_nothing(tone, billed, started):
 def test_billing_that_cannot_answer_refuses_and_writes_nothing(
     tone, billed, started, monkeypatch
 ):
-    def down():
+    def down(org_id):
         raise rescore.instant_run.CreditCheckUnavailable()
 
     monkeypatch.setattr(rescore.instant_run, "credits_per_answer", down)

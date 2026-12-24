@@ -10,7 +10,9 @@ def version_choice_config(template, version=None):
             "multi_choice": getattr(template, "multi_choice", False),
         }
     snapshot = getattr(version, "config_snapshot", None) or {}
-    scores = snapshot.get("choice_scores", getattr(version, "choice_scores", None))
+    # The version's own scores, as its result cells use them. The settings saved
+    # with an edit of one evaluation can hold an older copy.
+    scores = getattr(version, "choice_scores", None) or snapshot.get("choice_scores")
     result = {
         "choice_scores": scores,
         "choices": snapshot.get("choices") or list(scores or {}),

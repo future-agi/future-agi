@@ -84,7 +84,7 @@ def topics_on(_keep_service_state, settings, monkeypatch):
     """Topics and Instant eval licensed and on, unbilled, with no ClickHouse:
     a topic is counted in Postgres, and its rows are hashed and read here."""
     switch_on(settings, monkeypatch, "instant_eval")
-    monkeypatch.setattr(instant_eval_scale, "credits_per_answer", lambda: None)
+    monkeypatch.setattr(instant_eval_scale, "credits_per_answer", lambda org_id: None)
 
     def no_view_count(*args, **kwargs):
         raise AssertionError("A topic is never counted as a view.")

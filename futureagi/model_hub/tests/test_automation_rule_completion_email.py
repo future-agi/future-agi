@@ -49,3 +49,23 @@ def test_rule_completion_actor(name, trigger, expected, error_message):
         get_user.assert_not_called()
     else:
         get_user.assert_called_once_with(pk=triggered_by_user_id)
+
+
+@pytest.mark.unit
+def test_open_queue_leads_to_the_queue_page(settings):
+    settings.FRONTEND_BASE_URL = "https://app.example.com"
+    rule = MagicMock()
+    rule.queue.id = "11111111-2222-3333-4444-555555555555"
+    with (
+        patch(
+            "model_hub.utils.annotation_queue_helpers._rule_completion_recipients",
+            return_value=["manager@example.com"],
+        ),
+        patch("tfc.utils.email.email_helper") as email_helper,
+    ):
+        send_rule_completion_email(rule, {"added": 1})
+    # The web route is annotations/queues/:queueId under /dashboard.
+    assert email_helper.call_args.kwargs["template_data"]["queue_url"] == (
+        "https://app.example.com/dashboard/annotations/queues/"
+        "11111111-2222-3333-4444-555555555555"
+    )

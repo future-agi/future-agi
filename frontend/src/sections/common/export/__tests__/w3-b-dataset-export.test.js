@@ -140,8 +140,8 @@ describe("W3-6 B2 · dataset export model", () => {
     expect(generatedColumnsOf(COLUMNS).map((c) => c.id)).toEqual(["c6", "c7"]);
   });
 
-  it("JSON records group fields by role; CSV columns are flat with eval reasons", () => {
-    const { records, flat, flatRows } = datasetRecords({
+  it("JSON records group fields by role; Parquet and CSV columns are flat with eval reasons", () => {
+    const { records, flat, csvColumns, flatRows } = datasetRecords({
       columns: COLUMNS,
       rows: ROWS,
       splitNames: { S1: "smoke" },
@@ -184,8 +184,13 @@ describe("W3-6 B2 · dataset export model", () => {
       "customer_tier",
       "Draft reply (gpt-4o-mini)",
       "Correctness",
-      "Correctness reason",
+      "Correctness-reason",
       "row_metadata.ticket_id",
+    ]);
+    expect(csvColumns.map((c) => c.label)).toEqual([
+      ...COLUMNS.map((c) => c.name),
+      "row_metadata.ticket_id",
+      "splits",
     ]);
     expect(flatRows[1]["r:c7"]).toBe("Fine.");
     const off = datasetRecords({
@@ -195,6 +200,65 @@ describe("W3-6 B2 · dataset export model", () => {
     });
     expect(off.records[0].generated).toBeUndefined();
     expect(off.flat.map((c) => c.label)).not.toContain("Correctness");
+    expect(off.csvColumns.map((c) => c.label)).toEqual([
+      ...COLUMNS.slice(0, 5).map((c) => c.name),
+      "splits",
+    ]);
+  });
+
+  it("the CSV of a dataset without splits is the file the server download wrote", () => {
+    // `column_config` comes in the stored order (Dataset.column_order): a
+    // generated column can be first and a reason column far from its eval.
+    const text = (id, name) => ({
+      id,
+      name,
+      data_type: "text",
+      origin_type: "OTHERS",
+      role: null,
+    });
+    const columns = [
+      { ...text("p", "Reply"), origin_type: "run_prompt" },
+      text("a", "delta"),
+      {
+        ...text("e", "Tone"),
+        origin_type: "evaluation",
+        source_id: "m1",
+      },
+      text("b", "phone"),
+      {
+        ...text("er", "Tone-reason"),
+        origin_type: "evaluation_reason",
+        source_id: "m1",
+      },
+      // A reason column whose evaluation is not in the dataset.
+      {
+        ...text("or", "Old-reason"),
+        origin_type: "evaluation_reason",
+        source_id: "m9",
+      },
+    ];
+    const rows = [
+      {
+        row_id: "r1",
+        order: 0,
+        p: cell("- first point"),
+        a: cell("-0.5"),
+        e: cell("Failed", { value_infos: { reason: { text: "rude" } } }),
+        b: cell("+4915123456"),
+        er: cell("rude"),
+        or: cell("kept"),
+        row_meta: { split_ids: [], metadata: { ticket_id: "T-1" } },
+      },
+    ];
+    const built = datasetRecords({ columns, rows });
+    const file = datasetFile({ format: "csv", ...built, nameParts: ["x"] });
+    expect(file.data).toBe(
+      [
+        "Reply,delta,Tone,phone,Tone-reason,Old-reason",
+        "'- first point,-0.5,Failed,+4915123456,rude,kept",
+        "",
+      ].join("\r\n"),
+    );
   });
 
   it("finds the message columns from the roles, and says what a format needs", () => {

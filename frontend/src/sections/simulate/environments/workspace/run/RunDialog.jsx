@@ -177,8 +177,11 @@ export default function RunDialog({
   });
   const [splitTouched, setSplitTouched] = useState(false);
   // A re-run's versions: "checking" until their plan resolves, "fellBack" to the defaults when they can't run now.
+  // With versioning off there are none to check, though the run may carry the ones it had.
   const [rerun, setRerun] = useState(() =>
-    PICKABLE.some((piece) => initialPicks?.[piece]) ? "checking" : "done",
+    versioned && PICKABLE.some((piece) => initialPicks?.[piece])
+      ? "checking"
+      : "done",
   );
   // Only the re-run's agent version fell back; its other versions are kept.
   const [agentFellBack, setAgentFellBack] = useState(false);

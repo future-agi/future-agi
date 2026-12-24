@@ -2698,7 +2698,9 @@ def _run_eval_with_task_cost(run_eval, request, *, custom_eval_config):
         result = run_eval(request)
     record_eval_cost(
         billable_eval_cost(
-            getattr(result, "cost", None), getattr(result, "evaluator", None)
+            getattr(result, "cost", None),
+            getattr(result, "evaluator", None),
+            org_id=getattr(request, "organization_id", None),
         ),
         custom_eval_config_id=config_id,
         owner=owner,

@@ -169,34 +169,47 @@ function Wizard({ base, initialBundle = null }) {
       }),
     [settings, workspacePlan, existingMaxReplicas],
   );
-  const key = useRequestKey(bundle, settings, checks.env);
   const existing =
     (list.data || []).find((d) => d.name === settings.name) || null;
+  // EE replaces the stored tracing setting of a deployment with the one a
+  // create carries and keeps it when the create has none. A name typed here
+  // may belong to a deployment whose setting this form never read, so its own
+  // default is sent only for a new name, or once the person used the switch.
+  const [tracingTouched, setTracingTouched] = useHubDraftState(
+    "wizard.tracingTouched",
+    false,
+  );
+  // Fixed when the review opens: after a send whose answer was lost, the new
+  // deployment shows up in the list, and Deploy must repeat the same request.
+  const [reviewKeepsTracing, setReviewKeepsTracing] = useHubDraftState(
+    "wizard.keepsTracing",
+    false,
+  );
+  const keepsTracing =
+    step === 2
+      ? reviewKeepsTracing
+      : !base && Boolean(existing) && !tracingTouched;
+  const sent = useMemo(
+    () => (keepsTracing ? { ...settings, tracing: undefined } : settings),
+    [keepsTracing, settings],
+  );
+  const key = useRequestKey(bundle, sent, checks.env);
 
   const create = useDeploymentMutation(
     async (api) => {
-      const normalizedTracing = normalizeTracing(settings.tracing);
-      const tracingWithCapture =
-        typeof settings.tracing?.captureContent === "boolean"
-          ? {
-              ...normalizedTracing,
-              captureContent: settings.tracing.captureContent,
-            }
-          : normalizedTracing;
-      const observe = observeSettingOf(tracingWithCapture);
-      return api.create(
-        {
-          name: settings.name,
-          bundle,
-          env: checks.env,
-          secretRefs: settings.secretRefs,
-          studio: settings.studio,
-          scaling: normalizeScaling(settings.scaling),
-          observe,
-          tracing: tracingWithCapture,
-        },
-        { idempotencyKey: key },
-      );
+      const input = {
+        name: sent.name,
+        bundle,
+        env: checks.env,
+        secretRefs: sent.secretRefs,
+        studio: sent.studio,
+        scaling: normalizeScaling(sent.scaling),
+      };
+      if (sent.tracing) {
+        input.tracing = normalizeTracing(sent.tracing);
+        input.observe = observeSettingOf(input.tracing);
+      }
+      return api.create(input, { idempotencyKey: key });
     },
     {
       retry: retryIdempotent,
@@ -211,6 +224,7 @@ function Wizard({ base, initialBundle = null }) {
   );
 
   const togglePreflightTracing = (enabled) => {
+    setTracingTouched(true);
     setSettings((s) => {
       const current = normalizeTracing(s.tracing);
       const fallbackName = s.name ? `deploy-${s.name}` : current.projectName;
@@ -245,13 +259,22 @@ function Wizard({ base, initialBundle = null }) {
     }
   };
 
+  // Until the list was read, the page cannot tell a new name from one in use.
+  const nameChecked = Boolean(base || list.data);
   const canContinue =
-    step === 0 ? Boolean(bundle) : step === 1 ? checks.ok : false;
+    (step === 0 && Boolean(bundle)) ||
+    (step === 1 && checks.ok && nameChecked);
   // What Deploy would send, built only while "Show as code" is open; nothing
   // for a member, whom EE refuses a deploy (manageRole.js).
   const deployRequest = useCallback(
-    () => deploymentCreateRequest({ bundle, settings, checks }, { canManage }),
-    [bundle, settings, checks, canManage],
+    () =>
+      nameChecked
+        ? deploymentCreateRequest(
+            { bundle, settings: sent, checks },
+            { canManage },
+          )
+        : null,
+    [bundle, sent, checks, canManage, nameChecked],
   );
 
   return (
@@ -281,21 +304,31 @@ function Wizard({ base, initialBundle = null }) {
           </>
         )}
         {step === 1 && (
-          <SettingsStep
-            value={settings}
-            checks={checks}
-            plan={workspacePlan}
-            grandfatheredMaxReplicas={existingMaxReplicas}
-            nameLocked={Boolean(base)}
-            existing={existing}
-            onChange={(next) => {
-              if (next.scaling !== settings.scaling) {
-                scalingTouchedRef.current = true;
-              }
-              setSettings(next);
-              create.reset();
-            }}
-          />
+          <>
+            <SettingsStep
+              value={settings}
+              checks={checks}
+              plan={workspacePlan}
+              grandfatheredMaxReplicas={existingMaxReplicas}
+              nameLocked={Boolean(base)}
+              existing={existing}
+              keepsTracing={keepsTracing}
+              onChange={(next) => {
+                if (next.scaling !== settings.scaling) {
+                  scalingTouchedRef.current = true;
+                }
+                if (next.tracing !== settings.tracing) setTracingTouched(true);
+                setSettings(next);
+                create.reset();
+              }}
+            />
+            {!nameChecked && list.error && (
+              <DeploymentErrorState
+                error={list.error}
+                onRetry={() => list.refetch()}
+              />
+            )}
+          </>
         )}
         {step === 2 &&
           (tracked ? (
@@ -312,7 +345,7 @@ function Wizard({ base, initialBundle = null }) {
             <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
               <DeployReview
                 bundle={bundle}
-                settings={settings}
+                settings={sent}
                 env={checks.env}
               />
               <CreateError error={create.error} />
@@ -335,7 +368,10 @@ function Wizard({ base, initialBundle = null }) {
               color="primary"
               size="small"
               disabled={!canContinue}
-              onClick={() => setStep(step + 1)}
+              onClick={() => {
+                if (step === 1) setReviewKeepsTracing(keepsTracing);
+                setStep(step + 1);
+              }}
               data-testid="wizard-continue"
             >
               Continue

@@ -105,7 +105,7 @@ def _topics_billing():
     return billing
 
 
-def _ask_per_1k() -> float | None:
+def _ask_per_1k(organization) -> float | None:
     """Credits for 1,000 answers in Ask, or None where it isn't billed."""
     try:
         from tracer.services.instant_eval_run import (
@@ -115,7 +115,7 @@ def _ask_per_1k() -> float | None:
     except ImportError:
         return None
     try:
-        rate = credits_per_answer()
+        rate = credits_per_answer(organization.pk)
     except CreditCheckUnavailable:
         return None
     return round(rate * 1000) if rate is not None else None
@@ -132,7 +132,7 @@ def _reports_per_1k(project) -> float | None:
     sample = insight_views.DEFAULT_SAMPLE
     sizing = insight_views._sizing("sessions", project)
     cost = insights_billing.run_cost(sample, **sizing)
-    credits = insights_billing.credits(cost)
+    credits = insights_billing.credits(cost, project.organization_id)
     return round(credits * 1000 / sample) if credits > 0 else None
 
 
@@ -173,9 +173,10 @@ def pricing(organization, project) -> dict:
             "billed": True,
             "per_1k": {
                 "topics": {
-                    model: billing.price_per_1k(model) for model in READING_MODELS
+                    model: billing.price_per_1k(model, organization.pk)
+                    for model in READING_MODELS
                 },
-                "ask": _ask_per_1k(),
+                "ask": _ask_per_1k(organization),
                 "reports": _reports_per_1k(project),
             },
             "week_estimate": {

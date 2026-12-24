@@ -288,13 +288,26 @@ class CredentialValidationTests(unittest.TestCase):
                 self.assertEqual(check_credential_values({name: "value"}), [])
 
 
-def test_stored_credential_alias_allows_newly_reserved_and_rejects_preexisting():
+def test_stored_credential_alias_allows_newly_reserved_and_rejects_runner_names():
     from simulate.credential_validation import (
         check_credential_values,
         is_valid_stored_credential_alias,
     )
 
-    for legacy in ("SSH_KEY", "DOCKER_CONFIG", "GIT_SSH_COMMAND"):
+    for legacy in (
+        "SSH_KEY",
+        "DOCKER_CONFIG",
+        "GIT_SSH_COMMAND",
+        "LD_PRELOAD",
+        "NODE_OPTIONS",
+        "BASH_ENV",
+        "PYTHONHOME",
+        "TMPDIR",
+        "SHELL",
+        "USER",
+        "PWD",
+        "VIRTUAL_ENV",
+    ):
         assert is_valid_stored_credential_alias(legacy) is True
         assert check_credential_values({legacy: "val"}, allow_legacy_stored=True) == []
         assert check_credential_values({legacy: "val"}) != []
@@ -305,15 +318,6 @@ def test_stored_credential_alias_allows_newly_reserved_and_rejects_preexisting()
         "HARNESS_PLATFORM_API_KEY",
         "SIMULATOR_TOKEN",
         "ALK_MODE",
-        "LD_PRELOAD",
-        "NODE_OPTIONS",
-        "BASH_ENV",
-        "PYTHONHOME",
-        "TMPDIR",
-        "SHELL",
-        "USER",
-        "PWD",
-        "VIRTUAL_ENV",
         "1BAD",
         "BAD-NAME",
         "",
@@ -345,7 +349,7 @@ def test_prefix_precedence_for_proxy_names_and_build_question_alignment():
         assert is_reserved_environment_name(denied) is True
 
 
-def test_decode_credential_file_allows_newly_reserved_and_refuses_preexisting():
+def test_decode_credential_file_allows_newly_reserved_and_refuses_runner_names():
     import pytest
 
     from simulate.services.harness_credentials import (
@@ -357,7 +361,7 @@ def test_decode_credential_file_allows_newly_reserved_and_refuses_preexisting():
     encoded_legacy = encode_credential_file("SSH_KEY", b"secret-bytes")
     assert decode_credential_file(encoded_legacy) == ("SSH_KEY", b"secret-bytes")
 
-    for forbidden in ("LD_PRELOAD", "NODE_OPTIONS", "PATH"):
+    for forbidden in ("PATH", "ALK_MODE", "SIMULATOR_TOKEN"):
         encoded_bad = encode_credential_file(forbidden, b"secret-bytes")
         with pytest.raises(HostedHarnessError) as exc_info:
             decode_credential_file(encoded_bad)
@@ -376,19 +380,34 @@ def test_serializer_allows_newly_reserved_only_for_adaptation_or_composition():
         "purpose": "target_provider",
     }
 
-    with pytest.raises(serializers.ValidationError):
-        HarnessAgentSerializer(context={}).validate_secret_refs({"SSH_KEY": ref})
+    stored = {"SSH_KEY": ref, "NODE_OPTIONS": ref}
+    for name in stored:
+        with pytest.raises(serializers.ValidationError):
+            HarnessAgentSerializer(context={}).validate_secret_refs({name: ref})
 
     for ctx in ({"adaptation": True}, {"composition": True}):
-        result = HarnessAgentSerializer(context=ctx).validate_secret_refs(
-            {"SSH_KEY": ref}
-        )
-        assert result == {"SSH_KEY": ref}
-        for forbidden in ("LD_PRELOAD", "NODE_OPTIONS"):
+        result = HarnessAgentSerializer(context=ctx).validate_secret_refs(stored)
+        assert result == stored
+        for forbidden in ("PATH", "ALK_MODE"):
             with pytest.raises(serializers.ValidationError):
                 HarnessAgentSerializer(context=ctx).validate_secret_refs(
                     {forbidden: ref}
                 )
+
+
+def test_adaptation_takes_a_stored_node_options_and_new_input_does_not():
+    from simulate.serializers.harness_job import HarnessJobCreateSerializer
+
+    def errors(context):
+        serializer = HarnessJobCreateSerializer(
+            data={"credential_values": {"NODE_OPTIONS": "--max-old-space-size=4096"}},
+            context=context,
+        )
+        assert not serializer.is_valid()
+        return serializer.errors
+
+    assert "credential_values" not in errors({"adaptation": True})
+    assert "NODE_OPTIONS" in str(errors({})["credential_values"])
 
 
 def test_staged_credential_files_enforces_strict_reserved_check():

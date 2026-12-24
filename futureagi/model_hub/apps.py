@@ -103,6 +103,9 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         # --fix repairs key metadata; the report form (without it) is admitted
         # by _agentcc_check_key_org_report_only.
         "agentcc_check_key_org",
+        # Registers (--add) or revokes the public keys that sign the Console's
+        # model calls; _console_run_signer_keys_read_only admits the list.
+        "agentcc_console_run_signer_keys",
         # Steps the release notes and guides tell an operator to run by hand.
         "agentcc_mcp_migrate_secrets",
         "agentcc_siem_deliver",
@@ -357,6 +360,15 @@ def _agentcc_check_key_org_report_only(options: list[str]) -> bool:
     )
 
 
+def _console_run_signer_keys_read_only(options: list[str]) -> bool:
+    """Permit listing the keys (no option) and the help text.
+
+    Closed forms only: ``--add``, ``--revoke``, their argparse abbreviations and
+    unknown future flags stay blocked unless authorized as an operator mutation.
+    """
+    return options in ([], ["-h"], ["--help"])
+
+
 def _seal_org_api_keys_read_only(options: list[str]) -> bool:
     """Permit read-only ``seal_org_api_keys --status`` / ``--dry-run`` / ``--check`` inspections."""
     read_only_flags = {"--status", "--dry-run", "--check"}
@@ -482,6 +494,11 @@ def guarded_management_command(argv: list[str]) -> str | None:
         return None
     if command == "agentcc_check_key_org" and _agentcc_check_key_org_report_only(
         argv[argv.index(command) + 1 :]
+    ):
+        return None
+    if (
+        command == "agentcc_console_run_signer_keys"
+        and _console_run_signer_keys_read_only(argv[argv.index(command) + 1 :])
     ):
         return None
     if command == "seal_org_api_keys" and _seal_org_api_keys_read_only(

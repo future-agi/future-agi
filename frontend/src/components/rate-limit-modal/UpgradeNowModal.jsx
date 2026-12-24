@@ -472,9 +472,7 @@ const PricingDialog = ({ open, onClose, title, description }) => {
                   <PlanCard
                     {...planData[PLAN_TYPES?.PRO]}
                     price={businessMonthlyPrice}
-                    features={formatFeatures(
-                      data?.[PLAN_TYPES?.PRO]?.features,
-                    )}
+                    features={formatFeatures(data?.[PLAN_TYPES?.PRO]?.features)}
                     currentPlan={currentPlan}
                     plan={PLAN_TYPES?.PRO}
                     redirectToPlan={redirectToPlan}

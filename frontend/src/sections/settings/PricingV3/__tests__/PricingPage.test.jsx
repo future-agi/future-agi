@@ -504,8 +504,22 @@ describe("PricingPage", () => {
     mockGet.mockResolvedValue({
       data: {
         result: {
-          ...MOCK_PLANS_RESPONSE.data.result,
-          current_plan: "boost",
+          current_plan: "business",
+          plan_v2: "business",
+          billing_interval: "monthly",
+          tiers: [
+            { key: "developer", display_name: "Developer", is_current: false },
+            { key: "business", display_name: "Business", is_current: true },
+          ],
+          addons: [
+            {
+              key: "security_pack",
+              display_name: "Security Pack",
+              platform_fee_monthly: 250,
+              is_current: true,
+              features: { eligible_plans: ["business"] },
+            },
+          ],
         },
       },
     });
@@ -1344,6 +1358,46 @@ describe("PricingPage", () => {
       },
     );
 
+    it.each([
+      ["boost", "Boost"],
+      ["scale", "Scale"],
+      ["enterprise", "Enterprise"],
+    ])(
+      "sends a %s organization that wants Developer to the removal of its add-on",
+      async (plan, name) => {
+        // The server previews no plan change while an old add-on is active.
+        mockPost.mockImplementation((url) =>
+          url === "/usage/v2/plan/preview/"
+            ? Promise.reject({
+                statusCode: 400,
+                result: `Your ${name} add-on cannot be changed to another plan directly.`,
+              })
+            : Promise.resolve({
+                data: { result: { plan, action: "cancel_scheduled" } },
+              }),
+        );
+        await renderPlans(oldPlanReply(plan));
+
+        fireEvent.click(
+          screen.getByRole("button", { name: "Switch to Developer" }),
+        );
+        expect(await screen.findByText(`Remove ${name}?`)).toBeInTheDocument();
+        expect(
+          screen.getByTestId("addon-remove-timing-notice"),
+        ).toHaveTextContent(
+          "until the end of the current billing period. You then move to Pay-as-you-go and can switch to Developer",
+        );
+        fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+
+        await waitFor(() =>
+          expect(mockPost).toHaveBeenCalledWith("/usage/v2/remove-addon/", {
+            plan,
+          }),
+        );
+        expect(mockPost).toHaveBeenCalledTimes(1);
+      },
+    );
+
     it("does not tell a cancelled old Enterprise add-on that it ends on Developer", async () => {
       await renderPlans(
         oldPlanReply("enterprise", {
@@ -1351,7 +1405,9 @@ describe("PricingPage", () => {
           cancel_at: "2027-01-01T00:00:00+00:00",
         }),
       );
-      expect(screen.queryByTestId("plan-ending-notice")).not.toBeInTheDocument();
+      expect(
+        screen.queryByTestId("plan-ending-notice"),
+      ).not.toBeInTheDocument();
       expect(
         screen.getByRole("button", { name: "Reinstate add-on" }),
       ).toBeInTheDocument();
@@ -1469,7 +1525,9 @@ describe("PricingPage", () => {
       });
       const enqueueSnackbar = await renderPlans(newPlanReply("business"));
 
-      fireEvent.click(screen.getByRole("button", { name: "Add Security Pack" }));
+      fireEvent.click(
+        screen.getByRole("button", { name: "Add Security Pack" }),
+      );
       fireEvent.click(
         await screen.findByRole("button", { name: "Add for $250.00/mo" }),
       );
@@ -1493,7 +1551,9 @@ describe("PricingPage", () => {
       });
       const enqueueSnackbar = await renderPlans(newPlanReply("business"));
 
-      fireEvent.click(screen.getByRole("button", { name: "Add Security Pack" }));
+      fireEvent.click(
+        screen.getByRole("button", { name: "Add Security Pack" }),
+      );
       fireEvent.click(
         await screen.findByRole("button", { name: "Add for $250.00/mo" }),
       );
@@ -1515,7 +1575,9 @@ describe("PricingPage", () => {
       });
       const enqueueSnackbar = await renderPlans(newPlanReply("business"));
 
-      fireEvent.click(screen.getByRole("button", { name: "Add Security Pack" }));
+      fireEvent.click(
+        screen.getByRole("button", { name: "Add Security Pack" }),
+      );
       fireEvent.click(
         await screen.findByRole("button", { name: "Add for $250.00/mo" }),
       );

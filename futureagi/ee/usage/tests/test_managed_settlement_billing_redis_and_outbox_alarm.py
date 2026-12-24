@@ -250,21 +250,38 @@ def test_check_i11_allows_small_fresh_in_flight_outbox_without_false_alarm() -> 
 
 
 @pytest.mark.unit
-@override_settings(
-    AGENTCC_BILLING_REDIS_URL="",
-    AGENTCC_BILLING_REDIS_REQUIRED=False,
-    REDIS_URL="redis://localhost:6379/0",
+@pytest.mark.parametrize(
+    "cloud_deployment, levels",
+    [
+        # Cloud: the setting is missing by mistake, an error on every run.
+        ("US", ["error", "error", "error"]),
+        ("eu", ["error", "error", "error"]),
+        # Self-hosted: one Redis on purpose, one warning per process.
+        ("", ["warning"]),
+        ("false", ["warning"]),
+    ],
 )
-def test_billing_redis_url_falls_back_with_error_log_during_rollout() -> None:
-    with capture_logs() as logs:
-        url = ms.billing_redis_url()
+def test_billing_redis_url_reports_the_shared_fallback(
+    monkeypatch, cloud_deployment, levels
+) -> None:
+    monkeypatch.setattr(ms, "_shared_fallback_warned", False)
+    with (
+        override_settings(
+            AGENTCC_BILLING_REDIS_URL="",
+            AGENTCC_BILLING_REDIS_REQUIRED=False,
+            CLOUD_DEPLOYMENT=cloud_deployment,
+            REDIS_URL="redis://localhost:6379/0",
+        ),
+        capture_logs() as logs,
+    ):
+        urls = {ms.billing_redis_url() for _ in range(3)}
 
-    assert url == "redis://localhost:6379/0"
-    assert any(
-        r["event"] == "managed_settlement_billing_redis_unconfigured_fallback"
-        and r["log_level"] == "error"
+    assert urls == {"redis://localhost:6379/0"}
+    assert [
+        r["log_level"]
         for r in logs
-    )
+        if r["event"] == "managed_settlement_billing_redis_unconfigured_fallback"
+    ] == levels
 
 
 @pytest.mark.unit

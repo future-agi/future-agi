@@ -19,6 +19,7 @@ import { enqueueSnackbar } from "src/components/snackbar";
 import { importWithRecovery } from "src/utils/chunkRecovery";
 import useFalconStore from "../store/useFalconStore";
 import { captureFalconRequest } from "../store/falconRequestGuard";
+import { skillIcon } from "../helpers/skillIcon";
 import { useFalconContext } from "../hooks/useFalconContext";
 import {
   checkStreamStatus,
@@ -383,7 +384,7 @@ export default function FalconAIHeader({ onClose, mode = "sidebar" }) {
           >
             <ListItemIcon sx={{ minWidth: 28 }}>
               <Iconify
-                icon={skill.icon || "solar:star-linear"}
+                icon={skillIcon(skill.icon, "solar:star-linear")}
                 width={14}
                 sx={{ color: "text.secondary" }}
               />

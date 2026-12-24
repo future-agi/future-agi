@@ -49,6 +49,7 @@ from agentic_eval.core.llm.provider_keys import (
 from agentic_eval.core.utils.functions import download_image_to_base64
 from agentic_eval.core.utils.model_config import ModelConfigs
 from agentic_eval.core_evals.fi_utils.token_count_helper import calculate_total_cost
+from agentic_eval.core_evals.run_prompt.model_pricing import platform_price_instant
 from model_hub.utils.azure_endpoints import normalize_azure_custom_model_config
 from model_hub.utils.custom_model_credentials import (
     API_KEY_REQUIRED,
@@ -1344,7 +1345,8 @@ class LLM:
     def _update_cost(self, response: Any = None, model_name: str | None = None) -> None:
         """
         Update cost statistics with the call just counted: its usage is priced
-        once, at the rates in force now and at the model it ran on, and added.
+        once, at the rates in force now (or those PLATFORM_AI_PRICES_AT holds)
+        and at the model it ran on, and added.
         The running usage is never priced again, so earlier calls keep their
         own rates and models. Each pricing rounds to six decimals, so a sum of
         calls can differ in its last decimals from one pricing of the total.
@@ -1361,7 +1363,9 @@ class LLM:
         if self._cost_is_unknown():
             return
         effective_model = model_name or self.model_name
-        catalog = calculate_total_cost(effective_model, added)
+        catalog = calculate_total_cost(
+            effective_model, added, at=platform_price_instant()
+        )
 
         if catalog.get("pricing_source") not in ("default", "unknown"):
             self._add_cost(catalog)

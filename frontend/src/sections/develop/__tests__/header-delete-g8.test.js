@@ -32,7 +32,7 @@ describe("header Delete handoff", () => {
     const c = deleteConfirmCopy([row]);
     expect(c.title).toBe('Delete "Golden"?');
     expect(c.body).toBe(
-      "3 experiments on this dataset will be deleted too. You can undo for 10 seconds.",
+      "3 experiments on this dataset will be deleted too. You can undo for a few seconds.",
     );
     expect(c.blocked).toBe(false);
     expect(c.typedConfirm).toBeUndefined();

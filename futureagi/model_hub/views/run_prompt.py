@@ -3552,13 +3552,21 @@ class LiteLLMModelListView(APIView):
             workspace_id=getattr(workspace, "id", None),
         )
 
+        # The rows the model manager lists and runs in this workspace: its own
+        # and the organization's rows saved without a workspace.
+        custom_models = (
+            CustomAIModel.no_workspace_objects.filter(
+                Q(workspace=workspace) | Q(workspace__isnull=True)
+            )
+            if workspace is not None
+            else CustomAIModel.objects.all()
+        )
         valid_providers.update(
-            CustomAIModel.objects.filter(organization=organization).values_list(
+            custom_models.filter(organization=organization).values_list(
                 "provider", flat=True
             )
         )
 
-        workspace = getattr(request, "workspace", None)
         workspace_id = getattr(workspace, "id", None)
 
         from model_hub.services.gateway_provider_keys import (

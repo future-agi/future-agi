@@ -20,7 +20,6 @@ import {
   ObservationLevelsCell,
 } from "./index";
 import { useNavigationHandlers } from "./useNavigationHandlers";
-import { OBSERVE_LIST_REFRESH_EVENT } from "../../observeEvents";
 
 const CustomTraceRenderer = (params) => {
   const navigate = useNavigate();
@@ -143,18 +142,19 @@ const CustomTraceRenderer = (params) => {
         canEditTags={params.context?.canEditTags}
         // This grid is AG-Grid server-side, not React Query, so the popover's
         // cache invalidation can't refresh it. The trace and span grids (the
-        // ones that name their entityType) keep the pages they have read;
-        // this event makes them forget those and read again.
-        onTagsUpdated={() => {
+        // ones that name their entityType) keep the pages they have read, and
+        // reading them again would put the reader back on page 1. Change the
+        // row itself instead, not a copy: the kept page holds the same object,
+        // so the saved tags are still there when the reader comes back to it.
+        onTagsUpdated={(savedTags) => {
           if (!params.context?.entityType) {
             params.api?.refreshServerSide?.();
             return;
           }
-          window.dispatchEvent(
-            new CustomEvent(OBSERVE_LIST_REFRESH_EVENT, {
-              detail: { manual: true },
-            }),
-          );
+          const row = params.node?.data;
+          if (!row) return;
+          row.tags = savedTags;
+          params.node.setData(row);
         }}
       />
     );

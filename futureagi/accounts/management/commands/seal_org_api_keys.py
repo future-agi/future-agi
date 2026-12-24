@@ -274,13 +274,23 @@ def run_backfill(
 def run_reverse(
     *, batch_size: int = DEFAULT_BATCH_SIZE, using: str = DEFAULT_DB_ALIAS
 ) -> dict[str, Any]:
-    """Unseal ``enc::`` OrgApiKey secrets back to plaintext before downgrade."""
+    """Unseal ``enc::`` OrgApiKey secrets back to plaintext before downgrade.
+
+    The hash goes too. A row with a hash is only ever checked against it, and
+    ``helm rollback`` to a chart without ``FI_API_SECRET_PEPPER`` deletes the
+    pepper it was made with: the next upgrade would refuse every key until its
+    post-rollout step. Without a hash, both versions accept the plaintext.
+    """
     if batch_size < 1:
         raise ValueError("batch_size must be at least 1")
 
     unsealed = 0
     undecryptable = 0
     conn = connections[using]
+    # The columns are already gone when migration 0044 was reversed first.
+    has_hash = seal_columns_present(using=using)
+    fields = ["pk", "_raw_secret_key"] + (["secret_key_hash"] if has_hash else [])
+    clear_hash = ", secret_key_hash = NULL" if has_hash else ""
     after = None
     while True:
         with transaction.atomic(using=using):
@@ -289,24 +299,28 @@ def run_reverse(
                 qs = qs.select_for_update()
             rows = list(
                 (qs.filter(pk__gt=after) if after is not None else qs).values_list(
-                    "pk", "_raw_secret_key"
+                    *fields
                 )[:batch_size]
             )
             if not rows:
                 break
-            for pk, raw_secret in rows:
-                if not raw_secret or not is_encrypted_secret(raw_secret):
+            for pk, raw_secret, *stored_hash in rows:
+                if not raw_secret:
                     continue
-                plain = decrypt_secret_key(raw_secret)
+                sealed = is_encrypted_secret(raw_secret)
+                if not sealed and not any(stored_hash):
+                    continue
+                plain = decrypt_secret_key(raw_secret) if sealed else raw_secret
                 if plain is None:
                     undecryptable += 1
                     continue
                 with conn.cursor() as cursor:
                     cursor.execute(
-                        "UPDATE accounts_orgapikey SET secret_key = %s WHERE id = %s",
+                        f"UPDATE accounts_orgapikey SET secret_key = %s{clear_hash} WHERE id = %s",
                         [plain, pk],
                     )
-                unsealed += 1
+                if sealed:
+                    unsealed += 1
             after = rows[-1][0]
 
     return {

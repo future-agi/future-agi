@@ -15,10 +15,12 @@ from model_hub.serializers.eval_runner import (
 from model_hub.serializers.eval_runner import (
     TestEvalTemplateSerializer as EvalTemplateTestSerializer,
 )
+from model_hub.services.experiment_run_writes import _digest
 from model_hub.services.http_evaluation_fence import (
     fence_http_evaluation_write,
     http_evaluation_write,
 )
+from model_hub.services.results_catalog import pinned_choice_scores
 from model_hub.utils.eval_version_choices import version_choice_config
 from model_hub.utils.evaluation_connections import evaluation_connection_budget
 from model_hub.views.eval_runner import (
@@ -132,15 +134,18 @@ class TestEvalRunnerHelpersAndHttpCells:
     @pytest.mark.parametrize(
         ("template_scores", "expected"),
         [
-            # "Bad" was removed and "Fair" added since the binding was saved.
+            # "Good" got another score, "Bad" was removed and "Fair" added since
+            # the binding was saved with a copy of the evaluator's scores.
             (
                 {"Good": 1.0, "Fair": 0.5, "Poor": 0.0},
-                {"Good": 0.9, "Fair": 0.5, "Poor": 0.0},
+                {"Good": 1.0, "Fair": 0.5, "Poor": 0.0},
             ),
+            # A choice without a score of its own takes the binding's.
+            ({"Fair": 0.5}, {"Fair": 0.5, "Good": 0.9}),
             (None, {"Good": 0.9}),
         ],
     )
-    def test_binding_scores_replace_only_the_evaluators_own_choices(
+    def test_the_evaluators_own_scores_beat_the_bindings_copy(
         self, template_scores, expected
     ):
         runner = EvaluationRunner.__new__(EvaluationRunner)
@@ -154,6 +159,125 @@ class TestEvalRunnerHelpersAndHttpCells:
         )
 
         assert runner._effective_choice_scores() == expected
+
+    def test_a_changed_choice_score_is_the_same_in_the_run_and_the_cell(self):
+        runner = EvaluationRunner.__new__(EvaluationRunner)
+        runner._get_effective_eval_config = lambda: {}
+        runner._saved_choice_version = lambda: None
+        # Saved with the evaluation before "OK" went from 0.5 to 0.7.
+        runner._runtime_config = {"run_config": {"choice_scores": {"OK": 0.5}}}
+        runner.eval_template = SimpleNamespace(
+            choice_scores={"Good": 1.0, "OK": 0.7},
+            choices=["Good", "OK"],
+            multi_choice=False,
+        )
+
+        answer = {"output": "choices", "data": "OK"}
+        cell = runner.format_output(answer, row=SimpleNamespace())
+
+        assert cell == {"score": 0.7, "choice": "OK"}
+        assert runner._effective_choice_scores()["OK"] == 0.7
+
+    @pytest.mark.parametrize(
+        ("saved_scores", "expected"),
+        [
+            # "Good" got another score and "Bad" was removed since the binding
+            # was saved, whatever their scores in it.
+            ({"Good": 0.9, "Bad": 0}, {"Good": 1, "Fair": 0.5, "Poor": 0}),
+            ({"Good": "x", "Bad": "x"}, {"Good": 1, "Fair": 0.5, "Poor": 0}),
+            # A choice without a score of its own takes the binding's.
+            ({"Unsure": 0.2}, {"Good": 1, "Fair": 0.5, "Poor": 0, "Unsure": 0.2}),
+            ({"Unsure": "x"}, None),
+        ],
+    )
+    def test_results_page_lists_only_the_evaluators_own_choices(
+        self, saved_scores, expected
+    ):
+        pin = {
+            "choice_scores": {"Good": 1, "Fair": 0.5, "Poor": 0},
+            "config_snapshot": {"choices": ["Good", "Fair", "Poor", "Unsure"]},
+            "binding_config": {"choice_scores": saved_scores},
+        }
+
+        assert pinned_choice_scores(pin) == expected
+
+    @pytest.mark.parametrize("explicit_pin", [True, False])
+    def test_results_page_lists_the_scores_the_run_used(self, explicit_pin):
+        """Scores saved with a dataset's evaluation can be an old copy, also in
+        the settings of the version it pins: the version's own scores count."""
+        own = {"Good": 1.0, "Bad": 0.0}
+        edited = {"Good": 0.9, "Bad": 0.0}
+        template = SimpleNamespace(
+            choice_scores=own, choices=["Good", "Bad"], multi_choice=False
+        )
+        version = SimpleNamespace(
+            pk=uuid.uuid4(),
+            config_snapshot={"choice_scores": edited},
+            choice_scores=own,
+            multi_choice=False,
+        )
+        metric = SimpleNamespace(
+            config={"run_config": {"choice_scores": edited}},
+            template=template,
+            pinned_version=version,
+        )
+        runner = EvaluationRunner.__new__(EvaluationRunner)
+        runner._get_effective_eval_config = lambda: {}
+        runner._saved_choice_version = lambda: version if explicit_pin else None
+        runner.user_eval_metric = metric
+        runner.eval_template = template
+        # What a recorded run of an experiment keeps of its evaluator.
+        pin = {
+            "evaluator_version_id": str(version.pk),
+            "choice_scores": own,
+            "binding_config": {"sha256": _digest(metric.config)},
+            "explicit_pin": explicit_pin,
+        }
+
+        assert runner._effective_choice_scores() == own
+        assert pinned_choice_scores(pin, metric) == own
+
+    def test_a_decision_models_own_scores_are_recorded(self, monkeypatch):
+        """A decision model scores its answer with the map saved with the
+        evaluation: the recorded score is the one in the result cell."""
+        monkeypatch.setattr(
+            "model_hub.views.eval_runner.read_evaluation_column_types",
+            lambda *_args, **_kwargs: {},
+        )
+        own = {"Good": 1.0, "OK": 0.5}
+        config = {"run_config": {"model": "jev-latest", "choice_scores": own}}
+        judge = SimpleNamespace(
+            _choice_scores=own,
+            format_result=lambda response, _template: {
+                "score": own[response["data"]],
+                "choice": response["data"],
+            },
+        )
+        runner = EvaluationRunner.__new__(EvaluationRunner)
+        runner.experiment_dataset = runner.optimize = None
+        runner.user_eval_metric = SimpleNamespace(config=config)
+        runner.eval_template = SimpleNamespace(
+            choice_scores={"Good": 1.0, "OK": 0.7},
+            choices=["Good", "OK"],
+            multi_choice=False,
+        )
+        runner._get_effective_eval_config = lambda: {}
+        runner._saved_choice_version = lambda: None
+        runner.update_config_list_values = lambda *_args: {}
+        runner._handle_api_call = lambda *_args: None
+        runner._run_evaluation = lambda *_args: (None, None, None, None, judge, None)
+        runner._format_response = lambda *_args, **_kwargs: {"data": "OK"}
+        runner._emit_cell_usage = lambda *_args: None
+        runner._error_localizer_enabled = lambda **_kwargs: False
+
+        _, status, cell = runner._process_eval_result(
+            SimpleNamespace(id="row", dataset_id="dataset"), {}
+        )
+
+        assert (status, cell) == ("pass", {"score": 0.5, "choice": "OK"})
+        assert runner._effective_choice_scores() == own
+        pin = {"choice_scores": {"Good": 1.0, "OK": 0.7}, "binding_config": config}
+        assert pinned_choice_scores(pin) == own
 
     def test_error_localizer_enabled_honors_selected_row_override(self):
         runner = EvaluationRunner.__new__(EvaluationRunner)

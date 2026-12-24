@@ -84,8 +84,8 @@ class CreditCheckUnavailable(Exception):
     503 rather than letting it start, and bill, unchecked."""
 
 
-def credits_per_answer() -> float | None:
-    """What Jev charges for one answer, in credits, or None where Instant
+def credits_per_answer(org_id=None) -> float | None:
+    """What one answer costs ``org_id``'s plan, in credits, or None where Instant
     eval isn't billed (off Cloud, or without ee). Every credit figure and
     credit check follows from it. A request reads it once and hands it on.
     On Cloud a billing config that fails to load raises
@@ -93,7 +93,7 @@ def credits_per_answer() -> float | None:
     from tracer.ee_boundary import jev_credits_per_answer
 
     try:
-        return jev_credits_per_answer()
+        return jev_credits_per_answer(org_id)
     except Exception as exc:
         logger.warning("instant_eval_billing_unavailable", exc_info=True)
         raise CreditCheckUnavailable() from exc
@@ -609,4 +609,5 @@ def prewarm_summary(task_id) -> None:
     if run is None:
         return
     view, questions = _view(task, run, {"tz": run.last_tz or "UTC"})
-    compute_summary(task, run, view, questions, credits_per_answer())
+    price = credits_per_answer(task.project.organization_id)
+    compute_summary(task, run, view, questions, price)

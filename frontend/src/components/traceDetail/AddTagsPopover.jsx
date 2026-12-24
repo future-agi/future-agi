@@ -77,16 +77,16 @@ const AddTagsPopover = ({
         if (refused.length === results.length) throw refused[0].reason;
         return { total: results.length, failed: refused.length };
       }
-      if (targetSpanId) {
-        await patchSpan(targetSpanId, newTags);
-      } else {
-        await patchTrace(targetTraceId, newTags);
-      }
-      return { total: 1, failed: 0 };
+      const saved = targetSpanId
+        ? await patchSpan(targetSpanId, newTags)
+        : await patchTrace(targetTraceId, newTags);
+      // The server may change the tags it stores (it scrubs personal data).
+      const savedTags = saved?.data?.result?.tags ?? newTags;
+      return { total: 1, failed: 0, savedTags };
     },
     // The counts come from the save itself: the selection may already be
     // cleared when a save ends after the popover was closed.
-    onSuccess: ({ total, failed }) => {
+    onSuccess: ({ total, failed, savedTags }) => {
       if (failed > 0) {
         enqueueSnackbar(
           `Tags applied to ${total - failed} of ${total} items. ${failed} could not be tagged.`,
@@ -101,7 +101,7 @@ const AddTagsPopover = ({
       // Refreshes the trace-detail drawer. The LLM tracing grid is AG-Grid
       // server-side (not React Query), so it relies on onSuccess instead.
       queryClient.invalidateQueries({ queryKey: ["trace-detail"] });
-      onSuccess?.();
+      onSuccess?.(savedTags);
     },
     onError: () => {
       if (!isBulk) setTags(normalizeTags(seedTags));

@@ -57,7 +57,7 @@ def billed(monkeypatch):
     module = types.ModuleType("ee.agenthub.topics.billing")
     prices = {"fast": 2.0, "balanced": 6.0, "thorough": 12.0}
     module.applies = lambda organization: True
-    module.price_per_1k = lambda model: prices[model]
+    module.price_per_1k = lambda model, org_id: prices[model]
     module.model_reads = lambda project, since: 43000
     module.credits_summary = lambda organization, project: {
         "per_1k_sessions": 2.0,
@@ -69,7 +69,7 @@ def billed(monkeypatch):
         "billed": True,
     }
     monkeypatch.setattr(org_views, "_topics_billing", lambda: module)
-    monkeypatch.setattr(org_views, "_ask_per_1k", lambda: 59)
+    monkeypatch.setattr(org_views, "_ask_per_1k", lambda organization: 59)
     monkeypatch.setattr(org_views, "_reports_per_1k", lambda project: 1000)
     return module
 

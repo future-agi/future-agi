@@ -3,9 +3,7 @@ import { createTheme, ThemeProvider } from "@mui/material/styles";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, render, screen, userEvent, waitFor } from "src/utils/test-utils";
 import { palette } from "src/theme/palette";
-import {
-  setSkillTracesOverride,
-} from "src/sections/skills/runtime/skillTracesFlag";
+import { setSkillTracesOverride } from "src/sections/skills/runtime/skillTracesFlag";
 
 const {
   getMock,
@@ -164,6 +162,7 @@ import { paintedGridRowSignature } from "../useCursorGridPagination";
 import {
   OBSERVE_LIST_REFRESH_EVENT,
   OBSERVE_PAGE_CHANGED_EVENT,
+  resetPassiveListRefreshThrottle,
 } from "../../observeEvents";
 
 const listResponse = ({
@@ -1467,6 +1466,80 @@ describe.each([
       rowCount: 1,
     });
     expect(resumedRound.api.refreshServerSide).not.toHaveBeenCalled();
+  });
+
+  it("keeps a paused search's checkpoint through idle, focus and tab-return refreshes", async () => {
+    Array.from({ length: 13 }, (_, index) =>
+      listResponse({
+        hasMore: true,
+        nextCursor: `checkpoint-${index}`,
+        lowerBound: true,
+      }),
+    ).forEach((response) => getMock.mockResolvedValueOnce(response));
+    getMock.mockResolvedValueOnce(listResponse({ rows: [row] }));
+
+    renderGrid(kind);
+    await waitFor(() => expect(gridState.props).not.toBeNull());
+    const pausedRound = makeParams();
+    await getRows(pausedRound);
+    expect(
+      screen.getByRole("button", { name: "Continue search" }),
+    ).toBeInTheDocument();
+
+    // The 5 s gap between passive refreshes must not be what stops them here.
+    resetPassiveListRefreshThrottle();
+    act(() => {
+      ["interval", "focus", "visibility"].forEach((reason) =>
+        window.dispatchEvent(
+          new CustomEvent(OBSERVE_LIST_REFRESH_EVENT, {
+            detail: { passive: true, target: "trace", reason },
+          }),
+        ),
+      );
+    });
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+
+    expect(pausedRound.api.refreshServerSide).not.toHaveBeenCalled();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Continue search" }),
+    );
+    expect(pausedRound.api.retryServerSideLoads).toHaveBeenCalledOnce();
+    await getRows(makeParams());
+    expect(getMock.mock.calls[13][1].params).toEqual(
+      expect.objectContaining({ cursor: "checkpoint-12" }),
+    );
+  });
+
+  it("starts a paused search over on an explicit reload", async () => {
+    Array.from({ length: 13 }, (_, index) =>
+      listResponse({
+        hasMore: true,
+        nextCursor: `checkpoint-${index}`,
+        lowerBound: true,
+      }),
+    ).forEach((response) => getMock.mockResolvedValueOnce(response));
+    getMock.mockResolvedValueOnce(listResponse({ rows: [row] }));
+
+    renderGrid(kind);
+    await waitFor(() => expect(gridState.props).not.toBeNull());
+    const pausedRound = makeParams();
+    await getRows(pausedRound);
+
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent(OBSERVE_LIST_REFRESH_EVENT, {
+          detail: { manual: true },
+        }),
+      );
+    });
+
+    expect(pausedRound.api.refreshServerSide).toHaveBeenCalledWith({
+      purge: false,
+    });
+    await getRows(makeParams());
+    expect(getMock.mock.calls[13][1].params).not.toHaveProperty("cursor");
   });
 
   it("retries the first page once as numbered against a strict legacy API", async () => {

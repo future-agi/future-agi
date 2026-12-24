@@ -33,6 +33,7 @@ import {
   discoverConnectorTools,
 } from "../hooks/useFalconAPI";
 import useFalconStore from "../store/useFalconStore";
+import { skillIcon } from "../helpers/skillIcon";
 import ToolsSkeleton from "./ToolsSkeleton";
 import ConnectorDetailError from "./ConnectorDetailError";
 import GatewayServerDetail, { isGatewayServer } from "./GatewayServerDetail";
@@ -366,7 +367,10 @@ function SkillsListPanel({
               }}
             >
               <ListItemIcon sx={{ minWidth: 26, color: "inherit" }}>
-                <Iconify icon={skill.icon || "solar:star-linear"} width={14} />
+                <Iconify
+                  icon={skillIcon(skill.icon, "solar:star-linear")}
+                  width={14}
+                />
               </ListItemIcon>
               <ListItemText
                 primary={
@@ -1085,7 +1089,10 @@ function SkillDetailPanel({
               color: "primary.main",
             }}
           >
-            <Iconify icon={skill.icon || "solar:star-linear"} width={18} />
+            <Iconify
+              icon={skillIcon(skill.icon, "solar:star-linear")}
+              width={18}
+            />
           </Box>
           <Box>
             <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>

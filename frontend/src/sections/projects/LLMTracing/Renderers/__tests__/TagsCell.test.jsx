@@ -26,7 +26,7 @@ vi.mock("src/components/traceDetail/AddTagsPopover", () => ({
       <button
         type="button"
         data-testid="popover-saved"
-        onClick={() => onSuccess?.()}
+        onClick={() => onSuccess?.(["production", "stored"])}
       >
         saved
       </button>
@@ -189,7 +189,7 @@ describe("TagsCell", () => {
     expect(popover).toHaveAttribute("data-trace-id", "");
   });
 
-  it("refreshes the grid via onTagsUpdated when the popover closes (not on open)", async () => {
+  it("reports the saved tags via onTagsUpdated once the popover closes, and nothing when none were saved", async () => {
     const user = userEvent.setup();
     const onTagsUpdated = vi.fn();
     const { container } = render(
@@ -200,20 +200,28 @@ describe("TagsCell", () => {
       />,
     );
 
+    // Opened and closed without a change.
     await user.click(container.firstChild);
-    // The server-side grid is refreshed on close, not per save — refreshing
-    // mid-edit would rebuild the row and snap the still-open popover shut.
+    await user.click(screen.getByTestId("popover-close"));
     expect(onTagsUpdated).not.toHaveBeenCalled();
 
-    // A save while the popover is open waits for the close.
+    // A save while the popover is open waits for the close: updating the row
+    // mid-edit would rebuild it and snap the still-open popover shut.
+    await user.click(container.firstChild);
     await user.click(screen.getByTestId("popover-saved"));
     expect(onTagsUpdated).not.toHaveBeenCalled();
 
     await user.click(screen.getByTestId("popover-close"));
     expect(onTagsUpdated).toHaveBeenCalledTimes(1);
+    expect(onTagsUpdated).toHaveBeenLastCalledWith(["production", "stored"]);
 
-    // A save that ends after the close was not in that read: read once more.
+    // A save that ends after the close is reported by itself.
     await user.click(screen.getByTestId("popover-saved"));
+    expect(onTagsUpdated).toHaveBeenCalledTimes(2);
+
+    // Already reported: the next close without a change reports nothing.
+    await user.click(container.firstChild);
+    await user.click(screen.getByTestId("popover-close"));
     expect(onTagsUpdated).toHaveBeenCalledTimes(2);
   });
 

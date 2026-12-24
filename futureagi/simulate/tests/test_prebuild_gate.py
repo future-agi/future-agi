@@ -7,6 +7,8 @@ import tarfile
 import zipfile
 from unittest.mock import patch
 
+import pytest
+
 from simulate.services import prebuild_gate
 from simulate.services.hosted_harness_gateway import detect_source_prebuild_gate
 from simulate.services.prebuild_gate import (
@@ -926,3 +928,96 @@ def test_zip_skips_committed_venv_symlink_without_blocking(tmp_path):
     assert err is None
     assert stats is not None
     assert stats["total_files"] == 1
+
+
+_AGENT_FILES = {
+    "main.py": "from openai import OpenAI\n\nif __name__ == '__main__':\n    OpenAI()\n",
+    "requirements.txt": "openai\n",
+}
+
+
+def _archive(kind: str, files: dict[str, str]) -> bytes:
+    if kind == "zip":
+        return _zip_bytes({name: text.encode() for name, text in files.items()})
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        for name, text in files.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(text.encode())
+            tar.addfile(info, io.BytesIO(text.encode()))
+    return buf.getvalue()
+
+
+def _codes(gate) -> list[str]:
+    return [block["code"] for block in gate["blocks"]]
+
+
+@pytest.mark.parametrize("kind", ["tar", "zip"])
+@pytest.mark.parametrize("root", ["source/", ""])
+@pytest.mark.parametrize(
+    ("chosen", "plain"),
+    [
+        ("target", "agent"),
+        ("dist", "agent"),
+        ("build/agent", "pkg/agent"),
+        ("lib/site-packages", "lib/agent"),
+    ],
+)
+def test_a_chosen_subfolder_is_read_whatever_it_is_called(kind, root, chosen, plain):
+    def gate_for(folder):
+        files = {f"{root}{folder}/{name}": text for name, text in _AGENT_FILES.items()}
+        files[f"{root}{folder}/node_modules/pkg/index.js"] = "module.exports = 1\n"
+        files[f"{root}node_modules/pkg/index.js"] = "module.exports = 1\n"
+        return evaluate_prebuild_gate(_archive(kind, files), subfolder=folder)
+
+    gate = gate_for(chosen)
+    expected = gate_for(plain)
+
+    assert gate["archive_inspected"] is True
+    assert gate["source_stats"]["total_files"] == len(_AGENT_FILES)
+    assert gate["source_stats"]["code_or_config_files"] == len(_AGENT_FILES)
+    assert (gate["verdict"], _codes(gate)) == (expected["verdict"], _codes(expected))
+
+
+@pytest.mark.parametrize("kind", ["tar", "zip"])
+@pytest.mark.parametrize("root", ["source/", ""])
+@pytest.mark.parametrize(
+    ("folder", "subfolder"),
+    [("target", ""), ("lib/site-packages", ""), ("agent/target", "agent")],
+)
+def test_source_only_in_a_set_aside_folder_is_left_to_the_sandbox(
+    kind, root, folder, subfolder
+):
+    files = {f"{root}{folder}/{name}": text for name, text in _AGENT_FILES.items()}
+
+    gate = evaluate_prebuild_gate(_archive(kind, files), subfolder=subfolder)
+
+    assert gate["blocks"] == []
+    assert gate["archive_inspected"] is False
+    assert gate["should_start_sandbox"] is True
+
+
+@pytest.mark.parametrize("kind", ["tar", "zip"])
+@pytest.mark.parametrize(
+    "path",
+    [
+        "source/node_modules/pkg/index.js",
+        "source/venv/lib/site-packages/pkg/tool.py",
+        "source/target/logo.png",
+    ],
+)
+def test_a_source_without_own_code_stays_empty(kind, path):
+    gate = evaluate_prebuild_gate(_archive(kind, {path: "x\n"}))
+
+    assert _codes(gate) == ["empty_source"]
+
+
+@pytest.mark.parametrize("kind", ["tar", "zip"])
+def test_installed_packages_beside_the_agent_are_not_counted(kind):
+    files = {f"source/{name}": text for name, text in _AGENT_FILES.items()}
+    files["source/env/lib/python3.11/site-packages/pkg/tool.py"] = "x = 1\n"
+
+    gate = evaluate_prebuild_gate(_archive(kind, files))
+
+    assert gate["archive_inspected"] is True
+    assert gate["source_stats"]["total_files"] == len(_AGENT_FILES)

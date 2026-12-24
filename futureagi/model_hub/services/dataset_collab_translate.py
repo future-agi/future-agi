@@ -153,6 +153,7 @@ def translation_model(dataset):
     """First usable built-in chat model, in workspace catalog order."""
     from agentic_eval.core_evals.run_prompt.litellm_models import LiteLLMModelManager
     from model_hub.models.custom_models import CustomAIModel
+    from model_hub.services.gateway_provider_keys import get_gateway_provider_names
     from model_hub.services.model_route import managed_model_names
 
     workspace = workspace_for(dataset)
@@ -172,25 +173,38 @@ def translation_model(dataset):
         organization=dataset.organization, workspace=workspace, models=models
     )
 
+    # The catalog has thousands of models and each lookup reads the database, so
+    # only the providers with a saved key are asked, and each of them once.
+    with_key = LiteLLMModelManager.get_available_providers(
+        dataset.organization_id, workspace_id=workspace.id
+    ) | get_gateway_provider_names(dataset.organization_id, workspace_id=workspace.id)
+    usable: dict[tuple[Any, bool], bool] = {}
+
     def _has_stored_credential(item: dict[str, Any]) -> bool:
-        providers = item.get("providers") or [None]
-        item_manager = LiteLLMModelManager(model_name=item["model_name"])
-        for provider in providers:
+        name, provider = item["model_name"], item.get("providers")
+        # An OpenRouter key also runs another provider's "vendor/model".
+        through_openrouter = "openrouter" in with_key and "/" in name
+        if provider not in with_key and not through_openrouter:
+            return False
+        kind = (provider, through_openrouter)
+        if kind not in usable:
             try:
-                lookup = item_manager.stored_credential_lookup(
-                    dataset.organization_id, workspace.id, provider=provider
+                usable[kind] = (
+                    LiteLLMModelManager(model_name=name)
+                    .stored_credential_lookup(
+                        dataset.organization_id, workspace.id, provider=provider
+                    )
+                    .found
                 )
             except Exception as exc:  # noqa: BLE001
                 logging.getLogger(__name__).debug(
                     "Stored credential lookup failed for %s (%s): %s",
-                    item["model_name"],
+                    name,
                     provider,
                     exc,
                 )
-                continue
-            if lookup.found:
-                return True
-        return False
+                usable[kind] = False
+        return usable[kind]
 
     return next(
         (

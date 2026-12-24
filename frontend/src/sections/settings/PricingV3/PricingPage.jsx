@@ -1528,6 +1528,12 @@ export default function PricingPage() {
       return;
     }
     if (plan === "free" || plan === "developer") {
+      // An old add-on is removed first: the server previews no plan change
+      // for it.
+      if (legacyAddonKey) {
+        handleRemoveAddon(legacyAddonKey);
+        return;
+      }
       setDowngradeOpen(true);
       fetchPlanPreview("developer", "monthly");
       return;
@@ -1563,9 +1569,7 @@ export default function PricingPage() {
     if (!canConfirmPreview) return;
     // The plan decides what ends. An active V2 add-on is not the plan, and
     // leaving the plan must never turn into removing the add-on.
-    if (legacyAddonKey) {
-      removeMutation.mutate(legacyAddonKey);
-    } else if (planKey !== "free" && planKey !== "developer") {
+    if (planKey !== "free" && planKey !== "developer") {
       downgradeMutation.mutate();
     }
     setDowngradeOpen(false);
@@ -2753,7 +2757,11 @@ export default function PricingPage() {
                   ? `Removing Security Pack turns off ${joinWithAnd(
                       securityPackFeatureLabels(dialogAddon, data?.pricing_v2),
                     )} immediately. Unused time is prorated on your next invoice.`
-                  : "Your add-on will remain active until the end of the current billing period"}
+                  : `Your add-on will remain active until the end of the current billing period${
+                      LEGACY_ADDON_KEYS.includes(addonDialog.plan)
+                        ? ". You then move to Pay-as-you-go and can switch to Developer or a new plan from there."
+                        : ""
+                    }`}
               </Typography>
             </Box>
           )}
@@ -2792,7 +2800,7 @@ export default function PricingPage() {
           });
         }}
         onConfirm={handleDowngradeConfirm}
-        isLoading={removeMutation.isPending || downgradeMutation.isPending}
+        isLoading={downgradeMutation.isPending}
         preview={previewState.data}
         previewLoading={previewState.loading}
         previewError={previewState.error}

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import inspect
 import uuid
 from types import SimpleNamespace
@@ -10,7 +11,11 @@ from unittest.mock import MagicMock, patch
 import pytest
 import requests
 
-from model_hub.views.develop_dataset import DatatypeConverter, UpdateCellValueView
+from model_hub.views.develop_dataset import (
+    AddDataRowsView,
+    DatatypeConverter,
+    UpdateCellValueView,
+)
 from simulate.services.alk_simulate_ingestion import (
     _CONTENT_TYPE_BY_EXT,
     _extension_from_filename,
@@ -167,6 +172,57 @@ def test_upload_audio_to_s3_duration_uses_own_storage_read_with_org_id():
     mock_http_dl.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    ("arguments", "counted"),
+    [({}, [("observe_add", 9)]), ({"count_storage": False}, [])],
+    ids=["file-import", "edited-in-the-table"],
+)
+def test_stored_audio_counts_as_storage_unless_the_caller_says_no(arguments, counted):
+    pytest.importorskip("ee.usage.services.emitter")
+    decoder = MagicMock()
+    decoder.open.return_value = MagicMock(duration=2_000_000)
+
+    with (
+        patch.object(storage, "av", decoder),
+        patch.object(storage, "detect_audio_format", return_value="mp3"),
+        patch.object(storage, "get_storage_client") as client,
+        patch.object(storage, "ensure_bucket"),
+        patch("ee.usage.services.emitter.emit") as emit,
+    ):
+        _url, duration = storage.upload_audio_to_s3_duration(
+            base64.b64encode(b"ID3-audio").decode(),
+            object_key="audio/clip.mp3",
+            org_id=str(uuid.uuid4()),
+            **arguments,
+        )
+
+    assert duration == 2.0
+    client.return_value.put_object.assert_called_once()
+    sent = [call.args[0] for call in emit.call_args_list]
+    assert [(event.event_type, event.amount) for event in sent] == counted
+
+
+def test_add_rows_reads_audio_as_the_dataset_org_and_does_not_count_it():
+    org_id = uuid.uuid4()
+    column = SimpleNamespace(name="clip", data_type="audio")
+
+    with patch(
+        "model_hub.views.develop_dataset.upload_audio_to_s3_duration",
+        return_value=("https://storage.example/audio/clip.mp3", 1.5),
+    ) as mock_upload:
+        [(_column, value, _infos, metadata)] = AddDataRowsView._prepare_row_cells(
+            SimpleNamespace(organization_id=org_id),
+            str(uuid.uuid4()),
+            [column],
+            {"cells": [{"column_name": "clip", "value": "data:audio/mp3;base64,QQ=="}]},
+        )
+
+    assert value == "https://storage.example/audio/clip.mp3"
+    assert metadata == {"audio_duration_seconds": 1.5}
+    assert mock_upload.call_args.kwargs["org_id"] == org_id
+    assert mock_upload.call_args.kwargs["count_storage"] is False
+
+
 def test_datatype_converter_audio_passes_dataset_org_for_null_dataset_cell():
     dataset_id = uuid.uuid4()
     org_id = uuid.uuid4()
@@ -192,6 +248,7 @@ def test_datatype_converter_audio_passes_dataset_org_for_null_dataset_cell():
     assert audio_url == legacy_cell.value
     assert meta == {}
     assert mock_upload.call_args.kwargs["org_id"] == org_id
+    assert mock_upload.call_args.kwargs["count_storage"] is False
 
 
 def test_update_cell_value_view_passes_verified_dataset_org_for_null_dataset_cell():
@@ -260,6 +317,7 @@ def test_update_cell_value_view_passes_verified_dataset_org_for_null_dataset_cel
 
     assert response.status_code == 200
     assert mock_upload.call_args.kwargs["org_id"] == org_id
+    assert mock_upload.call_args.kwargs["count_storage"] is False
 
 
 # ---------------------------------------------------------------------------

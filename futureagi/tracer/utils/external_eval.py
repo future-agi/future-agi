@@ -531,19 +531,17 @@ def _send_langfuse_eval_result(config: ExternalEvalConfig, value, reason: str):
     creds = config.get_decrypted_credentials() or {}
     host = creds.get("langfuse_host")
     allow_private = validate_langfuse_host(host, allow_unresolvable=True)
-    proxied = {}
-    proxy = model_endpoint_proxy(host)
+    mounts: dict[str, httpx.HTTPTransport] | None = None
+    proxy = model_endpoint_proxy(str(host))
     if proxy is not None:
         # The operator's proxy connects and looks the name up itself, so an
         # install that refuses private hosts must resolve the name here first.
         validate_langfuse_host(host, allow_unresolvable=allow_private)
-        proxied["mounts"] = {
-            host: httpx.HTTPTransport(verify=tls_verify(), proxy=proxy)
-        }
+        mounts = {str(host): httpx.HTTPTransport(verify=tls_verify(), proxy=proxy)}
     http_client = pinned_client(
         allow_private=allow_private,
         follow_redirects=False,
-        **proxied,
+        mounts=mounts,
     )
     try:
         langfuse = Langfuse(

@@ -1,10 +1,12 @@
 import React from "react";
 import PropTypes from "prop-types";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { CAPABILITIES_QUERY_KEY } from "src/hooks/useCapabilities";
+import { capabilitiesAnswer } from "src/sections/omega/shell/__tests__/rollout-answer";
 import axios, { endpoints } from "src/utils/axios";
 
 import DeploymentNewPage from "../DeploymentNewPage";
@@ -34,11 +36,14 @@ PlanProbe.propTypes = {
   overridePlan: PropTypes.string,
 };
 
-function renderWithQuery(ui) {
+function renderWithQuery(ui, { displayMode = "cloud" } = {}) {
   const client = new QueryClient({
     defaultOptions: {
       queries: { retry: false, gcTime: 0 },
     },
+  });
+  client.setQueryData(CAPABILITIES_QUERY_KEY, {
+    data: capabilitiesAnswer({ displayMode }),
   });
   function Wrapper({ children }) {
     return (
@@ -181,6 +186,7 @@ describe("useDeploymentPlan fail-safe resolution", () => {
     renderDeployments(<DeploymentNewPage />, {
       api: fakeApi({ list: vi.fn(async () => []) }),
       route: "/dashboard/deployments/new",
+      displayMode: "cloud",
     });
 
     await userEvent.click(await screen.findByTestId("sample-use"));
@@ -203,5 +209,54 @@ describe("useDeploymentPlan fail-safe resolution", () => {
       "max",
       "10",
     );
+  });
+});
+
+describe("useDeploymentPlan on a self-hosted installation, which has no plans", () => {
+  it.each(["oss", "oss_locked", "enterprise"])(
+    "applies no Cloud plan and asks for none in %s mode",
+    async (displayMode) => {
+      axiosGet.mockRejectedValue(new Error("no such route"));
+
+      renderWithQuery(<PlanProbe />, { displayMode });
+      await waitFor(() =>
+        expect(screen.getByTestId("resolved-plan")).toHaveTextContent(
+          "self_hosted",
+        ),
+      );
+      expect(axiosGet).not.toHaveBeenCalled();
+    },
+  );
+
+  it("opens the wizard at 5 replicas, accepts 10 and refuses more than the engine's 16", async () => {
+    axiosGet.mockResolvedValue({
+      data: { status: true, result: { projects: [] } },
+    });
+
+    renderDeployments(<DeploymentNewPage />, {
+      api: fakeApi({ list: vi.fn(async () => []) }),
+      route: "/dashboard/deployments/new",
+    });
+
+    await userEvent.click(await screen.findByTestId("sample-use"));
+    await screen.findByTestId("bundle-summary");
+    await userEvent.click(screen.getByTestId("wizard-continue"));
+
+    const max = () => screen.getByTestId("scaling-max-replicas");
+    expect(max()).toHaveValue(5);
+    expect(max()).toHaveAttribute("max", "16");
+    expect(
+      screen.getByText(
+        "Up to 16 replicas. The deployment engine on this installation may set a lower limit.",
+      ),
+    ).toBeInTheDocument();
+
+    fireEvent.change(max(), { target: { value: "10" } });
+    expect(max()).toHaveValue(10);
+    expect(screen.getByTestId("wizard-continue")).toBeEnabled();
+
+    fireEvent.change(max(), { target: { value: "17" } });
+    expect(screen.getByText("At most 16 replicas.")).toBeInTheDocument();
+    expect(screen.getByTestId("wizard-continue")).toBeDisabled();
   });
 });

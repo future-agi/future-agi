@@ -296,6 +296,59 @@ describe("deleting a dataset that has experiments", () => {
   });
 });
 
+// The delete is sent only when the Undo window ends. A tab closed before that
+// would never send it, so the browser asks first.
+describe("closing the tab while a delete waits", () => {
+  const leavingAsks = () => {
+    const event = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  const confirmDelete = (row) => {
+    fireEvent.click(screen.getByLabelText(row.name));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Delete 1", exact: true }),
+    );
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Delete",
+        exact: true,
+      }),
+    );
+  };
+
+  it("asks until the server has answered, and not before a delete", async () => {
+    let answer;
+    h.delete.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    mount();
+    expect(leavingAsks()).toBe(false);
+
+    confirmDelete(UNUSED_DATASET);
+    expect(leavingAsks()).toBe(true);
+
+    await act(async () => h.finishUndo(false));
+    expect(h.delete).toHaveBeenCalledTimes(1);
+    expect(leavingAsks()).toBe(true);
+
+    await act(async () => answer({ data: { status: true } }));
+    expect(leavingAsks()).toBe(false);
+  });
+
+  it("stops asking after Undo", async () => {
+    mount();
+    confirmDelete(UNUSED_DATASET);
+    expect(leavingAsks()).toBe(true);
+
+    await act(async () => h.finishUndo(true));
+    expect(leavingAsks()).toBe(false);
+    expect(h.delete).not.toHaveBeenCalled();
+  });
+});
+
 describe("dataset list delete failure handling", () => {
   it("keeps the dataset in the list when the server fails", async () => {
     h.delete.mockRejectedValueOnce(

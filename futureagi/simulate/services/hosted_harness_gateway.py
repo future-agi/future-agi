@@ -2615,7 +2615,6 @@ _SOURCE_SCAN_SKIP_DIRS = (
     "/.next/",
     "/.nuxt/",
     "/__pycache__/",
-    "/target/",
     "/.tox/",
     "/.pytest_cache/",
     "/.mypy_cache/",

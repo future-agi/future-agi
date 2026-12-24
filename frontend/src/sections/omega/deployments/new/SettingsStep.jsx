@@ -169,6 +169,7 @@ export default function SettingsStep({
   grandfatheredMaxReplicas,
   nameLocked,
   existing,
+  keepsTracing = false,
   onChange,
 }) {
   const workspacePlan = useDeploymentPlan(plan);
@@ -271,6 +272,13 @@ export default function SettingsStep({
         problems={checks.tracingProblems}
         onChange={(tracing) => set({ tracing })}
       />
+      {keepsTracing && (
+        <Alert severity="info" data-testid="tracing-kept-note">
+          {value.name} already exists and keeps the tracing setting it has now,
+          whatever the switch above shows. Once you use the switch, your choice
+          replaces that setting; on also records inputs and outputs.
+        </Alert>
+      )}
       <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
         <FormControlLabel
           control={
@@ -328,5 +336,7 @@ SettingsStep.propTypes = {
   grandfatheredMaxReplicas: PropTypes.number,
   nameLocked: PropTypes.bool,
   existing: PropTypes.object,
+  /** The request leaves the deployment's stored tracing setting alone. */
+  keepsTracing: PropTypes.bool,
   onChange: PropTypes.func.isRequired,
 };

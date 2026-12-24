@@ -28,6 +28,7 @@ import { DataTable, DataTablePagination } from "src/components/data-table";
 import EmptyLayout from "src/components/EmptyLayout/EmptyLayout";
 import { QUICKSTART_DATASET } from "src/components/empty-state/quickstarts";
 import { useAuthContext } from "src/auth/hooks";
+import { useBeforeUnload } from "src/hooks/useBeforeUnload";
 import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import {
@@ -487,8 +488,11 @@ const DevelopView = () => {
     setAddOpen(true);
   }, []);
 
+  // The delete is sent when the Undo window ends, so the browser asks before
+  // the tab closes with one still waiting.
+  useBeforeUnload(pendingDelete.length > 0);
   // Delete: confirm by name with counts, hide at once, commit after the
-  // 10 s Undo window (DL#45, F6).
+  // Undo window (DL#45, F6).
   const commitDelete = useCallback(
     (rows) => {
       const ids = rows.map((r) => r.id);
@@ -1507,13 +1511,8 @@ const DevelopView = () => {
                 label: "Compare datasets",
                 icon: "solar:transfer-horizontal-linear",
                 onClick: () => setCompareOpen(true),
-                // Keep the candidate's stricter count limit and prototype gate.
                 hidden: selectedItems.length < 2 || isPrototypeMode(),
-                disabled: selectedItems.length > 3,
-                tooltip:
-                  selectedItems.length > 3
-                    ? `Compare up to 3 datasets · you selected ${selectedItems.length}`
-                    : "Compare these datasets column by column",
+                tooltip: "Compare these datasets column by column",
               },
               {
                 label: "Organize",

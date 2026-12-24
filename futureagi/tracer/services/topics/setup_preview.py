@@ -481,7 +481,7 @@ def credits_for(units, organization, reading_model: str) -> float | None:
     try:
         if not billing.applies(organization):
             return None
-        price = billing.price_per_1k(reading_model)
+        price = billing.price_per_1k(reading_model, organization.pk)
     except Exception:
         logger.exception("topics_price_unread")
         return None

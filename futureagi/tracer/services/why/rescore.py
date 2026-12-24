@@ -328,7 +328,7 @@ def _quote(found, taken, *, starting=False):
     if not all(is_jev_model(binding.model) for binding in bindings):
         # Other evaluators are metered from the result, not at a fixed answer rate.
         raise Refused(UNPRICED)
-    rate = instant_run.credits_per_answer()
+    rate = instant_run.credits_per_answer(found.explanation.organization_id)
     credits = None if rate is None else float(Decimal(str(rate)) * rows * QUESTIONS)
     refused = instant_run.check_credits(found.explanation.organization, credits)
     quote = {

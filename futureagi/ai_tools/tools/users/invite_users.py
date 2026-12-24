@@ -15,7 +15,10 @@ logger = logging.getLogger(__name__)
 
 
 class InviteUsersInput(PydanticBaseModel):
-    emails: list[str] = Field(description="List of email addresses to invite")
+    emails: list[str] = Field(
+        max_length=50,  # As on the Members page: each address may get a mail.
+        description="List of email addresses to invite, at most 50 per call",
+    )
     role: str = Field(
         default="workspace_member",
         description=(
@@ -239,7 +242,8 @@ def _mail_offer_to_address(email, organization, inviter, level):
 class InviteUsersTool(BaseTool):
     name = "invite_users"
     description = (
-        "Invites users to the organization and adds them to specified workspaces. "
+        "Invites users to the organization and adds them to specified workspaces, "
+        "at most 50 addresses per call. "
         "Emails a pending invite to addresses without a member account in this "
         "organization, or updates workspace access for existing members. "
         "Requires admin permissions."
@@ -516,8 +520,9 @@ class InviteUsersTool(BaseTool):
                         # accept makes active, and that invite was weighed above
                         # as one the inviter may change. Any other such row is a
                         # member removed from this organization, at their last
-                        # level, whether the account is active or not yet
-                        # activated. The invite written below would make it
+                        # level, whether the account is active, or not yet
+                        # activated and with no invite pending, expired or
+                        # not. The invite written below would make it
                         # active, on accept here or through the link, so the
                         # inviter must pass Reactivate's own level rule: an
                         # Owner, or strictly above that last level (an Admin
@@ -537,6 +542,9 @@ class InviteUsersTool(BaseTool):
                         if (
                             removed is not None
                             and not waiting
+                            # Never activated, its invite still pending though
+                            # expired: not accepted yet, so not removed.
+                            and (target_user.is_active or pending_invite is None)
                             and inviter_level < Level.OWNER
                             and inviter_level <= removed.level_or_legacy
                         ):

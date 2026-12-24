@@ -25,11 +25,12 @@ from model_hub.apps import (
 pytestmark = pytest.mark.unit
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
+# Most files under docs/ do not start this suite (BACKEND_FREE in ci_scope.py), so
+# the commands they name are listed in COMMANDS_OF_THE_DOCS_FOLDER instead.
 DOCUMENTS = [
     REPO_ROOT / "INSTALLATION.md",
+    REPO_ROOT / "docs" / "ops" / "guardrail-credential-blob-check.md",
     *sorted((REPO_ROOT / "deploy").rglob("*.md")),
-    *sorted((REPO_ROOT / "docs").rglob("*.md")),
-    *sorted((REPO_ROOT / "docs").rglob("*.rst")),
     # Present in enterprise checkouts only.
     *sorted((REPO_ROOT / "futureagi" / "ee" / "cloud").glob("*.md")),
 ]
@@ -37,6 +38,22 @@ DOCUMENTS = [
 DOCUMENTED = re.compile(r"manage\.py(?:\",)?\s+\"?([a-z][a-z0-9_]+)([^`\n]*)")
 # The chart README describes these two; its Jobs run them, not a person.
 RUN_BY_A_HELM_JOB = {"bootstrap_install", "reconcile_oss_upgrade_data"}
+COMMANDS_OF_THE_DOCS_FOLDER = {
+    "agentcc_mcp_migrate_secrets",
+    "agentcc_siem_deliver",
+    "ch25_apply_schema",
+    "cutover_attachment_media_sessions",
+    "encrypt_provider_credentials",
+    "migrate",
+    "prepare_feed_escalation_evidence",
+    "provision_sql_reader",
+    "provision_sql_service",
+    "purge_sql_results",
+    "reconcile_oss_upgrade_data",
+    "register_temporal_schedules",
+    "rl_billing_preflight",
+    "seal_org_api_keys",
+}
 
 OPERATOR = {"SERVICE_TYPE": "bootstrap", "STARTUP_DB_MUTATION_MODE": "operator"}
 SHELL = {"NO_STARTUP_DB_MUTATIONS": "false", "ALLOW_OPERATOR_SHELL": "true"}
@@ -93,10 +110,16 @@ def test_every_documented_command_starts_with_the_settings_its_document_names(
     assert refused == []
     # The pattern still finds the plain, wrapped and JSON-list spellings.
     assert {
-        "agentcc_siem_deliver",
         "admin_staff_without_authenticator",
+        "create_user",
         "migrate",
     } <= seen
+
+
+def test_every_command_of_the_docs_folder_is_on_a_list():
+    known = STARTUP_SAFE_MANAGEMENT_COMMANDS | OPERATOR_STARTUP_MUTATION_COMMANDS
+
+    assert COMMANDS_OF_THE_DOCS_FOLDER <= known
 
 
 @pytest.mark.parametrize(

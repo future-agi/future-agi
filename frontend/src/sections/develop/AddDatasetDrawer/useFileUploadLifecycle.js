@@ -9,7 +9,10 @@ const TERMINAL_PROCESSING_STATUSES = ["completed", "partial", "failed"];
 const PARTIAL_IMPORT_FALLBACK_MESSAGE =
   "Dataset import completed partially. Some rows could not be saved.";
 
-/** Queued acceptance is not creation. Keep the drawer until a terminal state. */
+/**
+ * Queued acceptance is not creation: success is announced at a terminal state.
+ * The window may be closed before that; the import continues on the server.
+ */
 export function useFileUploadLifecycle({ onSuccess, onError }) {
   const [pending, setPending] = useState(null);
   const [failure, setFailure] = useState(null);
@@ -98,16 +101,14 @@ export function useFileUploadLifecycle({ onSuccess, onError }) {
       );
     }
   }, [pending, progress.data]);
-  const mediaFailed =
-    progress.data?.processing_status === "completed" &&
-    progress.data?.media_dispatch_status === "failed";
   return {
     uploadDataset: (data) => {
       if (!mutation.isPending && !pending) mutation.mutate(data);
     },
     // Retain the id for rechecks/duplicate protection, not as a busy flag.
     pendingDatasetId: pending?.id,
-    isPending: mutation.isPending || (Boolean(pending) && !mediaFailed),
+    // The upload itself. The import runs on the server and never locks the page.
+    isPending: mutation.isPending,
     clearUpload: () => {
       consumed.current = pending?.id;
       setPending(null);

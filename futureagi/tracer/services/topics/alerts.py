@@ -674,7 +674,12 @@ def _cursor(monitor):
 
 
 def _topic_url(project_id, lens, topic_id=None) -> str:
-    base = (getattr(settings, "APP_URL", "") or "").rstrip("/")
+    # Not APP_URL: that setting is a bare host, without https://.
+    base = (
+        getattr(settings, "FRONTEND_BASE_URL", "")
+        or getattr(settings, "APP_BASE_URL", "")
+        or ""
+    ).rstrip("/")
     if topic_id:
         return (
             f"{base}/dashboard/topics/{project_id}/topic/{lens}/{topic_id}?source=live"

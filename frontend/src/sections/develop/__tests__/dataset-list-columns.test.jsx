@@ -29,7 +29,11 @@ import {
   realDatasetListParams,
   realDatasetListResult,
 } from "../hooks/useDatasetListQuery";
-import { DerivedDatasetsCell, OwnerCell, SourceCell } from "../DatasetListCells";
+import {
+  DerivedDatasetsCell,
+  OwnerCell,
+  SourceCell,
+} from "../DatasetListCells";
 
 const state = (enabled) =>
   setLaunchOverrideForTest({
@@ -168,7 +172,9 @@ describe("real dataset list metadata columns", () => {
       </div>,
     );
 
-    await userEvent.click(screen.getByRole("button", { name: "QA: 2 derived" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "QA: 2 derived" }),
+    );
     await userEvent.click(screen.getByText("drawer dataset QA 2"));
     expect(openDataset).not.toHaveBeenCalled();
   });

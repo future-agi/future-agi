@@ -163,9 +163,7 @@ describe("Metadata as shipped", () => {
       "Move to folder…",
       "Agents…",
     ]);
-    items.forEach((item) =>
-      expect(item).not.toHaveAttribute("aria-disabled"),
-    );
+    items.forEach((item) => expect(item).not.toHaveAttribute("aria-disabled"));
     for (const kind of ["metadata", "folder", "agents"])
       expect(command(kind).hint).toBeUndefined();
     await openMetadata();

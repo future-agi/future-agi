@@ -164,7 +164,7 @@ def test_start_recheck_under_lock_redacts_private_runs(
 
     monkeypatch.setattr(views, "_active_runs", active_runs)
     monkeypatch.setattr(views, "_jev_key_missing", lambda *args: None)
-    monkeypatch.setattr(views, "credits_per_answer", lambda: 0.06)
+    monkeypatch.setattr(views, "credits_per_answer", lambda org_id: 0.06)
     monkeypatch.setattr(views, "check_credits", lambda *args: None)
     response = _start(caller, observe_project, [question], sample_size=5)
     _assert_private_run_hidden(response, private)
@@ -199,7 +199,7 @@ def test_resume_redacts_private_runs_at_both_count_checks(
 
     monkeypatch.setattr(views, "_active_runs", active_runs)
     monkeypatch.setattr(views, "_jev_key_missing", lambda *args: None)
-    monkeypatch.setattr(views, "credits_per_answer", lambda: 0.06)
+    monkeypatch.setattr(views, "credits_per_answer", lambda org_id: 0.06)
     monkeypatch.setattr(views, "check_credits", lambda *args: None)
     response = caller.post(
         CONTROL,

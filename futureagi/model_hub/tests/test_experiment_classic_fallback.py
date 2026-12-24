@@ -5,14 +5,17 @@ hold (a composite evaluation, more rows than a snapshot takes) runs on the
 classic path, and the experiment then opens in the original results view.
 """
 
+import json
 import uuid
+from concurrent.futures import Future
 from contextlib import contextmanager
 from copy import deepcopy
 from importlib import import_module
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
-from django.db import connection
+from django.db import connection, connections
 from django.test import override_settings
 
 from accounts.models.organization import Organization
@@ -1102,8 +1105,6 @@ def test_an_evaluation_added_to_an_agent_experiment_is_recorded(
 def test_an_endpoints_answers_are_recorded_with_a_built_in_evaluator(
     auth_client, dataset, built_in_evaluator, labels_evaluator, worker
 ):
-    from types import SimpleNamespace
-
     from model_hub.services import http_experiment_source as http
     from model_hub.services.http_evaluation_fence import http_evaluation_write
     from model_hub.services.http_run_recording import record_http_evaluation
@@ -1213,6 +1214,421 @@ def test_an_endpoints_answers_are_recorded_with_a_built_in_evaluator(
     assert "calls an HTTP endpoint" in str(response.data)
     start.assert_not_called()
     assert not UserEvalMetric.objects.filter(name="Tone").exists()
+
+
+class _SameThread:
+    """The runner's row threads have their own connection: here the test's."""
+
+    def __init__(self, max_workers=None):
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_error):
+        return False
+
+    def submit(self, call, *args):
+        future: Future = Future()
+        try:
+            future.set_result(call(*args))
+        except Exception as error:  # noqa: BLE001 - the caller reads it
+            future.set_exception(error)
+        return future
+
+
+class _Endpoint:
+    """ProcessHttpSourceWorkflow's activities; only the endpoint is replaced."""
+
+    def __init__(self, auth_client, dataset, *evaluations):
+        question = Column.objects.get(dataset=dataset, name="input")
+        payload = {
+            "name": "Endpoint experiment",
+            "dataset_id": str(dataset.id),
+            "experiment_type": "llm",
+            "prompt_config": [
+                {
+                    "target_type": "http",
+                    "http": {
+                        "url": "https://example.com/reply",
+                        "method": "POST",
+                        "headers": [],
+                        "body_template": '{"message": "{{text}}"}',
+                        "output_path": "$.reply",
+                        "streaming": False,
+                        "audio": "text",
+                    },
+                    "variable_mapping": {"text": str(question.id)},
+                }
+            ],
+            "user_eval_metrics": [
+                {
+                    "template_id": str(evaluator.id),
+                    "name": name,
+                    "config": {"mapping": {"text": "output"}},
+                    **settings,
+                }
+                for name, evaluator, settings in evaluations
+            ],
+        }
+        with patch(START, return_value="wf"):
+            response = auth_client.post(CREATE, payload, format="json")
+        assert response.status_code == 200, response.data
+        self.experiment = ExperimentsTable.objects.get(id=response.data["result"]["id"])
+        metrics = self.experiment.user_eval_template_ids.all()
+        self.metrics = {metric.name: metric for metric in metrics}
+
+    def answer(self, *answers):
+        """Send every row; an answer of None is a server error."""
+        from model_hub.services import http_experiment_source as http
+        from model_hub.views.experiment_runner import ExperimentRunner
+
+        (run,) = _runs(self.experiment)
+        source = self.experiment.experiment_datasets.get()
+        self.ids = str(self.experiment.id), str(source.id)
+        self.admission = run.metadata["native_identity"]["execution_id"]
+        runner = ExperimentRunner(self.experiment.id)
+        runner.load_experiment()
+        http.prepare_http_experiment(runner, self.admission)
+        self.plan = http.setup_http_source(*self.ids, self.admission)
+        replies = [
+            SimpleNamespace(
+                status_code=500 if answer is None else 200,
+                headers={"Content-Type": "application/json"},
+                text=json.dumps({"reply": answer}),
+                json=lambda answer=answer: {"reply": answer},
+            )
+            for answer in answers
+        ]
+        with patch("tfc.utils.outbound_destination.request", side_effect=replies):
+            outcomes = {
+                row: http.run_http_snapshot_row(*self.ids, row, self.admission)
+                for row in self.plan["row_ids"]
+            }
+        self.sent = [r for r, o in outcomes.items() if o["status"] == "COMPLETED"]
+        self.failed = [r for r, o in outcomes.items() if o["status"] == "FAILED"]
+        self.context = {
+            "experiment_id": self.ids[0],
+            "source_id": self.ids[1],
+            "admission_id": self.admission,
+            "dataset_id": str(self.experiment.snapshot_dataset_id),
+            "column_id": self.plan["column_id"],
+        }
+
+    def score(self, *names):
+        from tfc.temporal.experiments.activities import (
+            _create_error_eval_cells_sync,
+            _process_batch_template_eval_sync,
+        )
+
+        target = (
+            self.plan["column_id"],
+            self.context["dataset_id"],
+            self.ids[0],
+        )
+        names = names or tuple(self.metrics)
+        with (
+            patch("model_hub.views.eval_runner.ThreadPoolExecutor", _SameThread),
+            # The runner closes every connection when its batch ends.
+            patch.object(connections, "all", return_value=[]),
+        ):
+            for name in names:
+                done = _process_batch_template_eval_sync(
+                    self.sent,
+                    *target,
+                    str(self.metrics[name].id),
+                    http_context=self.context,
+                )
+                assert done["status"] == "COMPLETED", done
+        if self.failed:
+            done = _create_error_eval_cells_sync(
+                self.failed,
+                *target,
+                [str(self.metrics[name].id) for name in names],
+                "Evaluation skipped: HTTP source failed.",
+                http_context=self.context,
+            )
+            assert done["status"] == "COMPLETED", done
+
+    def finish(self):
+        from model_hub.services import http_experiment_source as http
+
+        http.finish_http_source(*self.ids, self.admission)
+        ExperimentsTable.objects.filter(pk=self.experiment.pk).update(
+            status=StatusType.COMPLETED.value
+        )
+        (run,) = _runs(self.experiment)
+        return run
+
+    def cell(self, name, row=0):
+        return Cell.objects.get(
+            column__source=SourceChoices.EXPERIMENT_EVALUATION.value,
+            column__source_id__endswith=f"-sourceid-{self.metrics[name].id}",
+            row_id=self.plan["row_ids"][row],
+        )
+
+
+def _outcomes(run):
+    """Each row's recorded status with its scores by evaluator, in row order."""
+    items = {
+        str(item.example_id): (
+            item.status,
+            {
+                ref["metric_id"]: (ref["status"], ref.get("value"))
+                for ref in item.score_refs
+            },
+        )
+        for item in ExperimentRunItem.objects.filter(run=run)
+    }
+    rows = run.metadata["native_identity"]["http_examples"]
+    return [items[row["example_id"]] for row in rows]
+
+
+def _own_choices(organization, workspace):
+    """An evaluator that got new choice scores after its version was saved."""
+    config = {
+        "eval_type_id": "AgentEvaluator",
+        "required_keys": ["text"],
+        "output": "choices",
+    }
+    template = EvalTemplate.no_workspace_objects.create(
+        name=f"own-{uuid.uuid4().hex[:8]}",
+        owner="user",
+        organization=organization,
+        workspace=workspace,
+        config=config,
+        output_type_normalized="deterministic",
+        choices=["Good", "Bad"],
+        choice_scores={"Good": 0.25, "Bad": 0.0},
+    )
+    version = EvalTemplateVersion.objects.create(
+        eval_template=template,
+        version_number=1,
+        is_default=True,
+        organization=organization,
+        workspace=workspace,
+        config_snapshot=config,
+        output_type_normalized="deterministic",
+        choices=["Good", "Bad"],
+        choice_scores={"Good": 1.0, "Bad": 0.0},
+    )
+    return template, version
+
+
+@pytest.mark.parametrize("pinned", [False, True])
+@pytest.mark.parametrize(
+    "evaluators", [["built_in_evaluator"], ["saved_evaluator", "built_in_evaluator"]]
+)
+def test_an_endpoint_run_completes_with_the_scores_of_its_cells(
+    evaluators, pinned, request, auth_client, dataset, worker
+):
+    chosen = []
+    for name in evaluators:
+        evaluator = request.getfixturevalue(name)
+        version = EvalTemplateVersion.objects.filter(eval_template=evaluator).first()
+        pin = pinned and version
+        chosen.append(
+            (name, evaluator, {"pinned_version_id": str(version.id)} if pin else {})
+        )
+    endpoint = _Endpoint(auth_client, dataset, *chosen)
+    endpoint.answer("plain text")
+    endpoint.score()
+
+    # A delivery repeated by the worker neither scores nor resets a stored row.
+    again = "model_hub.views.eval_runner.EvaluationRunner._run_evaluation"
+    with patch(again, side_effect=AssertionError("scored twice")):
+        endpoint.score()
+    run = endpoint.finish()
+
+    for name in evaluators:
+        cell = endpoint.cell(name)
+        assert (cell.status, cell.value) == (CellStatus.PASS.value, "Failed")
+    assert "http_recording_error" not in run.metadata["_futureagi_run_write"]
+    assert run.status == "completed"
+    scores = {str(endpoint.metrics[name].id): ("assessed", 0) for name in evaluators}
+    assert _outcomes(run) == [("completed", scores)]
+    experiment = endpoint.experiment
+    for name in evaluators:
+        metric = endpoint.metrics[name]
+        assert _scores(auth_client, experiment, metric) == [("assessed", 0)]
+    detail = _detail(auth_client, experiment)
+    assert detail["opens_in_full_results"] is True
+    assert [shown["status"] for shown in detail["runs"]] == ["completed"]
+
+
+def test_an_endpoint_run_keeps_an_evaluators_error_and_an_endpoints_error(
+    auth_client, dataset, built_in_evaluator, saved_evaluator, worker
+):
+    from model_hub.views.eval_runner import EvaluationRunner
+
+    column = Column.objects.get(dataset=dataset, name="input")
+    for order in (1, 2):
+        row = Row.objects.create(dataset=dataset, order=order)
+        Cell.objects.create(dataset=dataset, column=column, row=row, value="hello")
+    endpoint = _Endpoint(
+        auth_client,
+        dataset,
+        ("Works", built_in_evaluator, {}),
+        ("Breaks", saved_evaluator, {}),
+    )
+    works, breaks = (str(endpoint.metrics[name].id) for name in ("Works", "Breaks"))
+    endpoint.answer('{"a": 1}', None, "plain text")
+    evaluate = EvaluationRunner._run_evaluation
+    store = EvaluationRunner._commit_http_result_cells
+
+    def run_evaluation(self, row, *args):
+        if str(self.user_eval_metric_id) == breaks:
+            raise ValueError("no verdict")
+        return evaluate(self, row, *args)
+
+    def commit(self, dataset, row, *args):
+        # The last row's score cannot be stored: its cell gets the error.
+        if (str(self.user_eval_metric_id), str(row.id)) == (works, endpoint.sent[1]):
+            raise RuntimeError("not stored")
+        return store(self, dataset, row, *args)
+
+    with (
+        patch.object(EvaluationRunner, "_run_evaluation", run_evaluation),
+        patch.object(EvaluationRunner, "_commit_http_result_cells", commit),
+    ):
+        endpoint.score()
+    run = endpoint.finish()
+
+    assert [endpoint.cell("Works", row).status for row in range(3)] == [
+        CellStatus.PASS.value,
+        CellStatus.ERROR.value,
+        CellStatus.ERROR.value,
+    ]
+    assert {endpoint.cell("Breaks", row).status for row in range(3)} == {
+        CellStatus.ERROR.value
+    }
+    assert "http_recording_error" not in run.metadata["_futureagi_run_write"]
+    assert run.status == "partial"
+    error = ("error", None)
+    assert _outcomes(run) == [
+        ("completed", {works: ("assessed", 1), breaks: error}),
+        ("failed", {}),
+        ("completed", {works: error, breaks: error}),
+    ]
+    assert _detail(auth_client, endpoint.experiment)["opens_in_full_results"] is True
+
+
+@pytest.mark.parametrize("pinned, score", [(False, 0.25), (True, 1.0)])
+def test_an_endpoints_choice_has_one_score(
+    pinned, score, auth_client, organization, workspace, dataset, worker
+):
+    """A pinned version runs with its own choice scores, as for a prompt."""
+    template, version = _own_choices(organization, workspace)
+    settings = {"pinned_version_id": str(version.id)} if pinned else {}
+    endpoint = _Endpoint(auth_client, dataset, ("Quality", template, settings))
+    endpoint.answer("an answer")
+    verdict = {"data": "Good", "reason": "It is fine.", "failure": None}
+    judge = SimpleNamespace(
+        run=lambda **_inputs: SimpleNamespace(eval_results=[verdict])
+    )
+    build = "model_hub.views.eval_runner.EvaluationRunner._create_eval_instance"
+    with patch(build, return_value=judge):
+        endpoint.score()
+    run = endpoint.finish()
+
+    cell = endpoint.cell("Quality")
+    assert cell.status == CellStatus.PASS.value, cell.value_infos
+    assert json.loads(cell.value.replace("'", '"')) == {
+        "score": score,
+        "choice": "Good",
+    }
+    metric = endpoint.metrics["Quality"]
+    assert run.status == "completed"
+    assert _outcomes(run) == [("completed", {str(metric.id): ("assessed", score)})]
+    assert run.evaluator_versions[0]["explicit_pin"] is pinned
+
+
+def test_an_endpoints_stored_answers_are_scored_again_and_later(
+    auth_client, dataset, saved_evaluator, built_in_evaluator, worker
+):
+    from tfc.temporal.experiments.activities import _mark_experiment_running_sync
+
+    endpoint = _Endpoint(auth_client, dataset, ("First", saved_evaluator, {}))
+    endpoint.answer('{"a": 1}')
+    endpoint.score()
+    endpoint.finish()
+    experiment, first = endpoint.experiment, endpoint.metrics["First"]
+
+    with patch(
+        "tfc.utils.outbound_destination.request",
+        side_effect=AssertionError("the endpoint was called again"),
+    ):
+        added, start = _add_evaluation(auth_client, experiment, built_in_evaluator)
+        _mark_experiment_running_sync(str(experiment.id))
+        _work(experiment, start)
+        with patch(START_CELLS, return_value="wf-again") as start:
+            response = auth_client.post(
+                f"/model-hub/experiments/{experiment.id}/run-evaluations/",
+                {"eval_template_ids": [str(first.id)]},
+                format="json",
+            )
+        assert response.status_code == 200, response.data
+        _mark_experiment_running_sync(str(experiment.id))
+        _work(experiment, start)
+
+    assert [run.status for run in _runs(experiment)] == ["completed"] * 3
+    assert _scores(auth_client, experiment, first) == [
+        ("assessed", 1),
+        None,
+        ("assessed", 1),
+    ]
+    assert _scores(auth_client, experiment, added) == [None, ("assessed", 1), None]
+    assert _detail(auth_client, experiment)["opens_in_full_results"] is True
+
+
+def test_an_endpoint_run_completes_after_one_evaluation_is_stopped(
+    auth_client, dataset, saved_evaluator, worker
+):
+    from model_hub.utils.eval_cell_status import mark_eval_cells_stopped
+    from model_hub.views.eval_runner import EvaluationRunner
+
+    endpoint = _Endpoint(auth_client, dataset, ("Stopped", saved_evaluator, {}))
+    endpoint.answer("plain text")
+    metric = endpoint.metrics["Stopped"]
+    evaluate = EvaluationRunner._run_evaluation
+
+    def stopped_meanwhile(self, *args):
+        result = evaluate(self, *args)
+        UserEvalMetric.objects.filter(pk=metric.pk).update(
+            status=StatusType.ERROR.value
+        )
+        mark_eval_cells_stopped(metric, reason="User stopped evaluation")
+        return result
+
+    with patch.object(EvaluationRunner, "_run_evaluation", stopped_meanwhile):
+        endpoint.score()
+    run = endpoint.finish()
+
+    assert endpoint.cell("Stopped").status == CellStatus.ERROR.value
+    assert run.status == "completed"
+    assert _outcomes(run) == [("completed", {str(metric.id): ("error", None)})]
+
+
+def test_an_endpoint_run_that_could_not_be_recorded_opens_the_original_view(
+    auth_client, dataset, saved_evaluator, worker
+):
+    """The evaluator changed while the run was going: the cells have its scores,
+    and a run that says it failed must not be shown for them."""
+    endpoint = _Endpoint(auth_client, dataset, ("Changed", saved_evaluator, {}))
+    endpoint.answer("plain text")
+    EvalTemplate.no_workspace_objects.filter(pk=saved_evaluator.pk).update(
+        criteria="changed"
+    )
+    endpoint.score()
+    run = endpoint.finish()
+
+    assert endpoint.cell("Changed").value == "Failed"
+    assert run.status == "failed"
+    assert run.metadata["_futureagi_run_write"]["http_recording_error"]
+    detail = _detail(auth_client, endpoint.experiment)
+    assert detail["opens_in_full_results"] is False
+    listed = _listed(auth_client, endpoint.experiment)
+    assert listed["opens_in_full_results"] is False
 
 
 # ── What only the cells can hold ──────────────────────────────────────────────

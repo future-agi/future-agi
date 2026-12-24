@@ -316,6 +316,47 @@ def test_subfolder_missing_or_traversal_blocks():
     )
 
 
+@pytest.mark.parametrize(
+    ("path", "subfolder"),
+    [
+        ("target/main.py", None),
+        ("target/main.py", "target"),
+        ("lib/site-packages/main.py", None),
+        ("agent/site-packages/main.py", "agent"),
+    ],
+)
+def test_source_in_a_target_or_site_packages_folder_is_not_refused(path, subfolder):
+    beside = f"{subfolder}/README.md" if subfolder else "README.md"
+    for files in ({path: "print('hi')\n"}, {path: "print('hi')\n", beside: "Hi\n"}):
+        res = inspect_source(_tarball(files), subfolder=subfolder)
+
+        assert res.has_blocker is False
+
+
+@pytest.mark.parametrize("path", ["node_modules/pkg/index.js", "target/logo.png"])
+def test_a_source_without_own_code_is_still_refused(path):
+    res = inspect_source(_tarball({path: "x\n"}))
+
+    assert res.has_blocker is True
+    assert _finding(res, "source.subfolder").reason_code == "source_folder_unusable"
+
+
+def test_keys_are_read_from_a_target_folder_but_not_from_installed_packages():
+    from simulate.services.hosted_harness_gateway import detect_source_api_key_reads
+
+    read = 'import os\n\nkey = os.environ["{}"]\n'
+    archive = _tarball(
+        {
+            "target/main.py": read.format("OPENAI_API_KEY"),
+            "env/lib/python3.11/site-packages/pkg/tool.py": read.format("EXA_API_KEY"),
+        }
+    )
+
+    required, _optional, _nullable = detect_source_api_key_reads(archive)
+
+    assert required == ["OPENAI_API_KEY"]
+
+
 def test_inspect_source_makes_zero_network_calls(monkeypatch):
     def fail_socket(*_args, **_kwargs):
         raise AssertionError("inspect_source must never open network sockets")

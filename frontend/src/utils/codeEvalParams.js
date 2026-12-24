@@ -68,6 +68,7 @@ export const extractCodeEvaluateParams = (code, language) => {
 export const STANDARD_MAPPING_VARS = new Set(["input", "output", "expected"]);
 
 const NO_DEFAULT = Symbol("no-default");
+const ESCAPES = { n: "\n", r: "\r", t: "\t", b: "\b", f: "\f", v: "\v" };
 
 // Only int, float, bool and str literals make a parameter static. Anything
 // else (no default, None/null, a list, an expression) stays a row variable.
@@ -80,7 +81,14 @@ const parseStaticDefault = (raw, isPython) => {
     text[0] === text[text.length - 1] &&
     (text[0] === '"' || text[0] === "'")
   ) {
-    return text.slice(1, -1);
+    // The value, not its source text: "\n" is one line break.
+    return text
+      .slice(1, -1)
+      .replace(/\\(u[\da-fA-F]{4}|x[\da-fA-F]{2}|[\\'"nrtbfv])/g, (_, c) =>
+        c.length > 1
+          ? String.fromCharCode(Number.parseInt(c.slice(1), 16))
+          : ESCAPES[c] ?? c,
+      );
   }
   if (/^-?\d+$/.test(text)) return { int: Number.parseInt(text, 10) };
   if (/^-?\d+(\.\d+)?([eE][-+]?\d+)?$/.test(text)) {

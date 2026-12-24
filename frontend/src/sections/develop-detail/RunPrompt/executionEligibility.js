@@ -3,7 +3,9 @@
 // Future AGI credits (managed) or by the workspace's own provider key (BYOK),
 // per the server's model-list verdict (Common/modelAccess.js). A server
 // without the one-key fields keeps the provider-key rule. When eligibility is
-// unknown (lookup failed, model not listed, unexpected value) no run starts.
+// unknown (lookup failed, model not listed under that name, unexpected value)
+// the server decides: it also runs names the list answers differently, such as
+// openai/gpt-4o-mini or an openrouter/ model outside the catalog.
 // This is the client's early answer; the server still enforces its own.
 import { useCallback, useRef } from "react";
 import { enqueueSnackbar } from "src/components/snackbar";
@@ -184,7 +186,8 @@ export const submittedModelOf = (submitObject) => {
 
 /**
  * Returns `passesExecutionGate(submitObject) -> Promise<boolean>`. A refusal
- * tells the user why and starts nothing. While one check is in flight another
+ * tells the user why and starts nothing; an unknown verdict on a named model
+ * is left to the server. While one check is in flight another
  * submit is refused, so a double click cannot start two runs. The body is
  * only read, never changed.
  * @param {{ fetchEntry?: (name: string) => Promise<any>, fetchCreditsStatus?: () => Promise<any>, fetchGatewayList?: () => Promise<any>, notify?: (message: string, options: { variant: string }) => any }} [options]
@@ -204,13 +207,21 @@ export const useExecutionEligibilityGate = ({
       }
       inFlight.current = true;
       try {
+        const submitted = submittedModelOf(submitObject);
         const result = await checkExecutionEligibility({
-          ...submittedModelOf(submitObject),
+          ...submitted,
           fetchEntry,
           fetchCreditsStatus,
           fetchGatewayList,
         });
         if (result.status === ELIGIBILITY.ELIGIBLE) return true;
+        // Not known here: the server decides. Only a missing model stops.
+        if (
+          result.status === ELIGIBILITY.UNKNOWN &&
+          typeof submitted.modelName === "string" &&
+          submitted.modelName.trim()
+        )
+          return true;
         notify(result.message, {
           variant:
             result.status === ELIGIBILITY.INELIGIBLE ? "error" : "warning",

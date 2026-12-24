@@ -156,7 +156,7 @@ def _reserve_call(fix_run: AgentFixRun, body: bytes) -> _ReservedCall:
         )
     _, key = platform_model_gateway()
     url = f"{resolve_gateway_internal_url().rstrip('/')}/v1/chat/completions"
-    markup = billed_ai_usd(Decimal(1))
+    markup = billed_ai_usd(Decimal(1), fix_run.organization_id)
     # Check runs lock this same row when allocating budget. Commit the hold before
     # dispatch; never keep the database lock during the gateway round trip.
     with transaction.atomic():
@@ -410,19 +410,23 @@ def _meter(
             "agent_fix_model_cost_above_hold", fix_run=str(fix_run.id), model=model
         )
     if charge:
-        _bill(fix_run, model, usd, charge, headers.get("x-agentcc-request-id"))
+        # The event is at cost: the usage consumer adds the plan's markup, so it books
+        # exactly the charge the budget counted, also when the hold capped it.
+        at_cost = charge / markup
+        _bill(fix_run, model, usd, at_cost, headers.get("x-agentcc-request-id"))
 
 
 def _bill(
     fix_run: AgentFixRun,
     model: str,
     usd: Decimal,
-    charge: Decimal,
+    at_cost: Decimal,
     request_id: str | None,
 ) -> None:
-    """Bill one engine call to the organization as AI credits. The call has already been
-    made and paid for, so a billing failure is logged and never fails it: an error here
-    would make the engine retry the call and pay for it twice."""
+    """Bill one engine call to the organization as AI credits: ``at_cost`` of its
+    provider cost ``usd``. The call has already been made and paid for, so a billing
+    failure is logged and never fails it: an error here would make the engine retry the
+    call and pay for it twice."""
     if is_oss():
         return
     try:
@@ -439,7 +443,7 @@ def _bill(
                 **identity,
                 org_id=str(fix_run.organization_id),
                 event_type=BillingEventType.AGENT_FIX,
-                amount=float(charge * 100),  # one credit is $0.01 billed
+                amount=float(at_cost * 100),  # one credit is $0.01
                 properties={
                     "source": "agent_fix",
                     "source_id": str(fix_run.id),

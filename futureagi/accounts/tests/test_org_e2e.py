@@ -261,10 +261,12 @@ class TestOrgInviteAndJoinFlow:
         )
         assert invite.level == Level.MEMBER
 
-    def test_invite_existing_active_user_updates_access(
-        self, owner_client, org, default_ws
+    @pytest.mark.parametrize("invited_level", [Level.OWNER, Level.ADMIN, Level.VIEWER])
+    def test_invite_existing_active_user_keeps_org_role(
+        self, owner_client, org, default_ws, invited_level
     ):
-        """Inviting an already-active user records them as already a member."""
+        """The role chosen for a new person on the list never reaches a
+        colleague on the same list, up or down."""
         existing = _make_user(
             org,
             "existing@acme.com",
@@ -273,18 +275,23 @@ class TestOrgInviteAndJoinFlow:
             default_ws,
         )
 
-        resp = _invite_user(owner_client, ["existing@acme.com"], Level.ADMIN)
+        resp = _invite_user(
+            owner_client, ["existing@acme.com", "newcomer@acme.com"], invited_level
+        )
         assert resp.status_code == status.HTTP_200_OK
         assert resp.data["result"] == {
-            "invited": [],
+            "invited": ["newcomer@acme.com"],
             "already_members": ["existing@acme.com"],
         }
 
-        # Existing active members are upgraded when the requested org level is higher.
         mem = OrganizationMembership.no_workspace_objects.get(
             user=existing, organization=org
         )
-        assert mem.level == Level.ADMIN
+        assert (mem.role, mem.level) == (OrganizationRoles.MEMBER, Level.MEMBER)
+        newcomer = OrganizationMembership.no_workspace_objects.get(
+            user__email="newcomer@acme.com", organization=org
+        )
+        assert newcomer.level == invited_level
 
     def test_invite_with_workspace_access(
         self, owner_client, org, default_ws, second_ws

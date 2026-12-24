@@ -173,7 +173,7 @@ const CreateSyntheticDataView = ({
   };
 
   const { data: knowledgeBaseList } = useKnowledgeBaseList("", null, {
-    status: true,
+    status: "indexed",
   });
 
   const knowledgeBaseOptions = useMemo(

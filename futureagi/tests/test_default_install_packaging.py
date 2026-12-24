@@ -1038,6 +1038,16 @@ def test_the_ui_calls_the_api_on_backend_port_by_default() -> None:
 
 
 @pytest.mark.parametrize(
+    "file", ["docker-compose.distributed.yml", "docker-compose.frontend.yml"]
+)
+def test_the_ui_container_listens_on_the_port_compose_publishes(file) -> None:
+    """A UI image v1.60 to v1.68 selected by FRONTEND_VERSION listens on 80."""
+    frontend = _compose(ROOT / file)["services"]["frontend"]
+    published = [str(port).rsplit(":", 1)[1] for port in frontend["ports"]]
+    assert published == [frontend["environment"]["FRONTEND_HTTP_PORT"]]
+
+
+@pytest.mark.parametrize(
     "files",
     [
         ("docker-compose.yml",),

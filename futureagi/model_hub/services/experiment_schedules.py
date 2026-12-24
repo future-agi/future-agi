@@ -7,6 +7,7 @@ from datetime import UTC, datetime, time, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import structlog
+from django.conf import settings
 from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
@@ -233,6 +234,11 @@ def send_alert_email(emails, payload):
             "alert_name": payload["experiment_name"],
             "alert_message": message,
             "alert_type": "regression",
+            "alert_url": (
+                f"{settings.FRONTEND_BASE_URL}/dashboard/develop/experiment/"
+                f"{payload['experiment_id']}/data"
+            ),
+            "alert_button": "Open experiment",
         },
         to_email_list=list(emails),
     )

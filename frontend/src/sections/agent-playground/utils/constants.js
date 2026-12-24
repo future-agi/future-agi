@@ -164,4 +164,5 @@ export const IMAGE_ACCEPTED_TYPES = {
   "image/gif": [".gif"],
 };
 export const MAX_IMAGE_SIZE_BYTES = 20 * 1024 * 1024; // 20 MB
-export const IMAGE_URL_RE = /^https?:\/\/.+\.(png|jpe?g|webp|gif)(\?.*)?$/i;
+// One link and nothing else: a sentence or a list of links stays text.
+export const IMAGE_URL_RE = /^https?:\/\/\S+\.(png|jpe?g|webp|gif)(\?\S*)?$/i;

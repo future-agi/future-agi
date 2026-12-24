@@ -257,7 +257,8 @@ def _run_child(run_eval_func, config, mapping, template, org, **kwargs) -> Any:
         )
     evaluator = built[-1] if built else None
     cost = _reported_child_cost(evaluator, kwargs.get("model"), template)
-    record_eval_cost(billable_eval_cost(cost, evaluator), **ledger)
+    billed = billable_eval_cost(cost, evaluator, org_id=getattr(org, "id", None))
+    record_eval_cost(billed, **ledger)
     return result
 
 
@@ -326,6 +327,7 @@ def _execute_child(
             agent_context_evidence=agent_context_evidence,
             resolved_version=effective_resolved_version,
             usage_step=usage_step,
+            composite_child=True,
         )
 
         # None: unscoreable children fall through to the exclusion branch below.

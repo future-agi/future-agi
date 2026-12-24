@@ -762,7 +762,7 @@ keeps its default below, so parallelism stays off until you turn it on.
     keys = ["ALK_E2B_LEASE_TTL_SECONDS"]
     default = "`1800`"
     setups = ["S", "D", "H"]
-    text = "Bounded E2B sandbox lease duration in seconds for hosted runs with active poll renewal. Initial launch and poll renewals cap the provider timeout at this window while long runs keep renewing until their job deadline."
+    text = "Bounded E2B sandbox lease duration in seconds for hosted runs with active poll renewal. Initial launch and poll renewals cap the provider timeout at this window while long runs keep renewing until their job deadline. A poll renews it once half or less is left, so at the default E2B stops the sandbox of a running build or simulation when the simulation runner is away for 15 to 30 minutes. Raise it, for example to `7200` but not above `ALK_E2B_MAX_TTL_SECONDS`, on the backend and all workers before runs start if you plan longer work on the runner."
 
     [[part.section.row]]
     keys = ["AGENT_FIX_E2B_TEMPLATE_REFERENCE"]
@@ -2803,6 +2803,18 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     text = "Secret the LLM gateway and the app share for MCP connectors: at least 32 bytes, and never the same value as an admin token. With it and the gateway's `mcp.django.base_url` (or `AGENTCC_MCP_DJANGO_BASE_URL`) set, a call on a per-user MCP server runs with the caller's own upstream token, which the gateway fetches from the app as the call is sent, and connect links are sealed with a key derived from it. The gateway also sends it as `X-Agentcc-MCP-Internal` when it loads managed MCP tool prices from the app. Empty: per-user MCP servers refuse their calls and shared OAuth MCP servers do not connect. Set without a base URL, or shorter than 32 bytes, the gateway does not start. Helm: the key of that name in the chart's app Secret, or in `secrets.existingSecret` when that is set (optional there)."
 
     [[part.section.row]]
+    keys = ["AGENTCC_CONNECTORS_RUNTIME_URL", "AGENTCC_CONNECTORS_RUNTIME_ADDR"]
+    default = "unset"
+    setups = ["S", "D", "H"]
+    text = "Address of the connectors runtime, a second program in the gateway image (`/app/agentcc-connectors --addr :8090`) that serves the connector apps Future AGI built on a vendor's REST API, such as Jira, Confluence, Shopify and Twilio. Neither the Compose files nor the Helm chart's values start it: run it yourself, next to the gateway and from the same image. The app reads the URL, for example `http://agentcc-connectors:8090`; the LLM gateway reads the address without the scheme, `agentcc-connectors:8090`, with the same host and port. Over plain `http` the host must be one word without dots. Let only the gateway reach the runtime. Without the URL, the connector catalog shows these apps as not available; without the address, the gateway refuses to call the runtime."
+
+    [[part.section.row]]
+    keys = ["AGENTCC_REST_RUNTIME_CONFIGURED"]
+    default = "unset"
+    setups = ["S", "D", "H"]
+    text = "Optional. `false` says that there is no connectors runtime. The connector catalog shows the apps that need it as not available either way while `AGENTCC_CONNECTORS_RUNTIME_URL` is unset. Ignored while that URL is set."
+
+    [[part.section.row]]
     keys = ["AGENTCC_PLATFORM_EVAL_ORIGINS"]
     default = "the gateway's control plane URL, `BASE_URL` when set, and `https://api.futureagi.com`; Helm adds the API URL"
     setups = ["S", "D", "H"]
@@ -2884,7 +2896,7 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     keys = ["FRONTEND_HTTP_PORT"]
     default = "`8080`"
     setups = ["D", "H"]
-    text = "Dashboard HTTP port in the container. nginx runs as uid 101, so pick a port above 1023 where the runtime does not let unprivileged users bind lower ones."
+    text = "Dashboard HTTP port in the container; it must be the container port that your Compose file publishes. nginx runs as uid 101, so pick a port above 1023 where the runtime does not let unprivileged users bind lower ones. Where it does, as Docker does, the image also answers on port 80, which the Compose files of v1.68 and earlier publish."
 
     [[part.section.row]]
     keys = ["FRONTEND_TLS_ENABLED"]
@@ -2989,6 +3001,12 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     text = "Mark a run summary or Fix My Agent job failed when its worker dies. Turn on only after every worker runs this release; before rolling workers back, turn it off and wait out the longest job (about two hours)."
 
     [[part.section.row]]
+    keys = ["AGENT_EVAL_CONTEXT_DIGEST_PLAYGROUND", "AGENT_EVAL_CONTEXT_DIGEST_TASKS"]
+    default = "`true` and `false`"
+    setups = ["S", "D", "H"]
+    text = "Whether an agent evaluator that reads trace or session data is also given a shortened copy of what the spans received and returned, tool calls first: the first setting for Test in the evaluation editor (app), the second for evaluation tasks (app and all workers). At the defaults, Test and a task can score the same trace differently. Turning the second on changes the scores and model cost of tasks you already run. Turning the first off only removes the copy from Test; Test still gets the list of the trace's spans, which a task on single spans does not."
+
+    [[part.section.row]]
     keys = ["EVAL_ONLY_RERUN_OWNER_STAMP_ENABLED"]
     default = "`false`"
     setups = ["S", "D", "H"]
@@ -3005,6 +3023,13 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     default = { S = "`legacy`", "D H" = "`claude_agent_sdk`" }
     setups = ["S", "D", "H"]
     text = "Which error localizer explains a failed eval. `claude_agent_sdk` needs the `localizer` extra, which Standalone's slim image leaves out ([Backend variants](/docs/self-hosting/images#backend-variants)); `legacy` is the original localizer and cannot localize simulation call audio."
+
+    [[part.section.row]]
+    keys = ["PLATFORM_AI_PRICES_AT"]
+    default = "`current` on self-hosted installs; `2026-12-31T23:59:59+00:00` when `CLOUD_DEPLOYMENT` names a Future AGI Cloud region"
+    setups = ["S", "D", "H"]
+    text = "The latest instant whose model prices the platform's own AI features charge: error localization, synthetic data, auto annotation, scenario generation, tool evaluations, prompt improvement, the Error Feed scanner and its analysis, Falcon AI chat, environment builds, and evaluations that charge model cost. A price step dated later in `price_schedule.json` does not reach them; the LLM gateway, trace costs and prompt runs follow the schedule. `current` follows it everywhere. An ISO-8601 date and time; a value without an offset is UTC, and anything else stops the start. Blank means the default. Set the same value on the backend and every worker."
+    audience = "internal"
 
     [[part.section.row]]
     keys = ["EXACT_AGGREGATION_TASK_QUEUE"]

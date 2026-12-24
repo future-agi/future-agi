@@ -26,6 +26,7 @@ from accounts.models.user import User
 from accounts.models.workspace import (
     Workspace,
     WorkspaceMembership,
+    admitted_seat_level,
     seat_admits_workspace_admin,
 )
 from accounts.permissions import (
@@ -686,7 +687,7 @@ class InviteCreateAPIView(APIView):
                     inviter, organization, level, workspace_access, offer, recipient
                 )
             changed = existing_member_access_will_change(
-                recipient, organization, level, workspace_access
+                recipient, organization, workspace_access
             )
             self._dual_write_legacy(
                 recipient,
@@ -832,6 +833,7 @@ class InviteCreateAPIView(APIView):
         using old fields so old endpoints still work during transition.
         """
         org_role_string = Level.to_org_string(org_level)
+        was_active_member = False
 
         if not new_account:
             # Multi-org support: users can belong to multiple organizations
@@ -863,21 +865,16 @@ class InviteCreateAPIView(APIView):
                         user_id=str(target_user.pk),
                     )
                     raise InviteAddressRefused
-                # Already active member — only update org role if the new level
-                # is higher (avoid accidental demotion when just adding to a workspace).
+                # Already active member: an invite never changes their org role,
+                # up or down. One request carries one role for every address in
+                # it, so the role meant for a new person would otherwise reach
+                # a colleague on the same list. Edit role changes it.
                 # A soft-deleted row is not a current member, so it takes the
                 # branch below instead of being restored here.
-                update_fields = {
-                    "invited_by": inviter,
-                    "deleted": False,
-                    "deleted_at": None,
-                }
-                if org_level > existing_membership.level_or_legacy:
-                    update_fields["role"] = org_role_string
-                    update_fields["level"] = org_level
                 OrganizationMembership.all_objects.filter(
                     pk=existing_membership.pk
-                ).update(**update_fields)
+                ).update(invited_by=inviter, deleted=False, deleted_at=None)
+                was_active_member = True
             else:
                 # A user who has never had a membership here stays inactive,
                 # even if their account is active in another org. Their
@@ -957,6 +954,27 @@ class InviteCreateAPIView(APIView):
             try:
                 workspace = Workspace.objects.get(id=ws_id, organization=organization)
                 ws_role = Level.to_ws_role(ws_level)
+                # Not for a removed member this invite brings back: a seat an
+                # older removal left on gets the invited role.
+                if was_active_member:
+                    seat = (
+                        unfiltered_ws_qs.select_for_update()
+                        .filter(
+                            workspace=workspace,
+                            user=target_user,
+                            is_active=True,
+                            deleted=False,
+                        )
+                        .first()
+                    )
+                    if seat is not None and admitted_seat_level(seat) >= ws_level:
+                        # Adding a member to workspaces never lowers a role they
+                        # already hold in one of them. Edit role does that.
+                        if seat.organization_membership_id != org_membership.pk:
+                            unfiltered_ws_qs.filter(pk=seat.pk).update(
+                                organization_membership=org_membership
+                            )
+                        continue
                 unfiltered_ws_qs.update_or_create(
                     workspace=workspace,
                     user=target_user,

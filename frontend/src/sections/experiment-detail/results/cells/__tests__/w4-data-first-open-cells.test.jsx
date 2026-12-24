@@ -119,7 +119,11 @@ describe("Expected cell on the experiment Data page", () => {
     expect(
       screen.getByText("No expected column · choose one in Edit › Data"),
     ).toBeInTheDocument();
-    expect(screen.getByTestId("expected-no-column")).toBeInTheDocument();
+    // The hover names the Data step's field by its current title.
+    expect(screen.getByTestId("expected-no-column")).toHaveAttribute(
+      "aria-label",
+      expect.stringMatching(/under Baseline or expected answers column\.$/),
+    );
     expect(document.body.textContent).not.toContain("No expected value");
   });
 

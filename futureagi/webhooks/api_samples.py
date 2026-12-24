@@ -77,7 +77,7 @@ def _is_uuid(value: str) -> bool:
 def _prompt_input(event_type: str, names: dict, test: bool, at: str) -> dict:
     pid = NIL_UUID if test else SAMPLE_UUID
     links = {
-        "app": f"{_base('FRONTEND_BASE_URL')}/dashboard/prompt/{pid}",
+        "app": f"{_base('FRONTEND_BASE_URL')}/dashboard/workbench/create/{pid}",
         "api": f"{_base('BASE_URL')}/model-hub/prompt-templates/{pid}/",
     }
     prompt = {"id": pid, "name": names.get("prompt", SAMPLE_PROMPT)}

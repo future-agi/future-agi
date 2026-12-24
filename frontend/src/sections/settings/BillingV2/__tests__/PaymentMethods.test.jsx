@@ -86,7 +86,10 @@ describe("PaymentMethods — the automatic reload card follows the default card"
             : [
                 { id: "pm_old", brand: "visa", last4: "4242" },
                 { id: "pm_new", brand: "mastercard", last4: "4444" },
-              ].map((card) => ({ ...card, is_default: card.id === defaultCard })),
+              ].map((card) => ({
+                ...card,
+                is_default: card.id === defaultCard,
+              })),
         },
       }),
     );

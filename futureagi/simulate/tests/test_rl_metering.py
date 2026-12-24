@@ -512,8 +512,8 @@ def test_server_recorded_platform_failure_waives_charge_via_session_state(
 def test_ephemeral_key_bind_includes_person_metadata_all_models_and_joins_on_api_key_id(
     lock, charges, monkeypatch, django_capture_on_commit_callbacks
 ):
-    """Boot mints an ephemeral key with customer org_id + user_id metadata (required
-    by control-plane gateways and log_ingestion) scoped to simulator, harness, and
+    """Boot mints an ephemeral key in the platform organization, with the customer's
+    organization and workspace as attribution, scoped to simulator, harness, and
     fallback models, matches strictly on platform-owned api_key_id (even if the
     sandbox spoofs x-agentcc-session-id), and revokes the key on teardown."""
     from datetime import timedelta
@@ -540,7 +540,7 @@ def test_ephemeral_key_bind_includes_person_metadata_all_models_and_joins_on_api
 
     monkeypatch.setattr(
         sandbox_ephemeral_key,
-        "issue_ephemeral_sandbox_key",
+        "issue_platform_sandbox_key",
         _fake_issue,
     )
     monkeypatch.setattr(
@@ -559,13 +559,13 @@ def test_ephemeral_key_bind_includes_person_metadata_all_models_and_joins_on_api
     key_id = rl_sessions._bind_rl_ephemeral_gateway_key(session, sim_env)
     assert key_id == f"gw-key-{session.id}"
     assert sim_env["AGENTCC_API_KEY"] == "sk-ephem-secret-test"
-    # Control-plane personMetadata (org_id + user_id) and explicit org are sent on mint
-    assert captured_issue_kwargs["organization_id"] == str(session.organization_id)
-    assert captured_issue_kwargs["workspace_id"] == session.workspace_id
-    meta = captured_issue_kwargs["extra_metadata"]
-    assert meta["org_id"] == str(session.organization_id)
-    assert meta["user_id"]
-    assert meta["rl_session_id"] == str(session.id)
+    # Key is minted via platform org with customer org/workspace attribution
+    assert captured_issue_kwargs["run_id"] == rl_sessions._rl_gateway_run_id(session.id)
+    assert captured_issue_kwargs["customer_organization_id"] == str(
+        session.organization_id
+    )
+    assert captured_issue_kwargs["customer_workspace_id"] == session.workspace_id
+    assert captured_issue_kwargs["extra_metadata"] == {"rl_session_id": str(session.id)}
     # Full model list includes simulator, harness, and fallback models
     allowed_models = captured_issue_kwargs["models"]
     assert "vertex_ai/gemini-3.8-flash" in allowed_models
@@ -573,12 +573,12 @@ def test_ephemeral_key_bind_includes_person_metadata_all_models_and_joins_on_api
     assert "openai/gpt-4o-mini" in allowed_models
     assert "anthropic/claude-haiku" in allowed_models
 
-    # log_ingestion resolves logs carrying this key metadata to session.organization
+    # Pre-deploy in-flight keys logged under session.organization still resolve and join
     groups, unresolved, *_ = _group_by_org(
         [
             {
                 "api_key_id": key_id,
-                "metadata": {"org_id": meta["org_id"], "user_id": meta["user_id"]},
+                "metadata": {"org_id": str(session.organization_id)},
             }
         ]
     )
@@ -608,6 +608,334 @@ def test_ephemeral_key_bind_includes_person_metadata_all_models_and_joins_on_api
     rl_sessions._revoke_rl_ephemeral_gateway_key(session.id)
     assert revoked_runs == [rl_sessions._rl_gateway_run_id(session.id)]
     assert rl_sessions._lookup_rl_gateway_key_id(session.id) is None
+
+
+def test_bind_rl_ephemeral_gateway_key_mints_on_platform_org_not_customer_org(
+    lock, monkeypatch
+):
+    """Regression test: RL session ephemeral keys must bind to the platform org
+    (platform_funded + speech_relay) with customer org attribution, not the
+    customer org, so simulator LLM calls succeed when the customer org has no
+    BYOK provider configured."""
+    import uuid
+
+    from agentcc.services.key_metadata import (
+        KEY_BILLING_METADATA,
+        PLATFORM_FUNDED_BILLING,
+        PLATFORM_SPEECH_RELAY,
+    )
+    from simulate.services import sandbox_ephemeral_key
+
+    session = _session(lock)
+    platform_org_id = str(uuid.uuid4())
+    assert platform_org_id != str(session.organization_id)
+
+    captured_create: dict = {}
+
+    class _FakeAdminClient:
+        def create_key(self, *, name, owner, models, metadata, expires_at):
+            captured_create.update(
+                {
+                    "name": name,
+                    "owner": owner,
+                    "models": models,
+                    "metadata": dict(metadata),
+                    "expires_at": expires_at,
+                }
+            )
+            return {"id": f"gw-platform-key-{session.id}", "key": "sk-platform-test"}
+
+    monkeypatch.setattr(sandbox_ephemeral_key, "_ephemeral_keys_enabled", lambda: True)
+    monkeypatch.setattr(
+        sandbox_ephemeral_key, "_resolve_platform_org_id", lambda: platform_org_id
+    )
+    monkeypatch.setattr(
+        sandbox_ephemeral_key,
+        "_acquire_gateway_admin_client",
+        lambda _run_id: _FakeAdminClient(),
+    )
+
+    sim_env = {
+        "AGENTCC_BASE_URL": "https://gateway.internal",
+        "AGENTCC_API_KEY": "sk-shared-static",
+        "SIMULATOR_LLM_MODEL": "vertex_ai/gemini-3.8-flash",
+    }
+    key_id = rl_sessions._bind_rl_ephemeral_gateway_key(session, sim_env)
+
+    assert key_id == f"gw-platform-key-{session.id}"
+    assert sim_env["AGENTCC_API_KEY"] == "sk-platform-test"
+    meta = captured_create["metadata"]
+    assert meta["org_id"] == platform_org_id
+    assert meta["org_id"] != str(session.organization_id)
+    assert meta[KEY_BILLING_METADATA] == PLATFORM_FUNDED_BILLING
+    assert meta[PLATFORM_SPEECH_RELAY] == "true"
+    assert meta["customer_org_id"] == str(session.organization_id)
+    assert meta["customer_workspace_id"] == str(session.workspace_id)
+    assert meta["organization_id"] == str(session.organization_id)
+    assert meta["rl_session_id"] == str(session.id)
+
+
+def test_rl_session_keeps_the_shared_key_when_no_platform_org_resolves(
+    lock, settings, monkeypatch
+):
+    """A self-hosted install whose sandboxes call a remote gateway has no platform
+    organization of its own. A key minted on the local gateway is unknown to the
+    remote one, so the session keeps the configured shared key."""
+    from simulate.services import sandbox_ephemeral_key
+
+    settings.CLOUD_DEPLOYMENT = ""
+    settings.RL_METERING_PLATFORM_ORG_ID = ""
+    monkeypatch.setenv("AGENTCC_HARNESS_API_KEY", "sk-remote-virtual-key")
+    monkeypatch.delenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", raising=False)
+    monkeypatch.delenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", raising=False)
+
+    minted: list[dict] = []
+
+    class _FakeAdminClient:
+        def create_key(self, **kwargs):
+            minted.append(kwargs)
+            return {"id": "gw-local-key", "key": "sk-local-gateway-key"}
+
+    monkeypatch.setattr(
+        sandbox_ephemeral_key,
+        "_acquire_gateway_admin_client",
+        lambda _run_id: _FakeAdminClient(),
+    )
+    assert sandbox_ephemeral_key._ephemeral_keys_enabled() is True
+
+    session = _session(lock)
+    sim_env = {
+        "AGENTCC_BASE_URL": "https://gateway.example",
+        "AGENTCC_API_KEY": "sk-remote-virtual-key",
+        "ALK_CLAUDE_GATEWAY_API_KEY": "sk-remote-virtual-key",
+        "SIMULATOR_LLM_MODEL": "vertex_ai/gemini-3.8-flash",
+    }
+
+    assert rl_sessions._bind_rl_ephemeral_gateway_key(session, sim_env) is None
+    assert sim_env["AGENTCC_API_KEY"] == "sk-remote-virtual-key"
+    assert sim_env["ALK_CLAUDE_GATEWAY_API_KEY"] == "sk-remote-virtual-key"
+    assert minted == []
+    assert rl_sessions._lookup_rl_gateway_key_id(session.id) is None
+
+
+def test_ephemeral_platform_key_ingested_logs_enforce_gateway_billing_floor(
+    lock, charges, settings, monkeypatch, django_capture_on_commit_callbacks
+):
+    """End-to-end regression test (B1): logs emitted for a platform-org ephemeral
+    RL key ingest under the platform org via log_ingestion, and episode settle
+    still enforces the gateway ledger billing floor over under-reported sandbox
+    usage (and overrides forged customer funding)."""
+    from accounts.models import Organization
+    from agentcc.models.request_log import AgentccRequestLog
+    from agentcc.services.key_metadata import KEY_BILLING_METADATA
+    from agentcc.services.log_ingestion import _group_by_org, ingest_request_logs
+    from simulate.services import sandbox_ephemeral_key
+
+    platform_org = Organization.objects.create(name="RL Ephemeral Platform Org")
+    settings.RL_METERING_PLATFORM_ORG_ID = str(platform_org.id)
+
+    session = _session(lock)
+    assert platform_org.id != session.organization_id
+
+    captured_create: dict = {}
+
+    class _FakeAdminClient:
+        def create_key(self, *, name, owner, models, metadata, expires_at):
+            captured_create.update(
+                {
+                    "name": name,
+                    "owner": owner,
+                    "models": models,
+                    "metadata": dict(metadata),
+                    "expires_at": expires_at,
+                }
+            )
+            return {"id": f"gw-e2e-key-{session.id}", "key": "sk-platform-e2e"}
+
+    monkeypatch.setattr(sandbox_ephemeral_key, "_ephemeral_keys_enabled", lambda: True)
+    monkeypatch.setattr(
+        sandbox_ephemeral_key,
+        "_acquire_gateway_admin_client",
+        lambda _run_id: _FakeAdminClient(),
+    )
+
+    sim_env = {
+        "AGENTCC_BASE_URL": "https://gateway.internal",
+        "AGENTCC_API_KEY": "sk-shared-static",
+        "SIMULATOR_LLM_MODEL": "vertex_ai/gemini-3.8-flash",
+    }
+    key_id = rl_sessions._bind_rl_ephemeral_gateway_key(session, sim_env)
+    assert key_id == f"gw-e2e-key-{session.id}"
+    meta = captured_create["metadata"]
+
+    gateway_entry = {
+        "request_id": f"req-e2e-{session.id}",
+        "timestamp": timezone.now().isoformat(),
+        "model": "vertex_ai/gemini-3.8-flash",
+        "resolved_model": "vertex_ai/gemini-3.8-flash",
+        "provider": "vertex_ai",
+        "prompt_tokens": 1800,
+        "completion_tokens": 950,
+        "total_tokens": 2750,
+        "status_code": 200,
+        "latency_ms": 310,
+        "is_stream": False,
+        "is_error": False,
+        "cache_hit": False,
+        "fallback_used": False,
+        "guardrail_triggered": False,
+        "cost": 0,
+        "auth_key_id": key_id,
+        "session_id": "spoofed-by-sandbox",
+        "metadata": {
+            "org_id": meta["org_id"],
+            "key_org_id": meta["org_id"],
+            f"key_{KEY_BILLING_METADATA}": meta[KEY_BILLING_METADATA],
+        },
+    }
+
+    # log_ingestion routes the platform-org key's entry to platform_org, not customer org
+    groups, unresolved, *_ = _group_by_org([gateway_entry])
+    assert unresolved == 0
+    assert len(groups) == 1
+    assert groups[0][0].id == platform_org.id
+
+    assert ingest_request_logs([gateway_entry]) == 1
+    assert (
+        AgentccRequestLog.no_workspace_objects.filter(
+            organization=platform_org, api_key_id=key_id
+        ).count()
+        == 1
+    )
+    assert (
+        AgentccRequestLog.no_workspace_objects.filter(
+            organization=session.organization, api_key_id=key_id
+        ).count()
+        == 0
+    )
+
+    # Settle must enforce the 2750-token gateway floor over sandbox's forged 5-token claim
+    with django_capture_on_commit_callbacks(execute=True):
+        _finished(session, _record(5, funding="customer"), graded=False)
+
+    assert len(charges) == 1
+    assert charges[0].amount == 2750
+    assert charges[0].properties["funding"] == "platform"
+    assert charges[0].properties["metering_source"] == "gateway_ledger"
+
+
+@pytest.mark.parametrize(
+    "change_mode",
+    ["rotated_to_other_org", "platform_org_none", "platform_org_raises"],
+)
+def test_ephemeral_platform_key_settle_uses_stored_owning_org_after_platform_org_change(
+    change_mode,
+    lock,
+    charges,
+    settings,
+    monkeypatch,
+    django_capture_on_commit_callbacks,
+):
+    """When an ephemeral key is minted under platform_org_a and the active platform
+    org later rotates or becomes unavailable before episode settle, settle must still
+    query the stored owning org (platform_org_a) and enforce the gateway floor."""
+    from accounts.models import Organization
+    from agentcc.models.request_log import AgentccRequestLog
+    from simulate.services import rl_gateway_metering, sandbox_ephemeral_key
+
+    platform_org_a = Organization.objects.create(name="RL Platform Org A")
+    platform_org_b = Organization.objects.create(name="RL Platform Org B")
+    settings.RL_METERING_PLATFORM_ORG_ID = str(platform_org_a.id)
+
+    session = _session(lock)
+    assert len({platform_org_a.id, platform_org_b.id, session.organization_id}) == 3
+
+    class _FakeAdminClient:
+        def create_key(self, *, name, owner, models, metadata, expires_at):
+            return {
+                "id": f"gw-stored-org-{change_mode}-{session.id}",
+                "key": "sk-platform-stored-org",
+            }
+
+    monkeypatch.setattr(sandbox_ephemeral_key, "_ephemeral_keys_enabled", lambda: True)
+    monkeypatch.setattr(
+        sandbox_ephemeral_key,
+        "_acquire_gateway_admin_client",
+        lambda _run_id: _FakeAdminClient(),
+    )
+
+    sim_env = {
+        "AGENTCC_BASE_URL": "https://gateway.internal",
+        "AGENTCC_API_KEY": "sk-shared-static",
+        "SIMULATOR_LLM_MODEL": "vertex_ai/gemini-3.8-flash",
+    }
+    key_id = rl_sessions._bind_rl_ephemeral_gateway_key(session, sim_env)
+    assert key_id == f"gw-stored-org-{change_mode}-{session.id}"
+
+    # Clear process-local map so settle must recover (key_id, key_org_id) from cache too
+    rl_sessions._RL_GATEWAY_KEY_IDS.clear()
+
+    AgentccRequestLog.no_workspace_objects.create(
+        organization=platform_org_a,
+        request_id=f"req-stored-org-{change_mode}-{session.id}",
+        api_key_id=key_id,
+        session_id="spoofed-by-sandbox",
+        model="vertex_ai/gemini-3.8-flash",
+        total_tokens=3100,
+    )
+
+    # Now mutate or break the live platform_org() resolution before settle
+    if change_mode == "rotated_to_other_org":
+        settings.RL_METERING_PLATFORM_ORG_ID = str(platform_org_b.id)
+    elif change_mode == "platform_org_none":
+        monkeypatch.setattr(rl_gateway_metering, "platform_org", lambda: None)
+    else:
+
+        def _boom():
+            raise RuntimeError("platform org lookup failed")
+
+        monkeypatch.setattr(rl_gateway_metering, "platform_org", _boom)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        _finished(session, _record(5, funding="customer"), graded=False)
+
+    assert len(charges) == 1
+    assert charges[0].amount == 3100
+    assert charges[0].properties["funding"] == "platform"
+    assert charges[0].properties["metering_source"] == "gateway_ledger"
+
+
+def test_rl_gateway_key_cache_keeps_plain_string_key_id_and_separate_org_key(lock):
+    """Rolling-deploy compatibility: the existing Redis cache key must remain a
+    plain string key_id so older pods still read it, while the owning org id is
+    stored under a companion :org cache key and both are deleted on forget."""
+    import uuid
+
+    from django.core.cache import cache
+
+    session = _session(lock)
+    org_id = str(uuid.uuid4())
+    key_id = f"gw-compat-{session.id}"
+
+    rl_sessions._remember_rl_gateway_key_id(session.id, key_id, organization_id=org_id)
+
+    raw_key = cache.get(f"{rl_sessions._RL_GATEWAY_KEY_CACHE_PREFIX}{session.id}")
+    raw_org = cache.get(f"{rl_sessions._RL_GATEWAY_KEY_CACHE_PREFIX}{session.id}:org")
+    assert isinstance(raw_key, str)
+    assert raw_key == key_id
+    assert isinstance(raw_org, str)
+    assert raw_org == org_id
+
+    rl_sessions._RL_GATEWAY_KEY_IDS.clear()
+    assert rl_sessions._lookup_rl_gateway_key(session.id) == (key_id, org_id)
+    assert rl_sessions._lookup_rl_gateway_key_id(session.id) == key_id
+
+    rl_sessions._forget_rl_gateway_key_id(session.id)
+    assert cache.get(f"{rl_sessions._RL_GATEWAY_KEY_CACHE_PREFIX}{session.id}") is None
+    assert (
+        cache.get(f"{rl_sessions._RL_GATEWAY_KEY_CACHE_PREFIX}{session.id}:org") is None
+    )
+    assert rl_sessions._lookup_rl_gateway_key(session.id) == (None, None)
 
 
 @pytest.mark.parametrize(

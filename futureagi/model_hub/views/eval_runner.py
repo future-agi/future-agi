@@ -1354,10 +1354,10 @@ class EvaluationRunner:
         )
 
         use_working_copy = bool(getattr(self, "use_working_copy", False))
-        if not build_from_version_enabled() or use_working_copy:
-            return template
         if is_template_version_copy(template):
             return template
+        if not build_from_version_enabled() or use_working_copy:
+            return self._pinned_http_template(template)
 
         resolved_version = getattr(self, "_resolved_version", None)
         template_pk = getattr(template, "pk", None)
@@ -1403,6 +1403,21 @@ class EvaluationRunner:
             self._resolved_version = resolved_version
 
         return template_as_of_version(template, resolved_version)
+
+    def _pinned_http_template(self, template):
+        """An endpoint run records its evaluator's live pin: that version runs."""
+        version = getattr(self, "_resolved_version", None)
+        metric = getattr(self, "user_eval_metric", None)
+        if (
+            (getattr(self, "source_configs", None) or {}).get("http_context") is None
+            or version is None
+            or version.id != getattr(metric, "pinned_version_id", None)
+            or version.eval_template_id != template.pk
+        ):
+            return template
+        from evaluations.engine.instance import with_version_config
+
+        return with_version_config(template, version)
 
     def _runs_version(self, version):
         """Whether ``version`` is the version this run runs.
@@ -2005,6 +2020,12 @@ class EvaluationRunner:
                         CellStatus.PASS.value,
                     )
             formatter = getattr(eval_instance, "format_result", None)
+            # A decision model scores its answer with the map of its own settings.
+            self._evaluator_scores = (
+                getattr(eval_instance, "_choice_scores", None)
+                if callable(formatter)
+                else None
+            )
             value = (
                 formatter(response, self.eval_template)
                 if callable(formatter)
@@ -2440,6 +2461,24 @@ class EvaluationRunner:
         finally:
             _http_result_cells.reset(token)
 
+    def _record_http_evaluation(self, row, response, value, status):
+        """Record a stored score cell in its endpoint run, under the HTTP fence."""
+        context = (getattr(self, "source_configs", None) or {}).get("http_context")
+        if context is None:
+            return
+        from model_hub.services.http_run_recording import (
+            canonical_http_write,
+            record_http_evaluation,
+        )
+
+        with canonical_http_write(
+            context["experiment_id"],
+            context["admission_id"],
+            source_id=context["source_id"],
+            operation="evaluation",
+        ):
+            record_http_evaluation(self, row, response, value, status)
+
     @fence_http_evaluation_write
     def _create_cell(self, dataset, column, row, response, value, status):
         """Create or update cell with evaluation results"""
@@ -2462,6 +2501,12 @@ class EvaluationRunner:
         from model_hub.services.experiment_utils import is_user_eval_stopped
 
         if is_user_eval_stopped(self.user_eval_metric_id):
+            self._record_http_evaluation(
+                row,
+                {"reason": "User stopped evaluation"},
+                None,
+                CellStatus.ERROR.value,
+            )
             return
 
         cell_data = {
@@ -2546,6 +2591,7 @@ class EvaluationRunner:
                 },
             )
             self._commit_http_result_cells(dataset, row, response, status)
+            self._record_http_evaluation(row, response, value, status)
             from model_hub.services.native_eval_score_sync import (
                 sync_native_eval_score_ref,
             )
@@ -2950,13 +2996,18 @@ class EvaluationRunner:
         return value
 
     def _effective_choice_config(self):
-        """Select the live/saved definition, then overlay binding scores once."""
+        """The live/saved definition's choices, with its own scores."""
         from evaluations.engine.instance import choice_score_override
 
         self._get_effective_eval_config()
         choices = version_choice_config(
             self.eval_template, self._saved_choice_version()
         )
+        own_map = getattr(self, "_evaluator_scores", None)
+        if isinstance(own_map, dict) and own_map:
+            # The recorded score is the one in the result cell.
+            choices["choice_scores"] = own_map
+            return choices
         runtime_config = getattr(self, "_runtime_config", None)
         user_eval_metric = getattr(self, "user_eval_metric", None)
         if runtime_config is None and user_eval_metric is not None:
@@ -2969,19 +3020,24 @@ class EvaluationRunner:
         override = choice_score_override(runtime_config)
         if override is not None:
             # The web app saves the whole map with every binding, so it can be
-            # older than the evaluator: labels removed since are ignored, and
-            # labels added since keep the evaluator's score.
+            # older than the evaluator, and nothing tells an old copy from an
+            # edit: the scores of the evaluator, or of the version that runs,
+            # count. Only a choice it has without a score takes the binding's.
             scores = choices["choice_scores"] or {}
             labels = {*scores}
             labels.update(c for c in choices["choices"] or [] if isinstance(c, str))
             choices["choice_scores"] = {
                 **scores,
-                **{k: v for k, v in override.items() if not labels or k in labels},
+                **{
+                    k: v
+                    for k, v in override.items()
+                    if k not in scores and (not labels or k in labels)
+                },
             } or None
         return choices
 
     def _effective_choice_scores(self):
-        """The selected-base-plus-overlay map used by every dataset consumer."""
+        """The {label: score} map used by every dataset consumer."""
         return self._effective_choice_config()["choice_scores"]
 
     def format_output(
@@ -4089,13 +4145,27 @@ class EvaluationRunner:
             "status": CellStatus.RUNNING.value,
         }
 
-        bulk_update_or_create_cells(
-            rows.values_list("id", flat=True),
-            column.id,
-            dataset.id,
-            cell_data,
-            preserve_existing_value=True,
-        )
+        http_context = (getattr(self, "source_configs", None) or {}).get("http_context")
+        with http_evaluation_write(http_context):
+            if http_context is not None and row_ids:
+                from model_hub.services.http_run_recording import (
+                    recorded_http_evaluation_rows,
+                )
+
+                # A repeated delivery skips recorded rows: reset, their cells
+                # would stay Running.
+                rows = rows.exclude(
+                    id__in=recorded_http_evaluation_rows(
+                        http_context, self.user_eval_metric_id, row_ids
+                    )
+                )
+            bulk_update_or_create_cells(
+                rows.values_list("id", flat=True),
+                column.id,
+                dataset.id,
+                cell_data,
+                preserve_existing_value=True,
+            )
         mappings = self.user_eval_metric.config.get("mapping")
 
         # Rows the usage limiter declined; the row threads add to it.
@@ -4226,6 +4296,10 @@ class EvaluationRunner:
                                     reason_text,
                                     CellStatus.ERROR.value,
                                 )
+                        with http_evaluation_write(http_context):
+                            self._record_http_evaluation(
+                                row, error_value, None, CellStatus.ERROR.value
+                            )
                     except Exception as cell_error:
                         logger.error(f"Failed to update cell to ERROR: {cell_error}")
 

@@ -293,9 +293,7 @@ describe("W3-6 B2 · dataset Download… dialog", () => {
     await waitFor(() => expect(downloadButton()).toBeEnabled());
     fireEvent.click(downloadButton());
     const header = (await blobText(saved[0])).split("\r\n")[0];
-    expect(header).toBe(
-      "row_id,row,splits,customer_message,expected_reply,customer_tier",
-    );
+    expect(header).toBe("customer_message,expected_reply,customer_tier,splits");
   });
 
   it("the OpenAI formats need an Expected column and an Input column", async () => {

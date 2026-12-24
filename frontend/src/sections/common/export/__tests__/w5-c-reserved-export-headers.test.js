@@ -59,8 +59,10 @@ const expectImportable = ({ parsed, header }, names, values) => {
   expect(parsed.rejected).toEqual([]);
   expect(parsed.total).toBe(values.length);
   expect(new Set(header.map((name) => name.trim())).size).toBe(header.length);
-  expect(header.slice(3)).toEqual(names);
-  expect(parsed.rows.map((row) => row.slice(3))).toEqual(values);
+  // The dataset's columns first; the one column the exporter adds is last.
+  expect(header.slice(0, -1)).toEqual(names);
+  expect(parsed.rows.map((row) => row.slice(0, -1))).toEqual(values);
+  expect(parsed.rows.every((row) => row.at(-1) === "Training")).toBe(true);
   expect(
     importBlockReason({
       name: "Imported download",
@@ -71,8 +73,6 @@ const expectImportable = ({ parsed, header }, names, values) => {
   ).toBeNull();
 };
 
-const metadataValues = ["internal-1", "1", "Training"];
-
 describe("W5-C-002 reserved export headers", () => {
   it.each(["row_id", "row", "splits"])(
     "R1: preserves a user %s header and value through CSV re-import",
@@ -82,11 +82,8 @@ describe("W5-C-002 reserved export headers", () => {
       const result = exportCsv(names, values);
       expectImportable(result, names, values);
       expect(result.parsed.records[0][name]).toBe("business-1");
-      expect(result.parsed.rows[0].slice(0, 3)).toEqual(metadataValues);
-      expect(result.header.slice(0, 3)).toEqual(
-        ["row_id", "row", "splits"].map((key) =>
-          key === name ? `${key} (export)` : key,
-        ),
+      expect(result.header.at(-1)).toBe(
+        name === "splits" ? "splits (export)" : "splits",
       );
     },
   );
@@ -110,16 +107,12 @@ describe("W5-C-002 reserved export headers", () => {
     ];
     const result = exportCsv(names, values);
     expectImportable(result, names, values);
-    expect(result.header.slice(0, 3)).toEqual([
+    expect(result.header.at(-1)).toBe("splits (export 3)");
+    // Parquet still has all three added columns.
+    expect(result.built.flat.slice(0, 3).map((c) => c.label)).toEqual([
       "row_id (export 3)",
       "row (export 3)",
       "splits (export 3)",
-    ]);
-    expect(result.parsed.rows[0].slice(0, 3)).toEqual(metadataValues);
-    expect(result.parsed.rows[1].slice(0, 3)).toEqual([
-      "internal-2",
-      "2",
-      "Training",
     ]);
     expect(exportCsv(names, values).file.data).toBe(result.file.data);
   });
@@ -129,41 +122,31 @@ describe("W5-C-002 reserved export headers", () => {
     const values = [["business-1", "fallback value", "user row", "user split"]];
     const result = exportCsv(names, values);
     expectImportable(result, names, values);
-    expect(result.header.slice(0, 3)).toEqual([
-      "row_id (export 2)",
-      "row (export)",
-      "splits (export)",
-    ]);
+    expect(result.header.at(-1)).toBe("splits (export)");
     expect(result.parsed.records[0].row_id).toBe("business-1");
   });
 
   it("R4: reserves generated column labels before choosing metadata fallbacks", () => {
-    const names = ["row_id", "prompt"];
-    const generatedNames = ["row_id (export)", "row_id (export 2)"];
+    const names = ["splits", "prompt"];
+    const generatedNames = ["splits (export)", "splits (export 2)"];
     const values = [["business-1", "Hello", "output one", "output two"]];
     const result = exportCsv(names, values, { generatedNames });
     expectImportable(result, [...names, ...generatedNames], values);
-    expect(result.header[0]).toBe("row_id (export 3)");
+    expect(result.header.at(-1)).toBe("splits (export 3)");
   });
 
   it("R5: can export an imported download again without another collision", () => {
-    const first = exportCsv(["row_id", "prompt"], [["business-1", "Hello"]]);
+    const first = exportCsv(["splits", "prompt"], [["business-1", "Hello"]]);
     const second = exportCsv(first.parsed.columns, first.parsed.rows);
     expectImportable(second, first.parsed.columns, first.parsed.rows);
-    expect(second.parsed.records[0].row_id).toBe("business-1");
-    expect(second.header.slice(0, 3)).toEqual([
-      "row_id (export 2)",
-      "row (export)",
-      "splits (export)",
-    ]);
+    expect(second.parsed.records[0].splits).toBe("business-1");
+    expect(second.header.at(-1)).toBe("splits (export 2)");
   });
 
-  it("C1: leaves CSV bytes unchanged when no metadata label collides", () => {
+  it("C1: the CSV holds the dataset's columns, then the splits", () => {
     const result = exportCsv(["prompt"], [["Hello"]]);
     expectImportable(result, ["prompt"], [["Hello"]]);
-    expect(result.file.data).toBe(
-      "row_id,row,splits,prompt\r\ninternal-1,1,Training,Hello\r\n",
-    );
+    expect(result.file.data).toBe("prompt,splits\r\nHello,Training\r\n");
   });
 
   it("C2: changes only flat labels, not JSON records or row value keys", () => {

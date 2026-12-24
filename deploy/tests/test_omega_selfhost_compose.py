@@ -1464,3 +1464,167 @@ class OmegaConsoleThroughUiNginxTests(unittest.TestCase):
         )
         self.assertEqual(help_proc.returncode, 0, help_proc.stderr)
         self.assertIn("--with-omega", help_proc.stdout)
+
+
+# bin/install from the settings it records to the check of --with-omega, as
+# written, then what an existing Distributed install does next: record them.
+_WITH_OMEGA_HARNESS = r"""
+set -eEuo pipefail
+trap 'printf "err-trap: line %s\n" "$LINENO" >&2; exit 90' ERR
+warn() { printf 'warn: %s\n' "$*" >&2; }
+die() { printf 'die: %s\n' "$*" >&2; exit 4; }
+preflight_fail() { if (( FORCE == 1 )); then warn "$*"; else die "$*"; fi; }
+install_retry_command() { printf './bin/install --with-omega'; }
+DC="docker compose" COMPOSE_RENDERS=1 WITH_OMEGA=1
+. "$FI_ROOT/bin/lib/env.sh"
+. "$FI_ROOT/bin/lib/compose_state.sh"
+compose_file_setting=$(env_value COMPOSE_FILE "")
+@FUNCTIONS@
+distributed_setting="$compose_file_setting"
+@BLOCK@
+record_mode
+"""
+
+_STUB_DOCKER = r"""#!/usr/bin/env bash
+if [[ "$1 $2" == "image inspect" ]]; then
+  [[ " $IMAGES " == *" $3 "* ]]
+  exit
+fi
+if [[ "$1 $2" == "compose config" ]]; then
+  if [[ -n "$RENDER_FAILS" ]]; then
+    echo "stub: cannot read $COMPOSE_FILE" >&2
+    exit 15
+  fi
+  printf '{"name": "futureagi", "services": {}}\n'
+  exit 0
+fi
+exit 99
+"""
+
+
+class InstallWithOmegaCheckTests(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.work = Path(tmp.name)
+        self.env_file = self.work / ".env"
+        stub = self.work / "stub"
+        stub.mkdir()
+        (stub / "docker").write_text(_STUB_DOCKER, encoding="utf-8")
+        (stub / "docker").chmod(0o755)
+        self.files = []
+        for name in REQUIRED_OVERLAY_ENV:
+            path = self.work / f"{name.lower()}.json"
+            path.write_text("{}", encoding="utf-8")
+            self.files.append(f"{name}={path}")
+
+    @staticmethod
+    def _harness() -> str:
+        text = (ROOT / "bin/install").read_text(encoding="utf-8")
+        script = _WITH_OMEGA_HARNESS
+        for name, pattern in (
+            ("FUNCTIONS", r'(?ms)^new_compose_setting=""$.*?(?=^distributed_setting="")'),
+            ("BLOCK", r"(?ms)^if \(\( WITH_OMEGA == 1 \)\); then$.*?^fi$"),
+        ):
+            (piece,) = re.findall(pattern, text)
+            script = script.replace(f"@{name}@", piece)
+        return script
+
+    def _run(
+        self,
+        lines: list[str],
+        *,
+        images: str = f"{LOCAL_OMEGA_EE_IMAGE} {LOCAL_CONSOLE_BUNDLE_IMAGE}",
+        distributed: bool = False,
+        force: bool = False,
+        render_fails: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        self.before = "\n".join(["PG_PASSWORD=x", *lines]) + "\n"
+        self.env_file.write_text(self.before, encoding="utf-8")
+        return subprocess.run(
+            ["bash", "-c", self._harness()],
+            cwd=self.work,
+            env={
+                "PATH": f"{self.work / 'stub'}{os.pathsep}{os.environ['PATH']}",
+                "HOME": str(self.work),
+                "FI_ROOT": str(ROOT),
+                "IMAGES": images,
+                "RENDER_FAILS": "1" if render_fails else "",
+                "DISTRIBUTED": "1" if distributed else "0",
+                "FORCE": "1" if force else "0",
+            },
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+
+    def _assert_refused(self, result, *named: str) -> None:
+        self.assertEqual(result.returncode, 4, result.stderr)
+        for text in named:
+            self.assertIn(text, result.stderr)
+        self.assertEqual(self.env_file.read_text(encoding="utf-8"), self.before)
+
+    def test_a_clean_checkout_is_refused_and_env_stays_as_it_was(self) -> None:
+        for distributed in (False, True):
+            lines = (
+                ["COMPOSE_FILE=docker-compose.distributed.yml"] if distributed else []
+            )
+            # --force does not help: Compose refuses the overlay all the same.
+            for force in (False, True):
+                with self.subTest(distributed=distributed, force=force):
+                    result = self._run(
+                        lines, images="", distributed=distributed, force=force
+                    )
+                    self._assert_refused(
+                        result,
+                        *(f"{name} is not set in .env" for name in REQUIRED_OVERLAY_ENV),
+                        LOCAL_OMEGA_EE_IMAGE,
+                        LOCAL_CONSOLE_BUNDLE_IMAGE,
+                    )
+
+    def test_a_missing_image_or_file_is_named(self) -> None:
+        result = self._run(self.files, images=LOCAL_OMEGA_EE_IMAGE)
+        self._assert_refused(result, f"Image {LOCAL_CONSOLE_BUNDLE_IMAGE} is not on")
+        self.assertNotIn(f"Image {LOCAL_OMEGA_EE_IMAGE}", result.stderr)
+
+        gone = "OMEGA_ASSERTION_JWKS_FILE=/nowhere/jwks.json"
+        result = self._run([*self.files, gone])
+        self._assert_refused(result, "names a file that is not there: /nowhere/jwks.json")
+
+    def test_a_stack_compose_cannot_read_is_refused(self) -> None:
+        self._assert_refused(
+            self._run(self.files, render_fails=True),
+            "Docker Compose cannot read the stack with Omega",
+            # What Compose itself says, for the stack that was refused.
+            "stub: cannot read docker-compose.yml:"
+            "deploy/docker-compose.omega.standalone.yml",
+        )
+
+    def test_with_everything_in_place_the_overlay_is_recorded(self) -> None:
+        for distributed, base in (
+            (False, "docker-compose.yml"),
+            (True, "docker-compose.distributed.yml"),
+        ):
+            with self.subTest(base=base):
+                lines = [f"COMPOSE_FILE={base}"] if distributed else []
+                result = self._run([*self.files, *lines], distributed=distributed)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stderr, "")
+                overlay = "distributed" if distributed else "standalone"
+                written = self.env_file.read_text(encoding="utf-8")
+                self.assertRegex(
+                    written,
+                    rf"(?m)^COMPOSE_FILE=['\"]?{re.escape(base)}:"
+                    rf"deploy/docker-compose\.omega\.{overlay}\.yml",
+                )
+                self.assertIn("omega,omega-console-bundle,omega-ee", written)
+
+    def test_a_pulled_image_and_a_path_under_home_are_accepted(self) -> None:
+        jwks = "OMEGA_ASSERTION_JWKS_FILE=~/omega_assertion_jwks_file.json"
+        images = [
+            "OMEGA_EE_IMAGE=registry.example/omega-ee:1.2.3",
+            "OMEGA_CONSOLE_STATIC_IMAGE=registry.example/console:1.2.3",
+        ]
+        result = self._run([*self.files, jwks, *images], images="")
+        self.assertEqual(result.returncode, 0, result.stderr)

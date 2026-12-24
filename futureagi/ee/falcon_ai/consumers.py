@@ -2633,6 +2633,9 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             from agentic_eval.core_evals.fi_utils.token_count_helper import (
                 calculate_total_cost,
             )
+            from agentic_eval.core_evals.run_prompt.model_pricing import (
+                platform_model_cost,
+            )
 
             cost_result = calculate_total_cost(
                 model_used,
@@ -2660,6 +2663,9 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                     output_tokens=output_tokens,
                     fallback_cost_usd=actual_cost_usd,
                 )
+            # Gateway and catalogue give today's price; PLATFORM_AI_PRICES_AT may
+            # hold ours.
+            actual_cost_usd = platform_model_cost(model_used, actual_cost_usd)
 
             config = BillingConfig.get()
             credits = config.calculate_ai_credits(actual_cost_usd)

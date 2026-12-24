@@ -888,7 +888,7 @@ def _credit_verdict(
     refused = billing.check(org, cost_usd)
     if refused is None:
         return None
-    needed = billing.credits(cost_usd)
+    needed = billing.credits(cost_usd, org.id)
     left = fits = None
     # The free tier's credits, or a pause budget the step would cross: what
     # is left, and the largest report sample it pays for.
@@ -902,7 +902,7 @@ def _credit_verdict(
         # A report on a run's calls reads every call: no smaller sample fits.
         if unit is not None and unit != "calls":
             fits = billing.largest_sample(
-                left, MIN_SAMPLE, MAX_SAMPLE, **(sizing or {})
+                left, MIN_SAMPLE, MAX_SAMPLE, org_id=org.id, **(sizing or {})
             )
         some = left >= 0.05
         if budget:
@@ -1042,7 +1042,7 @@ def _credit_estimate(
     # models when there is one.
     sizing = _sizing(unit, project, engine) if step != "draft" else {}
     cost = _step_cost(billing, step, sample_size, sizing)
-    out["credits_estimate"] = billing.credits(cost)
+    out["credits_estimate"] = billing.credits(cost, getattr(org, "id", None))
     try:
         verdict = _credit_verdict(
             billing,

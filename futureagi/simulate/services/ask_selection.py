@@ -509,7 +509,9 @@ def check_before_launch(
         "questions": counted,
         "answers": sum(one["ready"] for one in counted),
         # The answers with a price per answer; None where they are not billed.
-        "credits_estimate": _credits(sum(priced)) if priced else None,
+        "credits_estimate": (
+            _credits(sum(priced), organization.id) if priced else None
+        ),
         # Questions billed on what they use, with no price before they run.
         "priced_by_use": [q.name for q in questions if q.priced_by_use],
     }
@@ -619,12 +621,12 @@ def _count(
     }
 
 
-def _credits(answers: int) -> float | None:
+def _credits(answers: int, organization_id: Any) -> float | None:
     """What the answers cost on Instant Eval's price, or None where it is not billed."""
     from tracer.services import instant_eval_run
 
     try:
-        rate = instant_eval_run.credits_per_answer()
+        rate = instant_eval_run.credits_per_answer(organization_id)
     except instant_eval_run.CreditCheckUnavailable:
         return None
     return None if rate is None else round(answers * rate, 2)
@@ -780,7 +782,7 @@ def _check_credits(organization: Any, answers: int) -> None:
     from tracer.services import instant_eval_run
 
     try:
-        rate = instant_eval_run.credits_per_answer()
+        rate = instant_eval_run.credits_per_answer(organization.id)
         credits = None if rate is None else round(answers * rate, 2)
         refused = instant_eval_run.check_credits(organization, credits)
     except instant_eval_run.CreditCheckUnavailable:

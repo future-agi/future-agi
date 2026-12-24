@@ -371,13 +371,16 @@ def rl_environment_credits_for_usd(usd: Decimal | int | float | None) -> float:
     return float(cost * rate / Decimal("0.01"))
 
 
-def ai_credits_for_usd(usd: Decimal | int | float | None) -> float:
-    """Convert raw LLM USD cost to billed AI credits; 0.0 when cloud billing is inactive."""
+def ai_credits_for_usd(usd: Decimal | int | float | None, org_id: Any = None) -> float:
+    """Convert raw LLM USD cost to the AI credits the organization's plan is billed;
+    0.0 when cloud billing is inactive."""
     if not is_cloud_billing_active():
         return 0.0
     from ee.usage.services.config import BillingConfig
+    from ee.usage.services.plan_credits import billed_credits
 
-    return float(BillingConfig.get().calculate_ai_credits(usd or 0))
+    credits = float(BillingConfig.get().calculate_ai_credits(usd or 0))
+    return billed_credits(org_id, credits, properties={"raw_cost_usd": usd or 0})
 
 
 # Credits per $1.00 before Billing V2 (OME-1975), when 1 credit was $0.01.
@@ -1832,12 +1835,17 @@ def emit_harness_usage(
 
 def _authoring_stage_record(item: dict, at: datetime | None = None) -> dict | None:
     """Price one authoring stage at ``at``, the start of the attempt or turn it
-    belongs to (the clock when None)."""
+    belongs to (the clock when None), or earlier when PLATFORM_AI_PRICES_AT
+    holds the prices."""
     from agentic_eval.core_evals.fi_utils.token_count_helper import (
         calculate_total_cost,
     )
-    from agentic_eval.core_evals.run_prompt.model_pricing import get_model_pricing
+    from agentic_eval.core_evals.run_prompt.model_pricing import (
+        get_model_pricing,
+        platform_price_instant,
+    )
 
+    at = platform_price_instant(at)
     counts = {}
     for field in ("tokens_in", "tokens_out", "tokens_cached"):
         value = item.get(field, 0)
@@ -2048,24 +2056,24 @@ def record_harness_authoring_usage(attempt: HostedHarnessAttempt, spend: dict) -
         transaction.on_commit(lambda: emit_harness_authoring_usage(current, report))
 
 
+def authoring_is_uncharged(attempt: HostedHarnessAttempt) -> bool:
+    """Whether the attempt ended through our own fault (a lost sandbox, a time limit, a
+    storage error), on the platform's own evidence: its authoring is then free."""
+    return (
+        getattr(attempt, "failure_attribution", None) == "platform_internal"
+        and (attempt.terminal_failure or {}).get("evidence_source") == "platform"
+    )
+
+
 def emit_harness_authoring_usage(attempt: HostedHarnessAttempt, report: dict) -> None:
     try:
-        from simulate.services.harness_failure_attribution import (
-            Attribution,
-            attribution_enabled,
-        )
+        from simulate.services.harness_failure_attribution import attribution_enabled
     except ModuleNotFoundError:
-
-        class Attribution:  # type: ignore[no-redef]
-            PLATFORM_INTERNAL = "platform_internal"
 
         def attribution_enabled() -> bool:
             return False
 
-    if (
-        getattr(attempt, "failure_attribution", None) == Attribution.PLATFORM_INTERNAL
-        and (attempt.terminal_failure or {}).get("evidence_source") == "platform"
-    ):
+    if authoring_is_uncharged(attempt):
         logger.info(
             "uncharged authoring attempt=%s incident=%s",
             attempt.id,
@@ -2709,14 +2717,21 @@ _V2_FALLBACK_UNIT_USD: dict[str, Decimal] = {
 }
 
 
-def billed_ai_usd(usd: Decimal) -> Decimal:
+def billed_ai_usd(usd: Decimal, org_id: Any = None) -> Decimal:
     """What a model call bills the organization, in US dollars: its cost as the billing
-    configuration rates AI usage."""
+    configuration and the organization's plan rate AI usage."""
     if is_oss():
         return usd
     from ee.usage.services.config import BillingConfig
+    from ee.usage.services.plan_credits import billed_credits
 
-    return usd * BillingConfig.get().get_ai_cost_markup()
+    # What a call that cost $1 bills, in credits of $0.01.
+    per_dollar = billed_credits(
+        org_id,
+        float(BillingConfig.get().get_ai_cost_markup() * 100),
+        properties={"raw_cost_usd": 1},
+    )
+    return usd * Decimal(str(per_dollar)) / 100
 
 
 def emit_rl_environment_model_usage(

@@ -61,12 +61,7 @@ const renderPopover = (props = {}) => {
   });
   return render(
     <QueryClientProvider client={queryClient}>
-      <AddTagsPopover
-        anchorEl={anchor}
-        open
-        onClose={vi.fn()}
-        {...props}
-      />
+      <AddTagsPopover anchorEl={anchor} open onClose={vi.fn()} {...props} />
     </QueryClientProvider>,
   );
 };
@@ -138,6 +133,25 @@ describe("AddTagsPopover with a one-row selection", () => {
     expect(body.span_id).toBe("span-1");
     expect(tagNames(body)).toEqual(["slow", "retry"]);
     expect(patch).not.toHaveBeenCalled();
+  });
+
+  // The server may change the tags it stores (it scrubs personal data), so the
+  // trace list shows the stored ones.
+  it.each([
+    ["trace", { traceId: "trace-1" }],
+    ["span", { spanId: "span-1" }],
+  ])("reports the tags the server stored for a %s", async (_kind, target) => {
+    const stored = [{ name: "<EMAIL>", color: "#EF4444" }];
+    const answer = { data: { status: true, result: { tags: stored } } };
+    patch.mockResolvedValue(answer);
+    post.mockResolvedValue(answer);
+    const onSuccess = vi.fn();
+    renderPopover({ ...target, currentTags: CURRENT_TAGS, onSuccess });
+
+    await addTag("jo@example.com");
+
+    await waitFor(() => expect(onSuccess).toHaveBeenCalledTimes(1));
+    expect(onSuccess).toHaveBeenCalledWith(stored);
   });
 
   it("still adds to each row's own tags when several rows are selected", async () => {

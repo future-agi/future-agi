@@ -238,14 +238,17 @@ after step 1, between `apply --stage` and `apply` (see
 # Stop the span writers first (recommended): the collector and the services
 # that ingest traces. $COMPOSE is defined in the first-install steps above.
 $COMPOSE stop fi-collector backend worker worker-trace-ingestion
-$COMPOSE run --rm \
+# Keep --no-deps here: without it Compose repeats the PostgreSQL schema job
+# before every command while the API is stopped. The databases and PeerDB must
+# still be running; if you stopped them as well, start them first.
+$COMPOSE run --rm --no-deps \
   clickhouse-native-bootstrap --phase native --apply
-$COMPOSE run --rm \
+$COMPOSE run --rm --no-deps \
   clickhouse-native-bootstrap --phase native   # expect "ready": true
 # The CDC upgrades: waits for the PeerDB mirrors, then applies them.
-$COMPOSE run --rm \
+$COMPOSE run --rm --no-deps \
   clickhouse-cdc-bootstrap --phase cdc --apply --wait-for-mirrors --timeout 900
-$COMPOSE run --rm \
+$COMPOSE run --rm --no-deps \
   clickhouse-cdc-bootstrap --phase cdc --wait-for-mirrors --timeout 900
 # expect "ready": true from the last command
 # Then restart: ./bin/update --production apply, or, for a manual update
@@ -1132,7 +1135,11 @@ starts an Omega gateway. With no upstream configured, nginx answers
 > `.env` when unset; the overlays themselves keep `OMEGA_REMOTE_BASE_URL` at
 > `http://host.docker.internal:8787` and fall back `OMEGA_EE_INTERNAL_URL` to
 > `${OMEGA_REMOTE_BASE_URL:-}` so BYO-EE `.env` files and non-`omega-ee` runs
-> keep their existing defaults). See [Omega Console](#omega-console). In auto mode
+> keep their existing defaults). The installer makes neither image nor any key
+> file: put both images on this machine and set the three file settings
+> [below](#required-settings-env) first. When one is missing it names it and
+> stops before it writes these settings to `.env`.
+> See [Omega Console](#omega-console). In auto mode
 > (`VITE_OMEGA_CONSOLE` unset), a healthy gateway answering `{"live":true}` on
 > `/omega/api/healthz` turns the **Agent infrastructure** sidebar group on;
 > without a reachable gateway (or with `VITE_OMEGA_CONSOLE=0`), the sidebar

@@ -1265,7 +1265,8 @@ path permits it. The documented default leaves a failed rollout for diagnosis.
 The bootstrap job (`<release>-bootstrap`) runs first (`pre-upgrade`) with the new image:
 migrations, seeds, ClickHouse schema, CDC and schedules, all idempotent.
 Only then are the Deployments rolled. Generated secrets are read back and
-never regenerated.
+never regenerated, except keys that a rollback to an older chart removed (see
+[Restoring API key secrets before a rollback](UPGRADING.md#restoring-api-key-secrets-before-a-rollback)).
 
 After the Deployments roll, the post-upgrade job (`<release>-post-upgrade`,
 for example `futureagi-post-upgrade`) runs as a Helm `post-upgrade` / Argo CD

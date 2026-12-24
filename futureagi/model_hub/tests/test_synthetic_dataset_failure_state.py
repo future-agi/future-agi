@@ -296,8 +296,8 @@ def test_regenerate_clears_stale_synthetic_generation_error_and_prevents_old_run
     }
 
     with patch(
-        "model_hub.views.datasets.create.synthetic.create_synthetic_dataset.delay"
-    ) as delay_mock:
+        "model_hub.views.datasets.create.synthetic.create_synthetic_dataset.apply_async"
+    ) as start_mock:
         resp = auth_client.put(
             f"/model-hub/develops/{dataset.id}/update-synthetic-config/",
             payload,
@@ -305,7 +305,7 @@ def test_regenerate_clears_stale_synthetic_generation_error_and_prevents_old_run
         )
 
     assert resp.status_code == 200, resp.content
-    assert delay_mock.call_count == 1
+    assert start_mock.call_count == 1
     dataset.refresh_from_db()
     assert "synthetic_generation_error" not in (dataset.dataset_config or {})
     assert "synthetic_generation_status" not in (dataset.dataset_config or {})

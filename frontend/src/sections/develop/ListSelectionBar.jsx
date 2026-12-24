@@ -78,11 +78,7 @@ export default function ListSelectionBar({
       ) : onCompare ? (
         <CustomTooltip
           show
-          title={
-            count > 3
-              ? `Compare up to 3 datasets · you selected ${count}`
-              : "Compare these datasets column by column"
-          }
+          title="Compare these datasets column by column"
           size="small"
         >
           <span>
@@ -91,7 +87,6 @@ export default function ListSelectionBar({
               color="inherit"
               startIcon={<Iconify icon="solar:transfer-horizontal-linear" width={14} />}
               onClick={onCompare}
-              disabled={count > 3}
               sx={btn}
             >
               Compare datasets

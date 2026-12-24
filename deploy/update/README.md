@@ -302,6 +302,31 @@ values first, while this release's compose files are still checked out and
    rollback. It converts them back to the legacy encoding those releases read
    and prints one JSON line. Continue only when `mode` is `reverse` and
    `skipped_undecryptable` is `0`; running it again reports `reversed: 0`.
+4. Going back to v1.68, let running simulations, experiments and agent
+   playground runs finish before step 1: v1.68 cannot continue one that this
+   release has worked on, and it would stay open for good. Also end the two
+   Temporal workflows that hand out voice calls. They never finish by
+   themselves, and v1.68 cannot continue those either: every voice simulation
+   would then wait without an error. v1.68 starts new ones with its next call.
+   An answer that a workflow is not found is fine. On Standalone, Temporal runs inside `app`, so do this right before
+   step 1.
+5. Going back to v1.68, hide decision tree evaluators, and remote evaluators
+   made through the API. v1.68 does not know these types and shows an error
+   instead of its list of evaluators. The command prints the ids it hides.
+   Keep them, and after the next upgrade show these evaluators again with
+   `UPDATE model_hub_evaltemplate SET visible_ui = true WHERE id IN ('<id>', ...);`.
+
+If you already went back without steps 4 and 5, run them on v1.68 now; they
+work there too.
+
+With the built-in object store, or with `PRIVATE_STORAGE_BUCKET` set, v1.68
+does not find the knowledge base files, agent source code, Falcon attachments
+and other private files saved since the upgrade: this release keeps them in a
+private bucket of their own (`futureagi-private` unless you named another),
+which v1.68 does not read. On Distributed and with external storage they are
+back after the next upgrade, so do not delete that bucket. For Standalone, see
+"To go back to the release you came from" in
+[INSTALLATION.md](../../INSTALLATION.md).
 
 Distributed. For production, use the same commands with `$COMPOSE` from
 [deploy/README.md](../README.md#upgrading-a-production-install):
@@ -318,19 +343,40 @@ docker compose run --rm --no-deps \
   -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false \
   -e FI_UPGRADE_RECONCILE_PHASE=expand -e FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET=false \
   --entrypoint python post-rollout-reconcile manage.py encrypt_provider_credentials --reverse
+# Step 4. Put your own TEMPORAL_NAMESPACE in place of "default" if you set one.
+for id in call-dispatcher-singleton phone-number-dispatcher-singleton; do
+  docker compose exec -T temporal temporal workflow terminate --address temporal:7233 \
+    --namespace default --workflow-id "$id" --reason "rollback" </dev/null
+done
+# Step 5
+docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+UPDATE model_hub_evaltemplate SET visible_ui = false
+WHERE eval_type IN ('dag', 'remote') AND visible_ui AND NOT deleted
+RETURNING id;
+SQL
 ```
 
-On Distributed this runs in `post-rollout-reconcile`, the job that seals the
-values, so it reads the same key settings, including any set only in `.env`
-(such as `INTEGRATION_ENCRYPTION_KEYS`). On production it is the service the
+On Distributed, steps 2 and 3 run in `post-rollout-reconcile`, the job that
+seals the values, so they read the same key settings, including any set only in
+`.env` (such as `INTEGRATION_ENCRYPTION_KEYS`). On production it is the service the
 post-rollout step runs in, with the same environment. `--no-deps` keeps `run`
 from starting the backend, workers and fi-collector that job waits for, so it
 starts nothing else and needs the databases step 1 left running.
+
+If you go back on Distributed by hand (`git checkout` of the old tag), start it
+with `docker compose up -d --build`. Unless you set `FI_COLLECTOR_VERSION`, the
+collector's image is built on your machine as `futureagi/fi-collector:local` in
+both releases, so a plain `docker compose up -d` keeps the new one.
 
 Standalone. The fallback reads the key the app keeps on its data volume when
 `.env` sets none:
 
 ```bash
+# Step 4, while the app still runs
+for id in call-dispatcher-singleton phone-number-dispatcher-singleton; do
+  docker compose exec -T app temporal workflow terminate --address 127.0.0.1:7233 \
+    --namespace default --workflow-id "$id" --reason "rollback" </dev/null
+done
 docker compose stop app
 docker compose run --rm -w /app/backend \
   -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false \
@@ -340,6 +386,12 @@ docker compose run --rm -w /app/backend \
   -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false \
   -e FI_UPGRADE_RECONCILE_PHASE=expand -e FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET=false \
   app bash -c 'export INTEGRATION_ENCRYPTION_KEY="${INTEGRATION_ENCRYPTION_KEY:-$(cat /data/.integration-encryption-key)}"; exec python manage.py encrypt_provider_credentials --reverse'
+# Step 5
+docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+UPDATE model_hub_evaltemplate SET visible_ui = false
+WHERE eval_type IN ('dag', 'remote') AND visible_ui AND NOT deleted
+RETURNING id;
+SQL
 ```
 
 Here `run --rm` starts only the databases `app` needs. To also reverse
@@ -348,7 +400,11 @@ with `migrate accounts 0043_merge_0041_authtoken_refresh_family_and_0042` in
 place of `seal_org_api_keys --reverse`. With
 `FI_UPGRADE_RECONCILE_PHASE=expand`, the post-migrate reconciliation runs only
 its expand step, so it neither seals the API key secrets nor encrypts the
-Model Hub credentials again. Then run
+Model Hub credentials again. On Standalone, going back to v1.68, also delete
+the `FI_COLLECTOR_ADMIN_TOKEN` line from `.env`: that release's collector asks
+for the token on its health check too, and the app container would never become
+healthy. If you moved the stored files to the new object store, put them back
+(`deploy/standalone/migrate-object-store --restore-legacy`). Then run
 `./bin/update rollback --yes` (`./bin/update --production rollback --yes` for
 production). For Helm, see
 [UPGRADING.md](../helm/futureagi/UPGRADING.md#restoring-api-key-secrets-before-a-rollback).

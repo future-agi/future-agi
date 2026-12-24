@@ -5,7 +5,7 @@
 {% block content %}
 <h1 class="hx" style="font-family:'Inter',sans-serif; font-size:26px; line-height:1.2; font-weight:600; color:#fafafa; letter-spacing:-0.015em; margin:0 0 14px 0;">Usage paused by budget rule</h1>
 <p class="px" style="font-family:'Inter',sans-serif; font-size:15px; line-height:1.65; color:#c7c7cc; margin:0 0 16px 0;">
-  <strong style="color:#fafafa;">{{ budget_name }}</strong> for <span class="mono" style="font-family:'JetBrains Mono',monospace; color:#fafafa;">{{ scope }}</span> tripped its pause rule. New requests for this dimension are being rejected until the budget is raised or the rule is changed.
+  <strong style="color:#fafafa;">{{ budget_name }}</strong> for <span class="mono" style="font-family:'JetBrains Mono',monospace; color:#fafafa;">{{ scope }}</span> tripped its pause rule. New requests for this dimension are being rejected until the limit is raised or removed.
 </p>
 
 <div class="log" style="background-color:#0a0a0a; border:1px solid #27272a; border-radius:10px; padding:20px 22px; margin:22px 0; font-family:'Inter',sans-serif; color:#c7c7cc;">
@@ -20,7 +20,7 @@
 </div>
 
 <p class="px" style="font-family:'Inter',sans-serif; font-size:15px; line-height:1.65; color:#c7c7cc; margin:0 0 20px 0;">
-  To resume usage, raise the budget threshold or change the action from <span class="mono" style="font-family:'JetBrains Mono',monospace; color:#fafafa;">pause</span> to <span class="mono" style="font-family:'JetBrains Mono',monospace; color:#fafafa;">warn</span> or <span class="mono" style="font-family:'JetBrains Mono',monospace; color:#fafafa;">notify</span>.
+  To resume usage, raise or remove this limit in billing settings.
 </p>
 
 <div style="margin: 8px 0 0 0;">

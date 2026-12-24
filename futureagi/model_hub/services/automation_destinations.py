@@ -316,10 +316,19 @@ def write_dataset_spans(span_ids, dataset, mapping, project):
     from tracer.utils.media_offload import resolve_media
 
     spans = {sid: resolve_media(by_id[sid], project.pk) for sid in span_ids}
+    # The same cell texts as an import by hand.
+    column_types = mapper._column_data_types(mapping)
+    json_text = (
+        "json" in column_types.values()
+        and mapper._rejecting_dataset(dataset.pk) is not None
+    )
     written = [
         [
             mapper._serialize_cell_value(
-                mapper._export_span_field_value(spans[sid], item["span_field"])
+                mapper._export_span_field_value(spans[sid], item["span_field"]),
+                data_type=column_types.get(str(item["column_id"])),
+                field_name=item["span_field"],
+                json_text=json_text,
             )
             for item in mapping
         ]

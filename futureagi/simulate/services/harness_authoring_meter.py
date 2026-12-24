@@ -318,15 +318,26 @@ def emit_request(request):
     if request.report is None or is_oss():
         return
     from ee.usage.models.usage import UsageEventLog
-    from simulate.services.harness_usage import _emit_authoring_records
+    from simulate.services.harness_usage import (
+        _emit_authoring_records,
+        authoring_is_uncharged,
+    )
 
     key = request.key
+    if key.attempt_id and key.attempt.cleanup_verified_at is None:
+        # How the attempt ends decides whether its authoring is charged, so nothing is
+        # sent before: the seal that follows its cleanup replays its requests.
+        return
     event_key = uuid5(key.id, request.request_id)
     event_id = uuid5(event_key, "authoring:gateway-authoring")
     if (
         not any(record["credits"] for record in request.report["records"])
         or UsageEventLog.objects.filter(event_id=event_id).exists()
+        or (key.attempt_id and authoring_is_uncharged(key.attempt))
     ):
+        # Settled: nothing to charge, charged already, or free because the attempt ended
+        # through our own fault. The evidence stays, so a replay after a late result that
+        # clears that fault still charges it.
         request.billed_at = timezone.now()
         request.save(update_fields=["billed_at", "updated_at"])
         return
@@ -342,19 +353,30 @@ def emit_request(request):
         },
     )
     request.last_emitted_at = timezone.now()
-    request.save(update_fields=["last_emitted_at", "updated_at"])
+    request.billed_at = None  # Until the usage log has the event, the sweep resends it.
+    request.save(update_fields=["last_emitted_at", "billed_at", "updated_at"])
 
 
 def replay_requests(*, attempt_id=None):
-    requests = HarnessAuthoringRequest.no_workspace_objects.select_related("key__job")
+    requests = HarnessAuthoringRequest.no_workspace_objects.select_related(
+        "key__job"
+    ).prefetch_related("key__attempt")
     if attempt_id is not None:
         requests = requests.filter(key__attempt_id=attempt_id)
     else:
         from django.db.models import F
 
-        requests = requests.filter(billed_at__isnull=True).order_by(
-            F("last_emitted_at").asc(nulls_first=True)
-        )[:500]
+        # Priced requests of an attempt still running wait for its seal (emit_request);
+        # here they would only crowd out the ones to resend.
+        requests = (
+            requests.filter(billed_at__isnull=True)
+            .exclude(
+                report__isnull=False,
+                key__attempt__isnull=False,
+                key__attempt__cleanup_verified_at__isnull=True,
+            )
+            .order_by(F("last_emitted_at").asc(nulls_first=True))[:500]
+        )
     for request in requests.iterator(chunk_size=200):
         _price_request(request)
         if request.report is None:
@@ -464,10 +486,16 @@ def consumption_for(job_id):
     requests = HarnessAuthoringRequest.no_workspace_objects.filter(key__job_id=job_id)
     if requests.filter(report__isnull=True).exists():
         return identities, None
+    from simulate.services.harness_usage import authoring_is_uncharged
+
     credits = sum(
         record["credits"]
-        for report in requests.values_list("report", flat=True)
-        if report is not None
-        for record in report["records"]
+        for request in requests.select_related("key").prefetch_related("key__attempt")
+        if request.report is not None
+        and not (
+            request.key.attempt is not None
+            and authoring_is_uncharged(request.key.attempt)
+        )
+        for record in request.report["records"]
     )
     return identities, credits

@@ -4722,6 +4722,16 @@ class EvalTemplateUpdateView(APIView):
                 if req.code is not None:
                     if template.config is None:
                         template.config = {}
+                    # Only an unpublished draft may be saved without code while
+                    # it is written: an eval in use never loses its stored code.
+                    if (
+                        not req.code.strip()
+                        and str(template.config.get("code") or "").strip()
+                        and (template.visible_ui or not req.is_draft)
+                    ):
+                        return self._gm.bad_request(
+                            "Code is required for code-type evaluations."
+                        )
                     template.config["code"] = req.code
                     template.config["eval_type_id"] = "CustomCodeEval"
                     template.eval_type = "code"

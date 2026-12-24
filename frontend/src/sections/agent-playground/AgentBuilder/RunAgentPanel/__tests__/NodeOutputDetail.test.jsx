@@ -606,6 +606,15 @@ describe("IMAGE_URL_RE (NodeOutputDetail)", () => {
     expect(IMAGE_URL_RE.test("https://example.com/data.json")).toBe(false);
   });
 
+  it("matches one link only, commas in its path included", () => {
+    expect(
+      IMAGE_URL_RE.test("https://cdn.example.com/w_200,h_100/photo.jpg"),
+    ).toBe(true);
+    expect(
+      IMAGE_URL_RE.test("https://a.example/1.png, https://a.example/2.png"),
+    ).toBe(false);
+  });
+
   it("does not match http-less strings", () => {
     expect(IMAGE_URL_RE.test("/local/path/image.png")).toBe(false);
   });

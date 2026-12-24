@@ -124,7 +124,9 @@ def billed(monkeypatch):
     """Instant eval billed as Cloud bills it. The tests of other setups, and
     of where the rate comes from, put the real helper back."""
     monkeypatch.setattr(
-        instant_eval_scale, "credits_per_answer", lambda: CLOUD_CREDITS_PER_ANSWER
+        instant_eval_scale,
+        "credits_per_answer",
+        lambda org_id=None: CLOUD_CREDITS_PER_ANSWER,
     )
 
 
@@ -2653,6 +2655,26 @@ def test_the_credits_are_what_jev_is_charged(
         "result"
     ]
     assert result["credits_estimate"] == pytest.approx(20 * charged)
+
+
+@pytest.mark.requires_ee
+@pytest.mark.django_db
+def test_an_old_plan_sees_and_is_checked_for_what_it_pays(
+    auth_client, observe_project, yes_no, fake_view, started, monkeypatch
+):
+    """At today's 1.0 markup an answer is sent at 0.05 credits; the consumer books 0.06
+    on a plan from before Pricing V2, the price v1.68.0 showed."""
+    consumer = pytest.importorskip("ee.cloud.billing.consumer")
+
+    _billing(monkeypatch, markup="1.0")
+    monkeypatch.setattr(consumer, "_org_uses_v2_first", lambda *_: False)
+    estimate = _estimate(auth_client, observe_project, sample_size=20, questions=2)
+    assert estimate["credits_per_answer"] == pytest.approx(0.06)
+    assert estimate["credits_estimate"] == pytest.approx(20 * 2 * 0.06)
+    result = _start(auth_client, observe_project, [yes_no], sample_size=20).json()[
+        "result"
+    ]
+    assert result["credits_estimate"] == pytest.approx(20 * 0.06)
 
 
 @pytest.mark.requires_ee

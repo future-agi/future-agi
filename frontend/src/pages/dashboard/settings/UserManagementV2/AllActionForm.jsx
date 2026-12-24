@@ -68,6 +68,19 @@ const isExistingOrgMember = (member) => {
 const getExistingMemberRoleLabel = (member) =>
   member?.org_role || orgLevelToString[member?.org_level] || "Member";
 
+// The invite keeps an existing member's organization role, so without a
+// workspace in it (Admin and Owner invites) nothing changed for them.
+const existingMembersNotice = (count, workspaceAccess) =>
+  workspaceAccess?.length
+    ? [
+        `Added ${count} existing ${count === 1 ? "member" : "members"} to selected workspace(s)`,
+        { variant: "success" },
+      ]
+    : [
+        `${count} ${count === 1 ? "person is" : "people are"} already in this organization. Their role has not changed.`,
+        { variant: "info" },
+      ];
+
 const areAllExistingOrgMembers = (emails, existingOrgMemberEmails) =>
   Array.isArray(emails) &&
   emails.length > 0 &&
@@ -426,8 +439,10 @@ const AllActionForm = ({
       if (revealInviteLinks && awaitingInviteRef.current) {
         if (alreadyMemberCount > 0) {
           enqueueSnackbar(
-            `Added ${alreadyMemberCount} existing ${alreadyMemberCount === 1 ? "member" : "members"} to selected workspace(s)`,
-            { variant: "success" },
+            ...existingMembersNotice(
+              alreadyMemberCount,
+              variables?.workspace_access,
+            ),
           );
         }
         if (invitedCount > 0) {
@@ -445,8 +460,10 @@ const AllActionForm = ({
       }
       if (alreadyMemberCount > 0) {
         enqueueSnackbar(
-          `Added ${alreadyMemberCount} existing ${alreadyMemberCount === 1 ? "member" : "members"} to selected workspace(s)`,
-          { variant: "success" },
+          ...existingMembersNotice(
+            alreadyMemberCount,
+            variables?.workspace_access,
+          ),
         );
       }
       handleOnClose();
@@ -999,14 +1016,15 @@ const AllActionForm = ({
                     fullWidth
                   />
                 )}
-              {allSelectedAreExistingOrgMembers && (
+              {matchedExistingMembers.length > 0 && (
                 <Typography
                   variant="body2"
                   color="text.secondary"
                   data-testid="existing-org-role-unchanged-note"
                 >
-                  Existing organization members keep their current organization
-                  role and will be added to the selected workspaces.
+                  {showInviteWorkspaceFields
+                    ? "Existing organization members keep their current organization role and will be added to the selected workspaces. A higher workspace role they already have there stays."
+                    : "Existing organization members keep their current organization role. To change it, edit them on the Members page."}
                 </Typography>
               )}
 

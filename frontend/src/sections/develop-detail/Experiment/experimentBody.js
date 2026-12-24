@@ -44,8 +44,7 @@ export function experimentBody(
         ? data?.userEvalMetrics?.map(withoutExperimentExecutionPin)
         : data?.userEvalMetrics,
   };
-  // L5 G3: a create always says its reference column (null = None, so
-  // reference evals read `Skipped · no reference column`).
+  // L5 G3: a create always says its reference column (null = None).
   // An edit says None too (a form that holds no choice says nothing): left out,
   // the stored column would stay although the save succeeds.
   if (!isEditing || raw?.columnId !== undefined)

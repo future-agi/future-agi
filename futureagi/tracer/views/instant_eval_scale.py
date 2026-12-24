@@ -646,12 +646,12 @@ def credit_check_unavailable(gm):
     )
 
 
-def shown_credits_per_answer() -> float | None:
+def shown_credits_per_answer(org_id=None) -> float | None:
     """The rate for what only shows credits (a run's summary, History): no
     credits shown, rather than a page that won't open, while a Cloud's
     billing config fails to load. Whatever starts answers refuses instead."""
     try:
-        return credits_per_answer()
+        return credits_per_answer(org_id)
     except CreditCheckUnavailable:
         return None
 
@@ -1087,7 +1087,7 @@ class InstantEvalEstimateView(InstantEvalLicenseRequired, APIView):
         # any number of questions can be judged from it.
         try:
             # Read once: every figure below is priced at it.
-            rate = credits_per_answer()
+            rate = credits_per_answer(org.id)
             chosen_credits = _credits(chosen_rows, questions, rate)
             refused = check_credits(org, chosen_credits)
             ceiling = check_credits(
@@ -1230,7 +1230,7 @@ class InstantEvalStartView(InstantEvalLicenseRequired, APIView):
                 code="instant_eval_too_large",
             )
         try:
-            rate = credits_per_answer()
+            rate = credits_per_answer(org.id)
             credits = _credits(rows, questions, rate)
             refused = check_credits(org, credits)
         except CreditCheckUnavailable:
@@ -1387,7 +1387,7 @@ def _prepared_run(task, params, rate=_UNREAD) -> InstantEvalRun | None:
     if run is not None:
         return run
     if rate is _UNREAD:
-        rate = shown_credits_per_answer()
+        rate = shown_credits_per_answer(task.project.organization_id)
     unit = _unit_of(task, None, params)
     rows = _first_read_rows(task, unit)
     with force_primary(), transaction.atomic():
@@ -1616,7 +1616,7 @@ class InstantEvalSummaryView(InstantEvalLicenseRequired, APIView):
         if not _can_read_workspace(request.user, task.project):
             return self._gm.not_found("Project not found")
         # Read once per poll: the run's credits and what it has used so far.
-        price = shown_credits_per_answer()
+        price = shown_credits_per_answer(task.project.organization_id)
         try:
             run = _prepared_run(task, params, price)
             if run is None:
@@ -1982,7 +1982,7 @@ class InstantEvalControlView(InstantEvalLicenseRequired, APIView):
         if missing := _jev_key_missing(self._gm, task.project, _questions(task)):
             return missing
         if run is not None:
-            rate = credits_per_answer()
+            rate = credits_per_answer(task.project.organization_id)
             left = _rows_left(task, run)
             credits = _credits(left, run.questions, rate)
             if refused := check_credits(_org(request), credits):
@@ -2063,7 +2063,7 @@ class InstantEvalControlView(InstantEvalLicenseRequired, APIView):
             return missing
         if run is not None:
             # Each failed entry is one answer to read again.
-            rate = credits_per_answer()
+            rate = credits_per_answer(task.project.organization_id)
             credits = _credits(failed.count(), 1, rate)
             if refused := check_credits(_org(request), credits):
                 return _credit_refusal(self._gm, refused, credits, run.unit, 1, 0, rate)
@@ -2170,7 +2170,7 @@ class InstantEvalControlView(InstantEvalLicenseRequired, APIView):
                 f"A run reads at most {max_rows():,} rows; this would read {rows:,}.",
                 code="instant_eval_too_large",
             )
-        rate = credits_per_answer()
+        rate = credits_per_answer(task.project.organization_id)
         credits = _credits(_rows_for(run.unit, added), run.questions, rate)
         if refused := check_credits(_org(request), credits):
             return _credit_refusal(

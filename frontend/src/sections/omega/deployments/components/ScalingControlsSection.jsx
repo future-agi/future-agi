@@ -14,6 +14,7 @@ import { alpha } from "@mui/material/styles";
 import {
   DEFAULT_UNKNOWN_DEPLOYMENT_PLAN,
   IDLE_TIMEOUT_PRESETS,
+  SELF_HOSTED_DEPLOYMENT_PLAN,
   capacityRateSummary,
   clampReplicaCountToCap,
   defaultScalingForPlan,
@@ -62,6 +63,7 @@ export default function ScalingControlsSection({
   const problems =
     externalProblems ||
     scalingProblems(scaling, {
+      plan,
       planCap,
       existingMaxReplicas: grandfatheredMaxReplicas,
     });
@@ -230,7 +232,9 @@ export default function ScalingControlsSection({
               ? "Unlimited replicas for this workspace"
               : isGrandfathered
                 ? `Grandfathered at ${grandfatheredMaxReplicas} replicas (plan cap: ${planCap}). You can keep or lower this limit.`
-                : `Up to ${planCap} replicas for this workspace`)
+                : plan === SELF_HOSTED_DEPLOYMENT_PLAN
+                  ? `Up to ${planCap} replicas. The deployment engine on this installation may set a lower limit.`
+                  : `Up to ${planCap} replicas for this workspace`)
           }
           inputProps={{
             min: Math.max(1, scaling.minReplicas),

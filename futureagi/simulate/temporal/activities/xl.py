@@ -3299,21 +3299,29 @@ def _run_tool_evaluation_standalone(
                         )
                     )
 
+                    event_props = {
+                        "source": "simulate_tool_evaluation",
+                        "source_id": str(test_execution.id),
+                        "raw_cost_usd": str(actual_cost),
+                        **llm_usage_properties(agent),
+                    }
                     emit(
                         UsageEvent(
                             **usage_event_id_kwargs(step_id),
                             org_id=str(organization.id),
                             event_type=api_call_type,
                             amount=credits,
-                            properties={
-                                "source": "simulate_tool_evaluation",
-                                "source_id": str(test_execution.id),
-                                "raw_cost_usd": str(actual_cost),
-                                **llm_usage_properties(agent),
-                            },
+                            properties=event_props,
                         )
                     )
-                    accrue_run_eval_cost(test_execution.id, credits)
+                    from ee.usage.services.plan_credits import billed_credits
+
+                    accrue_run_eval_cost(
+                        test_execution.id,
+                        billed_credits(
+                            organization.id, credits, api_call_type, event_props
+                        ),
+                    )
                 except Exception:
                     pass  # Metering failure must not break the action
 

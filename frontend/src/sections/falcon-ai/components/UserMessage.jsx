@@ -5,6 +5,7 @@ import Typography from "@mui/material/Typography";
 import { alpha, useTheme } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
 import useFalconStore from "../store/useFalconStore";
+import { skillIcon } from "../helpers/skillIcon";
 import AttachedFileChip from "./AttachedFileChip";
 
 function formatTime(timestamp) {
@@ -51,7 +52,10 @@ function RenderContent({ content, theme }) {
             verticalAlign: "baseline",
           }}
         >
-          <Iconify icon={skill?.icon || "solar:bolt-linear"} width={13} />
+          <Iconify
+            icon={skillIcon(skill?.icon, "solar:bolt-linear")}
+            width={13}
+          />
           {part}
         </Box>
       );

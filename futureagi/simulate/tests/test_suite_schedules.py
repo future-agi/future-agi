@@ -383,6 +383,10 @@ class TestResults:
         assert call["to_email_list"] == [user.email]
         assert call["template_name"] == "alert_user.html"
         assert "75%" in call["template_data"]["alert_message"]
+        assert call["template_data"]["alert_url"].endswith(
+            f"/dashboard/simulate/environments/{environment.id}"
+        )
+        assert call["template_data"]["alert_button"] == "Open environment"
 
     def test_a_drop_under_the_threshold_is_not_a_regression(
         self, user, environment, suite
