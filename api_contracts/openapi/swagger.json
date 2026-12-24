@@ -98556,6 +98556,10 @@
                             "properties": {
                                 "note": {
                                     "type": "string"
+                                },
+                                "restoreEntries": {
+                                    "description": "Bring back the entries that this suspension removed, as they were",
+                                    "type": "boolean"
                                 }
                             }
                         }
@@ -98992,7 +98996,7 @@
         "/omega-hub/v1/review/submissions/{submission_id}/files/{path}": {
             "get": {
                 "operationId": "omega-hub_v1_review_submissions_files_read",
-                "description": "A submission file as plain text; never rendered as HTML (SPEC §5.2).",
+                "description": "A submission file: a picture with its own type, anything else as plain text; never\nrendered as HTML (SPEC §5.2).",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -384345,6 +384349,28 @@
                     "type": "number",
                     "maximum": 1.0,
                     "minimum": 0.0
+                },
+                "pii_redaction_enabled": {
+                    "title": "Pii redaction enabled",
+                    "type": "boolean"
+                },
+                "pii_redaction_mode": {
+                    "title": "Pii redaction mode",
+                    "type": "string",
+                    "enum": [
+                        "mask_pii",
+                        "hide_io"
+                    ]
+                },
+                "pii_custom_rules": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "string",
+                            "x-nullable": true
+                        }
+                    }
                 }
             }
         },
@@ -389919,6 +389945,12 @@
                         "minLength": 1
                     },
                     "default": []
+                },
+                "project_id": {
+                    "title": "Project id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
                 }
             }
         },
