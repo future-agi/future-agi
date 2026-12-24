@@ -114,6 +114,9 @@ const METRIC_UNITS = {
   output_tokens: "tok",
 };
 
+// Series captioned "avg" when the server stamps them as the mean.
+const MEAN_CAPTIONED_METRICS = new Set(["latency", "duration"]);
+
 // Metrics that aren't graphable (string-only filters, counters, etc.)
 const EXCLUDED = new Set([
   "project",
@@ -1019,13 +1022,16 @@ const PrimaryGraph = ({
       : "rgba(147, 160, 230, 0.25)");
 
   // The server names the statistic of every system-metric series; latency is
-  // always the mean. Only the latency series is captioned, and only when the
-  // payload says "mean": one without the field (an older server) or with a
-  // retired or unknown statistic keeps the plain metric name rather than a
-  // guess. Cost is a mean too but has always been read as one.
+  // always the mean. Only the latency and session duration series are
+  // captioned, and only when the payload says "mean": one without the field
+  // (an older server) or with a retired or unknown statistic keeps the plain
+  // metric name rather than a guess. Cost is a mean too but has always been
+  // read as one.
   const metricStatistic = (displayGraphData || graphData)?.metric_statistic;
   const statisticLabel =
-    metricDef.id === "latency" && metricStatistic === "mean" ? "avg" : null;
+    MEAN_CAPTIONED_METRICS.has(metricDef.id) && metricStatistic === "mean"
+      ? "avg"
+      : null;
   const metricSeriesQualifiers = [statisticLabel, metricDef.unit].filter(
     Boolean,
   );

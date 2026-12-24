@@ -95,8 +95,17 @@ SESSION_SYSTEM_METRICS = frozenset(
         "avg_duration",
         "avg_traces_per_session",
         "total_cost",
+        "total_traces_count",
     }
 )
+# Sessions catalog properties that graph as an existing per-session metric.
+_SESSION_CATALOG_METRIC_IDS = {"duration": "avg_duration"}
+
+
+def session_graph_metric_id(metric_id: str) -> str:
+    return _SESSION_CATALOG_METRIC_IDS.get(metric_id, metric_id)
+
+
 _SESSION_IDENTITY_ONLY_METRICS = frozenset(
     {"traffic", "session_count", "avg_traces_per_session"}
 )
@@ -935,7 +944,7 @@ def _requested_session_system_metric(call: dict[str, Any]) -> str | None:
     config = call.get("req_data_config") or {}
     if str(config.get("type") or "") != "SYSTEM_METRIC":
         return None
-    return str(config.get("id") or "session_count")
+    return session_graph_metric_id(str(config.get("id") or "session_count"))
 
 
 @stamps_metric_statistic("session", _requested_session_system_metric)
@@ -965,6 +974,7 @@ def fetch_session_graph_ch(
     filters = list(filters or [])
 
     if metric_type == "SYSTEM_METRIC":
+        metric_id = session_graph_metric_id(metric_id)
         if metric_id not in SESSION_SYSTEM_METRICS:
             raise ValueError("Unsupported session system metric")
         # Latency never reads the rollup: ``spans_per_session`` holds only
@@ -1148,4 +1158,5 @@ __all__ = [
     "SESSION_GRAPH_WALL_DEADLINE_MS",
     "SESSION_SYSTEM_METRICS",
     "fetch_session_graph_ch",
+    "session_graph_metric_id",
 ]

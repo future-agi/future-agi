@@ -1336,6 +1336,107 @@ class TestTraceSessionGraphAPI:
         assert "secret deadline context" not in rendered
         pg_trace_manager.assert_not_called()
 
+    @staticmethod
+    def _post_session_catalog_metric(auth_client, project, metric_id):
+        return auth_client.post(
+            "/tracer/trace-session/get_session_graph_data/",
+            {
+                "project_id": str(project.id),
+                "interval": "day",
+                "property": "average",
+                "req_data_config": {
+                    "id": metric_id,
+                    "type": "SYSTEM_METRIC",
+                    "property_id": f"system_attribute:sessions:{metric_id}",
+                    "source": "sessions",
+                },
+                "filters": [],
+            },
+            format="json",
+        )
+
+    @pytest.mark.parametrize("metric_id", ["duration", "total_traces_count"])
+    def test_session_catalog_metrics_are_graphable(
+        self, auth_client, observe_project, metric_id
+    ):
+        graph = {
+            "metric_name": metric_id,
+            "data": [],
+            "query_complete": True,
+            "query_status": "complete",
+            "query_sampled": False,
+        }
+        with (
+            mock.patch(
+                "tracer.views.trace_session.V2AnalyticsQueryService",
+                return_value=mock.Mock(),
+            ),
+            mock.patch(
+                "tracer.views.trace_session.fetch_session_graph_ch",
+                return_value=graph,
+            ) as graph_read,
+        ):
+            response = self._post_session_catalog_metric(
+                auth_client, observe_project, metric_id
+            )
+
+        assert response.status_code == status.HTTP_200_OK
+        sent = graph_read.call_args.kwargs["req_data_config"]
+        assert sent["id"] == metric_id
+        assert sent["property_id"] == f"system_attribute:sessions:{metric_id}"
+
+    @pytest.mark.parametrize(
+        ("metric_id", "metric_name", "statistic"),
+        [
+            ("duration", "avg_duration", "mean"),
+            ("total_traces_count", "total_traces_count", "sum"),
+        ],
+    )
+    def test_degraded_session_catalog_metric_names_the_computed_series(
+        self, auth_client, observe_project, metric_id, metric_name, statistic
+    ):
+        with (
+            mock.patch(
+                "tracer.views.trace_session.V2AnalyticsQueryService",
+                return_value=mock.Mock(),
+            ),
+            mock.patch(
+                "tracer.views.trace_session.fetch_session_graph_ch",
+                side_effect=NetworkError("network down"),
+            ),
+        ):
+            response = self._post_session_catalog_metric(
+                auth_client, observe_project, metric_id
+            )
+
+        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+        payload = get_result(response)
+        assert payload["query_status"] == "degraded"
+        assert payload["metric_name"] == metric_name
+        assert payload["metric_statistic"] == statistic
+
+    def test_unknown_session_system_metric_is_refused(
+        self, auth_client, observe_project
+    ):
+        with mock.patch(
+            "tracer.views.trace_session.fetch_session_graph_ch"
+        ) as graph_read:
+            response = auth_client.post(
+                "/tracer/trace-session/get_session_graph_data/",
+                {
+                    "project_id": str(observe_project.id),
+                    "interval": "day",
+                    "property": "average",
+                    "req_data_config": {"id": "bogus", "type": "SYSTEM_METRIC"},
+                    "filters": [],
+                },
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "Session graph metric is not valid" in str(response.data)
+        graph_read.assert_not_called()
+
     @pytest.mark.parametrize(
         "failure",
         [

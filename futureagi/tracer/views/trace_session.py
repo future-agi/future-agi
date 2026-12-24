@@ -155,6 +155,7 @@ from tracer.services.clickhouse.read_budget import (
 from tracer.services.clickhouse.session_graph import (
     SESSION_SYSTEM_METRICS,
     fetch_session_graph_ch,
+    session_graph_metric_id,
 )
 from tracer.services.clickhouse.skill_replay_errors import (
     SKILL_LIST_TOO_LARGE_MESSAGE,
@@ -2337,7 +2338,8 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
 
         Supports the same metric types as the trace graph endpoint:
         - SYSTEM_METRIC: latency, tokens, cost, error_rate, session_count,
-          avg_duration, avg_traces_per_session — all aggregated at session level
+          avg_duration (also as duration), avg_traces_per_session,
+          total_cost, total_traces_count — all aggregated at session level
         - EVAL: eval scores averaged across sessions
         - ANNOTATION: annotation scores averaged across sessions
 
@@ -2373,6 +2375,8 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 )
             metric_type = req_data_config.get("type")
             metric_id = str(req_data_config.get("id") or "session_count")
+            if metric_type == "SYSTEM_METRIC":
+                metric_id = session_graph_metric_id(metric_id)
             if project.trace_type != "observe":
                 return finish(
                     self._gm.bad_request(

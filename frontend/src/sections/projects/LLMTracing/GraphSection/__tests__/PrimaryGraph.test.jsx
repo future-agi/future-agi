@@ -2143,5 +2143,42 @@ describe("PrimaryGraph", () => {
         expect(screen.queryByTestId("graph-metric-statistic")).toBeNull();
       },
     );
+
+    it.each([
+      ["duration", "Duration", "s", "mean", "Duration (avg, s)", true],
+      ["total_traces_count", "Total Traces", "", "sum", "Total Traces", false],
+    ])(
+      "names the sessions %s series from the server's statistic",
+      async (metricId, label, unit, statistic, seriesName, captioned) => {
+        axios.post.mockResolvedValue(
+          graphResponse({ metric_name: metricId, metric_statistic: statistic }),
+        );
+        renderWithQueryClient(
+          <PrimaryGraph
+            observeIdOverride="project-override"
+            graphEndpoint="/tracer/trace-session/get_session_graph_data/"
+            trafficLabel="sessions"
+            defaultMetric={metricId}
+            staticMetrics={{
+              system: [{ id: metricId, label, unit, apiType: "SYSTEM_METRIC" }],
+            }}
+          />,
+        );
+
+        await waitFor(() =>
+          expect(screen.getByTestId("apex-chart")).toHaveAttribute(
+            "data-primary-series-name",
+            seriesName,
+          ),
+        );
+        if (captioned) {
+          expect(
+            screen.getByTestId("graph-metric-statistic"),
+          ).toHaveTextContent("(avg)");
+        } else {
+          expect(screen.queryByTestId("graph-metric-statistic")).toBeNull();
+        }
+      },
+    );
   });
 });

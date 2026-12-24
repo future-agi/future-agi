@@ -53,6 +53,7 @@ SESSION_METRIC_STATISTICS: Mapping[str, str] = {
     "total_cost": "sum",
     "avg_duration": "mean",
     "avg_traces_per_session": "mean",
+    "total_traces_count": "sum",
 }
 USER_METRIC_STATISTICS: Mapping[str, str] = {
     **TRACE_METRIC_STATISTICS,
