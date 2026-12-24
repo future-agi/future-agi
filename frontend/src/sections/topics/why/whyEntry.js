@@ -13,7 +13,7 @@ import {
   partialParts,
   readRange,
 } from "./whatChanged";
-import { CONFIDENCE_WORD, formatWhen } from "./whyApi";
+import { CONFIDENCE_WORD, formatWhen, whyKeys } from "./whyApi";
 import { useWhyExplainerFlag } from "./whyExplainerFlag";
 
 // The small ways into an explanation from the screens that show a number
@@ -366,9 +366,7 @@ export function evalChangeTip(changed) {
 
 export const changesSummaryKeys = {
   summary: (projectId, end, seen = null) => [
-    "why",
-    "changes-summary",
-    projectId,
+    ...whyKeys.changesSummary(projectId),
     end,
     ...(seen ? [seen] : []),
   ],

@@ -15,6 +15,7 @@ import {
   shownConfidence,
   snapshotNotes,
   timeOf,
+  useCountsAfterRuns,
   verdictSentence,
 } from "./whyApi";
 import {
@@ -74,7 +75,7 @@ export async function fetchExplanations(projectId, signal) {
 }
 
 export function useWhyExplanations(projectId, { enabled = true } = {}) {
-  return useQuery({
+  const query = useQuery({
     queryKey: whyListKeys.list(projectId),
     queryFn: ({ signal }) => fetchExplanations(projectId, signal),
     enabled: enabled && Boolean(projectId),
@@ -82,6 +83,8 @@ export function useWhyExplanations(projectId, { enabled = true } = {}) {
     refetchOnWindowFocus: false,
     retry: shouldRetry,
   });
+  useCountsAfterRuns(projectId, query.data);
+  return query;
 }
 
 /** Starts an explanation: `{id, status}`, or null when none came back. */
