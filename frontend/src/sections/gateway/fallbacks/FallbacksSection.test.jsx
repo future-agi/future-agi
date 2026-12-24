@@ -492,11 +492,31 @@ describe("FallbacksSection", () => {
       await userEvent.click(screen.getAllByRole("option")[0]);
       const field = section.getByLabelText("Timeout");
       await userEvent.type(field, "60");
-      expect(field).toHaveAccessibleDescription("Use 60s or 2m");
+      expect(field).toHaveAccessibleDescription(
+        "Use a time with a unit, like 30s or 500ms.",
+      );
       expect(section.getByRole("button", { name: "Add" })).toBeDisabled();
       await userEvent.type(field, "s");
       expect(section.getByRole("button", { name: "Add" })).toBeEnabled();
     });
+  });
+
+  it("refuses to save a time with no unit and names the field", async () => {
+    render(<FallbacksSection />);
+    const cooldown = screen.getByLabelText("Cooldown");
+    await userEvent.clear(cooldown);
+    await userEvent.type(cooldown, "30");
+
+    const save = screen.getByRole("button", { name: /Save & apply/ });
+    expect(cooldown).toBeInvalid();
+    expect(save).toBeDisabled();
+    expect(
+      screen.getByText(/Fix the time in: Cooldown \(Circuit breaker\)/),
+    ).toBeInTheDocument();
+
+    await userEvent.type(cooldown, "s");
+    expect(cooldown).toBeValid();
+    expect(save).toBeEnabled();
   });
 
   // ---- Save & Discard ----

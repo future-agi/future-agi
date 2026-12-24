@@ -17,6 +17,7 @@ import { enqueueSnackbar } from "notistack";
 import { useUpdateApiKey } from "./hooks/useApiKeys";
 import AccessListField from "./AccessListField";
 import AllowedProvidersField from "./AllowedProvidersField";
+import MetadataEnforcementField from "./MetadataEnforcementField";
 import { LABEL_ABOVE_STYLE } from "./labelAbove";
 import { useKeyAccessOptions } from "./useKeyAccessOptions";
 import {
@@ -36,6 +37,7 @@ import { smallFieldSx } from "../components/frame/fieldRow";
 const EditKeyDialog = ({ open, onClose, keyData, gatewayId }) => {
   const [name, setName] = useState("");
   const [owner, setOwner] = useState("");
+  const [metadataEnforcement, setMetadataEnforcement] = useState("off");
   const [allowedModels, setAllowedModels] = useState([]);
   const [allowedProviders, setAllowedProviders] = useState([]);
   const [nameTouched, setNameTouched] = useState(false);
@@ -112,6 +114,7 @@ const EditKeyDialog = ({ open, onClose, keyData, gatewayId }) => {
       setNameTouched(false);
       setName(keyData.name || "");
       setOwner(keyData.owner || "");
+      setMetadataEnforcement(keyData.metadataEnforcement || "off");
       setAllowedModels(keyData.allowedModels || []);
       setAllowedProviders(keyData.allowedProviders || []);
       const stored = keyData.expiresAt ?? keyData.expires_at;
@@ -142,6 +145,7 @@ const EditKeyDialog = ({ open, onClose, keyData, gatewayId }) => {
       // save, and the name is left as it is.
       ...(name.trim() ? { name: name.trim() } : {}),
       owner: owner.trim(),
+      metadata_enforcement: metadataEnforcement,
       allowed_models: allowedModels,
       allowed_providers: allowedProviders,
       ...(expiryChanged
@@ -222,6 +226,10 @@ const EditKeyDialog = ({ open, onClose, keyData, gatewayId }) => {
             value={owner}
             onChange={(e) => changeDraft(setOwner, e.target.value)}
             InputLabelProps={{ style: LABEL_ABOVE_STYLE }}
+          />
+          <MetadataEnforcementField
+            value={metadataEnforcement}
+            onChange={(next) => changeDraft(setMetadataEnforcement, next)}
           />
           <AccessListField
             label="Allowed models"

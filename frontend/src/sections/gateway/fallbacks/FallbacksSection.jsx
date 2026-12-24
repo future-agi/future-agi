@@ -33,6 +33,7 @@ import { LoadingButton } from "@mui/lab";
 import SvgColor from "src/components/svg-color";
 import { paths } from "src/routes/paths";
 import { GatewayEmptyState, GatewayPageFrame } from "../components/frame";
+import { FIELD_LABEL_OFFSET, atFieldSx } from "../components/frame/fieldRow";
 import GatewayAdminOnly from "../components/GatewayAdminOnly";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
 import { useFallbackRemoval } from "./hooks/useFallbackRemoval";
@@ -51,16 +52,14 @@ import {
   useReloadConfig,
 } from "../providers/hooks/useGatewayConfig";
 import { useGatewayContext } from "../context/useGatewayContext";
-import {
-  isModelTimeout,
-  lowerTimeoutLimits,
-} from "../settings/modelTimeoutLimits";
+import { lowerTimeoutLimits } from "../settings/modelTimeoutLimits";
 import { Glyph } from "../settings/ui";
 import { GATEWAY_MONO } from "../utils/fonts";
 import { dsRadius, dsSize } from "src/theme/ds-tokens";
 
 import { MAX_MODEL_FALLBACKS, FALLBACK_LIMIT_MESSAGE } from "./fallbackLimits";
 import FallbackChainWarning from "./FallbackChainWarning";
+import { timeError } from "./timeError";
 import { PROVIDER_LOCK_FAILOVER_NOTE } from "../constants/routing";
 
 // ---------------------------------------------------------------------------
@@ -77,6 +76,7 @@ const SWITCH_LABEL_ON_CONTENT_EDGE = { ml: "-7px", mr: 0 };
 const SWITCH_LABEL_BESIDE_FIELDS = {
   ...SWITCH_LABEL_ON_CONTENT_EDGE,
   minHeight: CHAIN_ROW_HEIGHT,
+  mt: { sm: FIELD_LABEL_OFFSET },
 };
 
 // Fallbacks save the org's gateway config, as the Org config editor does:
@@ -542,6 +542,17 @@ const FallbackChainEditor = ({
 // ModelTimeoutsEditor
 // ---------------------------------------------------------------------------
 
+const TimeField = ({ label, onChange, error, helperText, ...props }) => (
+  <TextField
+    {...props}
+    label={label}
+    size="small"
+    onChange={(e) => onChange(e.target.value.trim())}
+    error={Boolean(error)}
+    helperText={error || helperText}
+  />
+);
+
 const ModelTimeoutsEditor = ({ timeouts, onChange, models, gatewayConfig }) => {
   const [requestRemoval, confirmation] = useFallbackRemoval("Save & apply");
   const readOnly = useContext(ReadOnly);
@@ -554,11 +565,10 @@ const ModelTimeoutsEditor = ({ timeouts, onChange, models, gatewayConfig }) => {
       (text) => `${model}: ${text}`,
     ),
   );
-  const unreadable = newTimeout.trim() !== "" && !isModelTimeout(newTimeout);
+  const newTimeoutError = timeError(newTimeout);
 
   const handleAdd = () => {
-    if (!newModel || !isModelTimeout(newTimeout)) return;
-    onChange({ ...timeouts, [newModel]: newTimeout.trim() });
+    onChange({ ...timeouts, [newModel]: newTimeout });
     setNewModel("");
     setNewTimeout("");
   };
@@ -619,25 +629,28 @@ const ModelTimeoutsEditor = ({ timeouts, onChange, models, gatewayConfig }) => {
             </MenuItem>
           ))}
         </TextField>
-        <TextField
-          size="small"
+        <TimeField
           value={newTimeout}
-          onChange={(e) => setNewTimeout(e.target.value)}
+          onChange={setNewTimeout}
+          error={newTimeoutError}
           placeholder="e.g. 60s, 300s"
           label="Timeout"
-          error={unreadable}
-          helperText={unreadable ? "Use 60s or 2m" : undefined}
           disabled={readOnly}
           sx={{ width: 140 }}
+          FormHelperTextProps={{ sx: { whiteSpace: { sm: "nowrap" } } }}
         />
-        <Button
-          variant="outlined"
-          size="small"
-          onClick={handleAdd}
-          disabled={readOnly || !newModel || !isModelTimeout(newTimeout)}
-        >
-          Add
-        </Button>
+        <Box sx={atFieldSx}>
+          <Button
+            variant="outlined"
+            size="small"
+            onClick={handleAdd}
+            disabled={
+              readOnly || !newModel || !newTimeout || Boolean(newTimeoutError)
+            }
+          >
+            Add
+          </Button>
+        </Box>
       </Stack>
     </Stack>
   );
@@ -866,6 +879,24 @@ const FallbacksSection = () => {
   const retry = draft?.retry || {};
   const circuitBreaker = draft?.circuit_breaker || draft?.circuitBreaker || {};
   const modelTimeouts = draft?.model_timeouts || draft?.modelTimeouts || {};
+
+  const perAttemptTimeout =
+    failover.per_attempt_timeout ?? failover.perAttemptTimeout ?? "";
+  const initialDelay = retry.initial_delay ?? retry.initialDelay ?? "500ms";
+  const maxDelay = retry.max_delay ?? retry.maxDelay ?? "10s";
+  const cooldown = circuitBreaker.cooldown ?? "30s";
+  const timeErrors = {
+    perAttemptTimeout: timeError(perAttemptTimeout, { allowZero: true }),
+    initialDelay: timeError(initialDelay),
+    maxDelay: timeError(maxDelay),
+    cooldown: timeError(cooldown),
+  };
+  const timesToFix = [
+    timeErrors.perAttemptTimeout && "Per-attempt timeout (Provider failover)",
+    timeErrors.initialDelay && "Initial delay (Retry)",
+    timeErrors.maxDelay && "Max delay (Retry)",
+    timeErrors.cooldown && "Cooldown (Circuit breaker)",
+  ].filter(Boolean);
 
   const frame = (content) => (
     <GatewayPageFrame
@@ -1099,7 +1130,7 @@ const FallbacksSection = () => {
             <Typography typography="s2" color="text.secondary">
               {PROVIDER_LOCK_FAILOVER_NOTE}
             </Typography>
-            <Grid container spacing={2} alignItems="flex-end">
+            <Grid container spacing={2} alignItems="flex-start">
               <Grid item xs={12} sm={4}>
                 <TextField
                   disabled={!canEdit}
@@ -1119,22 +1150,14 @@ const FallbacksSection = () => {
                 />
               </Grid>
               <Grid item xs={12} sm={4}>
-                <TextField
+                <TimeField
                   disabled={!canEdit}
                   label="Per-attempt timeout"
-                  size="small"
                   fullWidth
-                  value={
-                    failover.per_attempt_timeout ??
-                    failover.perAttemptTimeout ??
-                    ""
-                  }
-                  onChange={(e) =>
-                    updateNested(
-                      "failover",
-                      "per_attempt_timeout",
-                      e.target.value,
-                    )
+                  value={perAttemptTimeout}
+                  error={timeErrors.perAttemptTimeout}
+                  onChange={(value) =>
+                    updateNested("failover", "per_attempt_timeout", value)
                   }
                   placeholder="e.g. 30s"
                 />
@@ -1210,27 +1233,27 @@ const FallbacksSection = () => {
                 />
               </Grid>
               <Grid item xs={6} sm={3}>
-                <TextField
+                <TimeField
                   disabled={!canEdit}
                   label="Initial delay"
-                  size="small"
                   fullWidth
-                  value={retry.initial_delay ?? retry.initialDelay ?? "500ms"}
-                  onChange={(e) =>
-                    updateNested("retry", "initial_delay", e.target.value)
+                  value={initialDelay}
+                  error={timeErrors.initialDelay}
+                  onChange={(value) =>
+                    updateNested("retry", "initial_delay", value)
                   }
                   placeholder="e.g. 500ms"
                 />
               </Grid>
               <Grid item xs={6} sm={3}>
-                <TextField
+                <TimeField
                   disabled={!canEdit}
                   label="Max delay"
-                  size="small"
                   fullWidth
-                  value={retry.max_delay ?? retry.maxDelay ?? "10s"}
-                  onChange={(e) =>
-                    updateNested("retry", "max_delay", e.target.value)
+                  value={maxDelay}
+                  error={timeErrors.maxDelay}
+                  onChange={(value) =>
+                    updateNested("retry", "max_delay", value)
                   }
                   placeholder="e.g. 10s"
                 />
@@ -1348,14 +1371,14 @@ const FallbacksSection = () => {
                 />
               </Grid>
               <Grid item xs={12} sm={4}>
-                <TextField
+                <TimeField
                   disabled={!canEdit}
                   label="Cooldown"
-                  size="small"
                   fullWidth
-                  value={circuitBreaker.cooldown ?? "30s"}
-                  onChange={(e) =>
-                    updateNested("circuit_breaker", "cooldown", e.target.value)
+                  value={cooldown}
+                  error={timeErrors.cooldown}
+                  onChange={(value) =>
+                    updateNested("circuit_breaker", "cooldown", value)
                   }
                   helperText="Time before retrying open circuit"
                   placeholder="e.g. 30s"
@@ -1414,9 +1437,10 @@ const FallbacksSection = () => {
             alignItems={{ xs: "stretch", sm: "center" }}
             gap={1}
           >
-            <Typography typography="s1" fontWeight={500}>
-              You have unsaved changes. Save stores them and tries to apply them
-              to the gateway.
+            <Typography typography="s1" fontWeight={500} aria-live="polite">
+              {timesToFix.length > 0
+                ? `Can't save yet. Fix the time in: ${timesToFix.join(", ")}.`
+                : "You have unsaved changes. Save stores them and tries to apply them to the gateway."}
             </Typography>
             <Stack direction="row" spacing={1} justifyContent="flex-end">
               <Button
@@ -1433,7 +1457,7 @@ const FallbacksSection = () => {
                   variant="contained"
                   color="primary"
                   onClick={handleSave}
-                  disabled={!canEdit || Boolean(busy)}
+                  disabled={!canEdit || Boolean(busy) || timesToFix.length > 0}
                 >
                   Save & apply
                 </LoadingButton>
