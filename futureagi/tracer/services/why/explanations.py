@@ -1081,12 +1081,15 @@ def _topic_changes(
 
 def _broke_at(explanation) -> datetime | None:
     """Where the number shifted most inside the days a question reads,
-    whatever it sets against each other; None when no shift stands out."""
+    whatever it sets against each other. With no shift that stands out, as one
+    of the last days does not yet, it is where they part best
+    (``change_points.parted_at``); None when they read the same throughout."""
     kept = explanation.result.get("series") or {}
     points = [{**point, "t": _at(point["t"])} for point in kept.get("points") or []]
     fewest = _fewest(str(kept.get("unit") or ""))
     onset = _onset(change_points.detect(points, largest=True, fewest=fewest))
-    return lanes.utc(onset["t"]) if onset else None
+    at = onset["t"] if onset else change_points.parted_at(points)
+    return lanes.utc(at) if at else None
 
 
 def _topic_picks(explanation, metric, found, at, bucket):

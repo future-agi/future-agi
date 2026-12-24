@@ -281,6 +281,28 @@ def test_a_real_step_in_the_last_days_is_still_found():
     assert result["onset"]["direction"] == "down"
 
 
+def test_a_step_too_short_to_tell_from_chance_still_parts_the_series():
+    """Half a day and two whole ones on a new level are no change yet, and
+    say where to look for one all the same."""
+
+    def parted(values, rows):
+        points = [
+            {"t": T0 + timedelta(days=i), "value": value, "n": n}
+            for i, (value, n) in enumerate(zip(values, rows, strict=True))
+        ]
+        return points, change_points.parted_at(points)
+
+    points, at = parted([90.0] * 11 + [75.0, 60.0, 60.0], [40] * 14)
+    assert change_points.detect(points)["onset"] is None
+    assert at == T0 + timedelta(days=11)
+    # A day of two sessions at 0% parts nothing: the rows count, not the days.
+    _, at = parted([90.0, 0.0, 90.0, 90.0, 60.0, 60.0], [40, 2, 40, 40, 40, 40])
+    assert at == T0 + timedelta(days=4)
+    assert parted([90.0] * 5, [40] * 5)[1] is None
+    assert parted([90.0, 60.0], [40, 0])[1] is None
+    assert change_points.parted_at([]) is None
+
+
 def test_a_step_on_top_of_a_weekly_rhythm_is_still_found():
     week = [90, 91, 89, 90, 91, 70, 71]
     values = week * 3 + [v - 20 for v in week * 2]

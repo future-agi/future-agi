@@ -408,6 +408,26 @@ def _largest(values, breaks: list[int]) -> int:
     return max(moved, key=lambda i: abs(means[i + 1] - means[i]))
 
 
+def parted_at(points) -> datetime | None:
+    """The time that parts a series best in two: the point from which the mean
+    of the rows stands furthest from the mean of those before it, for how many
+    rows each side has. It says where to look, not that anything changed: a
+    step in the last two or three days is too short for ``detect`` to tell
+    from chance. None when no point parts them."""
+    at: datetime | None = None
+    rows = [float(point.get("n") or 0) for point in points]
+    sums = [n * float(point["value"]) for n, point in zip(rows, points, strict=True)]
+    best, n0, s0, n1, s1 = 0.0, 0.0, 0.0, sum(rows), sum(sums)
+    for before, point in enumerate(points[1:]):
+        n0, n1 = n0 + rows[before], n1 - rows[before]
+        s0, s1 = s0 + sums[before], s1 - sums[before]
+        if n0 > 0 and n1 > 0:
+            apart = abs(s1 / n1 - s0 / n0) * math.sqrt(n0 * n1 / (n0 + n1))
+            if apart > best + 1e-9:
+                best, at = apart, point["t"]
+    return at
+
+
 def detect(
     points, min_effect=0.0, max_breaks=3, same_weekday=True, *, largest=False, fewest=0
 ) -> dict:

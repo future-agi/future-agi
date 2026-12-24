@@ -874,6 +874,77 @@ def test_a_late_switch_is_compared_beside_versions_that_were_replaced(
     assert result["verdict"]["sentence"].startswith("new caused all of the drop")
 
 
+@pytest.mark.parametrize(
+    ("days", "shipped", "switched", "moved"),
+    [
+        # Shipped once at the start of the later month, the switch 4.5 days
+        # before its end: a seventh of the month.
+        (30, [28.5], 4.5, 4),
+        # Shipped at the start of each week, and two in four sessions moved to
+        # the new model 2.5 days before the end.
+        (7, [13.5, 6.5], 2.5, 2),
+    ],
+    ids=["month", "week"],
+)
+def test_a_late_switch_is_compared_however_many_came_early_and_stayed(
+    auth_client,
+    observe_project,
+    subject,
+    prompts,
+    monkeypatch,
+    days,
+    shipped,
+    switched,
+    moved,
+):
+    """A release and a version of each of five prompts came in early and hold
+    more of the later stretch than the model that broke the number near its
+    end, so more changes than are compared differ more than it does."""
+    now = timezone.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    ships = [now - timedelta(days=ago) for ago in shipped]
+    switch_at = now - timedelta(days=switched)
+    templates = ("a", "b", "c", "d", "e")
+    for half in range(4 * days, 0, -1):
+        at = now - timedelta(hours=12 * half)
+        version = sum(at >= ship for ship in ships)
+        new = moved if at >= switch_at else 0
+        for i, name in enumerate(templates):
+            # Nine in ten of the old model's sessions resolve, three of the new.
+            for model, sessions, rate in (("old", 4 - new, 9), ("new", new, 3)):
+                good = rate * 5 * sessions // 10
+                resolved = good * (i + 1) // 5 - good * i // 5
+                _seeded(
+                    observe_project,
+                    subject,
+                    at + timedelta(minutes=5 * i),
+                    [(0, sessions, resolved)],
+                    lambda at, model=model: model,
+                    f"1.{version}",
+                    f"{name}{version}",
+                )
+    early = [
+        change
+        for number, ship in enumerate(ships, start=1)
+        for change in (
+            _release(f"1.{number}", ship),
+            *(prompts(name, f"{name}{number}", ship) for name in templates),
+        )
+    ]
+    switch = _arrival("new", switch_at)
+
+    row = _asked_across(auth_client, observe_project, subject, days=days, now=now)
+    result, _ = _explained(row, monkeypatch, [*early, switch])
+
+    assert switch["id"] in result["comparisons"]
+    assert len(result["comparisons"]) == explanations.MAX_ACROSS < len(early)
+    # Five others at least differ more: it is there for when it landed.
+    ran = {**result["not_compared"]}
+    ran |= {key: read["shares"] for key, read in result["comparisons"].items()}
+    differs = {key: abs(read["after"] - read["before"]) for key, read in ran.items()}
+    assert sum(gap > differs[switch["id"]] for gap in differs.values()) > 5
+    assert result["cause_event_id"] == switch["id"]
+
+
 def test_what_landed_where_the_number_broke_keeps_its_place(
     auth_client, observe_project, subject, monkeypatch
 ):
