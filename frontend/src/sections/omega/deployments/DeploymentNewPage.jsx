@@ -108,12 +108,7 @@ function useRedeployTarget(linked, name) {
 function Wizard({ linked = null, initialBundle = null }) {
   const navigate = useNavigate();
   const workspacePlan = useDeploymentPlan();
-  const { limits: serverLimits, reread: rereadLimits } = useDeploymentLimits();
-  const replicaLimit = serverLimits.maxReplicas;
-  const currentCap = useMemo(
-    () => replicaCapOf({ limit: replicaLimit, plan: workspacePlan }),
-    [replicaLimit, workspacePlan],
-  );
+  const { limits: newLimits, reread: rereadLimits } = useDeploymentLimits();
   const [step, setStep] = useHubDraftState("wizard.step", 0);
   const [bundle, setBundle] = useHubDraftState("wizard.bundle", initialBundle);
   const [edits, setEdits] = useHubDraftState("wizard.edits", () =>
@@ -127,6 +122,12 @@ function Wizard({ linked = null, initialBundle = null }) {
     base: current,
     lookup,
   } = useRedeployTarget(linked, edits.name);
+  const serverLimits = current?.limits || newLimits;
+  const replicaLimit = serverLimits.maxReplicas;
+  const currentCap = useMemo(
+    () => replicaCapOf({ limit: replicaLimit, plan: workspacePlan }),
+    [replicaLimit, workspacePlan],
+  );
   // The review shows, and Deploy sends, the settings and the server's limits as
   // they were read when the review opened; a version that appears meanwhile is
   // said, not mixed in, and the server still decides over its limits.
