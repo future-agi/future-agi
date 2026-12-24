@@ -120,7 +120,9 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 	hasToolsVariant := hasCaseInsensitiveExtraKey(rc.Request.Extra, "tools")
 	hasLegacyFunctions := hasCaseInsensitiveExtraKey(rc.Request.Extra, "functions")
 	hasLegacyFunctionCall := hasCaseInsensitiveExtraKey(rc.Request.Extra, "function_call")
-	if len(rc.Request.Tools) == 0 && !hasToolsVariant && !hasLegacyFunctions && !hasLegacyFunctionCall {
+	hasWebSearchOptions := hasRawJSONField(rc.Request.Extra, "web_search_options")
+	hasSearchParameters := hasRawJSONField(rc.Request.Extra, "search_parameters")
+	if len(rc.Request.Tools) == 0 && !hasToolsVariant && !hasLegacyFunctions && !hasLegacyFunctionCall && !hasWebSearchOptions && !hasSearchParameters {
 		return pipeline.ResultContinue()
 	}
 
@@ -165,7 +167,14 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 		}
 	}
 
-	toolCount := len(rc.Request.Tools) + len(legacyFunctions)
+	searchFieldCount := 0
+	if hasWebSearchOptions {
+		searchFieldCount++
+	}
+	if hasSearchParameters {
+		searchFieldCount++
+	}
+	toolCount := len(rc.Request.Tools) + len(legacyFunctions) + searchFieldCount
 	rc.Metadata["tools_requested"] = strconv.Itoa(toolCount)
 
 	// Effective action: org overrides global if set.
@@ -250,6 +259,23 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 			}
 		} else {
 			rc.Request.Extra["function_call"] = legacyFunctionCall.raw
+		}
+	}
+
+	if hasWebSearchOptions || hasSearchParameters {
+		ref := toolRef{name: models.CanonicalCapability("web_search"), builtin: true}
+		if reason, denied := p.denyReason(ref, effective); denied {
+			if effectiveAction == "reject" {
+				return pipeline.ResultError(models.ErrForbidden(reason))
+			}
+			if hasWebSearchOptions {
+				delete(rc.Request.Extra, "web_search_options")
+				removedCount++
+			}
+			if hasSearchParameters {
+				delete(rc.Request.Extra, "search_parameters")
+				removedCount++
+			}
 		}
 	}
 

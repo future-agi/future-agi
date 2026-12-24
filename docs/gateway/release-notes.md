@@ -383,6 +383,32 @@ Proof: `test_csv_holds_the_agent_the_key_and_the_custom_properties`,
 `test_attempts_are_empty_where_none_were_recorded`,
 `test_a_negative_number_stays_a_number`
 
+### Analytics counts requests without a stored log in every tab
+
+- While request logging is off, the gateway counts a request and stores no log.
+  The header, Usage and the overview counted those requests already. Cost,
+  Latency, Errors and Models read the stored logs only, so they showed less than
+  the header above them. They now count all requests.
+- The gateway counts by model, provider and key. In any other grouping, requests
+  without a stored log are in the group "unknown", and a line says how many.
+- Percentiles still need stored logs. The Latency tab says how many requests
+  they are from. Where no log is stored, they read "—" and not 0 ms.
+
+In the API, `cost-breakdown` has the new field `unstored_requests`,
+`error-breakdown` has `unstored_errors`, `latency-stats` has
+`summary.stored_requests`, and each row of `model-comparison` has
+`stored_requests`. In `latency-stats`, the minimum, the maximum and the
+percentiles are `null` for a period with requests and no stored log, and so is
+`guardrail_trigger_rate` for such a model in `model-comparison`.
+
+Proof: `test_every_tab_agrees_with_the_overview`,
+`test_the_average_counts_all_and_the_percentiles_the_stored`,
+`unstoredNote.test.jsx`, GW-E2E-089.
+
+**Who notices:** organizations that turned request logging off, for a part of
+the period or all of it. **What to do:** nothing. API callers that calculate
+with the latency fields should expect `null`.
+
 ### Batches and the tool catalogue: answers that match what happened
 
 - An unknown batch on `/v1/batches` answers 404 with the `/v1` error object
@@ -471,6 +497,22 @@ Proof: `TestInFlightBodyGate`,
 wait, and some get a 503 where the gateway ran out of memory before.
 **What to do:** nothing. If you see that 503 often, give the gateway more
 memory, and raise `GOMEMLIMIT` with it where it is set, or raise the limit.
+
+### A chat request takes less memory
+
+- The gateway kept a chat request's body in memory a second time until the
+  provider had answered. It now keeps only the decoded request, and what it sends
+  to the provider. This counts most for long prompts and inline images.
+- Organizations with admission caps, and delegated calls, still keep one copy of
+  the body as it came.
+- `/v1/messages` also reads the body once less.
+- The limits for request bodies and their defaults stay as they are.
+
+Proof: `TestRawBodyIsFreeWhileTheProviderWorks`,
+`TestHeldBodyReachesTheProvider`, `TestReadOfATakenBodyIsAGatewayError`.
+
+**Who notices:** a gateway with many large chat requests at the same time.
+**What to do:** nothing.
 
 ### Failover and fallback models follow the provider's own status
 
@@ -582,6 +624,26 @@ Proof: `TestAccountPoolTestNamesTheProvidersReason`,
 
 **Who notices:** people who test a connected account, and a client that matches
 the text of `error.message`. **What to do:** match `upstream_status` instead.
+
+### The guardrails of a voice session last as long as the session
+
+- A voice session, such as one on `/deepgram/v1/listen` or
+  `/cartesia/tts/websocket`, can run for up to two hours. Its guardrails stopped
+  working after `server.max_request_timeout` (five minutes unless set), or after
+  the time that the client's `x-agentcc-timeout` header asked for. A guardrail that
+  blocks then closed the session with `guardrail_unavailable` at the next text,
+  and one that only logs noted a hit for each text, whatever it said. The checks
+  now go on until the session ends.
+- A voice session that is open when the gateway stops is closed with
+  `server_shutdown`, after the time that other requests have to finish, and its
+  use is recorded.
+
+Proof: `TestSpeechRelayOrgBYOKRealtimeGuardrails`,
+`TestShutdownEndsAVoiceSessionAndRecordsItsUse`.
+
+**Who notices:** callers with voice sessions longer than that, in an
+organization with guardrails, and callers with a session open while the gateway
+restarts. **What to do:** connect again after `server_shutdown`.
 
 ### Responses: background on Groq, the `store` field, and own-key labels
 
@@ -1028,6 +1090,49 @@ Proof: `internal/alerting` `TestSender*`, `internal/plugins/alerting`
 **Who notices:** an organization with a slow alert webhook: its requests are
 fast again. Alerts of one organization can arrive in another order than they
 fired; `fired_at` has the time. **What to do:** nothing.
+
+### Alert rules count what they should, and report stopped traffic
+
+- A rule for too little traffic (`<`, `<=` or `==`, for example
+  `request_count < 1` over `5m`) now fires while traffic is stopped. Until now
+  rules were checked only when a request ended, so it was silent until the
+  first request after the outage. The gateway checks such a rule every 10
+  seconds, also for an organization that has sent no request since the start.
+- Such a rule first counts one whole window. It no longer fires on the first
+  request after the gateway starts or the rule is made. While a request is
+  running, a voice session too, traffic does not count as stopped for a rule
+  without filters. A gateway that is being stopped does not report that itself as
+  no traffic; a rule such as `request_count < 10` can still fire when its last
+  request ends. With a cooldown of `0s` the rule sends one alert per window.
+- Saving a gateway setting keeps the counts of the rules. Until now every save
+  set them back to zero, so 4 errors, a saved setting and 1 more error were not
+  5 errors. A rule starts to count again only when its name, metric, window or
+  filters change, or after alerting was off.
+- After a pause longer than its window, a rule counts every new request. Until
+  now it forgot the first ones: the longer the pause, the more.
+
+Proof: `internal/alerting` `TestWindowCounter_CountsAfterAPauseOfManyWindows`,
+`TestQuietRules`, `TestEvaluateQuiet`; `internal/plugins/alerting`
+`TestRuleCountsAcrossAPushOfTheSettings`,
+`TestWatchQuietReportsStoppedTraffic`,
+`TestAPauseIsReportedWithTheRequestThatEndsIt`.
+
+**Who notices:** everyone with alert rules: alerts come at the count that the
+rule names, so some come earlier than before. A rule for too little traffic
+sends again after each cooldown while traffic is stopped, nights and weekends
+too. **What to do:** check the threshold and the cooldown of your `<`, `<=` and
+`==` rules.
+
+**Not with Redis yet:** each gateway counts its own requests. With several
+gateways one of them can be idle while the others work, so with
+`redis.enabled` a rule for too little traffic is still silent while traffic is
+stopped. A pause of at least two windows is reported when traffic is back, as
+soon as the first request after it begins; until now that alert came when a
+request ended. With several gateways it can mean that only the one that sends
+it was idle.
+
+**After a restart** the cooldowns begin anew, as before. A gateway that is
+restarted while traffic is stopped sends one more alert, one window later.
 
 ### Helm: a stopping gateway pod gets up to 85 seconds
 

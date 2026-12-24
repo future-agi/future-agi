@@ -235,6 +235,17 @@ const tracingChanged = ({ tracing, start }) =>
   !same(observeSettingOf(tracing), observeSettingOf(start.tracing));
 
 /**
+ * `{ from, to }` when the new version lowers the saved maximum of replicas,
+ * else null: replicas that keep conversations and runs are switched off then.
+ */
+export function loweredMaximum({ base, start, scaling }) {
+  if (!base?.scaling || !scaling || !start.savedScaling) return null;
+  const from = start.savedScaling.maxReplicas;
+  const to = normalizeScaling(scaling).maxReplicas;
+  return to < from ? { from, to } : null;
+}
+
+/**
  * What the wizard hands to `api.create`, and what "Show as code" shows: one
  * builder for both. For an existing deployment it leaves out what the person
  * did not change and EE keeps by itself, so nothing is overwritten by a value
