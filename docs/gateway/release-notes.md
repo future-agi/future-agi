@@ -2159,6 +2159,8 @@ check the stop time of the container.
 - Batches may take a tenth of `AGENTCC_STATE_DIR_MAX_MB`, and one organization's,
   or those of one key without an organization, half of that. One that does not
   fit is kept in memory only, for an hour, and the gateway's log says so.
+- Batches that an earlier version stored in Redis finish under its rules: let them
+  expire, within 24 hours, before you change the list of keys in `config.yaml`.
 - A batch is bound to the value of the key that submitted it. In the state folder
   a key in `config.yaml` keeps its batches when others are added before it, and
   loses them when its value is changed. With Redis, a batch that was submitted
