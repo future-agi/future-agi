@@ -342,19 +342,46 @@ def test_an_unreadable_catalog_moves_no_connector_key(pushes):
     first = _org("connector", (AFTER, _servers(tool=held)))
     second = _org("own server", (AFTER, _servers(tools=WITH_TOKEN)))
     with patch.object(vault, "_connector_catalog_parts", return_value=None):
+        dry_ok, dry = _run()
         ok, text = _run("--apply")
+    # The dry run goes on after the organization it cannot check.
+    assert not dry_ok and f"org {first.pk}: cannot be checked" in dry
+    assert f"org {second.pk}: would store 1 credential(s) (1 active" in dry
+    assert "1 org(s) to migrate" in dry
+    assert "1 org(s) cannot be checked, and are in none of the counts" in dry
     assert not ok and f"org {first.pk}: not migrated" in text
     assert (_mcp(first)["servers"]["tool"] == held) is True
     assert not AgentccMCPCredential.objects.filter(organization=first).exists()
     assert _mcp(second)["servers"]["tools"]["credential"]["state"] == "active"
 
 
-def test_a_push_the_gateway_did_not_take_is_shown(pushes):
-    org = _org("not taken", (AFTER, _servers(tools=WITH_TOKEN)))
+def test_a_push_the_gateway_did_not_confirm_is_shown(pushes):
+    org = _org("not confirmed", (AFTER, _servers(tools=WITH_TOKEN)))
     pushes.return_value = False
     ok, text = _run("--apply")
     assert ok
-    assert f"org {org.pk}: v2 is saved, but the gateway did not take it" in text
+    assert f"org {org.pk}: v2 is saved, but the gateway did not confirm it" in text
+    assert f"1 org(s) saved, but not confirmed by the gateway: {org.pk}" in text
+
+
+def test_a_refused_key_the_vault_already_replaced_is_not_reported(catalog, pushes):
+    org = _org("replaced", (AFTER, _servers(tool=SERVER)))
+    row = vault.store(
+        org,
+        "tool",
+        vault.new_secret(vault.Kind.BEARER, OLD_TOKEN),
+        actor=None,
+        origin=vault.origin_of(SERVER["url"]),
+    )
+    held = _connector("gone/key@1.0.0", name="X-Tool-Key")
+    held["credential"]["credential_id"] = str(row.pk)
+    AgentccOrgConfig.no_workspace_objects.filter(organization=org).update(
+        mcp=_servers(tool=held)
+    )
+    assert "add again" not in _run()[1]
+    assert "add again" not in _run("--apply")[1]
+    row.refresh_from_db()
+    assert row.status == "active"
 
 
 def test_a_connector_from_after_the_vault_opens_no_access(catalog):
@@ -377,7 +404,31 @@ def test_a_second_apply_changes_nothing_for_a_connector(catalog, pushes):
     assert _run("--apply")[0]
     assert (_state() == first) is True
     assert pushes.call_count == pushed == 1
-    assert _run("--check")[0]
+    # --check compares with the same --servers-before, as every run here does.
+    assert _run("--check", before=VAULT.isoformat())[0]
+
+
+def test_an_auth_that_works_today_is_not_revoked(catalog, pushes):
+    # The push sends an inline auth as it is, with no catalog rule.
+    in_use = {**WITH_TOKEN, "catalog_ref": "tool/key@1.0.0"}
+    org = _org("in use", (AFTER, _servers(tool=in_use)))
+    before = _state()
+    ok, text = _run()
+    assert not ok and f"org {org.pk}: cannot be checked" in text
+    ok, text = _run("--apply", org=str(org.pk))
+    assert not ok and "not migrated: tool: its auth reaches the server today" in text
+    assert (TOKEN in text) is False
+    assert (_state() == before) is True
+    assert pushes.call_count == 0
+
+
+def test_a_url_that_does_not_parse_takes_no_placed_key():
+    secret = vault.new_secret(
+        vault.Kind.API_KEY, TOKEN, placement=vault.QUERY, name="key"
+    )
+    held = {**SERVER, "url": "https://[x]/mcp"}
+    assert vault.unplaceable(_servers(tool=held), "tool", secret)
+    assert not vault.unplaceable(_servers(tool=SERVER), "tool", secret)
 
 
 @pytest.mark.parametrize(
@@ -386,24 +437,35 @@ def test_a_second_apply_changes_nothing_for_a_connector(catalog, pushes):
         _connector("tool/key@2.0.0", name="X-Tool-Key"),
         _connector("tool/key@1.0.0", name="X-Old-Key"),
         _connector("gone/key@1.0.0", name="X-Tool-Key"),
+        {
+            **_connector("tool/key@1.0.0", name="X-Tool-Key"),
+            "part_values": {"X-Else": "a"},
+        },
     ],
-    ids=["another major version", "another header", "no longer in the catalog"],
+    ids=[
+        "another major version",
+        "another header",
+        "no longer in the catalog",
+        "a part the catalog does not have",
+    ],
 )
-def test_a_key_the_gateway_would_refuse_is_kept_revoked(catalog, server):
+def test_a_key_the_gateway_would_refuse_is_kept_revoked(catalog, pushes, server):
     org = _org("changed", (AFTER, _servers(tool=server, tools=WITH_TOKEN)))
-    refused = (
-        "1 of the active config's secret(s) stored revoked, because the gateway "
-        "would refuse them there: enter those keys again"
-    )
+    why = "because the gateway would refuse them there: remove and add again tool"
     dry = _run()[1]
-    assert "(1 active, 1 revoked)" in dry and refused in dry
+    assert "(1 active, 1 revoked)" in dry
+    assert f"1 of the active config's secret(s) would be stored revoked, {why}" in dry
     ok, text = _run("--apply")
-    assert ok and refused in text
+    assert ok and f"1 of the active config's secret(s) stored revoked, {why}" in text
+    # The writer took the new version, and it was pushed.
+    assert "active config now v2" in text and pushes.call_count == 1
     rows = AgentccMCPCredential.objects.filter(organization=org)
     assert dict(rows.values_list("server_id", "status")) == {
         "tool": "revoked",
         "tools": "active",
     }
     assert _mcp(org)["servers"]["tool"]["credential"]["state"] == "revoked"
-    assert _run("--check")[0]
+    after = _state()
+    assert _run("--check")[0] and _run("--apply")[0]
+    assert (_state() == after) is True
     assert (TOKEN in dry + text) is False

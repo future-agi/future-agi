@@ -1037,13 +1037,16 @@ def unplaceable(mcp: dict[str, Any], server_id: str, secret: Secret) -> bool:
     catalog_ref, catalog = _server_catalog_ref(entry), _connector_catalog_parts()
     if catalog_ref and catalog is None:
         raise MCPCredentialError("the connector catalog could not be read")
-    problem = pushed_placement_problem(
-        secret.push_form(),
-        configured_url(mcp, server_id),
-        catalog_ref=catalog_ref,
-        catalog=catalog,
-        part_values=entry.get("part_values"),
-    )
+    try:
+        problem = pushed_placement_problem(
+            secret.push_form(),
+            configured_url(mcp, server_id),
+            catalog_ref=catalog_ref,
+            catalog=catalog,
+            part_values=entry.get("part_values"),
+        )
+    except ValueError:  # a url that does not parse: the gateway refuses it too
+        return True
     return problem is not None
 
 

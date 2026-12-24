@@ -1157,8 +1157,9 @@ days. **What to do:** pass `granularity=day` for a longer window.
   nothing is saved.
 - `python manage.py agentcc_mcp_migrate_secrets --apply` also moves the keys of
   connectors that an org config already holds. A key that the connector's present
-  catalog record does not take is stored revoked, and the run prints how many:
-  enter those keys again.
+  catalog record does not take is stored revoked, and the run names the connector:
+  remove it and add it again. An organization that the run cannot migrate is named,
+  and nothing in it changes.
 
 Proof: `agentcc/tests/test_connector_key_vault.py`,
 `agentcc/tests/test_mcp_migrate_secrets_command.py`.
