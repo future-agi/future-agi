@@ -1,6 +1,6 @@
 import { isCustomerSafe } from "src/sections/omega/shared/customerSafe";
 
-import { isBusy } from "./format";
+import { UNDELETED, isBusy } from "./format";
 
 /** The server's own words where a customer can read them, else null. */
 const serverWords = (text) => (isCustomerSafe(text) ? text.trim() : null);
@@ -17,17 +17,15 @@ const serverWords = (text) => (isCustomerSafe(text) ? text.trim() : null);
  *   `paused` until the agent is live again.
  * - `stopped` (`stopped`): a hold on calls, set through the API.
  * - `deleting`: on its way out; the list hides it.
- * - `undeleted`: a delete stopped half way. EE does not say what is gone
- *   already, so nobody can count on it, and only a new delete is offered.
+ * - `undeleted`: a delete failed and the agent does not run. EE does not say
+ *   how far the delete came. It takes the previews and domains away first, so
+ *   an agent can also run on after a failed delete: that one is not held.
  */
 export function holdOf(deployment) {
   if (!deployment) return null;
   const { deletion, stopped, suspended, status, operation } = deployment;
   if (deletion?.status === "deleting") {
     return { kind: "deleting", since: deletion.acceptedAt ?? null };
-  }
-  if (deleteFailureOf(deployment)) {
-    return { kind: "undeleted", since: deletion.completedAt ?? null };
   }
   if (stopped || status === "stopped") {
     return {
@@ -36,7 +34,11 @@ export function holdOf(deployment) {
       reason: stopped?.reason || null,
     };
   }
-  if (!suspended) return null;
+  if (!suspended) {
+    return deleteFailureOf(deployment) && !isBusy(status) && isDown(deployment)
+      ? { kind: UNDELETED, since: deletion.completedAt ?? null }
+      : null;
+  }
   const changing = isBusy(status) ? operation?.action : null;
   return {
     kind:
@@ -63,19 +65,42 @@ export function holdFailureOf(deployment) {
     : null;
 }
 
+/** A replica that EE has shut down to rest, or is about to. */
+const RESTING_STATES = new Set(["stopped", "draining"]);
+
+/** Scaled to zero: every replica rests, and the next call starts one. */
+export const restsAtZero = ({ replicas, scale }) =>
+  scale?.min === 0 &&
+  Array.isArray(replicas) &&
+  replicas.length > 0 &&
+  replicas.every(({ state, status }) =>
+    RESTING_STATES.has(
+      String(state || status || "")
+        .trim()
+        .toLowerCase(),
+    ),
+  );
+
+/**
+ * Nothing of it runs: no revision is live, or the live one does not answer
+ * EE's own check although it is not asleep.
+ */
+export const isDown = (deployment) =>
+  deployment.liveRevision === null ||
+  (deployment.health?.status === "unreachable" && !restsAtZero(deployment));
+
 /**
  * Why the last delete did not finish, or null. EE keeps that delete on the
- * record until the next one, so a change that started after it and did not fail
- * has brought the agent back. EE's list does not say when a change started, so
- * the page reads that (api/queries.js, useLastChangeAfterDelete).
+ * record until the next one, also when somebody deploys the agent again. It is
+ * over once a revision went live after it, whatever failed since then. A pause
+ * or a resume brings nothing back. EE's list has no revisions, so the page
+ * reads them (api/queries.js, useRowsAfterDelete).
  */
 export function deleteFailureOf(deployment) {
-  const { deletion, operation, status } = deployment ?? {};
-  if (deletion?.status !== "failed" || isBusy(status)) return null;
-  if (
-    operation?.status !== "failed" &&
-    Date.parse(operation?.startedAt) > Date.parse(deletion.completedAt)
-  )
+  const { deletion, revisions } = deployment ?? {};
+  if (deletion?.status !== "failed") return null;
+  const failedAt = Date.parse(deletion.completedAt);
+  if (revisions?.some(({ liveAt }) => Date.parse(liveAt) > failedAt))
     return null;
   return serverWords(deletion.error) || "Something could not be removed.";
 }

@@ -37,6 +37,7 @@ import {
   fakeApi,
   realApi,
   renderDeployments,
+  revisionView,
   signInAs,
   summaryOf,
 } from "./helpers";
@@ -529,63 +530,6 @@ describe("Deployments list", () => {
     expect(state.writes).toHaveLength(1);
   });
 
-  it("keeps a deployment whose delete failed, with the reason", async () => {
-    const { api } = engine(
-      detailView({
-        deletion: {
-          status: "failed",
-          completedAt: minutesAgo(1),
-          error: "A data volume is in use.",
-        },
-      }),
-    );
-    renderDeployments(<DeploymentsListPage />, { api });
-    const failed = await screen.findByTestId("delete-failed");
-    expect(failed).toHaveTextContent("Not fully deleted");
-    expect(failed).toHaveAttribute("title", "A data volume is in use.");
-    // Nobody can count on it: it is neither running nor live.
-    expect(screen.getByTestId("deployment-row")).not.toHaveTextContent(
-      "Running on this host",
-    );
-    expect(screen.getByTestId("deploy-instrument-strip")).toHaveTextContent(
-      "0 live · 0 rolling · 0 stopped · 1 not fully deleted",
-    );
-    fireEvent.change(screen.getByTestId("deployments-status-filter"), {
-      target: { value: "live" },
-    });
-    expect(screen.queryByTestId("deployment-row")).toBeNull();
-  });
-
-  it("does not call an agent half deleted that was deployed again", async () => {
-    const deletion = { status: "failed", completedAt: minutesAgo(10) };
-    const change = (startedAt) => ({
-      action: "deploy",
-      revision: 2,
-      status: "live",
-      startedAt,
-    });
-    const { api, state } = engine(
-      detailView({ deletion, operation: change(minutesAgo(5)) }),
-    );
-    const { queryClient } = renderDeployments(<DeploymentsListPage />, { api });
-    await waitFor(() =>
-      expect(screen.getByTestId("deployment-status")).toHaveTextContent(
-        /^Running on this host$/,
-      ),
-    );
-    expect(screen.getByTestId("deploy-instrument-strip")).toHaveTextContent(
-      /1 live · 0 rolling · 0 stopped(?! · 1 not fully deleted)/,
-    );
-    await userEvent.click(screen.getByTestId("manage-menu"));
-    expect(await screen.findByTestId("manage-pause")).not.toHaveAttribute(
-      "aria-disabled",
-    );
-    // The change came before the delete: it is half deleted.
-    state.detail = detailView({ deletion, operation: change(minutesAgo(30)) });
-    await act(() => queryClient.refetchQueries());
-    await screen.findByTestId("delete-failed");
-  });
-
   it("reads no single deployment for a list without a failed delete", async () => {
     const { api } = engine(detailView());
     const get = vi.spyOn(api, "get");
@@ -788,50 +732,208 @@ describe("Delete", () => {
   });
 });
 
-describe("A delete that stopped half way", () => {
+/**
+ * What EE answers after a delete that failed, as its own code gave it. It takes
+ * the previews and domains away first and then the agent, keeps the failed
+ * delete on the record until the next one, and still accepts other changes.
+ */
+describe("A delete that failed", () => {
   const deletion = {
+    id: "del-1",
     status: "failed",
     completedAt: minutesAgo(10),
     error: "A data volume is in use.",
   };
-  const change = (overrides) => ({
-    action: "deploy",
-    revision: 2,
-    status: "live",
-    startedAt: minutesAgo(30),
+  const DOWN = { status: "unreachable", httpStatus: null, revision: null };
+  const LEFT = "delete-failed-notice";
+  const deploy = (revision, overrides) => ({
+    status: "failed",
+    revision,
+    operation: { action: "deploy", revision, status: "failed", message: "No." },
     ...overrides,
   });
+  // Revision 3 went live after the failed delete.
+  const deployedAgain = {
+    liveRevision: 3,
+    revisions: [
+      revisionView(3, { status: "live", liveAt: minutesAgo(5) }),
+      revisionView(2),
+    ],
+  };
+  const runs = { deletion };
+  const down = { deletion, health: DOWN };
+  const pausedToo = { ...down, suspended: { at: minutesAgo(5) } };
+  const failedToo = { status: "failed", revision: 3 };
 
-  it("is what the page says, and only a new delete is offered", async () => {
-    const test = { available: true };
-    const { api } = engine(detailView({ deletion, operation: change(), test }));
-    openDetail(api);
-    expect(
-      await screen.findByTestId("deployment-live-status"),
-    ).toHaveTextContent(/^Not fully deleted$/);
-    const notice = screen.getByTestId("delete-failed-notice");
-    expect(notice).toHaveTextContent("greeter was not fully deleted");
-    expect(notice).toHaveTextContent("A data volume is in use.");
-    expect(notice).toHaveTextContent("Part of it may be gone already");
-    expect(screen.queryByTestId("hold-notice")).toBeNull();
-    expect(screen.getByTestId("deployment-test-endpoint-btn")).toBeDisabled();
-    expect(screen.getByTestId("deployment-redeploy-btn")).toBeDisabled();
-    expect(screen.queryByTestId("deployment-rollback-btn")).toBeNull();
+  const strip = () => screen.getByTestId("deploy-instrument-strip");
+  const openList = (detail) => {
+    const { api, state } = engine(detail);
+    const view = renderDeployments(<DeploymentsListPage />, { api });
+    return { ...view, api, state };
+  };
+
+  // state, the word for it, what the notice adds, what can still be done, strip
+  it.each([
+    [
+      "before it touched the agent",
+      runs,
+      /^Live · Healthy$/,
+      "The agent still runs, but part of what belongs to it may be gone",
+      ["pause", "restart", "token", "delete"],
+      /1 live · 0 rolling · 0 stopped(?! ·)/,
+    ],
+    [
+      "with the agent paused",
+      pausedToo,
+      /^Paused$/,
+      "so it may not start again",
+      ["start", "delete"],
+      "0 live · 0 rolling · 0 stopped · 1 paused",
+    ],
+    [
+      "with the agent stopped",
+      { deletion, stopped: { at: minutesAgo(5) } },
+      /^Stopped$/,
+      "Part of it may be gone already.",
+      ["resume", "pause", "delete"],
+      /0 live · 0 rolling · 1 stopped(?! ·)/,
+    ],
+    [
+      "while the agent was asleep",
+      { ...down, scale: { min: 0, max: 1 }, replicas: [{ state: "stopped" }] },
+      /^Asleep$/,
+      "Part of it may be gone already.",
+      ["pause", "restart", "token", "delete"],
+      /1 live · 0 rolling · 0 stopped(?! ·)/,
+    ],
+    [
+      "with the agent gone",
+      down,
+      /^Not fully deleted$/,
+      "It answers no calls, and part of it may be gone",
+      ["delete"],
+      "0 live · 0 rolling · 0 stopped · 1 not fully deleted",
+    ],
+    [
+      "with the agent gone, and a restart that failed too",
+      { ...failedToo, deletion, liveRevision: null, health: undefined },
+      /^Not fully deleted$/,
+      "It answers no calls, and part of it may be gone",
+      ["delete"],
+      "0 live · 0 rolling · 0 stopped · 1 not fully deleted",
+    ],
+  ])(
+    "%s: the page and the list say what is left",
+    async (_, state, word, left, can, counts) => {
+      const page = openDetail(engine(detailView(state)).api);
+      const label = await screen.findByTestId("deployment-live-status");
+      expect(label).toHaveTextContent(word);
+      const notice = screen.getByTestId(LEFT);
+      expect(notice).toHaveTextContent("greeter was not fully deleted");
+      expect(notice).toHaveTextContent("A data volume is in use.");
+      expect(notice).toHaveTextContent(left);
+      expect(document.body).not.toHaveTextContent("stored runs are kept");
+      await userEvent.click(screen.getByTestId("manage-menu"));
+      const items = within(await screen.findByRole("menu")).getAllByRole(
+        "menuitem",
+      );
+      expect(
+        items
+          .filter((item) => !item.hasAttribute("aria-disabled"))
+          .map((item) => item.dataset.testid.replace("manage-", "")),
+      ).toEqual(can);
+      page.unmount();
+
+      openList(detailView(state));
+      await waitFor(() => expect(strip()).toHaveTextContent(counts));
+      const mark = screen.getByTestId("delete-failed");
+      expect(mark).toHaveTextContent("Not fully deleted");
+      expect(mark).toHaveAttribute("title", "A data volume is in use.");
+    },
+  );
+
+  it.each([
+    ["went live", { status: "live" }, /^Live · Healthy$/],
+    [
+      "went live, and a later deploy failed",
+      deploy(4),
+      /^Live, last deploy failed$/,
+    ],
+    [
+      "went live, and a later deploy was cancelled",
+      deploy(4, { latestOutcome: "cancelled" }),
+      /^Live, last deploy cancelled$/,
+    ],
+  ])("is over once a new deploy %s", async (_, last, word) => {
+    const state = { deletion, ...deployedAgain, ...last };
+    const page = openDetail(engine(detailView(state)).api);
+    const label = await screen.findByTestId("deployment-live-status");
+    await waitFor(() => expect(label).toHaveTextContent(word));
+    expect(screen.queryByTestId(LEFT)).toBeNull();
+    expect(screen.getByTestId("live-revision")).toHaveTextContent("Revision 3");
+    if (last.operation)
+      expect(screen.getByTestId("deployment-last-failure")).toHaveTextContent(
+        "Revision 3 keeps serving.",
+      );
     await userEvent.click(screen.getByTestId("manage-menu"));
-    const menu = await screen.findByRole("menu");
-    for (const kind of ["pause", "restart", "token"]) {
-      const item = within(menu).getByTestId(`manage-${kind}`);
-      expect(item).toHaveAttribute("aria-disabled", "true");
-      expect(item).toHaveTextContent("Part of it is deleted already.");
-    }
-    expect(within(menu).getByTestId("manage-delete")).not.toHaveAttribute(
-      "aria-disabled",
+    for (const kind of ["pause", "restart", "token", "delete"])
+      expect(await screen.findByTestId(`manage-${kind}`)).not.toHaveAttribute(
+        "aria-disabled",
+      );
+    page.unmount();
+
+    openList(detailView(state));
+    await screen.findByTestId("deployment-row");
+    await waitFor(() =>
+      expect(screen.queryByTestId("delete-failed")).toBeNull(),
+    );
+    expect(strip()).toHaveTextContent(/1 live · 0 rolling · 0 stopped(?! ·)/);
+  });
+
+  it("is not over while a new deploy runs", async () => {
+    const operation = { action: "deploy", revision: 3, status: "building" };
+    const { api } = engine(
+      detailView({ ...down, status: "building", operation }),
+    );
+    openDetail(api);
+    expect(await screen.findByTestId(LEFT)).toBeInTheDocument();
+    expect(screen.getByTestId("deployment-live-status")).toHaveTextContent(
+      /Update building$/,
     );
   });
 
+  it("does not call an agent down that runs, when its last deploy failed too", async () => {
+    openDetail(engine(detailView({ ...runs, ...deploy(3) })).api);
+    expect(
+      await screen.findByTestId("deployment-last-failure"),
+    ).toHaveTextContent("Revision 2 keeps serving.");
+  });
+
+  it("says in words that nothing serves, when its last deploy failed too", async () => {
+    openDetail(engine(detailView({ ...down, ...deploy(3) })).api);
+    expect(
+      await screen.findByTestId("deployment-last-failure"),
+    ).toHaveTextContent(
+      "Nothing is serving: this deployment was not fully deleted.",
+    );
+  });
+
+  it("offers for an agent that is down only what can work, and says why", async () => {
+    const { api } = engine(detailView({ ...down, test: { available: true } }));
+    openDetail(api, "settings");
+    const why = "It does not run, and a delete of it did not finish.";
+    for (const kind of ["pause", "restart", "token"]) {
+      const button = await screen.findByTestId(`action-${kind}`);
+      expect(button).toBeDisabled();
+      expect(button).toHaveAccessibleDescription(why);
+    }
+    expect(screen.getByTestId("deployment-test-endpoint-btn")).toBeDisabled();
+    expect(screen.getByTestId("deployment-redeploy-btn")).toBeDisabled();
+    expect(screen.queryByTestId("deployment-rollback-btn")).toBeNull();
+  });
+
   it("calls no revision live, and offers none to roll back to", async () => {
-    const { api } = engine(detailView({ deletion, operation: change() }));
-    openDetail(api);
+    openDetail(engine(detailView(down)).api);
     await userEvent.click(
       await screen.findByRole("tab", { name: "Revisions" }),
     );
@@ -843,40 +945,74 @@ describe("A delete that stopped half way", () => {
     expect(screen.queryByTestId("rollback")).toBeNull();
   });
 
+  it("does not say of a stopped agent that others can call it, when it is down", async () => {
+    const stopped = { at: minutesAgo(5) };
+    const { api, state } = engine(detailView({ deletion, stopped }));
+    const { queryClient } = openDetail(api);
+    const notice = await screen.findByTestId("hold-notice");
+    expect(notice).toHaveTextContent("can still call it");
+    state.detail = detailView({ ...down, stopped });
+    await act(() => queryClient.refetchQueries());
+    await waitFor(() =>
+      expect(notice).toHaveTextContent("it answers no calls"),
+    );
+    expect(notice).not.toHaveTextContent("can still call it");
+  });
+
   it("does not show a technical reason", async () => {
     const error = "docker volume rm failed: connect EACCES";
-    const { api } = engine(
-      detailView({ deletion: { ...deletion, error }, operation: change() }),
+    openDetail(
+      engine(detailView({ ...down, deletion: { ...deletion, error } })).api,
     );
-    openDetail(api);
-    const notice = await screen.findByTestId("delete-failed-notice");
+    const notice = await screen.findByTestId(LEFT);
     expect(notice).toHaveTextContent("Something could not be removed.");
     expect(notice).not.toHaveTextContent("EACCES");
   });
 
-  it.each([
-    ["runs", "building", "building", /Update building$/, false],
-    ["went live", "live", "live", /^Live/, false],
-    ["failed", "failed", "failed", /^Not fully deleted$/, true],
-  ])(
-    "is over once a later change brings the agent back: it %s",
-    async (_, status, outcome, label, notice) => {
-      const { api } = engine(
-        detailView({
-          deletion,
-          status,
-          operation: change({ status: outcome, startedAt: minutesAgo(5) }),
-        }),
-      );
-      openDetail(api);
-      expect(
-        await screen.findByTestId("deployment-live-status"),
-      ).toHaveTextContent(label);
-      expect(Boolean(screen.queryByTestId("delete-failed-notice"))).toBe(
-        notice,
-      );
-    },
-  );
+  it("can be filtered for, and is live only when the agent runs", async () => {
+    const { queryClient, state } = openList(detailView(down));
+    await waitFor(() =>
+      expect(strip()).toHaveTextContent("1 not fully deleted"),
+    );
+    const show = (value) =>
+      fireEvent.change(screen.getByTestId("deployments-status-filter"), {
+        target: { value },
+      });
+    show("live");
+    expect(screen.queryByTestId("deployment-row")).toBeNull();
+    show("undeleted");
+    expect(screen.getByTestId("deployment-row")).toBeInTheDocument();
+    state.detail = detailView({ ...runs, updatedAt: minutesAgo(1) });
+    await act(() => queryClient.refetchQueries());
+    await waitFor(() => expect(strip()).toHaveTextContent("1 live"));
+    expect(screen.getByTestId("deployment-row")).toBeInTheDocument();
+    show("live");
+    expect(screen.getByTestId("deployment-row")).toBeInTheDocument();
+  });
+
+  it("is read once for the list, and again when the row changes", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { api, state } = engine(detailView(down));
+      const get = vi.spyOn(api, "get");
+      renderDeployments(<DeploymentsListPage />, { api });
+      await screen.findByTestId("delete-failed");
+      const polls = state.listReads;
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      expect(state.listReads).toBeGreaterThan(polls + 2);
+      expect(get).toHaveBeenCalledTimes(1);
+      state.detail = detailView({
+        deletion,
+        ...deployedAgain,
+        updatedAt: minutesAgo(0),
+      });
+      await act(() => vi.advanceTimersByTimeAsync(15_000));
+      expect(screen.queryByTestId("delete-failed")).toBeNull();
+      expect(get).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("Access token", () => {
