@@ -4440,6 +4440,56 @@ class TestNextItem:
         assert resp.status_code == status.HTTP_200_OK
         assert _result(resp)["item"] is None
 
+    @staticmethod
+    def _split_auto_assign_queue(queue_id, item_ids, alice, bob):
+        """Auto-assign queue: items[0] and items[2] to alice, items[1] to bob."""
+        AnnotationQueue.objects.filter(pk=queue_id).update(auto_assign=True)
+        base_time = timezone.now()
+        for offset, item_id in zip((2, 1, 0), item_ids, strict=True):
+            QueueItem.objects.filter(pk=item_id).update(
+                created_at=base_time + timedelta(minutes=offset)
+            )
+        _add_queue_role(queue_id, alice)
+        _add_queue_role(queue_id, bob)
+        QueueItemAssignment.objects.create(queue_item_id=item_ids[0], user=alice)
+        QueueItemAssignment.objects.create(queue_item_id=item_ids[1], user=bob)
+        QueueItemAssignment.objects.create(queue_item_id=item_ids[2], user=alice)
+
+    def test_previous_navigation_respects_assignment_scope_on_auto_assign_queue(
+        self, queue_with_items, second_user, third_user, workspace
+    ):
+        """Prev skips another annotator's item, matching annotate-detail."""
+        from conftest import WorkspaceAwareAPIClient
+
+        queue_id, item_ids, _ = queue_with_items
+        self._split_auto_assign_queue(queue_id, item_ids, second_user, third_user)
+        alice_client = WorkspaceAwareAPIClient()
+        alice_client.force_authenticate(user=second_user)
+        alice_client.set_workspace(workspace)
+        try:
+            prev_resp = alice_client.get(
+                next_item_url(queue_id), {"before": str(item_ids[2])}
+            )
+            detail_resp = alice_client.get(annotate_detail_url(queue_id, item_ids[2]))
+        finally:
+            alice_client.stop_workspace_injection()
+
+        assert prev_resp.status_code == status.HTTP_200_OK
+        assert _result(prev_resp)["item"]["id"] == str(item_ids[0])
+        assert detail_resp.status_code == status.HTTP_200_OK
+        assert _result(detail_resp)["prev_item_id"] == str(item_ids[0])
+
+    def test_previous_navigation_on_auto_assign_queue_keeps_full_queue_for_manager(
+        self, auth_client, queue_with_items, second_user, third_user
+    ):
+        queue_id, item_ids, _ = queue_with_items
+        self._split_auto_assign_queue(queue_id, item_ids, second_user, third_user)
+
+        resp = auth_client.get(next_item_url(queue_id), {"before": str(item_ids[2])})
+
+        assert resp.status_code == status.HTTP_200_OK
+        assert _result(resp)["item"]["id"] == str(item_ids[1])
+
     def test_next_can_filter_pending_review_items(self, auth_client, queue_with_items):
         queue_id, item_ids, _ = queue_with_items
         QueueItem.objects.filter(pk=item_ids[1]).update(
