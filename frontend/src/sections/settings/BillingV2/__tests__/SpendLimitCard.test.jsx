@@ -1,5 +1,5 @@
 import React from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "src/utils/test-utils";
 import { enqueueSnackbar } from "notistack";
@@ -367,6 +367,56 @@ describe("SpendLimitCard", () => {
       await screen.findByText("No early warning is set for this limit."),
     ).toBeInTheDocument();
     noButton();
+  });
+
+  describe("who may change it", () => {
+    const reason =
+      "Only an organization Owner or Admin can change the spend limit.";
+    const controls = async () => [
+      await screen.findByLabelText("Monthly spend limit (USD)"),
+      screen.getByRole("button", { name: "Save spend limit" }),
+      screen.getByRole("button", { name: "Remove limit" }),
+    ];
+
+    beforeEach(() => {
+      mocks.get.mockResolvedValue({ data: { result: { hard_cap_usd: 500 } } });
+    });
+    afterEach(() => window.history.replaceState(null, "", "/"));
+
+    it("tells a member before anything is typed", async () => {
+      mocks.orgLevel = 3;
+      renderCard();
+
+      for (const control of await controls()) {
+        expect(control).toBeDisabled();
+        expect(control).toHaveAccessibleDescription(reason);
+      }
+      expect(screen.getByText(reason)).toBeVisible();
+    });
+
+    it.each([8, 15])("says nothing to level %s", async (level) => {
+      mocks.orgLevel = level;
+      renderCard();
+
+      for (const control of await controls()) expect(control).toBeEnabled();
+      expect(screen.queryByText(reason)).toBeNull();
+    });
+
+    it.each([
+      [3, /Ask an organization Owner or Admin to save it/],
+      [15, /Save below to apply this limit/],
+    ])(
+      "gives level %s the next step for a suggested limit",
+      async (level, step) => {
+        mocks.orgLevel = level;
+        window.history.replaceState(null, "", "/?suggested_hard_cap=750");
+        renderCard();
+
+        expect(
+          await screen.findByTestId("suggested-hard-cap-banner"),
+        ).toHaveTextContent(step);
+      },
+    );
   });
 
   it.each([[[100]], [[50, 80, 100]]])(

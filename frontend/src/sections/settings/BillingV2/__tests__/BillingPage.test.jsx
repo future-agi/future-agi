@@ -33,6 +33,10 @@ vi.mock("src/utils/axios", () => ({
   },
 }));
 
+vi.mock("src/contexts/OrganizationContext", () => ({
+  useOrganization: () => ({ orgLevel: 15 }),
+}));
+
 vi.mock("src/utils/format-number", () => ({
   fCurrency: (val, compact) => `$${Number(val || 0).toFixed(compact ? 4 : 2)}`,
 }));

@@ -7,6 +7,28 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### A wrong provider key is noticed in more cases
+
+- Hugging Face lists its models for any key. The gateway's backend now asks
+  Hugging Face about the key itself, when a new key is typed on the Providers
+  page and in the connection test. Before, a wrong key read "Connected".
+- xAI answers a wrong key with status 400. It is now reported as a refused key,
+  like the 401 of the other providers. A refused Deepgram key is reported so too.
+- When a saved key is replaced on the Providers page, Save waits up to 10 seconds
+  for the provider's answer about the new one.
+- A provider that is only named `openrouter`, with an address of its own, is no
+  longer asked about a new key at OpenRouter's path.
+
+Proof: `test_a_typed_key_hugging_face_rejects_lists_no_models`,
+`test_the_connection_test_asks_hugging_face_about_the_key`,
+`test_a_400_of_xai_is_a_refusal_only_when_it_names_the_key`,
+`test_an_own_address_named_openrouter_is_not_asked_about_the_key`,
+`AddProviderDialog.refusedKey.test.jsx`.
+
+**Who notices:** admins who add or replace a provider key. **What to do:** where
+the backend may only reach listed hosts, allow `huggingface.co` beside
+`router.huggingface.co`, or the key is saved without this check.
+
 ### The Webhooks page says when nothing is sent
 
 - While request logging is off, the gateway makes no webhook events for
@@ -121,9 +143,12 @@ each batch that has to run.
   and responses along.
 - The app's `hard_erase_organization` command removes the organization's files
   and responses from the gateway too, and needs a running gateway for it. When
-  the gateway does not confirm, the organization stays, and the command says why.
-  Files and responses that the gateway had removed by then are gone: run the
-  command again to finish. `--skip-gateway` is for an install that has no gateway.
+  the gateway does not confirm, the organization stays, and the command gives the
+  gateway's reason. Files and responses that the gateway had removed by then are
+  gone, and people may have to sign in to the MCP server again: run the command
+  again to finish. `--skip-gateway` is for an install that has no gateway.
+- For an hour after that the gateway takes no new file of the organization, with
+  Redis on every replica.
 - The command calls the gateway with `AGENTCC_ADMIN_TOKEN`. A Standalone install
   without that value in its `.env` makes a new one at every start, which the
   command cannot know: set it and restart first.
@@ -140,6 +165,11 @@ each batch that has to run.
     -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false \
     app python manage.py hard_erase_organization --organization-id ORGANIZATION_ID
   ```
+- A file or a response that got damaged on the disk answers 410 with
+  `file_damaged` or `response_damaged`, and the log names its record. After the
+  next start of the gateway it answers 404. A damaged response is deleted 24
+  hours after it was written. A damaged file stays: after that start only you
+  can delete it, from `files/unreadable`.
 - A download is sent from the disk as it is read. Before, the gateway held the
   whole file in memory for it.
 - Expired responses are now removed from memory too. They were hidden, but
@@ -153,6 +183,9 @@ Proof: `TestARecordSurvivesAKill`, `TestDirStore_ARestartKeepsFiles`,
 `TestDirStore_ARestartKeepsResponses`,
 `TestDirStore_OneOrganizationTakesHalfAtMost`,
 `TestDirStore_ExpiredResponsesLeaveWithoutACaller`,
+`TestDirStore_ADamagedAnswerLeavesTheDiskAfterItsTime`,
+`TestAServingGatewayRemovesExpiredResponsesFromTheDisk`,
+`TestStateDirNeverSendsACutOffFile`, `TestStateDirNeverSendsACutOffResponse`,
 `TestStateDirDownloadIsNotReadIntoMemory`,
 `TestStateDirKeepsFilesAndResponsesOverARestart`,
 `TestARunningGatewayKeepsItsStateFolderToItself`,
@@ -161,8 +194,10 @@ Proof: `TestARecordSurvivesAKill`, `TestDirStore_ARestartKeepsFiles`,
 `TestStoredContentInAFolderTheGatewayCouldNotUse`,
 `TestStoredContentWithAFileTheStartCouldNotRead`,
 `TestStoredContentIsTakenAgainAfterAResume`,
+`TestRedisStore_NoReplicaTakesFilesOfARemovedOrganization`,
 `test_hard_erase_organization_needs_the_gateway`,
-`test_hard_erase_organization_asks_the_database_before_the_gateway`.
+`test_hard_erase_organization_asks_the_database_before_the_gateway`,
+`test_hard_erase_organization_tells_a_later_fault_from_a_failed_commit`.
 
 **Who notices:** the operator of a Standalone install: the `app-data` volume
 grows by at most 4 GB. The folder holds uploads and answers as they are.
@@ -1639,6 +1674,27 @@ Proof: `TestAccountPoolCooldownIsOnlyForTheAccountsOwnFailure`,
 `TestAccountPoolFailoverPastTheDeadlineCoolsOnlyTheCalledAccount`,
 `TestCallerDeadlineOnRequestStoresDoesNotOpenTheSharedBreaker`,
 `TestHungRedisOpensTheBreakerForRequestStores`.
+
+### Streams on `/v1/completions` that end early are counted as on chat
+
+- A stream on `/v1/completions` that ends before the provider has sent its usage
+  is now included in usage, spend and limits, as one on chat is: on an estimate
+  of the prompt and of the text that had arrived. The request log marks it
+  `usage_estimated`. A stream that ends before its first words is not estimated.
+- The same holds for a provider that sends no usage at all. The stream then ends
+  with the estimate: on the usage piece for a caller that asked for usage, and
+  on the last piece of the answer for one that did not.
+
+Proof: `TestStreamCutShortIsPricedFromItsOutput`,
+`TestStreamItsCallerLeavesIsPricedFromItsOutput`,
+`TestStreamWithoutUsageIsPricedFromItsOutput`,
+`TestScopedKeyBudgetCountsABYOKChatStreamWithNoUsage`,
+`TestScopedKeyBudgetDoesNotCountAStreamThatBroughtNothing`.
+
+**Who notices:** organizations whose clients stream from `/v1/completions` and
+often stop early: their usage and spend may rise, and these calls count toward
+budgets and toward limits on tokens per minute.
+**What to do:** nothing. Review the limits of such clients if needed.
 
 ### Provider failures name their cause class
 
@@ -4247,8 +4303,8 @@ asked. The `agentcc` 1.0.0 and `@agentcc/client` 1.0.0 SDKs never set
 `usage` stream event carry it. Two limits: a provider stream that never
 sends a `finish_reason` gives a client that did not ask no usage, because no
 chunk can carry it; and on `/v1/completions` a client that did not ask gets
-the usage when the provider sends it. Before, every chat stream ended with
-two chunks with
+the usage, or the gateway's estimate when the provider sends none. Before,
+every chat stream ended with two chunks with
 empty `choices` (the provider's usage chunk and the gateway's own final
 chunk), whatever the request asked, and the OpenAI SDK loop raised
 `IndexError` in Python or `TypeError` in TypeScript at the end of every
@@ -4774,9 +4830,9 @@ session id. Every result a call returns carries
   whole organization's calls; anyone else, and a workspace-bound API key,
   reads only the calls made as that user. The same rule covers one call
   (`GET /agentcc/mcp/tool-calls/{id}/`, 404 for a colleague's), the export,
-  and the arguments and result shown on an approval
-  (`GET /agentcc/mcp/approvals/`). The MCP tools page's Tool calls tab
-  shows them.
+  and the arguments, their hash (`args_hash`) and the result shown on an
+  approval (`GET /agentcc/mcp/approvals/`). The MCP tools page's Tool calls
+  tab shows the calls.
 
 **N17. Apps from the connector catalogue.** The gateway ships a catalogue
 of apps (`agentcc-gateway/catalog/connectors`), and the Integrations page

@@ -9,6 +9,7 @@ import Typography from "@mui/material/Typography";
 
 import LogViewer from "../components/LogViewer";
 import { isAsleep } from "../lib/deploymentStatus";
+import { holdOf } from "../lib/holdState";
 import { useLogStream } from "../lib/useLogStream";
 
 const TIME_RANGES = [
@@ -44,12 +45,23 @@ function inferLogSeverity(entry) {
 
 // How the server ends a runtime log when no container is up to read.
 const NOTHING_RUNNING = "nothing is running";
+// Somebody shut it down or starts it again, so no start failed.
+const HELD_WORDS = {
+  paused: "paused",
+  pausing: "being paused",
+  starting: "starting again",
+  stopped: "stopped",
+  deleting: "being deleted",
+};
 
 function runtimeEmptyText(deployment, stream) {
   if (stream.endReason !== NOTHING_RUNNING)
     return "The agent has printed nothing yet.";
-  return isAsleep(deployment)
-    ? "The agent is asleep. What it prints shows here once a call has woken it: press Reload then."
+  if (isAsleep(deployment))
+    return "The agent is asleep. What it prints shows here once a call has woken it: press Reload then.";
+  const held = HELD_WORDS[holdOf(deployment)?.kind];
+  return held
+    ? `This deployment is ${held}, so there is no output to read.`
     : "Nothing is running, so there is no output to read. The build log says why the last start failed.";
 }
 
