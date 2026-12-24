@@ -86678,6 +86678,13 @@ export interface OverviewTopicSortingApi {
   pct: number;
 }
 
+export interface TopicMeasurePointApi {
+  /** @minLength 1 */
+  date: string;
+  value: number;
+  readings?: number;
+}
+
 export interface TopicRowApi {
   /** @minLength 1 */
   id: string;
@@ -86709,7 +86716,7 @@ export interface TopicRowApi {
   description?: string;
   /** @minLength 1 */
   first_seen_at?: string;
-  measure_daily?: TopicSparkPointApi[];
+  measure_daily?: TopicMeasurePointApi[];
   release?: OverviewTopicMarkerApi;
 }
 
@@ -87919,6 +87926,7 @@ export interface TopicSeriesPointApi {
   date: string;
   sessions: number;
   measure: number;
+  readings?: number;
   ended_badly?: number;
 }
 
@@ -92518,6 +92526,7 @@ export interface WhyCompareResultApi {
   effect: number | null;
   p: number | null;
   share: number | null;
+  later_share: number | null;
   balance: WhyBalanceApi;
   reweighted_effect: number | null;
   also_moved: WhyAlsoMovedApi[];

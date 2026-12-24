@@ -396760,6 +396760,30 @@
             },
             "x-nullable": true
         },
+        "TopicMeasurePoint": {
+            "required": [
+                "date",
+                "value"
+            ],
+            "type": "object",
+            "properties": {
+                "date": {
+                    "title": "Date",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "value": {
+                    "title": "Value",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "readings": {
+                    "title": "Readings",
+                    "type": "integer",
+                    "x-nullable": true
+                }
+            }
+        },
         "TopicRow": {
             "required": [
                 "id",
@@ -396885,7 +396909,7 @@
                 "measure_daily": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/TopicSparkPoint"
+                        "$ref": "#/definitions/TopicMeasurePoint"
                     }
                 },
                 "release": {
@@ -400042,6 +400066,11 @@
                 "measure": {
                     "title": "Measure",
                     "type": "number",
+                    "x-nullable": true
+                },
+                "readings": {
+                    "title": "Readings",
+                    "type": "integer",
                     "x-nullable": true
                 },
                 "ended_badly": {
@@ -411014,6 +411043,7 @@
                 "effect",
                 "p",
                 "share",
+                "later_share",
                 "balance",
                 "reweighted_effect",
                 "also_moved",
@@ -411041,6 +411071,11 @@
                 },
                 "share": {
                     "title": "Share",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "later_share": {
+                    "title": "Later share",
                     "type": "number",
                     "x-nullable": true
                 },
