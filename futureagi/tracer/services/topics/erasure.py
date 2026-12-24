@@ -245,6 +245,7 @@ def erase_project(project_id) -> int:
         Topic,
         TopicAssignment,
         TopicCentroid,
+        TopicConfig,
         TopicMapLayout,
         TopicMapPoint,
         TopicReviewItem,
@@ -280,4 +281,7 @@ def erase_project(project_id) -> int:
             TopicTaxonomyVersion,
         ):
             erased += model._base_manager.filter(project_id=project_id).delete()[0]
+        # Nothing is left that was made with this embedding model, so the next
+        # start takes the best one there is, also where this one is gone.
+        TopicConfig._base_manager.filter(project_id=project_id).update(embed_model="")
     return erased

@@ -450,6 +450,7 @@ def _made_by_topics(project):
         coverage_rate=0.5,
         reading_mode="model",
         basic_only=False,
+        embed_model="serving:minilm",
     )
 
 
@@ -497,6 +498,9 @@ def test_a_whole_project_is_erased_and_its_settings_stay(
     assert _topics_rows(other) == held
     kept = TopicConfig.objects.get(pk=config.pk)
     assert (kept.coverage_rate, kept.reading_mode, kept.status) == (0.5, "model", "off")
+    # A start holds the project to the embedding model its topics were made
+    # with. None are left, so it is free to take the best there is.
+    assert kept.embed_model == ""
     assert _exists(TopicEdit, project=observe_project)
     # Run again, there is nothing left to remove.
     assert _erase_project(observe_project) == "Erased 0 Topics rows."
