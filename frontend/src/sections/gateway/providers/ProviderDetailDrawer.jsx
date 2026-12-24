@@ -207,6 +207,7 @@ export default function ProviderDetailDrawer({
                 sx={{
                   display: "inline-flex",
                   flexDirection: "column",
+                  alignItems: "flex-start",
                   gap: 0.5,
                 }}
               >

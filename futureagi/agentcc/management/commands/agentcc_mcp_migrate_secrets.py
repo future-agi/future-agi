@@ -1,14 +1,13 @@
 """Move every plaintext MCP secret out of org configs into the MCP credential
-vault. On the release line migration 0056 does the move at ``migrate``
-by these rules (one MCP secret store); ``--check`` is the deploy's
-gate after it, and ``--apply`` moves what a pod still on the release code
-wrote inline during the rollout.
+vault. No migration does this move: run ``--apply`` once, after the release is
+deployed everywhere, then ``--check``. Until then a gateway with Redis lists
+no tools for a server whose token is still in its org config.
 
     python manage.py agentcc_mcp_migrate_secrets [--apply | --check]
         [--org <uuid>] [--servers-before <ISO datetime>]
     python manage.py agentcc_mcp_migrate_secrets --remove-kept [--org <uuid>] [--apply]
 
-``--remove-kept`` deletes the values migration 0056 kept: an inline value the
+``--remove-kept`` deletes the values an earlier build's migration kept: an inline value the
 vault does not accept, or one under a server id too long for the vault, stored
 as a revoked shared credential that is never sent and never referenced, its
 label starting ``KEPT_LABEL``. Without ``--apply`` it counts them per org and
@@ -50,22 +49,28 @@ gateway never sent. Per org, under its config lock:
   reason, it is rewritten in place, so no secret stays.
 - An org that had MCP servers before the vault existed also gets
   ``mcp.access.default: allow`` (M10's compatibility rule) unless it states a
-  default. "Before" is a config version with servers created before the
-  vault's migration (``prism.0035_mcp_credential``) was applied, or before
-  ``--servers-before``: a later run never opens access for an org that
-  added its first server after the deploy.
+  default. "Before" means that a server of the active config is also in a
+  config version created before the vault's migration
+  (``prism.0042_agentcc_mcp_credential``, or the older ``VAULT_MIGRATIONS``
+  when it never ran) was applied, or before ``--servers-before``: under any id
+  with the same URL, or under the same id with the same scheme, host and port.
+  A server without a readable URL never counts. A run never opens access for an
+  org whose servers were all added after the vault. Each run prints the date it
+  uses and its source, and the dry run names each org that has none of its old
+  servers left.
 - Every older version is rewritten in place the same way.
 
 Running ``--apply`` again changes nothing. ``--check`` changes nothing and
 exits 1 while anything is unmigrated: a plaintext MCP secret in any version,
-or an org whose access default ``--apply`` would still set. Output names orgs,
-versions and paths, never a value.
+or an org whose access default ``--apply`` would still set. Output names orgs and
+versions, never a value. Only with ``--org`` does it also name servers: the path
+of each secret, and the full text of a refusal.
 """
 
 from typing import NamedTuple
 
 from django.core.management.base import BaseCommand, CommandError
-from django.db import transaction
+from django.db import DataError, transaction
 from django.db.migrations.recorder import MigrationRecorder
 from django.utils.dateparse import parse_datetime
 
@@ -73,7 +78,7 @@ from accounts.models import Organization
 from agentcc.models.mcp_credential import AgentccMCPCredential
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.services import mcp_credentials as vault
-from agentcc.services.config_push import OrgConfigRejected
+from agentcc.services.config_push import OrgConfigRejected, lock_org_payload
 from agentcc.services.org_config_secrets import clear_mcp_secrets
 from agentcc.services.org_config_writer import lock_org, write_config_version_with
 
@@ -86,13 +91,17 @@ VAULT_MIGRATIONS = (
     ("prism", "0035_gateway_v2_control_plane"),
     ("prism", "0035_mcp_credential"),
 )
-# The label prefix of a value migration 0056 kept (0056's KEPT_LABEL, copied
-# here as the migration keeps its own copies: a test pins the two equal).
+# The label prefix of a value that an earlier build's migration kept.
 KEPT_LABEL = "Kept from the org config, not accepted by the vault, never sent"
 
 
 class Command(BaseCommand):
-    help = "Move plaintext MCP secrets from org configs into the credential vault."
+    help = (
+        "Move plaintext MCP secrets from org configs into the credential vault. "
+        "Run it with --apply after the release is deployed everywhere. It also "
+        "sets mcp.access.default=allow for orgs with MCP servers from before the "
+        "vault: see --servers-before, and run it without a flag first."
+    )
 
     def add_arguments(self, parser):
         parser.add_argument(
@@ -116,17 +125,27 @@ class Command(BaseCommand):
             "--remove-kept",
             action="store_true",
             help=(
-                "Delete the values migration 0056 kept as revoked credentials "
+                "Delete the values an earlier migration kept as revoked credentials "
                 "(never sent). Without --apply, count them and delete nothing."
             ),
         )
-        parser.add_argument("--org", help="Only this organization id.")
+        parser.add_argument(
+            "--org",
+            help=(
+                "Only this organization id. Only then does the output name servers: "
+                "--check prints the path of each secret, and --apply the full text "
+                "of a refusal."
+            ),
+        )
         parser.add_argument(
             "--servers-before",
             help=(
-                "ISO datetime: orgs with MCP servers in a config version created "
-                "before it get mcp.access.default=allow. Default: when the vault's "
-                "migration was applied."
+                "ISO datetime: orgs that still have an MCP server from a config "
+                "version created before it get mcp.access.default=allow, unless "
+                "they state a default. Default: when the vault's migration was "
+                "applied. An early date, such as 2020-01-01T00:00:00+00:00, moves "
+                "the secrets and opens nothing; give --check the same date, or it "
+                "still asks for the access default."
             ),
         )
 
@@ -140,7 +159,11 @@ class Command(BaseCommand):
         versions = AgentccOrgConfig._base_manager.all()
         if options["org"]:
             versions = versions.filter(organization_id=options["org"])
-        cutoff = _cutoff(options["servers_before"])
+        self.one_org = bool(options["org"])
+        cutoff, source = _cutoff(options["servers_before"])
+        self.stdout.write(
+            f"Before the vault means before {cutoff.isoformat()} ({source})."
+        )
         # order_by clears the model's ordering, which DISTINCT would select.
         org_ids = (
             versions.order_by("organization_id")
@@ -155,16 +178,22 @@ class Command(BaseCommand):
         for org_id in org_ids:
             try:
                 self._migrate(Organization.objects.get(pk=org_id), cutoff)
-            except vault.MCPCredentialError as e:
+            except (vault.MCPCredentialError, DataError) as e:
                 failed.append(str(org_id))
-                self.stderr.write(f"org {org_id}: not migrated: {e}")
+                self.stderr.write(f"org {org_id}: not migrated: {self._text(e)}")
         if failed:
             raise CommandError(
                 f"{len(failed)} org(s) not migrated: {', '.join(failed)}"
             )
 
+    def _text(self, error):
+        """What to print for ``error``: its message can name a server."""
+        if self.one_org:
+            return str(error)
+        return f"{type(error).__name__}, run with --org for the full text"
+
     def _remove_kept(self, org, apply):
-        """Count, or with ``apply`` delete, the values 0056 kept: revoked
+        """Count, or with ``apply`` delete, the kept values: revoked
         shared credentials that are never sent, labelled ``KEPT_LABEL``."""
         rows = _kept_values()
         if org:
@@ -175,12 +204,12 @@ class Command(BaseCommand):
         ):
             counts[org_id] = counts.get(org_id, 0) + 1
         if not counts:
-            self.stdout.write("No values kept by migration 0056.")
+            self.stdout.write("No values kept by an earlier migration.")
             return
         if not apply:
             for org_id, n in counts.items():
                 self.stdout.write(
-                    f"org {org_id}: {n} value(s) kept by migration 0056 as revoked "
+                    f"org {org_id}: {n} value(s) kept by an earlier migration as revoked "
                     "credentials (never sent)"
                 )
             self.stdout.write(
@@ -197,31 +226,35 @@ class Command(BaseCommand):
                 kept.delete()
             total += deleted
             self.stdout.write(
-                f"org {org_id}: deleted {deleted} value(s) kept by migration 0056"
+                f"org {org_id}: deleted {deleted} value(s) kept by an earlier migration"
             )
         self.stdout.write(f"Deleted {total} kept value(s) in {len(counts)} org(s).")
 
     def _check(self, versions, org_ids, cutoff):
-        """Read only: every plaintext secret by version and path, and every
-        org whose access default --apply would still set."""
+        """Read only: the plaintext secrets of every version, and every org
+        whose access default --apply would still set."""
         found = 0
         for row in versions.only("id", "organization_id", "version", "mcp"):
             paths = sorted(vault.config_secrets(row.mcp))
             if paths:
                 found += len(paths)
-                self.stdout.write(
-                    f"org {row.organization_id} v{row.version}: {', '.join(paths)}"
+                held = (
+                    ", ".join(paths)
+                    if self.one_org
+                    else f"{len(paths)} plaintext MCP secret(s)"
                 )
+                self.stdout.write(f"org {row.organization_id} v{row.version}: {held}")
         pending = 0
         for org_id in org_ids:
             rows, active = _versions_of(org_id)
-            if _opens_access(rows, cutoff) and active is not None:
-                if _needs_access_default(active.mcp):
-                    pending += 1
-                    self.stdout.write(
-                        f"org {org_id} v{active.version}: mcp.access.default is not "
-                        "set (MCP servers before the vault); --apply sets it to allow"
-                    )
+            if _opens_access(rows, active, cutoff) and _needs_access_default(
+                active.mcp
+            ):
+                pending += 1
+                self.stdout.write(
+                    f"org {org_id} v{active.version}: mcp.access.default is not "
+                    "set (MCP servers before the vault); --apply sets it to allow"
+                )
         problems = []
         if found:
             problems.append(f"{found} plaintext MCP secret(s) remain in org configs")
@@ -236,16 +269,30 @@ class Command(BaseCommand):
     def _dry_run(self, org_ids, cutoff):
         """What --apply would do, per org: read only, no lock taken."""
         self.stdout.write("Dry run: nothing is written. Run with --apply to migrate.")
-        pending = 0
+        pending = opened = stated = gone = later = 0
         for org_id in org_ids:
             rows, active = _versions_of(org_id)
             plan = _Plan(
                 Organization(pk=org_id),
-                _opens_access(rows, cutoff),
+                _opens_access(rows, active, cutoff),
                 active.mcp if active is not None else {},
             )
             for row in rows:
                 plan.collect(row.mcp, active=row is active)
+            if plan.opens_access and _needs_access_default(active.mcp):
+                opened += 1
+            elif plan.opens_access:
+                stated += 1
+            elif _servers_before(rows, cutoff):
+                gone += 1
+                servers = len(_servers(active.mcp)) if active is not None else 0
+                self.stdout.write(
+                    f"org {org_id}: {servers} MCP server(s) now, --apply does not "
+                    "set mcp.access.default: none of them matches a server from "
+                    "before the vault"
+                )
+            elif active is not None and _servers(active.mcp):
+                later += 1
             if not plan.needed(rows, active):
                 continue
             pending += 1
@@ -274,6 +321,13 @@ class Command(BaseCommand):
                 )
                 + (", set mcp.access.default=allow" if access else "")
             )
+        self.stdout.write(
+            f"Orgs that had MCP servers before the vault: {opened + stated + gone} "
+            f"({opened} would get mcp.access.default=allow, {stated} already state "
+            f"a default, {gone} have no server that matches one of those and are "
+            f"not opened). Orgs with MCP servers only since then: {later} (not "
+            "opened)."
+        )
         if not pending:
             self.stdout.write("Nothing to migrate.")
         else:
@@ -284,13 +338,15 @@ class Command(BaseCommand):
     def _migrate(self, org, cutoff):
         with transaction.atomic():
             lock_org(org.pk)
+            # The console saves that do not take the lock above take this one.
+            lock_org_payload(org.pk)
             rows = list(
                 AgentccOrgConfig._base_manager.select_for_update()
                 .filter(organization=org)
                 .order_by("-is_active", "deleted", "-version")
             )
             active = next((r for r in rows if r.is_active and not r.deleted), None)
-            opens_access = _opens_access(rows, cutoff)
+            opens_access = _opens_access(rows, active, cutoff)
             plan = _Plan(org, opens_access, active.mcp if active is not None else {})
             for row in rows:
                 plan.collect(row.mcp, active=row is active)
@@ -341,8 +397,11 @@ class Command(BaseCommand):
                     org, updater, description=DESCRIPTION
                 )
         except OrgConfigRejected as e:
+            # No hint to run again with --org: that run has nothing left to refuse.
+            kind = ", ".join(filter(None, (type(e).__name__, getattr(e, "code", None))))
             self.stderr.write(
-                f"org {org.pk}: the writer refused a new version ({e}); "
+                f"org {org.pk}: the writer refused a new version "
+                f"({str(e) if self.one_org else kind}); "
                 f"v{active.version} is rewritten in place"
             )
             return None
@@ -504,7 +563,7 @@ class _Preview(NamedTuple):
 
 
 def _kept_values():
-    """The rows migration 0056 kept: revoked, shared, no user, no author, and
+    """The rows an earlier migration kept: revoked, shared, no user, no author, and
     labelled with its kept-value prefix. Nothing sends or references them."""
     return AgentccMCPCredential._base_manager.filter(
         status=Status.REVOKED,
@@ -526,20 +585,55 @@ def _versions_of(org_id):
     return rows, next((r for r in rows if r.is_active and not r.deleted), None)
 
 
-def _opens_access(rows, cutoff):
-    """Whether the org had MCP servers before ``cutoff`` (the vault): M10's
-    compatibility rule then gives it mcp.access.default=allow."""
-    return any(row.created_at < cutoff and _servers(row.mcp) for row in rows)
+def _addresses(mcp):
+    """(server id, URL or None) for each MCP server of an mcp section."""
+    return [
+        (server_id, vault.configured_url(mcp, server_id)) for server_id in _servers(mcp)
+    ]
+
+
+def _servers_before(rows, cutoff):
+    """``_addresses`` of the MCP servers the org had before ``cutoff`` (the vault),
+    each once: most versions hold the same servers."""
+    return {
+        address
+        for row in rows
+        if row.created_at < cutoff
+        for address in _addresses(row.mcp)
+    }
+
+
+def _opens_access(rows, active, cutoff):
+    """Whether the active config still has an MCP server from before
+    ``cutoff``: M10's compatibility rule then gives the org
+    mcp.access.default=allow. The same URL is the same server, renamed or not;
+    so is the same id with the same scheme, host and port. A URL that cannot be
+    read matches none. Every server added since then came with the default deny,
+    so there is no access to give back."""
+    if active is None:
+        return False
+    before = _servers_before(rows, cutoff)
+    return any(
+        vault.same_upstream(url, old_url)
+        or (
+            server_id == old_id
+            and vault.origin_of(url) != ""
+            and vault.origin_of(url) == vault.origin_of(old_url)
+        )
+        for server_id, url in _addresses(active.mcp)
+        for old_id, old_url in before
+    )
 
 
 def _cutoff(servers_before):
+    """The date that counts as "before the vault", and where it comes from."""
     if servers_before:
         cutoff = parse_datetime(servers_before)
         if cutoff is None or cutoff.tzinfo is None:
             raise CommandError(
                 "--servers-before must be an ISO datetime with a timezone"
             )
-        return cutoff
+        return cutoff, "from --servers-before"
     for app_label, mig_name in VAULT_MIGRATIONS:
         applied = (
             MigrationRecorder.Migration.objects.filter(app=app_label, name=mig_name)
@@ -547,7 +641,7 @@ def _cutoff(servers_before):
             .first()
         )
         if applied is not None:
-            return applied
+            return applied, f"when migration {app_label}.{mig_name} was applied"
     raise CommandError(f"migration {'.'.join(VAULT_MIGRATION)} is not applied")
 
 

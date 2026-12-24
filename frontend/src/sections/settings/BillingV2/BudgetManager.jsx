@@ -147,12 +147,13 @@ const THRESHOLD_TOO_MANY_DIGITS_TEXT = "Use 12 digits or fewer";
 const SCOPE_LOCKED_HELPER_TEXT =
   "Scope can't be changed. To use a different one, create a new budget.";
 
-// Normalize thousands-grouping commas and surrounding whitespace so inputs like
-// "1,000" or " 50 " validate and submit as plain numeric strings.
+const COMMA_GROUPED_NUMBER = /^\d{1,3}(,\d{3})+(\.\d*)?$/;
+
 function normalizeThresholdInput(raw) {
-  return String(raw ?? "")
-    .trim()
-    .replace(/,/g, "");
+  const trimmed = String(raw ?? "").trim();
+  return COMMA_GROUPED_NUMBER.test(trimmed)
+    ? trimmed.replaceAll(",", "")
+    : trimmed;
 }
 
 // No scope yet means the first one offered.
@@ -211,7 +212,7 @@ const TOTAL_SPEND_PAUSED =
 // description. AI Gateway → Budgets is the gateway's own Budgets page, as the
 // AI Gateway rail names it.
 const TOTAL_SPEND_COUNTS =
-  "Total spend is this billing period's usage charges so far, Credits usage included: the same figure as Usage charges (MTD) on the Usage summary page. Your platform fee and AI Gateway model spend paid with AI Gateway credits are not part of it; limit AI Gateway model spend in AI Gateway → Budgets.";
+  "Total spend is this billing period's usage charges so far, Credits usage included: the same figure as Usage charges for this month on the Usage & Billing page. Your platform fee and AI Gateway model spend paid with AI Gateway credits are not part of it; limit AI Gateway model spend in AI Gateway → Budgets.";
 
 const totalSpendNotEnforcedText = (action) =>
   action === "pause" ? TOTAL_SPEND_NOT_PAUSED : TOTAL_SPEND_NOT_RAISED;
@@ -262,6 +263,7 @@ export default function BudgetManager() {
   const thresholdErrorId = useId();
   const totalSpendCountsId = useId();
   const pauseNotOfferedId = useId();
+  const scopeLockedId = useId();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingId, setEditingId] = useState(null);
   // The Delete dialog keeps naming its budget while it fades out; the budget
@@ -323,6 +325,7 @@ export default function BudgetManager() {
   // A saved budget can end a pause, which the page's notices name.
   const readAgain = () => {
     queryClient.invalidateQueries({ queryKey: ["v2-budgets"] });
+    queryClient.invalidateQueries({ queryKey: ["v2-spend-limit"] });
     queryClient.invalidateQueries({ queryKey: ["v2-notifications"] });
   };
 
@@ -334,8 +337,6 @@ export default function BudgetManager() {
     onSuccess: () => {
       readAgain();
       setDialogOpen(false);
-      setEditingId(null);
-      setNewBudget(EMPTY_BUDGET);
       enqueueSnackbar("Budget created", { variant: "success" });
     },
     onError: (error) =>
@@ -353,8 +354,6 @@ export default function BudgetManager() {
     onSuccess: () => {
       readAgain();
       setDialogOpen(false);
-      setEditingId(null);
-      setNewBudget(EMPTY_BUDGET);
       enqueueSnackbar("Budget updated", { variant: "success" });
     },
     onError: (error) =>
@@ -376,6 +375,12 @@ export default function BudgetManager() {
     },
   });
 
+  const handleOpenAdd = () => {
+    setEditingId(null);
+    setNewBudget(EMPTY_BUDGET);
+    setDialogOpen(true);
+  };
+
   const handleOpenEdit = useCallback(
     (budget) => {
       if (!canEdit) return;
@@ -393,11 +398,7 @@ export default function BudgetManager() {
     [canEdit],
   );
 
-  const handleCloseDialog = useCallback(() => {
-    setDialogOpen(false);
-    setEditingId(null);
-    setNewBudget(EMPTY_BUDGET);
-  }, []);
+  const handleCloseDialog = () => setDialogOpen(false);
 
   // Threshold must be a positive decimal with at most 12 integer digits.
   // HTML `type="number"` accepts `e` / `E` as scientific-notation exponents
@@ -405,11 +406,15 @@ export default function BudgetManager() {
   // strip grouping commas and surrounding spaces, and validate explicitly.
   const trimmedName = newBudget.name.trim();
   const nameTooLong = newBudget.name.length > MAX_BUDGET_NAME_LENGTH;
-  const thresholdNormalized = normalizeThresholdInput(newBudget.threshold_value);
+  const thresholdNormalized = normalizeThresholdInput(
+    newBudget.threshold_value,
+  );
   const thresholdHasBasicFormat =
     /^\d+\.?\d*$/.test(thresholdNormalized) &&
     parseFloat(thresholdNormalized) > 0;
-  const thresholdIntegerDigits = thresholdNormalized.split(".")[0].length;
+  const thresholdIntegerDigits = thresholdNormalized
+    .split(".")[0]
+    .replace(/^0+/, "").length;
   const thresholdTooManyDigits =
     thresholdHasBasicFormat &&
     thresholdIntegerDigits > MAX_THRESHOLD_INTEGER_DIGITS;
@@ -505,7 +510,7 @@ export default function BudgetManager() {
             variant="outlined"
             size="small"
             startIcon={<Iconify icon="solar:add-linear" />}
-            onClick={() => setDialogOpen(true)}
+            onClick={handleOpenAdd}
             disabled={!canEdit}
             aria-describedby={describedBy}
             sx={{ flexShrink: 0 }}
@@ -532,7 +537,7 @@ export default function BudgetManager() {
                 variant="contained"
                 color="primary"
                 size="small"
-                onClick={() => setDialogOpen(true)}
+                onClick={handleOpenAdd}
                 disabled={!canEdit}
                 aria-describedby={describedBy}
               >
@@ -765,6 +770,9 @@ export default function BudgetManager() {
             <FormControl fullWidth size="small">
               <InputLabel>Scope</InputLabel>
               <Select
+                SelectDisplayProps={{
+                  "aria-describedby": editingId ? scopeLockedId : undefined,
+                }}
                 value={newBudget.scope}
                 label="Scope"
                 onChange={(e) => {
@@ -787,7 +795,9 @@ export default function BudgetManager() {
                 ))}
               </Select>
               {editingId && (
-                <FormHelperText>{SCOPE_LOCKED_HELPER_TEXT}</FormHelperText>
+                <FormHelperText id={scopeLockedId}>
+                  {SCOPE_LOCKED_HELPER_TEXT}
+                </FormHelperText>
               )}
             </FormControl>
             <Box>
@@ -881,9 +891,7 @@ export default function BudgetManager() {
             variant="contained"
             onClick={handleSave}
             disabled={
-              !canSubmit ||
-              createMutation.isPending ||
-              updateMutation.isPending
+              !canSubmit || createMutation.isPending || updateMutation.isPending
             }
           >
             {createMutation.isPending || updateMutation.isPending
@@ -912,7 +920,7 @@ export default function BudgetManager() {
         }}
         closeDisabled={deleteMutation.isPending}
         title="Delete Budget?"
-        content={`Delete "${deleteTarget?.name ?? ""}"? This will remove the budget rule and clear any pause flags.`}
+        content={`Delete "${deleteTarget?.name ?? ""}"? This will remove the budget rule. If it paused usage, usage continues unless another budget pauses it too.`}
         action={
           <LoadingButton
             size="small"

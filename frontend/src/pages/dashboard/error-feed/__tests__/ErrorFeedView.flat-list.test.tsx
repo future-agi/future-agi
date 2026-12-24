@@ -100,6 +100,7 @@ describe("ErrorFeedView flat issue list", () => {
     fetchAllObserveProjects.mockResolvedValue([
       { id: "p-a", name: "Alpha app" },
       { id: "p-b", name: "Beta app" },
+      { id: "p-c", name: "Gamma app" },
     ]);
   });
 

@@ -463,6 +463,24 @@ describe("FallbacksSection", () => {
     });
   });
 
+  it("refuses to save a time with no unit and names the field", async () => {
+    render(<FallbacksSection />);
+    const cooldown = screen.getByLabelText("Cooldown");
+    await userEvent.clear(cooldown);
+    await userEvent.type(cooldown, "30");
+
+    const save = screen.getByRole("button", { name: /Save & apply/ });
+    expect(cooldown).toBeInvalid();
+    expect(save).toBeDisabled();
+    expect(
+      screen.getByText(/Fix the time in: Cooldown \(Circuit breaker\)/),
+    ).toBeInTheDocument();
+
+    await userEvent.type(cooldown, "s");
+    expect(cooldown).toBeValid();
+    expect(save).toBeEnabled();
+  });
+
   // ---- Save & Discard ----
   describe("save and discard", () => {
     it("does not show save bar initially (no changes)", () => {
