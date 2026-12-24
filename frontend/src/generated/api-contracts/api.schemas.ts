@@ -12937,6 +12937,13 @@ export type AnnotationQueueApiAnnotatorRoles = {
   [key: string]: { [key: string]: unknown };
 };
 
+/**
+ * The experiment runs this queue reviews; null for other queues.
+ */
+export type AnnotationQueueApiReview = {
+  [key: string]: { [key: string]: unknown };
+};
+
 export interface QueueLabelNestedApi {
   readonly id?: string;
   label_id: string;
@@ -13010,6 +13017,8 @@ export interface AnnotationQueueApi {
   /** @minLength 1 */
   readonly viewer_role?: string;
   readonly viewer_roles?: readonly string[];
+  /** The experiment runs this queue reviews; null for other queues. */
+  readonly review?: AnnotationQueueApiReview;
   readonly deleted?: boolean;
   readonly created_at?: string;
 }
@@ -13155,6 +13164,10 @@ export interface QueueAgreementAnnotatorPairApi {
   annotator_1_id: string;
   /** @minLength 1 */
   annotator_2_id: string;
+  /** @minLength 1 */
+  annotator_1_name?: string;
+  /** @minLength 1 */
+  annotator_2_name?: string;
   agreement_pct: number;
   total_comparisons: number;
 }
@@ -23773,14 +23786,16 @@ export interface EvalAgreementLabelStatisticsApi {
   support: number;
 }
 
-export type EvalAgreementPairApiHuman = { [key: string]: unknown };
+export type EvalAgreementDisagreementApiHuman = { [key: string]: unknown };
 
-export type EvalAgreementPairApiJudge = { [key: string]: unknown };
+export type EvalAgreementDisagreementApiJudge = { [key: string]: unknown };
 
-export interface EvalAgreementPairApi {
+export interface EvalAgreementDisagreementApi {
   row_id: string;
-  human: EvalAgreementPairApiHuman;
-  judge: EvalAgreementPairApiJudge;
+  human: EvalAgreementDisagreementApiHuman;
+  judge: EvalAgreementDisagreementApiJudge;
+  judge_reason?: string;
+  human_note?: string;
 }
 
 export type EvalAgreementReportApiCompare = { [key: string]: string };
@@ -23809,7 +23824,7 @@ export interface EvalAgreementReportApi {
   matrix: number[][];
   per_label: EvalAgreementLabelStatisticsApi[];
   excluded: number;
-  disagreements: EvalAgreementPairApi[];
+  disagreements: EvalAgreementDisagreementApi[];
   /** @minLength 1 */
   judge_model?: string;
   editable?: boolean;
@@ -23831,6 +23846,16 @@ export interface EvalAgreementImprovementApi {
   /** @minLength 1 */
   judge_model: string;
   mode: EvalAgreementImprovementApiMode;
+}
+
+export type EvalAgreementPairApiHuman = { [key: string]: unknown };
+
+export type EvalAgreementPairApiJudge = { [key: string]: unknown };
+
+export interface EvalAgreementPairApi {
+  row_id: string;
+  human: EvalAgreementPairApiHuman;
+  judge: EvalAgreementPairApiJudge;
 }
 
 export type EvalAgreementResultApiTraining = { [key: string]: string };
@@ -25993,6 +26018,10 @@ export interface ExperimentRunTraceApi {
   trial_number: number;
   /** @minLength 1 */
   item_status: string;
+  /** What the run's item recorded; null when it recorded none. So are tokens and cost_usd. */
+  latency_ms: number;
+  tokens: number;
+  cost_usd: number;
   /**
    * The run id the trace's root span carries (fi.experiment.run_id).
    * @minLength 1
@@ -26030,6 +26059,10 @@ export interface ExperimentRunTraceNotJoinedApi {
   trial_number: number;
   /** @minLength 1 */
   item_status: string;
+  /** What the run's item recorded; null when it recorded none. So are tokens and cost_usd. */
+  latency_ms: number;
+  tokens: number;
+  cost_usd: number;
   /**
    * The run id the trace's root span carries (fi.experiment.run_id).
    * @minLength 1
@@ -96243,6 +96276,10 @@ export type DatasetResultsReadParams = {
   example_id?: string;
   full?: boolean;
   ids_only?: boolean;
+  /**
+   * Add each score's evaluator text (explanation, at most 2000 characters) to the rows of this grid page. Off, a page leaves them out; full=true always has them whole.
+   */
+  reasons?: boolean;
   /**
    * Export selected results as an RFC-4180 CSV download (at most 8 runs).
    */

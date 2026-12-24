@@ -16816,7 +16816,7 @@ export const getAgentccCapsDailyListUrl = (
 /**
  * GET /agentcc/caps/daily/?day=YYYY-MM-DD
 
-A signed-in user reads their own organization; the gateway admin token
+An Owner or Admin reads their own organization; the gateway admin token
 names the organization with ``organization_id``. A gateway that cannot
 answer returns 503 ``cap_state_unavailable``, never zeros.
  * @summary Read-only daily model-spend cap counters for one UTC day in micro-USD.
@@ -63265,6 +63265,11 @@ export type modelHubEvalTemplatesImproveCreateResponse400 = {
   status: 400;
 };
 
+export type modelHubEvalTemplatesImproveCreateResponse402 = {
+  data: ModelHubErrorResponseApi;
+  status: 402;
+};
+
 export type modelHubEvalTemplatesImproveCreateResponse403 = {
   data: ModelHubErrorResponseApi;
   status: 403;
@@ -63314,7 +63319,7 @@ export type modelHubEvalTemplatesImproveCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
   status: Exclude<
     HTTPStatusCodes,
-    200 | 400 | 403 | 404 | 409 | 413 | 429 | 500 | 502 | 503 | 504
+    200 | 400 | 402 | 403 | 404 | 409 | 413 | 429 | 500 | 502 | 503 | 504
   >;
 };
 
@@ -63324,6 +63329,7 @@ export type modelHubEvalTemplatesImproveCreateResponseSuccess =
   };
 export type modelHubEvalTemplatesImproveCreateResponseError = (
   | modelHubEvalTemplatesImproveCreateResponse400
+  | modelHubEvalTemplatesImproveCreateResponse402
   | modelHubEvalTemplatesImproveCreateResponse403
   | modelHubEvalTemplatesImproveCreateResponse404
   | modelHubEvalTemplatesImproveCreateResponse409

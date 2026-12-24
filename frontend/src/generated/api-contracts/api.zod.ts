@@ -7153,7 +7153,7 @@ export const AgentccBlocklistsRemoveWordsBody = zod.object({
 /**
  * GET /agentcc/caps/daily/?day=YYYY-MM-DD
 
-A signed-in user reads their own organization; the gateway admin token
+An Owner or Admin reads their own organization; the gateway admin token
 names the organization with ``organization_id``. A gateway that cannot
 answer returns 503 ``cap_state_unavailable``, never zeros.
  * @summary Read-only daily model-spend cap counters for one UTC day in micro-USD.
@@ -23219,6 +23219,15 @@ export const ModelHubAnnotationQueuesListResponse = zod.object({
       created_by_name: zod.string().min(1).optional(),
       viewer_role: zod.string().min(1).optional(),
       viewer_roles: zod.array(zod.string().min(1)).optional(),
+      review: zod
+        .record(
+          zod.string(),
+          zod.looseObject({}).describe("Any valid JSON value."),
+        )
+        .optional()
+        .describe(
+          "The experiment runs this queue reviews; null for other queues.",
+        ),
       deleted: zod.boolean().optional(),
       created_at: zod.iso.datetime({ offset: true }).optional(),
     }),
@@ -23508,6 +23517,10 @@ export const ModelHubAnnotationQueuesReadResponse = zod.object({
   created_by_name: zod.string().min(1).optional(),
   viewer_role: zod.string().min(1).optional(),
   viewer_roles: zod.array(zod.string().min(1)).optional(),
+  review: zod
+    .record(zod.string(), zod.looseObject({}).describe("Any valid JSON value."))
+    .optional()
+    .describe("The experiment runs this queue reviews; null for other queues."),
   deleted: zod.boolean().optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
 });
@@ -23669,6 +23682,10 @@ export const ModelHubAnnotationQueuesUpdateResponse = zod.object({
   created_by_name: zod.string().min(1).optional(),
   viewer_role: zod.string().min(1).optional(),
   viewer_roles: zod.array(zod.string().min(1)).optional(),
+  review: zod
+    .record(zod.string(), zod.looseObject({}).describe("Any valid JSON value."))
+    .optional()
+    .describe("The experiment runs this queue reviews; null for other queues."),
   deleted: zod.boolean().optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
 });
@@ -23843,6 +23860,10 @@ export const ModelHubAnnotationQueuesPartialUpdateResponse = zod.object({
   created_by_name: zod.string().min(1).optional(),
   viewer_role: zod.string().min(1).optional(),
   viewer_roles: zod.array(zod.string().min(1)).optional(),
+  review: zod
+    .record(zod.string(), zod.looseObject({}).describe("Any valid JSON value."))
+    .optional()
+    .describe("The experiment runs this queue reviews; null for other queues."),
   deleted: zod.boolean().optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
 });
@@ -23945,6 +23966,8 @@ export const ModelHubAnnotationQueuesAgreementResponse = zod.object({
       zod.object({
         annotator_1_id: zod.string().min(1),
         annotator_2_id: zod.string().min(1),
+        annotator_1_name: zod.string().min(1).optional(),
+        annotator_2_name: zod.string().min(1).optional(),
         agreement_pct: zod.number(),
         total_comparisons: zod.number(),
       }),
@@ -24471,6 +24494,15 @@ export const ModelHubAnnotationQueuesRestoreResponse = zod.object({
     created_by_name: zod.string().min(1).optional(),
     viewer_role: zod.string().min(1).optional(),
     viewer_roles: zod.array(zod.string().min(1)).optional(),
+    review: zod
+      .record(
+        zod.string(),
+        zod.looseObject({}).describe("Any valid JSON value."),
+      )
+      .optional()
+      .describe(
+        "The experiment runs this queue reviews; null for other queues.",
+      ),
     deleted: zod.boolean().optional(),
     created_at: zod.iso.datetime({ offset: true }).optional(),
   }),
@@ -24616,6 +24648,15 @@ export const ModelHubAnnotationQueuesUpdateStatusResponse = zod.object({
     created_by_name: zod.string().min(1).optional(),
     viewer_role: zod.string().min(1).optional(),
     viewer_roles: zod.array(zod.string().min(1)).optional(),
+    review: zod
+      .record(
+        zod.string(),
+        zod.looseObject({}).describe("Any valid JSON value."),
+      )
+      .optional()
+      .describe(
+        "The experiment runs this queue reviews; null for other queues.",
+      ),
     deleted: zod.boolean().optional(),
     created_at: zod.iso.datetime({ offset: true }).optional(),
   }),
@@ -33979,6 +34020,7 @@ export const datasetResultsReadQueryPageSizeMax = 1000;
 
 export const datasetResultsReadQueryFullDefault = false;
 export const datasetResultsReadQueryIdsOnlyDefault = false;
+export const datasetResultsReadQueryReasonsDefault = false;
 
 export const DatasetResultsReadQueryParams = zod.object({
   runs: zod.string().min(1).max(datasetResultsReadQueryRunsMax),
@@ -34156,6 +34198,12 @@ export const DatasetResultsReadQueryParams = zod.object({
   example_id: zod.guid().optional(),
   full: zod.boolean().default(datasetResultsReadQueryFullDefault),
   ids_only: zod.boolean().default(datasetResultsReadQueryIdsOnlyDefault),
+  reasons: zod
+    .boolean()
+    .default(datasetResultsReadQueryReasonsDefault)
+    .describe(
+      "Add each score's evaluator text (explanation, at most 2000 characters) to the rows of this grid page. Off, a page leaves them out; full=true always has them whole.",
+    ),
   export: zod
     .enum(["csv"])
     .optional()
@@ -42299,6 +42347,8 @@ export const ModelHubEvalTemplatesAgreementListResponse = zod.object({
             row_id: zod.guid(),
             human: zod.looseObject({}),
             judge: zod.looseObject({}),
+            judge_reason: zod.string().optional(),
+            human_note: zod.string().optional(),
           }),
         ),
         judge_model: zod.string().min(1).optional(),
@@ -45806,6 +45856,13 @@ export const ExperimentRunTracesListResponse = zod.object({
         example_id: zod.guid(),
         trial_number: zod.number(),
         item_status: zod.string().min(1),
+        latency_ms: zod
+          .number()
+          .describe(
+            "What the run's item recorded; null when it recorded none. So are tokens and cost_usd.",
+          ),
+        tokens: zod.number(),
+        cost_usd: zod.number(),
         trace_run_id: zod
           .string()
           .min(1)
@@ -45827,6 +45884,13 @@ export const ExperimentRunTracesListResponse = zod.object({
         example_id: zod.guid(),
         trial_number: zod.number(),
         item_status: zod.string().min(1),
+        latency_ms: zod
+          .number()
+          .describe(
+            "What the run's item recorded; null when it recorded none. So are tokens and cost_usd.",
+          ),
+        tokens: zod.number(),
+        cost_usd: zod.number(),
         trace_run_id: zod
           .string()
           .min(1)

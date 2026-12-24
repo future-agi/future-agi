@@ -11872,7 +11872,7 @@
             "get": {
                 "operationId": "agentcc_caps_daily_list",
                 "summary": "Read-only daily model-spend cap counters for one UTC day in micro-USD.",
-                "description": "GET /agentcc/caps/daily/?day=YYYY-MM-DD\n\nA signed-in user reads their own organization; the gateway admin token\nnames the organization with ``organization_id``. A gateway that cannot\nanswer returns 503 ``cap_state_unavailable``, never zeros.",
+                "description": "GET /agentcc/caps/daily/?day=YYYY-MM-DD\n\nAn Owner or Admin reads their own organization; the gateway admin token\nnames the organization with ``organization_id``. A gateway that cannot\nanswer returns 503 ``cap_state_unavailable``, never zeros.",
                 "parameters": [
                     {
                         "name": "day",
@@ -42806,6 +42806,14 @@
                         "default": false
                     },
                     {
+                        "name": "reasons",
+                        "in": "query",
+                        "description": "Add each score's evaluator text (explanation, at most 2000 characters) to the rows of this grid page. Off, a page leaves them out; full=true always has them whole.",
+                        "required": false,
+                        "type": "boolean",
+                        "default": false
+                    },
+                    {
                         "name": "export",
                         "in": "query",
                         "description": "Export selected results as an RFC-4180 CSV download (at most 8 runs).",
@@ -53495,6 +53503,12 @@
                         }
                     },
                     "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "402": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/ModelHubErrorResponse"
@@ -213008,6 +213022,19 @@
                     },
                     "readOnly": true
                 },
+                "review": {
+                    "title": "Review",
+                    "description": "The experiment runs this queue reviews; null for other queues.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-nullable": true,
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    },
+                    "readOnly": true,
+                    "x-nullable": true
+                },
                 "deleted": {
                     "title": "Deleted",
                     "type": "boolean",
@@ -213477,6 +213504,18 @@
                     "title": "Annotator 2 id",
                     "type": "string",
                     "minLength": 1
+                },
+                "annotator_1_name": {
+                    "title": "Annotator 1 name",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "annotator_2_name": {
+                    "title": "Annotator 2 name",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
                 },
                 "agreement_pct": {
                     "title": "Agreement pct",
@@ -241364,7 +241403,7 @@
                 }
             }
         },
-        "EvalAgreementPair": {
+        "EvalAgreementDisagreement": {
             "required": [
                 "row_id",
                 "human",
@@ -241384,6 +241423,14 @@
                 "judge": {
                     "title": "Judge",
                     "type": "object"
+                },
+                "judge_reason": {
+                    "title": "Judge reason",
+                    "type": "string"
+                },
+                "human_note": {
+                    "title": "Human note",
+                    "type": "string"
                 }
             }
         },
@@ -241508,7 +241555,7 @@
                 "disagreements": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/EvalAgreementPair"
+                        "$ref": "#/definitions/EvalAgreementDisagreement"
                     }
                 },
                 "judge_model": {
@@ -241576,6 +241623,29 @@
                 }
             },
             "x-nullable": true
+        },
+        "EvalAgreementPair": {
+            "required": [
+                "row_id",
+                "human",
+                "judge"
+            ],
+            "type": "object",
+            "properties": {
+                "row_id": {
+                    "title": "Row id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "human": {
+                    "title": "Human",
+                    "type": "object"
+                },
+                "judge": {
+                    "title": "Judge",
+                    "type": "object"
+                }
+            }
         },
         "EvalAgreementResult": {
             "type": "object",
@@ -247193,6 +247263,9 @@
                 "example_id",
                 "trial_number",
                 "item_status",
+                "latency_ms",
+                "tokens",
+                "cost_usd",
                 "trace_run_id",
                 "project_id",
                 "root_span_name",
@@ -247227,6 +247300,22 @@
                     "title": "Item status",
                     "type": "string",
                     "minLength": 1
+                },
+                "latency_ms": {
+                    "title": "Latency ms",
+                    "description": "What the run's item recorded; null when it recorded none. So are tokens and cost_usd.",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "tokens": {
+                    "title": "Tokens",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "cost_usd": {
+                    "title": "Cost usd",
+                    "type": "number",
+                    "x-nullable": true
                 },
                 "trace_run_id": {
                     "title": "Trace run id",
@@ -247277,6 +247366,9 @@
                 "example_id",
                 "trial_number",
                 "item_status",
+                "latency_ms",
+                "tokens",
+                "cost_usd",
                 "trace_run_id",
                 "reason"
             ],
@@ -247306,6 +247398,22 @@
                     "title": "Item status",
                     "type": "string",
                     "minLength": 1
+                },
+                "latency_ms": {
+                    "title": "Latency ms",
+                    "description": "What the run's item recorded; null when it recorded none. So are tokens and cost_usd.",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "tokens": {
+                    "title": "Tokens",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "cost_usd": {
+                    "title": "Cost usd",
+                    "type": "number",
+                    "x-nullable": true
                 },
                 "trace_run_id": {
                     "title": "Trace run id",
