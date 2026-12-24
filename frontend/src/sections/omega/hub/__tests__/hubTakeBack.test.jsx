@@ -16,6 +16,7 @@ vi.mock("src/config-global", () => ({ HOST_API: "http://localhost:8000" }));
 
 const ENTRY = "/omega-hub/v1/entries/future-agi/first-agent";
 const REVIEW = "/omega-hub/v1/review/versions/future-agi/first-agent/1.0.0";
+const REVIEW_ALL = "/omega-hub/v1/review/versions/future-agi/first-agent";
 const AT = "/dashboard/hub/future-agi/first-agent";
 const YANKED = {
   ...official.latest,
@@ -151,6 +152,48 @@ describe("a publisher takes back what they published", () => {
     ]);
   });
 
+  it.each([
+    ["the publisher", OWNER, `${ENTRY}/versions/1.1.0/yank`],
+    ["a maintainer", meMaintainer, `${REVIEW_ALL}/1.1.0/yank`],
+  ])(
+    "stays on the version that %s took back, not on an older one",
+    async (_who, me, path) => {
+      const newest = { ...official.latest, version: "1.1.0" };
+      const taken = { ...YANKED, version: "1.1.0" };
+      let yanked = false;
+      const answer = (latest) => ({ ...structuredClone(official), latest });
+      serve({
+        me,
+        extra: [
+          [
+            "post",
+            path,
+            () => {
+              yanked = true;
+              return { status: "yanked" };
+            },
+          ],
+          ["get", ENTRY, () => answer(yanked ? official.latest : newest)],
+          ["get", `${ENTRY}/versions/1.1.0`, () => (yanked ? taken : newest)],
+        ],
+      });
+      open();
+      const dialog = await pick("Yank version 1.1.0");
+      fireEvent.change(within(dialog).getByLabelText("Public reason"), {
+        target: { value: "It holds a key." },
+      });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Yank" }));
+      const notice = await screen.findByTestId("hub-yanked-notice");
+      expect(notice).toHaveTextContent("Version 1.1.0 was yanked");
+      expect(notice).not.toHaveTextContent("no other version");
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      const menu = await openMore();
+      expect(
+        within(menu).queryByRole("menuitem", { name: /^Yank version/ }),
+      ).toBeNull();
+    },
+  );
+
   it("still speaks of the yank while its box closes", async () => {
     let yanked = false;
     serve({
@@ -247,6 +290,50 @@ describe("a maintainer undoes a yank", () => {
         data: { note: "Wrong version." },
       }),
     ]);
+  });
+
+  it("reads the page again when somebody else was faster", async () => {
+    let undone = false;
+    serve({
+      me: meMaintainer,
+      yanked: true,
+      extra: [
+        [
+          "post",
+          `${REVIEW}/unyank`,
+          () => {
+            undone = true;
+            throw Object.assign(new Error("refused"), {
+              error: {
+                code: "OMEGA_HUB_BAD_STATE",
+                message: "This version is not yanked.",
+              },
+              statusCode: 409,
+            });
+          },
+        ],
+        [
+          "get",
+          ENTRY,
+          () => ({ ...official, latest: undone ? official.latest : null }),
+        ],
+      ],
+    });
+    open();
+    await screen.findByTestId("hub-yanked-notice");
+    const dialog = await pick("Undo the yank of 1.0.0");
+    fireEvent.change(within(dialog).getByLabelText("Note (private)"), {
+      target: { value: "Wrong version." },
+    });
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Undo the yank" }),
+    );
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "This version is not yanked.",
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("hub-yanked-notice")).toBeNull(),
+    );
   });
 
   it("says before a yank who can undo it", async () => {

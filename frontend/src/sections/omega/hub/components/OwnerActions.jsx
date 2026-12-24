@@ -20,7 +20,7 @@ const [REASON_LOW, REASON_HIGH] = YANK_REASON;
 // with a public reason, or the whole entry. The entry page lists the items in
 // its More menu under "Publisher"; `dialogs` holds the confirmation each one
 // opens, which says what it does and who can undo it.
-export function useOwnerActions({ entry, version, canYank }) {
+export function useOwnerActions({ entry, version, canYank, onYanked }) {
   // The box keeps its action and version while it closes: a yank takes both
   // away from the page behind it.
   const [open, setOpen] = useState(false);
@@ -51,6 +51,7 @@ export function useOwnerActions({ entry, version, canYank }) {
           version: chosen.version,
           reason: reason.trim(),
         });
+        onYanked?.(chosen.version);
       } else await unlist.mutateAsync();
       setOpen(false);
     } catch {

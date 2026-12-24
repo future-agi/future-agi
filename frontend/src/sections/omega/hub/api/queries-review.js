@@ -181,9 +181,18 @@ export const useAddBlock = () =>
 export const useLiftBlock = () =>
   useReviewMutation((id) => hubPost(R.liftBlock(id)), [reviewKeys.blocklist()]);
 
-export const useMaintainerUnyank = (publisher, name) =>
-  useReviewMutation(
+export const useMaintainerUnyank = (publisher, name) => {
+  const client = useQueryClient();
+  return useReviewMutation(
     ({ version, note }) =>
       hubPost(R.unyank(publisher, name, version), { note }),
     [publicAll],
+    // Refused: somebody else changed the version or the entry after the page
+    // was read, so the page reads them again.
+    (error) => {
+      if (error?.status === 409) {
+        client.invalidateQueries({ queryKey: publicAll });
+      }
+    },
   );
+};
