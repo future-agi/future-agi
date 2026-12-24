@@ -223,4 +223,39 @@ describe("HUB-UX-04 report resolution", () => {
       within(screen.getByRole("dialog")).queryByRole("alert"),
     ).not.toBeInTheDocument();
   });
+
+  it.each([
+    ["unlisted", true],
+    ["listed", false],
+  ])(
+    "says after a restore that the entry is %s, if it is still off: %s",
+    async (entryStatus, said) => {
+      let open = true;
+      respond([
+        ["get", "/omega-hub/v1/me", me],
+        ["get", "/omega-hub/v1/review/reports", () => (open ? [report] : [])],
+        [
+          "post",
+          RESOLVE,
+          () => {
+            open = false;
+            return { status: "actioned", resolution: "restore", entryStatus };
+          },
+        ],
+      ]);
+      const row = await choose("Restore");
+      fireEvent.click(within(row).getByRole("button", { name: "Restore" }));
+      expect(await screen.findByText("No open reports")).toBeInTheDocument();
+      const line = screen.queryByTestId("hub-report-still-off");
+      expect(line !== null).toBe(said);
+      if (!said) return;
+      expect(line).toHaveTextContent(
+        "The report is closed, but test-publisher/test-entry is still off the Hub: its publisher had unlisted it before.",
+      );
+      expect(within(line).getByRole("link")).toHaveAttribute(
+        "href",
+        "/dashboard/hub/test-publisher/test-entry",
+      );
+    },
+  );
 });

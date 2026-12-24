@@ -1295,6 +1295,16 @@ paths:
             application/json:
               schema:
                 type: object
+                properties:
+                  id:
+                    type: string
+                  status:
+                    type: string
+                  resolution:
+                    type: string
+                  entryStatus:
+                    type: string
+                    description: What the entry is now (listed, unlisted or removed)
         default:
           $ref: "#/components/responses/Error"
       parameters:
@@ -1394,6 +1404,9 @@ paths:
               properties:
                 note:
                   type: string
+                removedAt:
+                  type: string
+                  description: The time in the tombstone the maintainer read; 409 when the entry has changed since
               required:
                 - note
   /omega-hub/v1/review/entries/{publisher}/{name}/unrank:

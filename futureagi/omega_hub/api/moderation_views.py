@@ -101,6 +101,8 @@ class ReportResolveView(MaintainerView):
                 "id": str(report.pk),
                 "status": report.status,
                 "resolution": report.resolution,
+                # A restore leaves an entry off the Hub that its publisher had unlisted.
+                "entryStatus": Entry.objects.get(pk=report.entry_id).status,
             }
         )
 
@@ -117,7 +119,9 @@ class EntryActionView(MaintainerView):
                 user, entry, data.get("category"), data.get("note")
             )
         elif self.hub_action == "restore":
-            entry = moderation.restore_entry(user, entry, data.get("note"))
+            entry = moderation.restore_entry(
+                user, entry, data.get("note"), removed_at=data.get("removedAt")
+            )
         elif self.hub_action == "unrank":
             entry = moderation.unrank(user, entry, data.get("reason"), data.get("note"))
         elif self.hub_action == "rerank":

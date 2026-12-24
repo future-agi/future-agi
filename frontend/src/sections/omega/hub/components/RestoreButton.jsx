@@ -5,16 +5,24 @@ import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import TextField from "@mui/material/TextField";
 
-import { useEntryAction } from "../api/queries";
+import { useRestoreEntry } from "../api/queries";
 
 // On a tombstone, maintainers can restore the entry (SPEC §3.3) with a note.
 // An entry that its publisher had unlisted before it was removed goes back to
 // that state, so the page keeps a tombstone. What it says next to the button
 // comes from that tombstone: the page reads the entry again after a restore
-// and mounts this anew, and the next maintainer to open it reads the same.
-export default function RestoreButton({ publisher, name, forPublisher = false }) {
+// and mounts this anew, and the next maintainer to open it reads the same. For
+// the same reason the page keeps what a refused restore said (`refused`).
+export default function RestoreButton({ publisher, name, forPublisher = false, removedAt, refused = "", onRefused }) {
   const [note, setNote] = useState("");
-  const restore = useEntryAction(publisher, name);
+  const restore = useRestoreEntry(publisher, name, onRefused);
+  const submit = () => {
+    onRefused("");
+    restore.mutate(
+      { note: note.trim(), ...(removedAt ? { removedAt } : {}) },
+      { onSuccess: () => setNote("") },
+    );
+  };
   return (
     <Box sx={{ maxWidth: 560, mx: "auto", width: "100%", display: "flex", gap: 1, alignItems: "flex-start", flexDirection: "column" }}>
       {forPublisher && (
@@ -27,12 +35,12 @@ export default function RestoreButton({ publisher, name, forPublisher = false })
         variant="outlined"
         size="small"
         disabled={!note.trim() || restore.isPending}
-        onClick={() => restore.mutate({ action: "restore", note: note.trim() }, { onSuccess: () => setNote("") })}
+        onClick={submit}
         data-testid="hub-restore-button"
       >
         Restore this entry
       </Button>
-      {restore.isError && <Alert severity="error">{restore.error.message}</Alert>}
+      {refused && <Alert severity="error">{refused}</Alert>}
     </Box>
   );
 }
@@ -41,4 +49,7 @@ RestoreButton.propTypes = {
   publisher: PropTypes.string.isRequired,
   name: PropTypes.string.isRequired,
   forPublisher: PropTypes.bool,
+  removedAt: PropTypes.string,
+  refused: PropTypes.string,
+  onRefused: PropTypes.func.isRequired,
 };

@@ -260,6 +260,8 @@ export default function HubEntryPage() {
   const navigate = useNavigate();
   const [search] = useSearchParams();
   const [reporting, setReporting] = useState(search.get("report") === "1");
+  // Why the last restore on this page was refused, and of which entry.
+  const [refusal, setRefusal] = useState({ of: "", text: "" });
   const entry = useHubEntry(publisher, name);
   const me = useHubMe();
   const data = entry.data;
@@ -323,6 +325,11 @@ export default function HubEntryPage() {
             name={name}
             forPublisher={
               entry.error.tombstone.category === "publisher's request"
+            }
+            removedAt={entry.error.tombstone.at || undefined}
+            refused={refusal.of === `${publisher}/${name}` ? refusal.text : ""}
+            onRefused={(text) =>
+              setRefusal({ of: `${publisher}/${name}`, text })
             }
           />
         )}
