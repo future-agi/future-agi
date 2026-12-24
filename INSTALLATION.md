@@ -2026,15 +2026,18 @@ workers may go on running. While a long write keeps it from a table it lets go
 after 2 seconds and tries again, for about 4 minutes; if it gives up, run it
 again. After a rollback the triggers go on noting which hours change, a few
 small rows per batch of sessions, and the hours are counted when you upgrade
-again. The schedule looks for those triggers on each pass, once a minute. From
-the pass that finds one missing or switched off, no hour is counted, the pages
-read every session as before, and the workers log `topics_hours_unmarked` with
-the triggers' names; until that pass the pages may still use the counts. To
-repair that, run the command below with `--install-triggers` in place of
-`--check`: it puts the missing triggers back while everything runs, counts the
-hours again, and prints the `ALTER TABLE … ENABLE TRIGGER` line for any that
-was switched off. Do not reverse the migration for it: the running app reads
-its tables.
+again. To take the migration out as well, put the app back to the earlier
+version first, and only then reverse `0175_topic_hour_counts` with this
+release's image: while this release runs without the migration's tables, its
+Topics pages fail. The schedule looks for those triggers on each pass, once a
+minute. From the pass that finds one missing or switched off, no hour is
+counted, the pages read every session as before, and the workers log
+`topics_hours_unmarked` with the triggers' names; until that pass the pages may
+still use the counts. To repair that, run the command below with
+`--install-triggers` in place of `--check`: it puts the missing triggers back
+while everything runs, counts the hours again, and prints the
+`ALTER TABLE … ENABLE TRIGGER` line for any that was switched off. Do not
+reverse the migration for it: the running app reads its tables.
 
 Sessions written while a trigger is off leave no note of it. If it is on again
 before the next pass, nothing in the log says so, and the pages keep the old
