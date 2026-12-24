@@ -4,10 +4,12 @@ A log row names the provider that answered. The ones tried before it are in the
 request's attempts (AgentccRequestAttempt).
 """
 
+from datetime import datetime, timedelta
 from typing import Any
 
 from django.db.models import Exists, OuterRef, Prefetch, Q, QuerySet
 
+from accounts.models import Organization
 from agentcc.models import AgentccRequestAttempt, AgentccRequestLog
 
 _FAILED_OUTCOMES = (
@@ -16,24 +18,29 @@ _FAILED_OUTCOMES = (
     AgentccRequestAttempt.Outcome.CIRCUIT_OPEN,
     AgentccRequestAttempt.Outcome.HOLLOW,
 )
+# An attempt is stored after its request started. The two times come from two
+# machines, whose clocks may differ.
+_CLOCK_DIFFERENCE = timedelta(hours=1)
 
 
-def failed_provider_matches(text: str) -> Q:
+def failed_provider_matches(
+    text: str, organization: Organization | None, since: datetime | None
+) -> Q:
     """Requests with a failed attempt at a provider whose name holds ``text``.
 
     Only rows of more than one attempt are looked up: a request with one names
-    that provider itself.
+    that provider itself. ``organization`` and ``since``, the start of the
+    searched time, keep the database from reading other attempts.
     """
-    return Q(attempt_count__gt=1) & Q(
-        Exists(
-            AgentccRequestAttempt.objects.filter(
-                organization_id=OuterRef("organization_id"),
-                request_id=OuterRef("request_id"),
-                outcome__in=_FAILED_OUTCOMES,
-                provider__icontains=text,
-            )
-        )
+    attempts = AgentccRequestAttempt.objects.filter(
+        organization=organization,
+        request_id=OuterRef("request_id"),
+        outcome__in=_FAILED_OUTCOMES,
+        provider__icontains=text,
     )
+    if since:
+        attempts = attempts.filter(created_at__gte=since - _CLOCK_DIFFERENCE)
+    return Q(attempt_count__gt=1) & Q(Exists(attempts))
 
 
 def with_failed_attempts(
