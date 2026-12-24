@@ -564,6 +564,24 @@ func TestABatchOnItsWayIsUncertain(t *testing.T) {
 	}
 }
 
+// The mark is what a gateway knows of the send after a restart.
+func TestASpooledBatchKeepsThatItsSendGotNoAnswer(t *testing.T) {
+	for status, want := range map[int]bool{http.StatusBadGateway: true, http.StatusServiceUnavailable: false} {
+		store := folderSpool(t)
+		wh := newPickyWebhook(t, func([]string, int) (int, string) { return status, "" })
+		f := spooledFlusher(t, wh.URL, store, 100)
+		spoolLogs(t, f, "one")
+		f.drain(context.Background())
+		batches, err := store.Oldest(context.Background(), 1)
+		if err != nil || len(batches) != 1 || batches[0].Batch == nil {
+			t.Fatalf("%+v, %v", batches, err)
+		}
+		if b := batches[0].Batch; b.Attempts != 1 || b.Unsure != want {
+			t.Errorf("after a %d: %d sends, uncertain %v, want 1 and %v", status, b.Attempts, b.Unsure, want)
+		}
+	}
+}
+
 // What is spooled after a send that got no answer may have arrived.
 func TestWhichSpooledLogsTheWebhookMayHave(t *testing.T) {
 	for name, tc := range map[string]struct {
