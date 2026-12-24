@@ -518,7 +518,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			httpReq.Header.Set("Authorization", "Bearer "+credential)
 		}
 
-		resp, err := p.do(httpReq)
+		resp, err := p.doStream(httpReq)
 		if err != nil {
 			if common.TimedOut(ctx, err) {
 				errs <- models.ErrGatewayTimeout("provider request timed out")
@@ -738,7 +738,7 @@ func (p *Provider) CreateSpeech(ctx context.Context, req *models.SpeechRequest) 
 		httpReq.Header.Set("Authorization", "Bearer "+credential)
 	}
 
-	resp, err := p.do(httpReq)
+	resp, err := p.doStream(httpReq)
 	if err != nil {
 		p.releaseSemaphore()
 		if common.TimedOut(ctx, err) {
@@ -922,7 +922,7 @@ func (p *Provider) StreamResponse(ctx context.Context, reqBody []byte) (io.ReadC
 		httpReq.Header.Set("Authorization", "Bearer "+credential)
 	}
 
-	resp, err := p.do(httpReq)
+	resp, err := p.doStream(httpReq)
 	if err != nil {
 		p.releaseSemaphore()
 		if common.TimedOut(ctx, err) {
@@ -1280,7 +1280,7 @@ func (p *Provider) StreamAssistantsRequest(ctx context.Context, method string, p
 		httpReq.Header.Set("Authorization", "Bearer "+credential)
 	}
 
-	resp, err := p.do(httpReq)
+	resp, err := p.doStream(httpReq)
 	if err != nil {
 		p.releaseSemaphore()
 		if common.TimedOut(ctx, err) {
@@ -1395,11 +1395,12 @@ func parseProviderError(status int, body []byte, secrets ...string) (result *mod
 	// (accepting string or numeric code, and array-wrapped Google RPC envelopes).
 	type openAIErrorEnvelope struct {
 		Error struct {
-			Message string          `json:"message"`
-			Type    string          `json:"type"`
-			Code    json.RawMessage `json:"code"`
-			Status  string          `json:"status"`
-			Param   *string         `json:"param"`
+			Message  string          `json:"message"`
+			Type     string          `json:"type"`
+			Code     json.RawMessage `json:"code"`
+			Status   string          `json:"status"`
+			Param    *string         `json:"param"`
+			Metadata json.RawMessage `json:"metadata"`
 		} `json:"error"`
 	}
 	var errResp openAIErrorEnvelope
@@ -1451,26 +1452,41 @@ func parseProviderError(status int, body []byte, secrets ...string) (result *mod
 		// Status is what the client gets (an upstream 5xx is a 502);
 		// UpstreamStatus keeps the provider's own for the status lists.
 		e := &models.APIError{
-			Status:          mapProviderStatus(status),
-			Type:            errType,
-			Code:            errCode,
-			SynthesizedType: synthesizedType,
-			SynthesizedCode: synthesizedCode,
-			Message:         withoutFailedGeneration(common.RedactProviderText(errResp.Error.Message, secrets...)),
-			UpstreamStatus:  status,
-			ProviderStatus:  status,
+			Status:           mapProviderStatus(status),
+			Type:             errType,
+			Code:             errCode,
+			SynthesizedType:  synthesizedType,
+			SynthesizedCode:  synthesizedCode,
+			Message:          withoutFailedGeneration(common.RedactProviderText(errResp.Error.Message, secrets...)),
+			UpstreamStatus:   status,
+			ProviderStatus:   status,
+			ContentModerated: isModerationMetadata(errResp.Error.Metadata),
 		}
+		e.RecordRemovedSecrets(errResp.Error.Message, secrets...)
+		e.RecordRemovedSecrets(errResp.Error.Type, secrets...)
+		e.RecordRemovedSecrets(codeStr, secrets...)
 		// A provider may not answer with one of the gateway's own codes.
 		models.ReserveGatewayCode(e)
 		return e
 	}
 
 	// Fallback: use raw body as message.
-	// When the raw body will be cut at 500 bytes, withhold it if it contains a
-	// registered credential so cutting at byte 500 cannot leave an unmatched prefix.
-	if len(body) > 500 && models.ContainsRegisteredValue(body) {
-		e := models.ErrUpstreamProvider(status, "The provider returned an error whose details are not shown.")
-		e.ProviderStatus = status
+	// When a non-JSON upstream error body quotes a registered or provider key
+	// (raw, escaped, or shortened across the 500-byte cut), withhold the body
+	// and answer with the fixed error while keeping the fallback 502 status
+	// and upstream status metadata.
+	if nonJSONBodyContainsSecret(body, secrets...) {
+		e := &models.APIError{
+			Status:          http.StatusBadGateway,
+			Type:            models.ErrTypeUpstream,
+			Code:            fmt.Sprintf("provider_%d", status),
+			SynthesizedType: true,
+			SynthesizedCode: true,
+			Message:         "The provider returned an error whose details are not shown.",
+			UpstreamStatus:  status,
+			ProviderStatus:  status,
+		}
+		e.RecordRemovedSecrets(string(body), secrets...)
 		return e
 	}
 	msg := common.ErrorExcerpt(body, common.DefaultErrorExcerptLength, secrets...)
@@ -1481,6 +1497,7 @@ func parseProviderError(status int, body []byte, secrets ...string) (result *mod
 	e := models.ErrUpstreamProvider(status, fallbackMsg)
 	// This fallback read a real HTTP error, not a synthetic gateway failure.
 	e.ProviderStatus = status
+	e.RecordRemovedSecrets(string(body), secrets...)
 	return e
 }
 
@@ -1508,6 +1525,18 @@ func streamErrorChunk(chunk models.StreamChunk) bool {
 // so the caller's req.Model is already the upstream-native identifier.
 func resolveModelName(model string) string {
 	return model
+}
+
+func nonJSONBodyContainsSecret(body []byte, secrets ...string) bool {
+	if models.ContainsRegisteredValue(body) {
+		return true
+	}
+	for _, secret := range secrets {
+		if models.ContainsSecretValue(body, secret) {
+			return true
+		}
+	}
+	return false
 }
 
 func mapProviderStatus(status int) int {

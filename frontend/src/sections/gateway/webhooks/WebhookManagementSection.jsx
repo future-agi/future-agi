@@ -56,6 +56,7 @@ import EventTime from "../components/EventTime";
 import { EVENT_TIME_CELL_STYLE } from "../utils/eventTime";
 import CreateEditWebhookDialog from "./CreateEditWebhookDialog";
 import WebhookEventLog from "./WebhookEventLog";
+import LogStorageOffNotice from "./LogStorageOffNotice";
 import SendTestDialog from "./SendTestDialog";
 import { webhookFieldRefusals } from "./webhookErrors";
 import {
@@ -1345,6 +1346,7 @@ export default function WebhookManagementSection() {
           : createButton
       }
     >
+      <LogStorageOffNotice />
       <CustomTabs
         value={onDeliveries ? 1 : 0}
         onChange={(_, next) => {

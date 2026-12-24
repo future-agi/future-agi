@@ -702,6 +702,94 @@ function filterAnalyticsPayload(event) {
   };
 }
 
+// The Skills library keeps text typed into its search box out of its page
+// URL, but an old link can still open the page with ?search=. PostHog sends
+// the page URL with every event, so `search` is removed from URL properties
+// that point at the library page. Opened while signed out, such a link first
+// reaches the sign-in page with the library URL in its returnTo parameter, so
+// on any page a parameter whose value is a library URL with `search` is
+// removed too. Every other page, parameter, property and event is sent
+// unchanged.
+const LIBRARY_PAGE = /^\/dashboard\/skills\/?$/;
+const LIBRARY_SEARCH_KEY = "search";
+const LIBRARY_URL_PROPERTIES = [
+  "$current_url",
+  "$pathname",
+  "$referrer",
+  "$initial_current_url",
+  "$initial_pathname",
+  "$initial_referrer",
+  "$session_entry_url",
+  "$session_entry_pathname",
+  "$session_entry_referrer",
+  "$prev_pageview_url",
+  "$prev_pageview_pathname",
+];
+
+// Whether a URL or path is the library page with `search` in its query.
+const isLibrarySearchUrl = (value) => {
+  if (!value.includes("?")) return false;
+  try {
+    const parsed = new URL(value, URL_BASE);
+    return (
+      LIBRARY_PAGE.test(decodeURIComponent(parsed.pathname)) &&
+      [...parsed.searchParams.keys()].some(
+        (key) => key.toLowerCase() === LIBRARY_SEARCH_KEY,
+      )
+    );
+  } catch {
+    return false;
+  }
+};
+
+export const scrubLibrarySearchUrl = (value) => {
+  if (typeof value !== "string" || !value.includes("?")) return value;
+  let parsed;
+  let library;
+  try {
+    parsed = new URL(value, URL_BASE);
+    library = LIBRARY_PAGE.test(decodeURIComponent(parsed.pathname));
+  } catch {
+    return value;
+  }
+  // `search` goes on the library page; on any page, so does a parameter such
+  // as returnTo whose value is a library URL with `search`.
+  const drop = ([key, inner]) =>
+    (library && key.toLowerCase() === LIBRARY_SEARCH_KEY) ||
+    isLibrarySearchUrl(inner);
+  const keys = [...parsed.searchParams].filter(drop).map(([key]) => key);
+  if (!keys.length) return value;
+  keys.forEach((key) => parsed.searchParams.delete(key));
+  // An empty query leaves no "?" behind.
+  parsed.search = parsed.searchParams.toString();
+  return /^[a-z][a-z\d+.-]*:/i.test(value) || value.startsWith("//")
+    ? parsed.href
+    : `${parsed.pathname}${parsed.search}${parsed.hash}`;
+};
+
+const scrubLibraryUrlProperties = (properties) => {
+  if (!properties || typeof properties !== "object") return properties;
+  let result = properties;
+  LIBRARY_URL_PROPERTIES.forEach((key) => {
+    if (!(key in properties)) return;
+    const value = scrubLibrarySearchUrl(properties[key]);
+    if (value !== properties[key]) result = { ...result, [key]: value };
+  });
+  return result;
+};
+
+// Drops the Skills library's search text from URL properties: returns the same
+// event when nothing changed.
+export const scrubLibrarySearch = (event) => {
+  if (!event || typeof event !== "object") return event;
+  let result = event;
+  ["properties", "$set", "$set_once"].forEach((key) => {
+    const value = scrubLibraryUrlProperties(event[key]);
+    if (value !== event[key]) result = { ...result, [key]: value };
+  });
+  return result;
+};
+
 // The before_send hook: stored values first, then the event itself.
 const beforeSend = (event) => {
   keepSharedTokensOutOfStoredValues();
@@ -714,8 +802,10 @@ const beforeSend = (event) => {
   ) {
     return filtered;
   }
-  return withoutRecordTitles(
-    withoutDocumentAddresses(withoutSharedTokens(filtered)),
+  return scrubLibrarySearch(
+    withoutRecordTitles(
+      withoutDocumentAddresses(withoutSharedTokens(filtered)),
+    ),
   );
 };
 
