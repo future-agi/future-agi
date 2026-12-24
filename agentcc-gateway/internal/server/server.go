@@ -235,7 +235,7 @@ func (s *Server) newBatchProcessor(redisClient *redisstate.Client) *batch.Proces
 		batch.WithKeyStore(s.keyStore, s.cfg.Auth.Enabled),
 		batch.WithRetention(s.cfg.Batches.Retention(redisClient != nil)),
 	}
-	handler := batch.RunAsChatRequest(func() http.Handler { return s.httpServer.Handler })
+	handler := batch.RunAsChatRequest(func() http.Handler { return middleware.BodyWaitsForRoom(s.httpServer.Handler) })
 	if redisClient != nil {
 		prefix := s.cfg.Redis.Prefix
 		if prefix == "" {
@@ -1271,7 +1271,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	handler = enforceCallerMetadataLimits(cfg.Server.MaxRequestBodySize)(handler)
 	// Bound total and per-org in-flight request body bytes after key auth has
 	// resolved the org identity and before any middleware reads r.Body.
-	handler = middleware.MaxInFlightBodyBytes(cfg.Server.MaxInFlightBodyBytes, cfg.Server.MaxOrgInFlightBodyBytes, sessionStreams.match)(handler)
+	handler = middleware.MaxInFlightBodyBytes(cfg.Server.MaxInFlightBodyBytes, cfg.Server.MaxOrgInFlightBodyBytes, cfg.Server.MaxBodyBytesOfOneOrg(), cfg.Server.MaxInFlight, cfg.Server.ReadTimeout, sessionStreams.match)(handler)
 	// One ceiling, server.max_request_timeout, on every route, chat
 	// completions included. The MCP endpoint and its OAuth metadata are the
 	// exception: the GET stream sets its own write deadline on every write,
