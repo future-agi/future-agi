@@ -3,6 +3,8 @@
 // arriving are two facts: a deployment can be traced while its link to Observe
 // is still being made, is broken, or was never set up on this server.
 
+import { isBusy } from "./format";
+import { holdOf } from "./holdState";
 import { observeLinkState } from "./runMetrics";
 
 export const TRACING = Object.freeze({
@@ -17,14 +19,6 @@ export const TRACING = Object.freeze({
   /** On, but this server sends nothing to Observe. */
   NOT_LINKED: "not-linked",
 });
-
-const LABELS = {
-  [TRACING.OFF]: "Tracing off",
-  [TRACING.ON]: "Tracing on",
-  [TRACING.LINKING]: "Tracing on, linking to Observe",
-  [TRACING.FAILING]: "Tracing on, traces are not arriving",
-  [TRACING.NOT_LINKED]: "Tracing on, not linked to Observe",
-};
 
 const LINK_STATES = {
   linked: TRACING.ON,
@@ -63,12 +57,19 @@ function pendingRevisionOf(deployment) {
     : null;
 }
 
-/** What is waiting, in a sentence, or null. */
+/**
+ * What is waiting, in a sentence, or null. Every deploy sends the setting
+ * again, so "on" is often no change at all, and the sentence does not call it
+ * one. A new version is no advice while the server refuses it.
+ */
 export function pendingTracingText(deployment) {
   const from = pendingRevisionOf(deployment);
   if (from === null) return null;
-  const word = deployment.observe.enabled ? "on" : "off";
-  return `Saved: tracing is ${word} from revision ${from}. Revision ${tracedRevision(deployment)} keeps the setting it started with. Deploy a new version to use the change now.`;
+  const live = tracedRevision(deployment);
+  const canDeploy = !holdOf(deployment) && !isBusy(deployment.status);
+  if (deployment.observe.enabled)
+    return `Tracing is on for revision ${from} and later. Revision ${live} runs with the setting it started with.`;
+  return `Saved: tracing is off from revision ${from}. Revision ${live} keeps the setting it started with.${canDeploy ? " Deploy a new version to use the change now." : ""}`;
 }
 
 /** Where this deployment's traces go: the setting alone sends none. */
@@ -83,7 +84,7 @@ export function traceTargetText(deployment) {
   return "This server sends no traces to Observe, so this setting has no effect until an administrator connects it.";
 }
 
-/** -> {state, label, projectId, projectName, reason}; label is null when unknown. */
+/** -> {state, projectId, projectName, reason} */
 export function tracingStateOf(deployment) {
   const observe = deployment?.observe;
   const link = observeLinkState(deployment);
@@ -93,13 +94,8 @@ export function tracingStateOf(deployment) {
       ? TRACING.OFF
       : LINK_STATES[link.kind] ||
         (observe.enabled === true ? TRACING.NOT_LINKED : TRACING.UNKNOWN);
-  const from = pendingRevisionOf(deployment);
   return {
     state,
-    label:
-      from === null
-        ? LABELS[state] || null
-        : `Tracing ${state === TRACING.OFF ? "off" : "on"} from revision ${from}`,
     projectId: link.projectId || null,
     projectName: observe?.projectName || null,
     reason: link.reason || null,
