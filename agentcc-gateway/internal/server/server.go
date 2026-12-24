@@ -335,6 +335,14 @@ func (s *Server) SetSharedCreatedKeyStore(store SharedCreatedKeyStore) {
 	}
 }
 
+// SetKeyCreditStore attaches a shared Redis credit store so managed-key credit
+// top-ups update Redis atomically across replicas.
+func (s *Server) SetKeyCreditStore(store SharedKeyCreditStore) {
+	if s.keyHandlers != nil {
+		s.keyHandlers.SetCreditStore(store)
+	}
+}
+
 // New creates a new gateway server.
 func New(cfg *config.Config, configPath string, registry *providers.Registry, engine *pipeline.Engine, keyStore *auth.KeyStore, guardrailEngine *guardrails.Engine, policyStore *policy.Store, metricsRegistry *metrics.Registry, modelDBPtr *atomic.Pointer[modeldb.ModelDB], tenantStore *tenant.Store, onOrgConfigChange func(string), redisClients ...*redisstate.Client) *Server {
 	return NewWithStartupContext(context.Background(), cfg, configPath, registry, engine, keyStore, guardrailEngine, policyStore, metricsRegistry, modelDBPtr, tenantStore, onOrgConfigChange, redisClients...)
@@ -544,6 +552,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		if rl, ok := engine.Plugin("ratelimit").(*ratelimitplugin.Plugin); ok && rl != nil {
 			if tenantStore != nil {
 				rl.SetTenantStore(tenantStore)
+				rl.SetModelProviders(handlers.providersListing)
 			}
 			if modelDBPtr != nil {
 				rl.SetModelDB(func() *modeldb.ModelDB { return modelDBPtr.Load() })
@@ -1012,6 +1021,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 			sharedKeys := redisstate.NewSharedKeyStore(stateRedis, redisPrefix+"created_key:")
 			keyStore.SetSharedKeyLookup(sharedKeys.Lookup)
 			s.keyHandlers.SetSharedCreatedKeyStore(sharedKeys)
+			s.keyHandlers.SetCreditStore(redisstate.NewCreditStore(stateRedis, redisPrefix+"credits:"))
 		}
 		adminRouter.Handle("GET", "/-/keys", s.keyHandlers.ListKeys)
 		adminRouter.Handle("POST", "/-/keys", s.keyHandlers.CreateKey)

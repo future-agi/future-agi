@@ -354,6 +354,19 @@ export default function Issues() {
     suppressMultiSort: true,
   };
 
+  const activeAlertIdRef = useRef(openSheetView);
+  const alertControllersRef = useRef(new Set());
+  activeAlertIdRef.current = openSheetView;
+
+  useEffect(() => {
+    activeAlertIdRef.current = openSheetView;
+    const controllers = alertControllersRef.current;
+    return () => {
+      controllers.forEach((controller) => controller.abort());
+      controllers.clear();
+    };
+  }, [openSheetView]);
+
   const refreshRowsManual = useCallback(async () => {
     const totalPages = Object.keys(
       gridRef?.current?.api?.getCacheBlockState(),
@@ -370,6 +383,7 @@ export default function Issues() {
 
     const { sort_by, sort_direction } = sortModel;
 
+    const requestedAlertId = openSheetView;
     for (let p = 0; p < totalPages; p++) {
       try {
         const rawParams = {
@@ -380,11 +394,14 @@ export default function Issues() {
           ...extractedFilterObject,
         };
         const { data } = await axios.get(
-          endpoints.project.getAlertDetails(openSheetView),
+          endpoints.project.getAlertDetails(requestedAlertId),
           {
             params: rawParams,
           },
         );
+        if (activeAlertIdRef.current !== requestedAlertId) {
+          return;
+        }
 
         const rows = data?.result?.table ?? [];
 
@@ -405,7 +422,8 @@ export default function Issues() {
   const dataSource = useMemo(
     () => ({
       getRows: async (params) => {
-        if (!openSheetView) return;
+        const requestedAlertId = openSheetView;
+        if (!requestedAlertId) return;
         const { request } = params;
         const pageSize = request.endRow - request.startRow;
         const pageNumber = Math.floor(request.startRow / pageSize);
@@ -421,18 +439,34 @@ export default function Issues() {
           ...extractedFilterObject,
         };
 
+        const controller = new AbortController();
+        const controllers = alertControllersRef.current;
+        controllers.add(controller);
+
         try {
           const { data } = await axios.get(
-            endpoints.project.getAlertDetails(openSheetView),
+            endpoints.project.getAlertDetails(requestedAlertId),
             {
               params: rawParams,
+              signal: controller.signal,
             },
           );
+          const normalizedDetails = normalizeAlertDetail(data?.result);
+          const responseAlertId = normalizedDetails?.id ?? data?.result?.id;
+          const isStale =
+            controller.signal.aborted ||
+            activeAlertIdRef.current !== requestedAlertId ||
+            (responseAlertId != null &&
+              String(responseAlertId) !== String(requestedAlertId));
+          if (isStale) {
+            return;
+          }
+
           const rows = data?.result?.logs?.results ?? [];
 
           //for column filtering and rearranging;
           setColumns(issueColumns);
-          setAlertRuleDetails(normalizeAlertDetail(data?.result));
+          setAlertRuleDetails(normalizedDetails);
 
           if (data?.result?.project) {
             handleProjectChange(data.result.project);
@@ -452,7 +486,15 @@ export default function Issues() {
             }
           });
         } catch (error) {
+          if (
+            controller.signal.aborted ||
+            activeAlertIdRef.current !== requestedAlertId
+          ) {
+            return;
+          }
           params.fail();
+        } finally {
+          controllers.delete(controller);
         }
       },
       getRowId: (data) => data.id,

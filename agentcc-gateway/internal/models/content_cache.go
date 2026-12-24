@@ -2,10 +2,16 @@ package models
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
+	"net/url"
+	"path"
+	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
+	"unsafe"
 	"weak"
 )
 
@@ -26,6 +32,12 @@ type ContentPartSummary struct {
 	Text        string
 	RawLen      int
 	ValidObject bool
+	// MediaType is what a file or an image_url part says of its data or its link,
+	// "" when it says nothing. An image_url part can carry a file or a video.
+	MediaType string
+	// InlinePDF and InlineText are the decoded bytes of a PDF or a text file that
+	// the part carries itself, 0 for any other part.
+	InlinePDF, InlineText int
 }
 
 // ParsedMessageContent is the shared, single-pass summary of a Message.Content
@@ -71,18 +83,25 @@ func registerContentCache(raw json.RawMessage) {
 // across value copies (keyed by a weak pointer to the backing Content slice)
 // without adding hidden fields to Message, so reflect.DeepEqual on Message
 // values stays exact and recycled heap addresses can never collide. Only content
-// with an image is kept: the summary of a text is a second copy of it.
+// with an image, and large content that is mostly a file, is kept: the summary of
+// a text is a second copy of it. Large content is also registered here, because a
+// translated request was not decoded.
 // If m.Content is replaced with a different slice, the new slice is parsed.
 func (m Message) ParsedContent() *ParsedMessageContent {
 	if len(m.Content) > 0 {
 		base := &m.Content[0]
 		key := contentCacheKey{base: weak.Make(base), len: len(m.Content)}
-		if v, ok := contentCacheRegistry.Load(key); ok {
+		v, ok := contentCacheRegistry.Load(key)
+		if !ok && len(m.Content) > largeContent {
+			registerContentCache(m.Content)
+			v, ok = contentCacheRegistry.Load(key)
+		}
+		if ok {
 			c := v.(*parsedContentCache)
 			var first *ParsedMessageContent
 			c.once.Do(func() {
 				first = parseMessageContent(m.Content)
-				if first.HasImage {
+				if first.HasImage || len(m.Content) > largeContent && first.size() < len(m.Content)/8 {
 					c.parsed = first
 				}
 			})
@@ -95,6 +114,19 @@ func (m Message) ParsedContent() *ParsedMessageContent {
 		}
 	}
 	return parseMessageContent(m.Content)
+}
+
+// largeContent is the size above which content is worth reading only once.
+const largeContent = 64 << 10
+
+// size is about the bytes that the summary holds, all of them copies. One that is
+// kept for the size of its content holds less than an eighth of it.
+func (p *ParsedMessageContent) size() int {
+	n := len(p.Text) + len(p.StrictTextJoined) + cap(p.Parts)*int(unsafe.Sizeof(ContentPartSummary{}))
+	for _, part := range p.Parts {
+		n += len(part.Type) + len(part.Text) + len(part.MediaType)
+	}
+	return n
 }
 
 func isStrictJSONStringRaw(raw json.RawMessage) (string, bool) {
@@ -210,7 +242,18 @@ func parseMessageContent(raw json.RawMessage) *ParsedMessageContent {
 			}
 		}
 
+		mediaType := ""
+		if partType == "image_url" {
+			mediaType = linkMediaType(obj["image_url"])
+		}
+		named, pdf, text := inlineFile(obj)
+		if strings.Contains(partType, "file") || strings.Contains(partType, "document") {
+			mediaType = named
+		}
 		parts = append(parts, ContentPartSummary{
+			InlinePDF:   pdf,
+			InlineText:  text,
+			MediaType:   mediaType,
 			Type:        partType,
 			Text:        partText,
 			RawLen:      len(rawPart),
@@ -228,4 +271,168 @@ func parseMessageContent(raw json.RawMessage) *ParsedMessageContent {
 		res.StrictTextJoined = strings.Join(strictTexts, "\n")
 	}
 	return res
+}
+
+// dataURLHead is the start of an image_url value whose URL is a data URL, in the
+// shapes that clients send. Its group is the media type.
+var dataURLHead = regexp.MustCompile(`^\s*(?:\{\s*(?:"detail"\s*:\s*"\w*"\s*,\s*)?"url"\s*:\s*)?"(?i:data):([^"\\,;]*)[,;]`)
+
+// linkMediaType is the media type that the URL of an image_url value names. A
+// data URL can be megabytes long: one in a usual shape is not read to its end.
+func linkMediaType(raw json.RawMessage) string {
+	if m := dataURLHead.FindSubmatch(raw[:min(len(raw), 512)]); m != nil {
+		return dataMediaType(string(m[1]))
+	}
+	var image struct {
+		URL json.RawMessage `json:"url"`
+	}
+	if json.Unmarshal(raw, &image) == nil {
+		raw = image.URL
+	}
+	var link string
+	if head, _, ok := bytes.Cut(raw, []byte(",")); ok && json.Unmarshal(append(head[:len(head):len(head)], '"'), &link) == nil && isDataURL(link) {
+		return namedType(link)
+	}
+	if json.Unmarshal(raw, &link) != nil {
+		return ""
+	}
+	return namedType(link)
+}
+
+var videoHost = regexp.MustCompile(`(?i)^(?:.*\.)?(?:youtube\.com|youtu\.be)\.?$`)
+
+// namedType is the media type that a link or a data URL names.
+func namedType(link string) string {
+	if isDataURL(link) {
+		link, _, _ = strings.Cut(link[len("data:"):], ",")
+		link, _, _ = strings.Cut(link, ";")
+		return dataMediaType(link)
+	}
+	u, err := url.Parse(link)
+	if err != nil {
+		return ""
+	}
+	if videoHost.MatchString(u.Hostname()) {
+		return "video/*"
+	}
+	switch strings.ToLower(path.Ext(u.Path)) {
+	case ".pdf", ".doc", ".docx", ".ppt", ".pptx", ".xls", ".xlsx", ".csv", ".txt", ".html", ".md", ".json", ".xml":
+		return "document/*"
+	case ".mp4", ".mpeg", ".mpg", ".mov", ".webm", ".avi", ".mkv", ".flv", ".wmv", ".3gp", ".m4v":
+		return "video/*"
+	case ".mp3", ".wav", ".m4a", ".ogg", ".flac", ".aac", ".aiff", ".opus":
+		return "audio/*"
+	}
+	return ""
+}
+
+// fileHead and fileTail are what may stand before and after the data of a file:
+// its name and type, and nothing that names another file.
+var (
+	fileHead = regexp.MustCompile(`^\s*\{\s*(?:"(?:filename|detail|type|media_type|format)"\s*:\s*"(?:[^"\\]|\\.)*"\s*,\s*)*"(?:file_data|url|data)"\s*:\s*"(?:(?i:data):([^",]*),)?`)
+	fileTail = regexp.MustCompile(`^"\s*(?:,\s*"(?:filename|detail|type|media_type|format)"\s*:\s*"(?:[^"\\]|\\.)*"\s*)*\}\s*$`)
+)
+
+// inlineFile is the media type that the file in part names, and the size of the
+// PDF or the text that part carries itself. The size is 0 with a link, a file id or
+// a field that is not known here: then the part's own length says nothing about
+// the file. The data is not decoded.
+func inlineFile(part map[string]json.RawMessage) (media string, pdf, text int) {
+	var file json.RawMessage
+	for k, v := range part {
+		switch k {
+		case "type", "cache_control":
+		case "file", "image_url", "source":
+			if file != nil {
+				return "", 0, 0
+			}
+			file = v
+		default:
+			return "", 0, 0
+		}
+	}
+	head := fileHead.FindSubmatchIndex(file[:min(len(file), 1024)])
+	if head == nil {
+		return fileMediaType(file), 0, 0
+	}
+	data := file[head[1]:]
+	end := bytes.IndexByte(data, '"')
+	if end < 0 || !fileTail.Match(data[end:]) {
+		return fileMediaType(file), 0, 0
+	}
+	if media = fileMediaType(file); len(file) > longFile {
+		media = fileMediaType(slices.Concat(file[:head[1]], data[end:])) // without the data
+	}
+	isText := strings.HasPrefix(media, "text/") || strings.HasPrefix(media, "application/json") || strings.HasPrefix(media, "application/xml")
+	inURL := head[2] >= 0
+	inBase64 := inURL && bytes.HasSuffix(bytes.ToLower(file[head[2]:head[3]]), []byte(";base64"))
+	switch {
+	case (media == "" || media == "application/pdf" || media == untyped) && (inBase64 || !inURL) && bytes.HasPrefix(data, []byte("JVBERi")): // "%PDF-"
+		return media, (end + 3) / 4 * 3, 0
+	case isText && inBase64:
+		return media, 0, (end + 3) / 4 * 3
+	case isText:
+		return media, 0, end
+	}
+	return media, 0, 0
+}
+
+// longFile is the size above which a file's fields are read only without its data.
+const longFile = 64 << 10
+
+// untyped is the media type of a file whose data URL and labels name none: text,
+// when it does not start like a PDF.
+const untyped = "text/plain;untyped"
+
+// fileMediaType is the media type of a file: audio or video when its data URL, its
+// link or a label names one, else the first of them. The data URL is first,
+// because that is what a provider is sent.
+func fileMediaType(file json.RawMessage) string {
+	var f struct {
+		Type, Format, Data, URL string
+		MediaType               string `json:"media_type"`
+		FileData                string `json:"file_data"`
+		FileID                  string `json:"file_id"`
+	}
+	if len(file) > longFile || json.Unmarshal(file, &f) != nil {
+		return ""
+	}
+	last := ""
+	typeOf := func(link string) string {
+		if bare := strings.ToLower(link[:min(len(link), len("data:,"))]); bare == "data:," || bare == "data:;" {
+			last = untyped
+			return ""
+		}
+		return namedType(link)
+	}
+	switch {
+	case isDataURL(f.Data):
+		f.Data = typeOf(f.Data)
+	case f.Type == "text": // the data is the text itself
+		f.Data = "text/plain"
+	default:
+		f.Data = ""
+	}
+	first := ""
+	for _, media := range []string{typeOf(f.FileData), f.Data, typeOf(f.URL), strings.ToLower(f.MediaType), strings.ToLower(f.Format), namedType(f.FileID)} {
+		if strings.HasPrefix(media, "audio/") || strings.HasPrefix(media, "video/") {
+			return media
+		}
+		if first == "" {
+			first = media
+		}
+	}
+	return cmp.Or(first, last)
+}
+
+// dataMediaType is the media type that a data URL names, or has without one.
+func dataMediaType(named string) string {
+	if named == "" {
+		return "text/plain"
+	}
+	return strings.Clone(strings.ToLower(named)) // not a part of the file, which would stay with it
+}
+
+func isDataURL(link string) bool {
+	return len(link) >= len("data:") && strings.EqualFold(link[:len("data:")], "data:")
 }

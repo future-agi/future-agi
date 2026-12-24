@@ -69,6 +69,7 @@ function python(overrides = {}) {
             ),
           print: (data) => print(() => tell("stdout", { data })),
           say: (name, payload) => print(() => tell(name, payload)),
+          tell,
           end: (extra = {}) => step(() => resolve({ ...answer, ...extra })),
           refuse: (error) => step(() => reject(error)),
         });
@@ -232,7 +233,7 @@ describe("a running cell", () => {
     await last().end();
     await runCell("widget");
     await last().start();
-    await last().say("result", { isMainResult: true });
+    await last().say("result", { isMainResult: true, text: "" });
     await last().end();
     expect(status()).toHaveTextContent("exit 0");
     expect(screen.getByText("(no output)")).toBeInTheDocument();
@@ -838,6 +839,68 @@ describe("a cell that prints to both outputs in turn", () => {
     expect(box.children).toHaveLength(1000);
     expect(box.textContent.slice(0, 26)).toBe("+ copy 1\ncopied 1\n+ copy 2");
     expect(screen.queryByTestId("code-cell-cut")).toBeNull();
+  });
+
+  it("keeps a chart, a table and an error that very much text follows", async () => {
+    const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk";
+    const { api, last } = python();
+    show(api);
+    await runCell("chart()");
+    await last().start();
+    await last().print("first line\n");
+    await last().say("result", { text: "<Figure>", png });
+    await last().say("result", {
+      text: "a table",
+      html: "<table><tr><th>C</th></tr><tr><td>3</td></tr></table>",
+    });
+    await last().say("error", { name: "Warned", value: "early" });
+    await print(() => {
+      for (let i = 1; i <= 1200; i += 1) {
+        last().tell("stderr", { data: `step ${i}\n` });
+        last().tell("stdout", { data: `done ${i}\n` });
+      }
+    });
+    await last().end({ executionCount: 1 });
+    expect(screen.getByTestId("code-cell-image")).toBeVisible();
+    expect(screen.getByTestId("code-cell-table")).toBeVisible();
+    expect(screen.getByTestId("code-cell-error")).toHaveTextContent(
+      "Warned: early",
+    );
+    const text = screen.getByTestId("code-cell-printed");
+    expect(text.children).toHaveLength(2000 - 3);
+    expect(text.lastChild).toHaveTextContent("done 1200");
+    expect(screen.queryByText(/first line/)).toBeNull();
+    expect(screen.getByTestId("code-cell-cut")).toBeInTheDocument();
+  });
+
+  it("keeps the newest charts, and the newest text, when there are too many", async () => {
+    const { api, last } = python();
+    show(api);
+    await runCell("results()");
+    await last().start();
+    await print(() => {
+      for (let i = 1; i <= 2010; i += 1)
+        last().tell("result", { text: `result ${i}` });
+      last().tell("stdout", { data: "the end" });
+    });
+    await last().end({ executionCount: 1 });
+    const shown = screen.getAllByTestId("code-cell-result");
+    expect(shown).toHaveLength(1999);
+    expect(shown[0]).toHaveTextContent("result 12");
+    expect(screen.getByTestId("code-cell-printed")).toHaveTextContent(
+      "the end",
+    );
+  }, 60_000);
+
+  it("says at the output limit that charts may be missing too, where there are any", async () => {
+    const { api, last } = python();
+    show(api);
+    await runCell("chart()");
+    await last().start();
+    await last().end({ executionCount: 1, truncated: true });
+    expect(screen.getByTestId("code-cell-note")).toHaveTextContent(
+      "Output was truncated at the sandbox output limit. A chart or result that came after that is missing too",
+    );
   });
 
   it("draws events that come close together in one go", async () => {

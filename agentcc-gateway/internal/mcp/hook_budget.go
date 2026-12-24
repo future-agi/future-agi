@@ -6,7 +6,8 @@ const (
 	hookSettleBudget  = "settleBudget"
 )
 
-// reserveBudget checks the trusted run guard, then reserves before dispatch.
+// reserveBudget checks the trusted run guard, then reserves before dispatch. The
+// call's place among the running ones (placeKeeper) comes last.
 // Finalizers settle calls that may have executed, and void all other exits
 // (including argument scanning failures and panics before dispatch).
 func reserveBudget(s *Server, cc *CallContext) *Denial {
@@ -21,13 +22,20 @@ func reserveBudget(s *Server, cc *CallContext) *Denial {
 		}
 		if hold != nil {
 			cc.Defer("tool-budget", func() {
-				if cc.Dispatched || cc.Executed {
+				if cc.reachedTool() {
 					hold.Settle(cc.Billing.BilledMicros)
 				} else {
 					hold.Void()
 				}
 			})
 		}
+	}
+	if places, ok := s.Deps().RateLimiter.(placeKeeper); ok {
+		leave, d := places.Enter(cc)
+		if d != nil {
+			return d
+		}
+		cc.Defer("rate-limit-place", leave)
 	}
 	return nil
 }
