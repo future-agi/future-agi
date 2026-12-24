@@ -449,12 +449,14 @@ function DeployHooksCard({ deployment, canManage }) {
             label={`Trigger URL for ${createdHook.name}`}
             value={createdHook.url}
             testId="deploy-hook-url-reveal"
+            secret
           />
           {createdHook.token ? (
             <CopyableValue
               label="Bearer token (shown once)"
               value={createdHook.token}
               testId="deploy-hook-token-reveal"
+              secret
             />
           ) : null}
         </Box>

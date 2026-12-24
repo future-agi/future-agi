@@ -210,7 +210,12 @@ class AppealsView(MaintainerView):
             outcome=data.get("outcome"),
             note=data.get("note"),
         )
-        return Response({"id": str(event.pk), "action": event.action}, status=201)
+        target = community.appealed(event.target_type, event.target_id)
+        if data.get("outcome") != "granted":
+            target["nextStep"] = None
+        return Response(
+            {"id": str(event.pk), "action": event.action, **target}, status=201
+        )
 
 
 @workspace_read_only
@@ -271,9 +276,19 @@ class ReviewPublishersView(MaintainerView):
         rows = Publisher.objects.all()
         if request.query_params.get("verification") == "requested":
             rows = rows.filter(verification_request__isnull=False)
-        return Response(
-            [{**owned(p), "verificationRequest": p.verification_request} for p in rows]
-        )
+        return Response([self._row(p) for p in rows])
+
+    @staticmethod
+    def _row(publisher) -> dict:
+        names = [entry.name for entry in moderation.removed_by_suspension(publisher)]
+        gone = moderation.files_may_be_gone(publisher)
+        return {
+            **owned(publisher),
+            "verificationRequest": publisher.verification_request,
+            # What an unsuspend can bring back, and what it no longer can.
+            "removedBySuspension": [] if gone else names,
+            "tooLateToBringBack": names if gone else [],
+        }
 
 
 @workspace_read_only
@@ -282,9 +297,10 @@ class PublisherActionView(MaintainerView):
     hub_action = ""
 
     def post(self, request, handle):
+        data = body(request)
         publisher, note, user = (
             community.publisher_by_handle(handle),
-            body(request).get("note"),
+            data.get("note"),
             request.user,
         )
         if self.hub_action in ("verify", "unverify"):
@@ -294,7 +310,12 @@ class PublisherActionView(MaintainerView):
         elif self.hub_action == "suspend":
             publisher = moderation.suspend_publisher(user, publisher, note)
         elif self.hub_action == "unsuspend":
-            publisher = moderation.unsuspend_publisher(user, publisher, note)
+            publisher = moderation.unsuspend_publisher(
+                user,
+                publisher,
+                note,
+                restore_entries=data.get("restoreEntries") is True,
+            )
         return Response(owned(publisher))
 
 

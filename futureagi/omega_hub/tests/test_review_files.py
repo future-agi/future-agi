@@ -25,6 +25,7 @@ def long_submission(world):
             "long.mjs": LONG.encode(),
             "docs/shot.png": PNG,
             "docs/drawing.svg": b"<svg xmlns='http://www.w3.org/2000/svg'/>",
+            "source/helper.mjs": b"export const help = 1;\n",
         },
     )
     assert len(LONG) > 64 * 1024 and len(PNG) > 64 * 1024
@@ -58,7 +59,7 @@ def test_every_listed_file_is_served_with_the_size_the_list_gives(
 ):
     page = world.b.get(f"/omega-hub/v1/review/submissions/{long_submission}").json()
     listed = {row["path"]: row["bytes"] for row in page["files"]}
-    assert {"long.mjs", "docs/shot.png", "omega.hub.json"} <= set(listed)
+    assert {"long.mjs", "docs/shot.png", "source/helper.mjs"} <= set(listed)
     served = {
         path: len(read(world.b, long_submission, path).content) for path in listed
     }
