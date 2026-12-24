@@ -70,7 +70,7 @@ func errorCategory(apiErr *models.APIError, source string) string {
 	switch apiErr.Code {
 	case "budget_exceeded", "org_budget_exceeded", "budget_throttled", "usage_paused", "managed_spend_velocity":
 		return "budget"
-	case "rate_limit_exceeded", "token_rate_limit_exceeded", "concurrency_limit_exceeded":
+	case "rate_limit_exceeded", "token_rate_limit_exceeded", "concurrency_limit_exceeded", "account_pool_exhausted":
 		return "rate_limit"
 	default:
 		return ""
@@ -385,13 +385,14 @@ func redactMessage(m models.Message, r *privacy.Redactor, mode string) models.Me
 		}
 		m.Audio = &audio
 	}
-	if len(m.ToolCalls) > 0 {
-		m.ToolCalls = append([]models.ToolCall(nil), m.ToolCalls...)
+	if m.HasCalls() {
+		m.CloneCalls()
 		for i := range m.ToolCalls {
-			tc := &m.ToolCalls[i]
-			tc.ID = r.RedactForMode(tc.ID, mode)
-			tc.Function.Name = r.RedactForMode(tc.Function.Name, mode)
-			tc.Function.Arguments = redactToolArguments(tc.Function.Arguments, r, mode)
+			m.ToolCalls[i].ID = r.RedactForMode(m.ToolCalls[i].ID, mode)
+		}
+		for _, call := range m.FunctionCalls() {
+			call.Name = r.RedactForMode(call.Name, mode)
+			call.Arguments = redactToolArguments(call.Arguments, r, mode)
 		}
 	}
 	return m

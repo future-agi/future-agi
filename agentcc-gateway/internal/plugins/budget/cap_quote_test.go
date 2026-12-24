@@ -46,3 +46,19 @@ func TestCapLatePriceAndPassThroughMutationsRefused(t *testing.T) {
 		t.Fatal("BYOK forwarded pass-through accepted")
 	}
 }
+
+// A request whose history calls a function has no quote a cap can hold, in
+// tool_calls and in the legacy function_call.
+func TestCapQuoteRefusesAFunctionCallInTheHistory(t *testing.T) {
+	call := models.FunctionCall{Name: "lookup", Arguments: "{}"}
+	for name, m := range map[string]models.Message{
+		"tool_calls":    {Role: "assistant", Content: json.RawMessage(`"Looking"`), ToolCalls: []models.ToolCall{{ID: "c", Type: "function", Function: call}}},
+		"function_call": {Role: "assistant", Content: json.RawMessage(`"Looking"`), FunctionCall: &call},
+	} {
+		rc := capMoneyRequest(t, "org", "key-a", false)
+		rc.Request.Messages = append(rc.Request.Messages, m)
+		if e := QualifyCapChat(rc, nil, 500, 256); e == nil {
+			t.Errorf("%s: the request was quoted", name)
+		}
+	}
+}
