@@ -29,15 +29,20 @@ func TextParts(raw json.RawMessage) (parts []TextPart, ok bool) {
 	return parts, parts != nil
 }
 
+// contentString is raw as a string, and whether it is one (or null, the empty
+// string). A list, which can hold megabytes of image data, is not decoded.
+func contentString(raw json.RawMessage) (s string, ok bool) {
+	if pos := skipJSONWS(raw, 0); pos == len(raw) || raw[pos] == '[' {
+		return "", false
+	}
+	return s, json.Unmarshal(raw, &s) == nil
+}
+
 // ContentText is the text of a message's content: a string itself, or the text
 // of its text parts joined with a space. ok is false when the content holds no
 // text.
 func ContentText(raw json.RawMessage) (string, bool) {
-	if len(raw) == 0 {
-		return "", false
-	}
-	var s string
-	if json.Unmarshal(raw, &s) == nil {
+	if s, ok := contentString(raw); ok {
 		return s, true
 	}
 	parts, _ := TextParts(raw)
@@ -48,6 +53,47 @@ func ContentText(raw json.RawMessage) (string, bool) {
 		}
 	}
 	return strings.Join(texts, " "), len(texts) > 0
+}
+
+// RewriteContent is raw, a message's content, with rewrite applied to each text
+// that ContentText reads. changed is false, and raw itself is returned, when
+// rewrite changed none.
+func RewriteContent(raw json.RawMessage, rewrite func(text string) string) (content json.RawMessage, changed bool) {
+	if s, ok := contentString(raw); ok {
+		text := s
+		if s != "" {
+			text = rewrite(s)
+		}
+		if text == s {
+			return raw, false
+		}
+		out, err := json.Marshal(text)
+		return out, err == nil
+	}
+	read, _ := TextParts(raw)
+	var parts []json.RawMessage
+	for i, p := range read {
+		if !p.IsText() || p.Text == "" {
+			continue
+		}
+		text := rewrite(p.Text)
+		if text == p.Text {
+			continue
+		}
+		if parts == nil && json.Unmarshal(raw, &parts) != nil {
+			return raw, false
+		}
+		part, err := SetPartText(parts[i], text)
+		if err != nil {
+			return raw, false
+		}
+		parts[i] = part
+	}
+	if parts == nil {
+		return raw, false
+	}
+	out, err := json.Marshal(parts)
+	return out, err == nil
 }
 
 // SetPartText is part, an object, with text as its only text.

@@ -101,45 +101,46 @@ func (s *KeyShape) appendObject(out, data []byte, pos int) ([]byte, int) {
 		end := skipJSONValue(data, pos)
 		return append(out, data[pos:end]...), end
 	}
-	type member struct {
-		key        []byte
-		value, end int
-		field      int
-		plain      bool
-	}
-	var members []member
-	kept := make([]int, len(s.Fields)) // per field: the number of its kept member, from 1
-	for pos = skipJSONWS(data, pos+1); pos < len(data) && data[pos] != '}'; pos = nextJSONMember(data, pos) {
+	// The first walk finds the member to keep of each field, the second writes.
+	kept := make([]int, len(s.Fields)) // the number of the member, from 1
+	plain := make([]bool, len(s.Fields))
+	start := skipJSONWS(data, pos+1)
+	n := 0
+	for pos = start; pos < len(data) && data[pos] != '}'; pos = nextJSONMember(data, pos) {
 		keyEnd := skipJSONString(data, pos)
-		m := member{key: data[pos:keyEnd], value: jsonMemberValue(data, keyEnd)}
-		m.field, m.plain = s.field(m.key)
-		pos = skipJSONValue(data, m.value)
-		m.end = pos
-		members = append(members, m)
-		if m.field >= 0 && (m.plain || kept[m.field] == 0 || !members[kept[m.field]-1].plain) {
-			kept[m.field] = len(members)
+		field, spelled := s.field(data[pos:keyEnd])
+		pos = skipJSONValue(data, jsonMemberValue(data, keyEnd))
+		n++
+		if field >= 0 && (spelled || !plain[field]) {
+			kept[field], plain[field] = n, spelled
 		}
 	}
 	out = append(out, '{')
 	first := true
-	for i, m := range members {
-		if m.field >= 0 && kept[m.field] != i+1 {
+	n = 0
+	for pos = start; pos < len(data) && data[pos] != '}'; pos = nextJSONMember(data, pos) {
+		key, keyEnd := pos, skipJSONString(data, pos)
+		field, _ := s.field(data[key:keyEnd])
+		value := jsonMemberValue(data, keyEnd)
+		pos = skipJSONValue(data, value)
+		n++
+		if field >= 0 && kept[field] != n {
 			continue
 		}
 		if !first {
 			out = append(out, ',')
 		}
 		first = false
-		if m.field >= 0 {
-			out = append(append(append(out, '"'), s.Fields[m.field]...), '"')
+		if field >= 0 {
+			out = append(append(append(out, '"'), s.Fields[field]...), '"')
 		} else {
-			out = append(out, m.key...)
+			out = append(out, data[key:keyEnd]...)
 		}
 		out = append(out, ':')
-		if in := s.in(m.field); in != nil {
-			out, _ = in.appendPlain(out, data, m.value)
+		if in := s.in(field); in != nil {
+			out, _ = in.appendPlain(out, data, value)
 		} else {
-			out = append(out, data[m.value:m.end]...)
+			out = append(out, data[value:pos]...)
 		}
 	}
 	return append(out, '}'), pos + 1

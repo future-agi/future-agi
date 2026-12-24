@@ -97,6 +97,21 @@ func TestContentText(t *testing.T) {
 	}
 }
 
+func TestRewriteContent(t *testing.T) {
+	upper := func(s string) string { return strings.ReplaceAll(s, "a", "A") }
+	for _, tc := range []struct{ in, want string }{
+		{``, ``}, {`null`, `null`}, {`""`, `""`}, {`"b"`, `"b"`}, {` "ba"`, `"bA"`}, {`[]`, `[]`}, {`{"text":"a"}`, `{"text":"a"}`},
+		{`[{"type":"text","text":"b"}]`, `[{"type":"text","text":"b"}]`},
+		{` [null, {"text":"a"}, {"type":"image_url","text":"a"}, {"type":"text","text":"b"}, {"type":"text","text":"a","n":1}]`,
+			`[null,{"text":"A"},{"type":"image_url","text":"a"},{"type":"text","text":"b"},{"n":1,"text":"A","type":"text"}]`},
+	} {
+		got, changed := RewriteContent(json.RawMessage(tc.in), upper)
+		if string(got) != tc.want || changed != (tc.in != tc.want) {
+			t.Errorf("%s: got %s %v, want %s", tc.in, got, changed, tc.want)
+		}
+	}
+}
+
 func TestSetPartText(t *testing.T) {
 	got, err := SetPartText(json.RawMessage(`{"type":"text","text":"a","TEXT":"b","cache":{"n":1}}`), "c")
 	if want := `{"cache":{"n":1},"text":"c","type":"text"}`; err != nil || string(got) != want {
