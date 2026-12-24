@@ -123,7 +123,8 @@ def _edit_item(edit: TopicEdit) -> dict:
     return {
         "id": edit.id,
         "op": edit.op,
-        "payload": edit.payload or {},
+        # A move's note of where each session was stays internal.
+        "payload": {k: v for k, v in (edit.payload or {}).items() if k != "was"},
         "actor": actor(edit.actor),
         "at": edit.at,
         "taxonomy_version": edit.taxonomy_version,
@@ -295,6 +296,14 @@ def _touched(payload: dict) -> set[str]:
     before = payload.get("from")
     if isinstance(before, dict):
         ids.update(value for value in before.values() if isinstance(value, str))
+    was = payload.get("was")
+    if isinstance(was, dict):
+        # A move's subtopics, which its undo puts sessions back into.
+        ids.update(
+            group.get("sub")
+            for group in was.get("from") or []
+            if isinstance(group, dict) and isinstance(group.get("sub"), str)
+        )
     for target in (payload.get("into_by") or {}).values():
         ids.add(target)
     return {str(value) for value in ids if value}
@@ -408,6 +417,18 @@ class _Change:
             taxonomy_version=version,
         )
 
+    def where_each_was(self, facts) -> dict[str, tuple]:
+        """{unit id: (topic id, sub-topic id, placed by, distance)} of where
+        each of ``facts`` is now (placed by UNPLACED: it has no place)."""
+        from tracer.services.topics import store
+
+        found = [str(fact.unit_id) for fact in facts]
+        before = store.placed_now(
+            store.assignments(self.project, self.lens, unit_ids=set(found))
+        )
+        unplaced = (None, None, store.UNPLACED, None)
+        return {unit_id: before.get(unit_id, unplaced) for unit_id in found}
+
     def seed(self, topic, unit_ids, version: int) -> int:
         """Places the sessions ``unit_ids`` in an added ``topic`` as a
         person's, and notes where each was, so undoing the add or removing
@@ -417,13 +438,8 @@ class _Change:
         facts = self.facts(unit_ids) if unit_ids else []
         if not facts:
             return 0
-        found = [str(fact.unit_id) for fact in facts]
-        before = store.placed_now(
-            store.assignments(self.project, self.lens, unit_ids=set(found))
-        )
+        moves = self.where_each_was(facts)
         self.place(facts, topic.id, version)
-        unplaced = (None, None, store.UNPLACED, None)
-        moves = {unit_id: before.get(unit_id, unplaced) for unit_id in found}
         topic.origin_ref = store.note_took(topic.origin_ref, moves, self.now)
         self._save(topic, "origin_ref")
         return len(facts)
@@ -763,19 +779,18 @@ class _Change:
             raise _Refused(self.gm.not_found("These sessions aren't sorted yet."))
         from tracer.services.topics import store
 
-        found = [str(fact.unit_id) for fact in facts]
-        held = {
-            str(row.unit_id): (str(row.topic_id) if row.topic_id else None)
-            for row in store.assignments(self.project, self.lens, unit_ids=set(found))
-        }
+        was = self.where_each_was(facts)
+        found = list(was)
         version = self.current_version()
         self.place(facts, target.id if target else None, version)
         payload: dict[str, Any] = {
             "unit_ids": found,
             "into": str(target.id) if target else None,
             "into_name": target.name if target else None,
-            "from": {unit_id: held.get(unit_id) for unit_id in found},
+            "from": {unit_id: was[unit_id][0] for unit_id in found},
             "skipped": [u for u in unit_ids if u not in set(found)],
+            # Where each session was, exactly, so the undo puts it back.
+            "was": store.note_took({}, was, self.now, capped=False)[store.TOOK],
         }
         affected = _unique([payload["into"], *payload["from"].values()])
         return _Done(payload, affected, version)
@@ -1055,6 +1070,20 @@ class _Change:
         )
 
     def _undo_move_session(self, payload):
+        note = payload.get("was")
+        if isinstance(note, dict):
+            from tracer.services.topics import store
+
+            store.give_back(
+                self.project,
+                self.lens,
+                payload.get("into"),
+                note,
+                self.current_version(),
+                self.now,
+            )
+            return {"unit_ids": list(payload.get("unit_ids") or [])}, []
+        # A move recorded without its note: placed back by hand.
         before = payload.get("from") or {}
         facts = self.facts(list(before))
         version = self.current_version()
