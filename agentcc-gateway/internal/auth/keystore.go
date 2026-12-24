@@ -447,6 +447,18 @@ type Identity struct {
 	KeyID  string
 	OrgID  string // the key's metadata org_id; "" for a key with no org
 	UserID string // canonical person id from trusted issuance only; never an Owner label
+	// KeyPrint names a key of the config file for as long as it has its value:
+	// its KeyID is only its place in the file, which another key can have after
+	// a restart. It is "" for a key whose KeyID never changes hands.
+	KeyPrint string
+}
+
+func (k *APIKey) print() string {
+	if k.Source != "config" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte("agentcc-config-key\x00" + k.KeyHash))
+	return hex.EncodeToString(sum[:16])
 }
 
 // Identity returns key's identity, read under the store lock. It does not
@@ -457,7 +469,7 @@ type Identity struct {
 func (ks *KeyStore) Identity(key *APIKey) Identity {
 	ks.mu.RLock()
 	defer ks.mu.RUnlock()
-	id := Identity{KeyID: key.ID, OrgID: key.Metadata["org_id"]}
+	id := Identity{KeyID: key.ID, OrgID: key.Metadata["org_id"], KeyPrint: key.print()}
 	// Only the control-plane transport and verified in-process delegation
 	// write authority metadata. Config seeds (including standalone ones) and
 	// keys of unknown provenance never identify a person. The same canonical

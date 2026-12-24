@@ -1,7 +1,6 @@
 package batch
 
 import (
-	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -38,9 +37,12 @@ func (p *Processor) admitToDisk(b *Batch) error {
 }
 
 // keepInMemory makes memory the only place that has b, for as long as a
-// gateway without a store keeps a batch by default.
+// gateway without a store keeps a batch by default. The part of b that is on
+// the disk goes at once: after a restart it would read as a batch that was cut
+// off, whatever a client had read before.
 func (p *Processor) keepInMemory(b *Batch, reason error) {
 	slog.Warn("a batch is in memory only: a restart loses it", "batch_id", b.ID, "error", reason)
+	p.disk.Remove(b.ID)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.unstored = true
@@ -66,33 +68,45 @@ func (p *Processor) settle(b *Batch) bool {
 }
 
 // onDisk reports whether the store still has b once its copy in memory goes.
-// What the store has of a batch that did not fit goes with that copy.
 func (p *Processor) onDisk(b *Batch) bool {
-	if p.disk == nil {
-		return false
-	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.unstored {
-		p.disk.Remove(b.ID)
+	return p.disk != nil && !b.unstored
+}
+
+// lockKeyed waits until nothing else is done under the idempotency key that
+// made batchID: two submits at once would run the batch twice, and one that
+// meets the batch as it expires must read it or its end.
+func (p *Processor) lockKeyed(batchID string) (unlock func()) {
+	done := make(chan struct{})
+	for {
+		other, busy := p.keyed.LoadOrStore(batchID, done)
+		if !busy {
+			return func() {
+				p.keyed.Delete(batchID)
+				close(done)
+			}
+		}
+		<-other.(chan struct{})
 	}
-	return !b.unstored
 }
 
 // storedOrAdmitted answers a submit under an idempotency key from the store
-// when it has the batch of that key, and otherwise admits b. It leaves a batch
-// that is in memory to submit. keyedMu is held.
+// when it has the batch of that key, without its results, and otherwise admits
+// b. It leaves a batch that is in memory to submit. b's id is locked.
 func (p *Processor) storedOrAdmitted(b *Batch) (*Batch, error) {
 	if _, inMemory := p.batches.Load(b.ID); inMemory {
 		return nil, nil
 	}
-	if p.disk.Expired(b.ID) {
+	record, found, expired := p.disk.Record(b.ID)
+	switch {
+	case !found:
+		return nil, p.admit(b)
+	case expired:
 		return nil, ErrIdempotencyKeyExpired
 	}
-	stored, err := p.GetFor(b.ID, b.OrgID)
+	stored, err := sharedView(record, b.OrgID)
 	switch {
-	case errors.Is(err, ErrNotFound):
-		return nil, p.admit(b)
 	case err != nil:
 		return nil, err
 	case stored.requestHash != b.requestHash:

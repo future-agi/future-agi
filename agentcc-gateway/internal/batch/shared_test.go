@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -737,7 +738,7 @@ func TestReplicatedBatchesAppearInListForListForKeyAndClusterInventory(t *testin
 			}
 
 			// 2. ListForKey("org-a", "key-a1"): unkeyedA1 + keyedA1 only (not key-a2 or org-b).
-			keyRows, err := proc.ListForKey("org-a", "key-a1")
+			keyRows, err := proc.ListForKey(auth.Identity{KeyID: "key-a1", OrgID: "org-a"})
 			if err != nil {
 				t.Fatalf("%s ListForKey(org-a, key-a1): %v", name, err)
 			}
@@ -747,7 +748,7 @@ func TestReplicatedBatchesAppearInListForListForKeyAndClusterInventory(t *testin
 			}
 
 			// 3. ListForKey("", "key-standalone"): standalone non-org keyed batch only.
-			noOrgRows, err := proc.ListForKey("", callerNoOrg.KeyID)
+			noOrgRows, err := proc.ListForKey(auth.Identity{KeyID: callerNoOrg.KeyID})
 			if err != nil {
 				t.Fatalf("%s ListForKey('', standalone): %v", name, err)
 			}
@@ -795,7 +796,7 @@ func TestListingFailsClosedWhenReplicatedStoreErrors(t *testing.T) {
 	if _, err := p.ListFor(sharedOrg); !errors.Is(err, ErrStateUnavailable) {
 		t.Errorf("ListFor err = %v, want ErrStateUnavailable", err)
 	}
-	if _, err := p.ListForKey(sharedOrg, sharedCaller.KeyID); !errors.Is(err, ErrStateUnavailable) {
+	if _, err := p.ListForKey(auth.Identity{KeyID: sharedCaller.KeyID, OrgID: sharedOrg}); !errors.Is(err, ErrStateUnavailable) {
 		t.Errorf("ListForKey err = %v, want ErrStateUnavailable", err)
 	}
 	if _, err := p.ClusterInventory(); !errors.Is(err, ErrStateUnavailable) {

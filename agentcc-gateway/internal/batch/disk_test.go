@@ -2,27 +2,33 @@ package batch
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/statedir"
 )
 
 const (
 	diskRetention = 24 * time.Hour
 	diskRoom      = 1 << 20
+	diskBlock     = statedir.BlockBytes
 )
 
 // startOnDisk is a gateway that keeps its batches in the folder path. A second
 // one started on the same folder finds it as a kill of the first left it.
 func startOnDisk(t *testing.T, path string, maxBytes int64, run BatchHandler) *Processor {
 	t.Helper()
-	store, err := OpenDiskStore(path, maxBytes, diskRetention)
+	store, err := OpenDiskStore(statedir.Share{Path: path, MaxBytes: maxBytes}, diskRetention)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,9 +67,15 @@ func onDiskRecord(t *testing.T, path, id string) (rec sharedRecord) {
 	return rec
 }
 
-func awaitStoredEnd(t *testing.T, path, id string) {
+// awaitStoredEnd waits until p's store answers with the end of the batch, which
+// is then on the disk too.
+func awaitStoredEnd(t *testing.T, p *Processor, id string) {
 	t.Helper()
-	waitFor(t, "the end of the batch on the disk", func() bool { return onDiskRecord(t, path, id).CompletedAt != nil })
+	waitFor(t, "the end of the batch in the store", func() bool {
+		stored, found, _ := p.disk.Record(id)
+		var rec sharedRecord
+		return found && json.Unmarshal(stored.Record, &rec) == nil && rec.CompletedAt != nil
+	})
 }
 
 // itemStatuses are sorted: the items of a batch start in any order.
@@ -83,7 +95,7 @@ func TestAFinishedBatchReadsTheSameAfterAKill(t *testing.T) {
 	path := t.TempDir()
 	before := startOnDisk(t, path, diskRoom, pricedItem)
 	id := submitShared(t, before, 3).ID
-	awaitStoredEnd(t, path, id)
+	awaitStoredEnd(t, before, id)
 	want := marshalledShared(t, readShared(t, before, id).Snapshot())
 
 	after := startOnDisk(t, path, diskRoom, neverRun(t))
@@ -179,7 +191,7 @@ func TestADamagedLineLosesOnlyItself(t *testing.T) {
 	path := t.TempDir()
 	before := startOnDisk(t, path, diskRoom, successHandler)
 	id := submitShared(t, before, 2).ID
-	awaitStoredEnd(t, path, id)
+	awaitStoredEnd(t, before, id)
 	file := filepath.Join(path, id+diskBatchSuffix)
 	whole, err := os.ReadFile(file)
 	if err != nil {
@@ -204,7 +216,7 @@ func TestARetryUnderAKeyAfterARestartRunsNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	awaitStoredEnd(t, path, b.ID)
+	awaitStoredEnd(t, before, b.ID)
 	// The copy in memory goes before the batch expires.
 	before.evictExpiredLocal(b.GetCompletedAt().Add(maxLocalCopyAge + time.Second))
 	if _, inMemory := before.Get(b.ID); inMemory {
@@ -234,7 +246,7 @@ func TestExpiredBatchesLeaveTheDisk(t *testing.T) {
 	path := t.TempDir()
 	p := startOnDisk(t, path, diskRoom, successHandler)
 	id := submitShared(t, p, 1).ID
-	awaitStoredEnd(t, path, id)
+	awaitStoredEnd(t, p, id)
 	expires := *onDiskRecord(t, path, id).ExpiresAt
 
 	p.evictExpiredLocal(expires.Add(-time.Second))
@@ -251,10 +263,9 @@ func TestExpiredBatchesLeaveTheDisk(t *testing.T) {
 // A folder that is full does not stop batches: they are in memory only, for an
 // hour, as on a gateway that has no folder.
 func TestABatchThatDoesNotFitIsInMemoryOnly(t *testing.T) {
-	const block = 4 << 10
 	for name, tc := range map[string]struct{ maxBytes, items int64 }{
 		"no room for the batch":       {maxBytes: 0, items: 1},
-		"no room for all its results": {maxBytes: block, items: 100},
+		"no room for all its results": {maxBytes: 2 * diskBlock, items: 100},
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := t.TempDir()
@@ -272,13 +283,166 @@ func TestABatchThatDoesNotFitIsInMemoryOnly(t *testing.T) {
 			if rows, err := p.ListFor(sharedOrg); err != nil || len(rows) != 1 || rows[0].Status != "completed" {
 				t.Errorf("the listing = %+v, %v", rows, err)
 			}
+			// A restart must not find a part of it: the client has read it whole.
+			if left, _ := os.ReadDir(path); len(left) != 0 || p.disk.used != 0 || len(p.disk.orgUsed) != 0 {
+				t.Errorf("left on the disk: %v, %d bytes counted", left, p.disk.used)
+			}
 			p.evictExpiredLocal(got.ExpiresAt.Add(time.Second))
 			if _, err := p.GetFor(b.ID, sharedOrg); !errors.Is(err, ErrNotFound) {
 				t.Errorf("after an hour: %v, want ErrNotFound", err)
 			}
-			if left, _ := os.ReadDir(path); len(left) != 0 || p.disk.used != 0 {
-				t.Errorf("left on the disk: %v, %d bytes counted", left, p.disk.used)
+		})
+	}
+}
+
+func TestOneOrganizationLeavesOthersRoom(t *testing.T) {
+	p := startOnDisk(t, t.TempDir(), 4*diskBlock, successHandler)
+	stored := func(org string) int {
+		b, err := p.SubmitFor(makeRequests(1), 1, "", Caller{OrgID: org, KeyID: "key-" + org})
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, "the batch to finish", func() bool {
+			got, err := p.GetFor(b.ID, org)
+			return err == nil && got.ExpiresAt != nil
+		})
+		return len(p.disk.list(func(b *diskBatch) bool { return b.orgID == org }))
+	}
+	for i, want := range []int{1, 2, 2} {
+		if got := stored("busy"); got != want {
+			t.Fatalf("after batch %d of one organization the disk has %d of them, want %d", i+1, got, want)
+		}
+	}
+	if got := stored("other"); got != 1 {
+		t.Errorf("another organization has %d batches on the disk, want 1", got)
+	}
+}
+
+// startsAs is what the config file gives a key that is first in it: the value
+// tells one from the next.
+func startsAs(org, value string) auth.Identity {
+	return auth.Identity{KeyID: "cfg_1", OrgID: org, KeyPrint: value}
+}
+
+// callerAs is key without its credentials: no item is refused.
+func callerAs(key auth.Identity) Caller {
+	return Caller{KeyID: key.KeyID, OrgID: key.OrgID, keyPrint: key.KeyPrint}
+}
+
+func submitAs(t *testing.T, p *Processor, key auth.Identity, idempotencyKey string) *Batch {
+	t.Helper()
+	caller := callerAs(key)
+	submit := func() (*Batch, error) { return p.SubmitFor(makeRequests(1), 1, "", caller) }
+	if idempotencyKey != "" {
+		submit = func() (*Batch, error) {
+			return p.SubmitWithKeyAs(context.Background(), caller, p.KeyName(key)+idempotencyKey, "", makeRequests(1), 1)
+		}
+	}
+	b, err := submit()
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the batch to finish", func() bool {
+		got, err := p.GetForKey(b.ID, key)
+		return err == nil && got.GetCompletedAt() != nil
+	})
+	return b
+}
+
+func wantOwnedBy(t *testing.T, p *Processor, ids []string, owner, other auth.Identity) {
+	t.Helper()
+	for _, id := range ids {
+		if _, err := p.GetForKey(id, owner); err != nil {
+			t.Errorf("its key reads %s: %v", id, err)
+		}
+		if _, err := p.GetForKey(id, other); !errors.Is(err, ErrNotFound) {
+			t.Errorf("another key reads %s: %v, want ErrNotFound", id, err)
+		}
+		if _, err := p.CancelForKey(id, other); !errors.Is(err, ErrNotFound) {
+			t.Errorf("another key cancels %s: %v, want ErrNotFound", id, err)
+		}
+	}
+	if rows, err := p.ListForKey(owner); err != nil || len(rows) != len(ids) {
+		t.Errorf("its key lists %+v, %v, want %d batches", rows, err, len(ids))
+	}
+	if rows, err := p.ListForKey(other); err != nil || len(rows) != 0 {
+		t.Errorf("another key lists %+v, %v", rows, err)
+	}
+}
+
+func TestAStoredBatchStaysWithItsKeyWhenTheKeyListChanges(t *testing.T) {
+	for _, org := range []string{"", sharedOrg} {
+		t.Run("org="+org, func(t *testing.T) {
+			path := t.TempDir()
+			first, next := startsAs(org, "first"), startsAs(org, "next")
+			before := startOnDisk(t, path, diskRoom, successHandler)
+			ids := []string{submitAs(t, before, first, "").ID, submitAs(t, before, first, "retry-1").ID}
+			for _, id := range ids {
+				awaitStoredEnd(t, before, id)
+			}
+
+			after := startOnDisk(t, path, diskRoom, successHandler)
+			moved := first
+			moved.KeyID = "cfg_2"
+			wantOwnedBy(t, after, ids, moved, next)
+			if again := submitAs(t, after, moved, "retry-1"); again.ID != ids[1] {
+				t.Errorf("a retry of the moved key made another batch: %s, want %s", again.ID, ids[1])
+			}
+			if fresh := submitAs(t, after, next, "retry-1"); fresh.ID == ids[1] {
+				t.Error("another key got the batch of the first under the same idempotency key")
 			}
 		})
+	}
+}
+
+func TestAReplicatedBatchIsNotReadByAKeyInItsKeysPlace(t *testing.T) {
+	forEachStore(t, func(t *testing.T, store ReplicatedStore) {
+		for _, org := range []string{"", sharedOrg} {
+			p := NewSharedProcessor(successHandler, store)
+			t.Cleanup(p.Stop)
+			first, next := startsAs(org, "first"), startsAs(org, "next")
+			ids := []string{submitAs(t, p, first, "").ID, submitAs(t, p, first, "retry-1").ID}
+			wantOwnedBy(t, p, ids, first, next)
+			_, err := p.SubmitWithKeyAs(context.Background(), callerAs(next), p.KeyName(next)+"retry-1", "", makeRequests(1), 1)
+			if !errors.Is(err, ErrIdempotencyKeyReused) {
+				t.Errorf("another key's retry: %v, want ErrIdempotencyKeyReused", err)
+			}
+			if _, err := p.ResumeAs(context.Background(), CallerForAPIKey(r7Submit(""), next), ids[1], ""); !errors.Is(err, ErrNotFound) {
+				t.Errorf("another key resumes the batch: %v, want ErrNotFound", err)
+			}
+		}
+	})
+}
+
+// A retry is answered from the record, and waits for no other key's submit.
+func TestARetryWaitsOnlyForItsOwnKey(t *testing.T) {
+	p := startOnDisk(t, t.TempDir(), diskRoom, successHandler)
+	key := startsAs(sharedOrg, "first")
+	id := submitAs(t, p, key, "retry-1").ID
+	awaitStoredEnd(t, p, id)
+	p.batches.Delete(id)
+	defer p.lockKeyed("batch-of-another-key")()
+	if err := os.Remove(p.disk.file(id)); err != nil {
+		t.Fatal(err) // so that a retry that reads the results fails
+	}
+	b, err := p.SubmitWithKeyAs(context.Background(), callerAs(key), p.KeyName(key)+"retry-1", "", makeRequests(1), 1)
+	if err != nil || b.ID != id || b.GetStatus() != "completed" {
+		t.Errorf("a retry = %+v, %v, want the batch %s", b, err, id)
+	}
+}
+
+func TestOneSubmitAtATimeUnderAnIdempotencyKey(t *testing.T) {
+	var ran atomic.Int32
+	p := startOnDisk(t, t.TempDir(), diskRoom, func(ctx context.Context, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, map[string]string, error) {
+		ran.Add(1)
+		return successHandler(ctx, req)
+	})
+	var submits sync.WaitGroup
+	for range 50 {
+		submits.Go(func() { submitAs(t, p, startsAs(sharedOrg, "first"), "retry-1") })
+	}
+	submits.Wait()
+	if ran.Load() != 1 {
+		t.Errorf("the item ran %d times", ran.Load())
 	}
 }

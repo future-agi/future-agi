@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/futureagi/agentcc-gateway/internal/auth"
 )
 
 // ErrNotFound is the answer for a batch that does not exist and for another
@@ -157,6 +159,7 @@ type sharedRecord struct {
 	Counts      Counts     `json:"counts"`
 	Owner       string     `json:"owner"`
 	RequestHash string     `json:"request_hash,omitempty"`
+	KeyPrint    string     `json:"key_print,omitempty"` // see submittedBy
 }
 
 // decodeRecord reads a stored record; one without an id or with a negative
@@ -186,7 +189,7 @@ func (rec *sharedRecord) observed(leaseHeld bool) (status, code string) {
 // write is b's record for the shared store, as Status and as Lost.
 func (b *Batch) write(owner string, ttl time.Duration) (Write, error) {
 	b.mu.Lock()
-	rec := sharedRecord{ID: b.ID, Status: b.Status, ErrorCode: b.ErrorCode, OrgID: b.OrgID, KeyID: b.KeyID, Total: b.Total, MaxConc: b.MaxConc, CreatedAt: b.CreatedAt, CompletedAt: b.CompletedAt, ExpiresAt: b.ExpiresAt, Owner: owner, RequestHash: b.requestHash}
+	rec := sharedRecord{ID: b.ID, Status: b.Status, ErrorCode: b.ErrorCode, OrgID: b.OrgID, KeyID: b.KeyID, Total: b.Total, MaxConc: b.MaxConc, CreatedAt: b.CreatedAt, CompletedAt: b.CompletedAt, ExpiresAt: b.ExpiresAt, Owner: owner, RequestHash: b.requestHash, KeyPrint: b.keyPrint}
 	b.mu.Unlock()
 	ends := time.Now().Add(ttl).UTC()
 	if rec.Status != "processing" && rec.ExpiresAt == nil {
@@ -239,7 +242,7 @@ func (b *Batch) settledView() (view *Batch, ok bool) {
 	if !b.settled() {
 		return nil, false
 	}
-	view = &Batch{ID: b.ID, Status: b.Status, ErrorCode: b.ErrorCode, OrgID: b.OrgID, KeyID: b.KeyID, Total: b.Total, Results: append([]*Result(nil), b.Results...), MaxConc: b.MaxConc, CreatedAt: b.CreatedAt, CompletedAt: b.CompletedAt, ExpiresAt: b.ExpiresAt, cancel: func() {}}
+	view = &Batch{ID: b.ID, Status: b.Status, ErrorCode: b.ErrorCode, OrgID: b.OrgID, KeyID: b.KeyID, Total: b.Total, Results: append([]*Result(nil), b.Results...), MaxConc: b.MaxConc, CreatedAt: b.CreatedAt, CompletedAt: b.CompletedAt, ExpiresAt: b.ExpiresAt, keyPrint: b.keyPrint, cancel: func() {}}
 	view.completed.Store(b.completed.Load())
 	view.failed.Store(b.failed.Load())
 	view.cancelled.Store(b.cancelled.Load())
@@ -280,7 +283,7 @@ func sharedView(stored StoredBatch, orgID string) (*Batch, error) {
 	if rec.OrgID != orgID {
 		return nil, ErrNotFound
 	}
-	b := &Batch{ID: rec.ID, OrgID: rec.OrgID, KeyID: rec.KeyID, Total: rec.Total, MaxConc: rec.MaxConc, CreatedAt: rec.CreatedAt, CompletedAt: rec.CompletedAt, ExpiresAt: rec.ExpiresAt, Results: make([]*Result, rec.Total), requestHash: rec.RequestHash, cancel: func() {}}
+	b := &Batch{ID: rec.ID, OrgID: rec.OrgID, KeyID: rec.KeyID, Total: rec.Total, MaxConc: rec.MaxConc, CreatedAt: rec.CreatedAt, CompletedAt: rec.CompletedAt, ExpiresAt: rec.ExpiresAt, Results: make([]*Result, rec.Total), requestHash: rec.RequestHash, keyPrint: rec.KeyPrint, cancel: func() {}}
 	b.Status, b.ErrorCode = rec.observed(stored.LeaseHeld)
 	for i := range b.Results {
 		b.Results[i] = &Result{Index: i, Status: "pending"}
@@ -308,7 +311,7 @@ func listRowOf(stored StoredBatch, keep func(orgID string) bool) (ListRow, bool,
 	if err != nil || !keep(rec.OrgID) {
 		return ListRow{}, false, err
 	}
-	row := ListRow{ID: rec.ID, OrgID: rec.OrgID, KeyID: rec.KeyID, Total: rec.Total, Counts: rec.Counts, CreatedAt: rec.CreatedAt, CompletedAt: rec.CompletedAt, ExpiresAt: rec.ExpiresAt}
+	row := ListRow{ID: rec.ID, OrgID: rec.OrgID, KeyID: rec.KeyID, Total: rec.Total, Counts: rec.Counts, CreatedAt: rec.CreatedAt, CompletedAt: rec.CompletedAt, ExpiresAt: rec.ExpiresAt, keyPrint: rec.KeyPrint}
 	row.Status, row.ErrorCode = rec.observed(stored.LeaseHeld)
 	return row, true, nil
 }
@@ -442,21 +445,21 @@ func (p *Processor) ListFor(orgID string) ([]ListRow, error) {
 	})
 }
 
-// GetForKey returns a batch only when it belongs to both orgID and keyID.
+// GetForKey returns a batch only when key submitted it, in the key's org.
 // Batches belonging to another org or another key return ErrNotFound.
-func (p *Processor) GetForKey(batchID, orgID, keyID string) (*Batch, error) {
-	if keyID == "" {
+func (p *Processor) GetForKey(batchID string, key auth.Identity) (*Batch, error) {
+	if key.KeyID == "" {
 		return nil, ErrNotFound
 	}
-	b, err := p.GetFor(batchID, orgID)
-	if orgID == "" && errors.Is(err, ErrNotFound) {
+	b, err := p.GetFor(batchID, key.OrgID)
+	if key.OrgID == "" && errors.Is(err, ErrNotFound) {
 		// SubmitWithKeyAs owns the batch of a key with no org by the key's id.
-		b, err = p.GetFor(batchID, keyID)
+		b, err = p.GetFor(batchID, key.KeyID)
 	}
 	if err != nil {
 		return nil, err
 	}
-	if b.KeyID != keyID {
+	if !submittedBy(key, b.KeyID, b.keyPrint) {
 		return nil, ErrNotFound
 	}
 	return b, nil
@@ -471,10 +474,11 @@ func keyOwner(orgID, keyID string) string {
 	return keyID
 }
 
-// CancelForKey cancels a batch only when it belongs to both orgID and keyID.
+// CancelForKey cancels a batch only when GetForKey finds it for key.
 // Ownership is verified before stopping a local batch or posting a shared
 // cancel request, so another key's batch keeps running untouched.
-func (p *Processor) CancelForKey(batchID, orgID, keyID string) (*Batch, error) {
+func (p *Processor) CancelForKey(batchID string, key auth.Identity) (*Batch, error) {
+	orgID, keyID := key.OrgID, key.KeyID
 	if keyID == "" {
 		return nil, ErrNotFound
 	}
@@ -484,7 +488,7 @@ func (p *Processor) CancelForKey(batchID, orgID, keyID string) (*Batch, error) {
 		owner := keyOwner(orgID, keyID)
 		b, err := p.Lookup(context.Background(), owner, batchID)
 		switch {
-		case err == nil && b.KeyID != keyID:
+		case err == nil && !submittedBy(key, b.KeyID, b.keyPrint):
 			return nil, ErrNotFound
 		case err == nil:
 			return p.CancelByID(context.Background(), owner, batchID)
@@ -496,13 +500,13 @@ func (p *Processor) CancelForKey(batchID, orgID, keyID string) (*Batch, error) {
 		return nil, ErrNotFound
 	}
 	if b, ok := p.Get(batchID); ok {
-		if (b.OrgID != orgID && b.OrgID != keyOwner(orgID, keyID)) || b.KeyID != keyID {
+		if (b.OrgID != orgID && b.OrgID != keyOwner(orgID, keyID)) || !submittedBy(key, b.KeyID, b.keyPrint) {
 			return nil, ErrNotFound
 		}
 		p.stop(b, "cancelled", "")
-		return p.GetForKey(batchID, orgID, keyID)
+		return p.GetForKey(batchID, key)
 	}
-	b, err := p.GetForKey(batchID, orgID, keyID)
+	b, err := p.GetForKey(batchID, key)
 	if err != nil || b.GetStatus() != "processing" {
 		return b, err
 	}
@@ -515,9 +519,10 @@ func (p *Processor) CancelForKey(batchID, orgID, keyID string) (*Batch, error) {
 	return p.awaitOwner(b, orgID)
 }
 
-// ListForKey returns metadata rows for batches submitted by keyID within orgID
-// (including orgID == "" for standalone non-org keys), sorted by batch id.
-func (p *Processor) ListForKey(orgID, keyID string) ([]ListRow, error) {
+// ListForKey returns metadata rows for the batches that key submitted within its
+// org (including none, for standalone keys), sorted by batch id.
+func (p *Processor) ListForKey(key auth.Identity) ([]ListRow, error) {
+	orgID, keyID := key.OrgID, key.KeyID
 	if keyID == "" {
 		return []ListRow{}, nil
 	}
@@ -539,7 +544,7 @@ func (p *Processor) ListForKey(orgID, keyID string) ([]ListRow, error) {
 	}
 	filtered := make([]ListRow, 0, len(rows))
 	for _, row := range rows {
-		if row.KeyID == keyID {
+		if submittedBy(key, row.KeyID, row.keyPrint) {
 			filtered = append(filtered, row)
 		}
 	}

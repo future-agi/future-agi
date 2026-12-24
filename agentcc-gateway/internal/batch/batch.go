@@ -46,10 +46,10 @@ type Processor struct {
 	lease      time.Duration
 	renewEvery time.Duration
 	clock      ownerClock
-	// disk is shared when that is a DiskStore (WithDiskStore). keyedMu orders
-	// what is done under an idempotency key with one.
-	disk    *DiskStore
-	keyedMu sync.Mutex
+	// disk is shared when that is a DiskStore (WithDiskStore). keyed holds the
+	// batch ids that lockKeyed has locked.
+	disk  *DiskStore
+	keyed sync.Map
 
 	// Replicated batch store mode (NewSharedProcessor).
 	replicated    ReplicatedStore
@@ -93,6 +93,7 @@ type Batch struct {
 	// Owner is the account the batch was submitted for (replicated mode).
 	Owner       string `json:"-"`
 	requestHash string
+	keyPrint    string // see submittedBy
 
 	cancel    context.CancelFunc
 	mu        sync.Mutex
@@ -230,13 +231,10 @@ func (p *Processor) evictExpiredLocal(now time.Time) {
 	if p.shared != nil {
 		keep = min(keep, maxLocalCopyAge)
 	}
-	if p.disk != nil {
-		p.keyedMu.Lock()
-		defer p.keyedMu.Unlock()
-	}
 	p.batches.Range(func(key, val any) bool {
 		b := val.(*Batch)
 		if ct := b.GetCompletedAt(); ct != nil && now.Sub(*ct) > keep {
+			defer p.lockKeyed(b.ID)()
 			if stored := p.onDisk(b); !stored && b.requestHash != "" {
 				p.expiredKeys.Store(b.ID, now)
 			}
@@ -245,8 +243,13 @@ func (p *Processor) evictExpiredLocal(now time.Time) {
 		return true
 	})
 	if p.disk != nil {
-		for _, id := range p.disk.Expire(now) {
-			p.expiredKeys.Store(id, now)
+		for id, keyed := range p.disk.Expired(now) {
+			unlock := p.lockKeyed(id)
+			if keyed {
+				p.expiredKeys.Store(id, now)
+			}
+			p.disk.Remove(id)
+			unlock()
 		}
 	}
 
@@ -318,6 +321,7 @@ func (p *Processor) SubmitFor(requests []*models.ChatCompletionRequest, maxConc 
 		MaxConc:   maxConc,
 		CreatedAt: time.Now(),
 		cancel:    cancel,
+		keyPrint:  caller.keyPrint,
 	}
 
 	// Pre-initialize results.

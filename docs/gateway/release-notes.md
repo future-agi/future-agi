@@ -223,25 +223,33 @@ gateway container and set `AGENTCC_STATE_DIR` to a folder on it.
   idempotency key gets it also after a restart, and nothing runs twice.
 - A batch that is running when the gateway stops is `failed` with the code
   `owner_lost` after the restart, and has the results of the items that had
-  finished. The gateway does not run the others. Before, such a batch answered
-  404.
+  finished. The gateway does not run the others again, but one of them may have
+  run, and have been charged, just before the stop. Before, such a batch
+  answered 404.
 - While the gateway is stopping, a new batch answers 503. Before, it was
   accepted and lost.
-- Batches may take a tenth of `AGENTCC_STATE_DIR_MAX_MB`. One that does not fit
-  is kept in memory only, for an hour, and the gateway's log says so.
+- Batches may take a tenth of `AGENTCC_STATE_DIR_MAX_MB`, and one organization's
+  half of that. One that does not fit is kept in memory only, for an hour, and
+  the gateway's log says so.
+- The batches of a key in `config.yaml` belong to its value, not to its place in
+  the list, also with Redis. The key keeps them when others are added before it,
+  and loses them when its value is changed.
 - `GET /-/config` shows `batch.storage` as `disk`.
 
 Proof: `TestAFinishedBatchReadsTheSameAfterAKill`,
 `TestABatchThatAKillCutKeepsTheResultsItHad`,
 `TestANormalStopStoresTheItemsThatWereRunning`,
 `TestARetryUnderAKeyAfterARestartRunsNothing`, `TestExpiredBatchesLeaveTheDisk`,
-`TestABatchThatDoesNotFitIsInMemoryOnly`,
-`TestStateDirKeepsBatchesOverARestart`.
+`TestABatchThatDoesNotFitIsInMemoryOnly`, `TestOneOrganizationLeavesOthersRoom`,
+`TestAStoredBatchStaysWithItsKeyWhenTheKeyListChanges`,
+`TestAReplicatedBatchIsNotReadByAKeyInItsKeysPlace`,
+`TestStateDirKeepsBatchesOverARestart`,
+`TestStateDirKeepsFilesWithoutItsBatchFolder`.
 
 **Who notices:** a client that read a batch of before the restart: it now gets
 an answer, not 404. **What to do:** when a batch has the
 code `owner_lost`, submit the items without a result again, under a new
-idempotency key.
+idempotency key, if it is no problem that one of them runs twice.
 
 ### Finished batches say until when they are kept, and there is a setting
 

@@ -1210,7 +1210,7 @@ guardrails:
 # Without Redis: the folder that keeps uploaded files, stored responses, batches
 # and undelivered request logs over a restart. Use a volume that outlives the
 # gateway, and one folder for each gateway. Without it they are kept in memory.
-# Files in it do not expire; a move to Redis does not take them along (README,
+# Uploaded files do not expire there; a move to Redis does not take them along (README,
 # "State without Redis").
 # state_dir:
 #   path: "/var/lib/agentcc-gateway/state"   # env: AGENTCC_STATE_DIR

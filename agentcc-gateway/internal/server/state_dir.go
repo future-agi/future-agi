@@ -37,14 +37,15 @@ func (s *Server) UseStateDir(root *statedir.Root) error {
 	if err != nil {
 		return err
 	}
-	retention := s.cfg.Batches.Retention(true)
-	share := root.Share("batches", batchesStatePercent)
-	batches, err := batch.OpenDiskStore(share.Path, share.MaxBytes, retention)
-	if err != nil {
-		return err
-	}
 	s.handlers.fileStore = files.NewDirStore(filesDir)
 	s.handlers.responsesStore = responses.NewDirStore(responsesDir, responses.DefaultResponseTTL)
+
+	retention := s.cfg.Batches.Retention(true)
+	batches, err := batch.OpenDiskStore(root.Share("batches", batchesStatePercent), retention)
+	if err != nil {
+		slog.Error("batches are kept in memory only: their part of the state folder cannot be used", "error", err)
+		return nil
+	}
 	s.batchProcessor.Stop()
 	s.batchProcessor = s.newBatchProcessor(nil, batch.WithDiskStore(batches), batch.WithRetention(retention))
 	return nil

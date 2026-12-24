@@ -35,13 +35,14 @@ const (
 // opened has lost its owner: it reads as failed (OwnerLost), with the results
 // it had. Its other items are never run again.
 type DiskStore struct {
-	path      string
-	maxBytes  int64
-	retention time.Duration
+	share       statedir.Share // may be used for as long as the store is
+	maxOrgBytes int64
+	retention   time.Duration
 
 	mu      sync.Mutex
 	batches map[string]*diskBatch
 	used    int64
+	orgUsed map[string]int64
 }
 
 type diskBatch struct {
@@ -61,17 +62,17 @@ type diskLine struct {
 
 var _ SharedStore = (*DiskStore)(nil)
 
-// OpenDiskStore opens the folder, which may take maxBytes. A batch that lost
-// its owner is kept for retention from now on.
-func OpenDiskStore(path string, maxBytes int64, retention time.Duration) (*DiskStore, error) {
-	if err := os.MkdirAll(path, 0o700); err != nil {
+// OpenDiskStore opens the folder. One organization's batches may take half of
+// it. A batch that lost its owner is kept for retention from now on.
+func OpenDiskStore(share statedir.Share, retention time.Duration) (*DiskStore, error) {
+	if err := os.MkdirAll(share.Path, 0o700); err != nil {
 		return nil, fmt.Errorf("create the batch folder: %w", err)
 	}
-	names, err := os.ReadDir(path)
+	names, err := os.ReadDir(share.Path)
 	if err != nil {
 		return nil, fmt.Errorf("read the batch folder: %w", err)
 	}
-	s := &DiskStore{path: path, maxBytes: maxBytes, retention: retention, batches: make(map[string]*diskBatch)}
+	s := &DiskStore{share: share, maxOrgBytes: share.MaxBytes / 2, retention: retention, batches: make(map[string]*diskBatch), orgUsed: make(map[string]int64)}
 	for _, name := range names {
 		id, ok := strings.CutSuffix(name.Name(), diskBatchSuffix)
 		if !ok || !issuedBatchID(id) {
@@ -111,7 +112,7 @@ func (s *DiskStore) open(id string) error {
 	b := &diskBatch{record: raw, size: end}
 	b.describe(rec)
 	s.batches[id] = b
-	s.used += statedir.SizeOnDisk(end)
+	s.count(b, statedir.SizeOnDisk(end))
 	if running {
 		if err := s.append(id, true, diskLine{Record: raw}); err != nil {
 			slog.Warn("the end of a stored batch is not on the disk", "batch_id", id, "error", err)
@@ -151,6 +152,16 @@ func (s *DiskStore) lost(id string, size int64, rec sharedRecord) ([]byte, share
 	}
 	raw, err := json.Marshal(rec)
 	return raw, rec, err
+}
+
+// count adds more, which can be negative, to what b's organization uses. mu is
+// held, but for open.
+func (s *DiskStore) count(b *diskBatch, more int64) {
+	s.used += more
+	s.orgUsed[b.orgID] += more
+	if s.orgUsed[b.orgID] == 0 {
+		delete(s.orgUsed, b.orgID)
+	}
 }
 
 func (b *diskBatch) describe(rec sharedRecord) {
@@ -250,7 +261,7 @@ func (s *DiskStore) Save(_ context.Context, w Write) (bool, error) {
 
 // append adds lines to a batch's file, all of them or none. Only one append of
 // a batch runs at a time (Batch.publishMu).
-func (s *DiskStore) append(id string, sync bool, lines ...diskLine) error {
+func (s *DiskStore) append(id string, sync bool, lines ...diskLine) (err error) {
 	var data []byte
 	for _, line := range lines {
 		raw, err := json.Marshal(line)
@@ -267,19 +278,25 @@ func (s *DiskStore) append(id string, sync bool, lines ...diskLine) error {
 	}
 	at := b.size
 	more := statedir.SizeOnDisk(at+int64(len(data))) - statedir.SizeOnDisk(at)
-	if s.used+more > s.maxBytes {
-		s.mu.Unlock()
-		return statedir.ErrFull
+	switch {
+	case s.used+more > s.share.MaxBytes:
+		err = statedir.ErrFull
+	case s.orgUsed[b.orgID]+more > s.maxOrgBytes:
+		err = statedir.ErrOwnerFull
+	default:
+		s.count(b, more)
 	}
-	s.used += more
 	s.mu.Unlock()
+	if err != nil {
+		return err
+	}
 
-	err := writeLines(s.file(id), data, at, sync)
+	err = writeLines(s.file(id), data, at, sync)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err != nil {
-		s.used -= more
+		s.count(b, -more)
 		return err
 	}
 	b.size = at + int64(len(data))
@@ -311,7 +328,7 @@ func writeLines(path string, data []byte, at int64, sync bool) (err error) {
 
 // sync makes the names in the folder survive a power cut.
 func (s *DiskStore) sync() error {
-	f, err := os.Open(s.path)
+	f, err := os.Open(s.share.Path)
 	if err != nil {
 		return err
 	}
@@ -342,6 +359,18 @@ func (s *DiskStore) Load(_ context.Context, id string) (StoredBatch, bool, error
 	}
 	stored.Results = results
 	return stored, err == nil, err
+}
+
+// Record is a batch without its results, from memory. It is not found when the
+// store has none, and expired when the batch is about to go.
+func (s *DiskStore) Record(id string) (stored StoredBatch, found, expired bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b := s.batches[id]
+	if b == nil {
+		return StoredBatch{}, false, false
+	}
+	return b.stored(), true, b.expired(time.Now())
 }
 
 // stored is b without its results. Its lease is held: open ended every batch
@@ -399,30 +428,16 @@ func (s *DiskStore) list(keep func(*diskBatch) bool) []StoredBatch {
 	return out
 }
 
-// Expired reports whether the store still has a batch that has expired.
-func (s *DiskStore) Expired(id string) bool {
+// Expired names the batches that have expired by now, and says of each whether
+// it was submitted with an idempotency key.
+func (s *DiskStore) Expired(now time.Time) map[string]bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	b := s.batches[id]
-	return b != nil && b.expired(time.Now())
-}
-
-// Expire removes the batches that have expired by now, and names those that
-// were submitted with an idempotency key.
-func (s *DiskStore) Expire(now time.Time) (keyed []string) {
-	s.mu.Lock()
-	var ids []string
+	keyed := make(map[string]bool)
 	for id, b := range s.batches {
 		if b.expired(now) {
-			ids = append(ids, id)
-			if b.keyed {
-				keyed = append(keyed, id)
-			}
+			keyed[id] = b.keyed
 		}
-	}
-	s.mu.Unlock()
-	for _, id := range ids {
-		s.Remove(id)
 	}
 	return keyed
 }
@@ -439,10 +454,10 @@ func (s *DiskStore) Remove(id string) {
 		slog.Warn("a stored batch cannot be removed", "batch_id", id, "error", err)
 		return
 	}
-	s.used -= statedir.SizeOnDisk(b.size)
+	s.count(b, -statedir.SizeOnDisk(b.size))
 	delete(s.batches, id)
 }
 
 func (s *DiskStore) file(id string) string {
-	return filepath.Join(s.path, id+diskBatchSuffix)
+	return filepath.Join(s.share.Path, id+diskBatchSuffix)
 }
