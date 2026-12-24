@@ -151,3 +151,195 @@ class TestSpendLimitRequeue:
         pending = _live(capped, status=EvalEntryStatus.PENDING)
         assert sorted(e.observation_span_id for e in pending) == sorted(ids[:2])
         assert _live(capped, skipped_reason=SPEND_REASON).count() == 2
+
+
+@pytest.fixture
+def policy_capped(monkeypatch, settings, observation_span, custom_eval_config):
+    """A closed 100% sampling-policy task with four spend-skipped entries whose
+    units are all selected. ClickHouse is stubbed: discovery yields nothing and
+    the point proof maps each requested span to its own unit."""
+    from tracer.models.eval_sampling import EvalSamplingCohort, EvalSamplingMember
+    from tracer.services.eval_tasks.sampling import pending, service
+
+    settings.EVAL_SAMPLING_CLOSED_SETTLE_SECONDS = 0
+    now = timezone.now()
+    task = make_task(project=observation_span.project)
+    task.evals.add(custom_eval_config)
+    task.run_type = "historical"
+    task.sampling_policy = {
+        "version": 1,
+        "sampling_unit": "span",
+        "mode": "closed",
+        "window": {
+            "start": (now - timedelta(days=1)).isoformat(),
+            "end": (now - timedelta(seconds=1)).isoformat(),
+        },
+        "default": {"target_n": 10},
+    }
+    task.save()
+    policy, version = service.task_policy(task, now=now)
+    cohort = EvalSamplingCohort.objects.create(
+        task=task, policy_version=version, policy=policy, frozen_at=now, complete=True
+    )
+    spans = [make_fresh_span(observation_span) for _ in range(4)]
+    for span in spans:
+        make_row(
+            span=span,
+            cfg=custom_eval_config,
+            task=task,
+            status=EvalEntryStatus.SKIPPED,
+            skipped_reason=SPEND_REASON,
+            output_metadata={
+                "_task_selection": {"sampling": {"policy_version": version}}
+            },
+        )
+        EvalSamplingMember.objects.create(
+            cohort=cohort,
+            unit_key=service.unit_key(f"span:{span.id}"),
+            unit_id=f"span:{span.id}",
+            stratum="default",
+            selected=True,
+            inclusion_probability=1.0,
+        )
+    EvalTaskCost.objects.create(
+        task_id=task.id,
+        entry_id=uuid.uuid4(),
+        billable_run_id=uuid.uuid4(),
+        cost=Decimal("1.50"),
+    )
+    _set_limit(task, Decimal("1.00"))
+    monkeypatch.setattr(service, "sampling_clock", lambda: now)
+    monkeypatch.setattr(service, "stream_query", lambda *_: iter(()))
+    proof = {"out": set(), "calls": []}
+
+    def read_current_rows(_task, _policy, _version, ids, _now):
+        proof["calls"].append(list(ids))
+        return {i: f"span:{i}" for i in ids if i not in proof["out"]}
+
+    monkeypatch.setattr(pending, "read_current_rows", read_current_rows)
+    task.proof = proof
+    task.cohort = cohort
+    return task
+
+
+@pytest.mark.django_db
+class TestSpendLimitRequeuePolicy:
+    def test_raised_limit_requeues_cap_skipped_entries(self, policy_capped):
+        _set_limit(policy_capped, Decimal("5.00"))
+        result = reconcile(policy_capped)
+        assert (result.requeued, result.dropped) == (4, 0)
+        assert _live(policy_capped, status=EvalEntryStatus.PENDING).count() == 4
+        assert _live(policy_capped, skipped_reason__isnull=False).count() == 0
+
+    def test_removed_limit_requeues_cap_skipped_entries(self, policy_capped):
+        _set_limit(policy_capped, None)
+        assert reconcile(policy_capped).requeued == 4
+        assert _live(policy_capped, status=EvalEntryStatus.PENDING).count() == 4
+
+    def test_a_new_week_requeues_cap_skipped_entries(self, policy_capped):
+        EvalTaskCost.objects.filter(task_id=policy_capped.id).update(
+            incurred_at=timezone.now() - timedelta(days=8)
+        )
+        assert reconcile(policy_capped).requeued == 4
+
+    def test_limit_still_blocking_keeps_entries_skipped_without_reads(
+        self, policy_capped
+    ):
+        assert reconcile(policy_capped).requeued == 0
+        assert _live(policy_capped, skipped_reason=SPEND_REASON).count() == 4
+        assert policy_capped.proof["calls"] == []
+
+    def test_other_skip_reasons_stay_skipped(self, policy_capped):
+        first = _live(policy_capped).order_by("id").first()
+        _live(policy_capped, id=first.id).update(skipped_reason=OTHER_REASON)
+        _set_limit(policy_capped, None)
+        assert reconcile(policy_capped).requeued == 3
+        kept = _live(policy_capped, status=EvalEntryStatus.SKIPPED)
+        assert [e.skipped_reason for e in kept] == [OTHER_REASON]
+
+    def test_out_of_scope_entry_stays_skipped_and_is_not_read_again(
+        self, policy_capped
+    ):
+        out = _live(policy_capped).order_by("id").first()
+        policy_capped.proof["out"].add(out.observation_span_id)
+        _set_limit(policy_capped, None)
+        result = reconcile(policy_capped)
+        assert (result.requeued, result.dropped) == (3, 0)
+        out_before = EvalLogger.all_objects.get(pk=out.pk)
+        assert out_before.status == EvalEntryStatus.SKIPPED
+        assert out_before.skipped_reason == SPEND_REASON
+        assert not out_before.deleted
+        assert out_before.updated_at == out.updated_at
+
+        policy_capped.proof["calls"].clear()
+        second = reconcile(policy_capped)
+        assert (second.requeued, second.dropped) == (0, 0)
+        read = [i for call in policy_capped.proof["calls"] for i in call]
+        assert out.observation_span_id not in read
+        out_after = EvalLogger.all_objects.get(pk=out.pk)
+        assert out_after.status == EvalEntryStatus.SKIPPED
+        assert not out_after.deleted
+        assert out_after.updated_at == out.updated_at
+
+    def test_a_new_terminal_stamp_proves_a_marked_entry_again(self, policy_capped):
+        out = _live(policy_capped).order_by("id").first()
+        policy_capped.proof["out"].add(out.observation_span_id)
+        _set_limit(policy_capped, None)
+        reconcile(policy_capped)
+        _live(policy_capped, id=out.id).update(
+            updated_at=timezone.now() + timedelta(seconds=1)
+        )
+        policy_capped.proof["out"].clear()
+        assert reconcile(policy_capped).requeued == 1
+        assert _live(policy_capped, id=out.id).get().status == EvalEntryStatus.PENDING
+
+    def test_a_new_policy_version_proves_a_marked_entry_again(self, policy_capped):
+        from tracer.models.eval_sampling import EvalSamplingCohort, EvalSamplingMember
+        from tracer.services.eval_tasks.sampling import service
+
+        out = _live(policy_capped).order_by("id").first()
+        policy_capped.proof["out"].add(out.observation_span_id)
+        _set_limit(policy_capped, None)
+        reconcile(policy_capped)
+        marked = _live(policy_capped, id=out.id).get()
+        assert marked.status == EvalEntryStatus.SKIPPED
+
+        policy_capped.sampling_policy["default"]["target_n"] = 20
+        policy_capped.save(update_fields=["sampling_policy"])
+        policy, version = service.task_policy(
+            policy_capped, now=service.sampling_clock()
+        )
+        assert version != policy_capped.cohort.policy_version
+        cohort = EvalSamplingCohort.objects.create(
+            task=policy_capped,
+            policy_version=version,
+            policy=policy,
+            frozen_at=policy_capped.cohort.frozen_at,
+            complete=True,
+        )
+        EvalSamplingMember.objects.create(
+            cohort=cohort,
+            unit_key=service.unit_key(f"span:{out.observation_span_id}"),
+            unit_id=f"span:{out.observation_span_id}",
+            stratum="default",
+            selected=True,
+            inclusion_probability=1.0,
+        )
+        policy_capped.proof["out"].clear()
+        policy_capped.proof["calls"].clear()
+
+        assert reconcile(policy_capped).requeued == 1
+        read = [i for call in policy_capped.proof["calls"] for i in call]
+        assert out.observation_span_id in read
+        after = _live(policy_capped, id=out.id).get()
+        assert after.status == EvalEntryStatus.PENDING
+        assert after.skipped_reason is None
+
+    def test_proof_is_paged(self, policy_capped, monkeypatch):
+        from tracer.services.eval_tasks.sampling import pending
+
+        monkeypatch.setattr(pending, "BATCH_SIZE", 2)
+        _set_limit(policy_capped, None)
+        assert reconcile(policy_capped).requeued == 4
+        assert policy_capped.proof["calls"]
+        assert all(len(call) <= 2 for call in policy_capped.proof["calls"])
