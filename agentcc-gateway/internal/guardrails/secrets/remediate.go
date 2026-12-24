@@ -138,17 +138,14 @@ func (g *SecretsGuardrail) remediateMessageContent(ctx context.Context, raw json
 		return updated, ms, true
 	}
 
-	var parts []map[string]json.RawMessage
+	var parts []json.RawMessage
 	if err := json.Unmarshal(raw, &parts); err == nil {
+		read, _ := models.TextParts(raw)
 		var all []secretMatch
 		mutated := false
 		for i, part := range parts {
-			var kind string
-			if json.Unmarshal(part["type"], &kind) != nil || kind != "text" {
-				continue
-			}
-			var partText string
-			if json.Unmarshal(part["text"], &partText) != nil || partText == "" {
+			partText := read[i].Text
+			if !read[i].IsText() || partText == "" {
 				continue
 			}
 			ms := g.detectSpans(ctx, partText, rem)
@@ -160,8 +157,8 @@ func (g *SecretsGuardrail) remediateMessageContent(ctx context.Context, raw json
 			if replaced == partText {
 				continue
 			}
-			if updatedText, err := json.Marshal(replaced); err == nil {
-				parts[i]["text"] = updatedText
+			if updated, err := models.SetPartText(part, replaced); err == nil {
+				parts[i] = updated
 				mutated = true
 			}
 		}

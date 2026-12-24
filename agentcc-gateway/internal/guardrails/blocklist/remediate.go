@@ -124,17 +124,14 @@ func (g *BlocklistGuardrail) remediateMessageContent(ctx context.Context, raw js
 		return updated, spans, true
 	}
 
-	var parts []map[string]json.RawMessage
+	var parts []json.RawMessage
 	if err := json.Unmarshal(raw, &parts); err == nil {
+		read, _ := models.TextParts(raw)
 		var all []MatchSpan
 		mutated := false
 		for i, part := range parts {
-			var kind string
-			if json.Unmarshal(part["type"], &kind) != nil || kind != "text" {
-				continue
-			}
-			var partText string
-			if json.Unmarshal(part["text"], &partText) != nil || partText == "" {
+			partText := read[i].Text
+			if !read[i].IsText() || partText == "" {
 				continue
 			}
 			replaced, spans := g.detectAndReplaceText(ctx, partText, rem, matchedIdx)
@@ -144,8 +141,8 @@ func (g *BlocklistGuardrail) remediateMessageContent(ctx context.Context, raw js
 			if len(spans) == 0 || replaced == partText {
 				continue
 			}
-			if updatedText, err := json.Marshal(replaced); err == nil {
-				parts[i]["text"] = updatedText
+			if updated, err := models.SetPartText(part, replaced); err == nil {
+				parts[i] = updated
 				mutated = true
 			}
 		}

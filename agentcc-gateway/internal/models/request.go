@@ -275,7 +275,8 @@ func (r *ChatCompletionRequest) UnmarshalJSON(data []byte) error {
 				var tmp bool
 				err = json.Unmarshal(v, &tmp)
 			}
-			if err == nil {
+			// The messages are sent once, as they were read.
+			if err == nil && !strings.EqualFold(k, "messages") {
 				if r.Extra == nil {
 					r.Extra = make(map[string]json.RawMessage)
 				}
@@ -334,7 +335,13 @@ func decodeMessagesWithWireCheck(raw json.RawMessage) ([]Message, bool, error) {
 				}
 				fpos = skipJSONWS(elem, keyEnd)
 				fpos = skipJSONWS(elem, fpos+1) // skip ':'
-				valEnd := skipJSONValue(elem, fpos)
+				var valEnd int
+				plainParts := true
+				if k == "content" {
+					valEnd, plainParts = contentPartShape.scan(elem, fpos)
+				} else {
+					valEnd = skipJSONValue(elem, fpos)
+				}
 				val := elem[fpos:valEnd]
 
 				var err error
@@ -342,7 +349,11 @@ func decodeMessagesWithWireCheck(raw json.RawMessage) ([]Message, bool, error) {
 				case "role":
 					err = json.Unmarshal(val, &msg.Role)
 				case "content":
-					msg.Content = bytes.Clone(val)
+					if plainParts {
+						msg.Content = bytes.Clone(val)
+					} else {
+						msg.Content = OneKeyPerField(val, contentPartShape)
+					}
 				case "name":
 					err = json.Unmarshal(val, &msg.Name)
 				case "tool_calls":
@@ -395,6 +406,7 @@ func decodeMessagesWithWireCheck(raw json.RawMessage) ([]Message, bool, error) {
 				if err := json.Unmarshal(elem, &msg); err != nil {
 					return nil, false, err
 				}
+				msg.Content = OneKeyPerField(msg.Content, contentPartShape)
 			}
 			if len(msg.Content) > 0 {
 				registerContentCache(msg.Content)

@@ -1,0 +1,65 @@
+package requestview
+
+import "github.com/futureagi/agentcc-gateway/internal/models"
+
+// The fields that a view reads as text, or by which it finds the text, in a
+// body that is sent as the client wrote it.
+var (
+	partShape = &models.KeyShape{Fields: []string{
+		"type", "text", "refusal", "title", "output", "content", "stdout", "stderr", "logs", "lines",
+	}}
+	toolShape = &models.KeyShape{
+		Fields: []string{"type", "name", "description", "server_label", "function"},
+		In:     map[string]*models.KeyShape{"function": {Fields: []string{"name", "description"}}},
+	}
+
+	responsesShape = &models.KeyShape{
+		Fields: []string{"instructions", "input", "prompt", "tools"},
+		In: map[string]*models.KeyShape{
+			"tools": toolShape,
+			"prompt": {
+				Fields: []string{"variables"},
+				In:     map[string]*models.KeyShape{"variables": {Each: partShape}},
+			},
+			"input": {
+				Fields: []string{
+					"type", "role", "name", "content", "output", "outputs", "error", "input", "arguments", "code",
+					"action", "operation", "text", "title", "stdout", "stderr", "logs", "lines",
+				},
+				In: map[string]*models.KeyShape{"content": partShape, "output": partShape, "outputs": partShape},
+			},
+		},
+	}
+
+	threadMessageShape = &models.KeyShape{
+		Fields: []string{"role", "content"},
+		In:     map[string]*models.KeyShape{"content": partShape},
+	}
+	// assistantsShape is every body of the Assistants and Vector Stores APIs:
+	// a field has the same meaning in each body that has it.
+	assistantsShape = &models.KeyShape{
+		Fields: []string{
+			"instructions", "additional_instructions", "messages", "additional_messages", "thread", "tool_outputs",
+			"role", "content", "query", "tools",
+		},
+		In: map[string]*models.KeyShape{
+			"messages":            threadMessageShape,
+			"additional_messages": threadMessageShape,
+			"thread": {
+				Fields: []string{"messages"},
+				In:     map[string]*models.KeyShape{"messages": threadMessageShape},
+			},
+			"tool_outputs": {Fields: []string{"tool_call_id", "output"}},
+			"content":      partShape,
+			"tools":        toolShape,
+		},
+	}
+)
+
+// ResponsesOneKey is body, a Responses API body that is valid JSON, with each
+// field that a view reads written once (models.OneKeyPerField).
+func ResponsesOneKey(body []byte) []byte { return models.OneKeyPerField(body, responsesShape) }
+
+// AssistantsOneKey is ResponsesOneKey for a body of the Assistants or Vector
+// Stores API.
+func AssistantsOneKey(body []byte) []byte { return models.OneKeyPerField(body, assistantsShape) }

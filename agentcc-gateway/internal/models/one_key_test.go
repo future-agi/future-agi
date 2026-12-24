@@ -1,0 +1,108 @@
+package models
+
+import (
+	"encoding/json"
+	"fmt"
+	"math/rand"
+	"strings"
+	"testing"
+)
+
+func TestOneKeyPerField(t *testing.T) {
+	nested := &KeyShape{Fields: []string{"input", "messages"}, In: map[string]*KeyShape{
+		"input": {Fields: []string{"content"}, In: map[string]*KeyShape{"content": contentPartShape}},
+	}}
+	open := &KeyShape{Each: contentPartShape}
+	for _, tc := range []struct {
+		name     string
+		shape    *KeyShape
+		in, want string // want "" = the same bytes
+	}{
+		{"plain", contentPartShape, ` { "type" : "text", "text" : "a", "other": {"Text":1,"text":2} } `, ""},
+		{"escaped once", contentPartShape, `{"te\u0078t":"a"}`, ""},
+		{"no fields", contentPartShape, `{"kind":"a","kind":"b"}`, ""},
+		{"not an object", contentPartShape, `[null,1,"text",[{"Text":"a"}],{}]`, ""},
+		{"empty", contentPartShape, `[ ]`, ""},
+		{"repeated", contentPartShape, `{"type":"text","text":"a","text":"b"}`, `{"type":"text","text":"b"}`},
+		{"repeated, escaped", contentPartShape, `{"text":"a","te\u0078t":"b"}`, `{"text":"b"}`},
+		{"plain spelling first", contentPartShape, `{"text":"a", "n":1, "Text":"b"}`, `{"text":"a","n":1}`},
+		{"plain spelling last", contentPartShape, `{"Text":"b","text":"a"}`, `{"text":"a"}`},
+		{"other spellings only", contentPartShape, `{"TEXT":"a","Text":"b","Type":"text"}`, `{"text":"b","type":"text"}`},
+		{"null last", contentPartShape, `{"text":"a","text":null}`, `{"text":null}`},
+		{"one part of a list", contentPartShape, `[{"text":"a"},{"Text":"b","x":[1, 2]}, 3]`, `[{"text":"a"},{"text":"b","x":[1, 2]},3]`},
+		{"long s", nested, `{"me\u017f\u017fages":[1],"messages":[2]}`, `{"messages":[2]}`},
+		{"in a list", nested, `{"input":[{"content":[{"text":"a","Text":"b"}]}],"n":1}`, `{"input":[{"content":[{"text":"a"}]}],"n":1}`},
+		{"in a dropped member", nested, `{"Input":[{"content":[{"text":"a","Text":"b"}]}],"input":"c"}`, `{"input":"c"}`},
+		{"in every member", open, `{"a":{"Text":"a"},"b":"c"}`, `{"a":{"text":"a"},"b":"c"}`},
+	} {
+		in := []byte(tc.in)
+		got := OneKeyPerField(in, tc.shape)
+		if string(in) != tc.in {
+			t.Errorf("%s: the input was changed in place", tc.name)
+		}
+		if tc.want == "" {
+			if &got[0] != &in[0] || len(got) != len(in) {
+				t.Errorf("%s: got %s, want the same bytes", tc.name, got)
+			}
+		} else if string(got) != tc.want {
+			t.Errorf("%s: got %s, want %s", tc.name, got, tc.want)
+		}
+	}
+}
+
+// Whatever the spellings, a reader that matches keys exactly and one that
+// matches them as encoding/json does read the same value, and it is the one an
+// exact reader found before, if there was one.
+func TestOneKeyPerFieldReadsTheSameEveryWay(t *testing.T) {
+	rng := rand.New(rand.NewSource(1))
+	keys := []string{`"text"`, `"Text"`, `"TEXT"`, `"te\u0078t"`, `"type"`, `"tYpe"`, `"other"`, `"Other"`}
+	for range 20000 {
+		var members []string
+		for i := range rng.Intn(6) {
+			members = append(members, fmt.Sprintf(`%s: "%d"`, keys[rng.Intn(len(keys))], i))
+		}
+		in := []byte("{" + strings.Join(members, " , ") + "}")
+		out := OneKeyPerField(in, contentPartShape)
+		var before, after map[string]string
+		var folded TextPart
+		if json.Unmarshal(in, &before) != nil || json.Unmarshal(out, &after) != nil || json.Unmarshal(out, &folded) != nil {
+			t.Fatalf("%s -> %s: not JSON", in, out)
+		}
+		for name, read := range map[string]string{"text": folded.Text, "type": folded.Type} {
+			if want, ok := before[name]; read != after[name] || ok && read != want {
+				t.Fatalf("%s -> %s: %s reads %q and %q, was %q", in, out, name, after[name], read, want)
+			}
+		}
+		if after["other"] != before["other"] || after["Other"] != before["Other"] {
+			t.Fatalf("%s -> %s: another field changed", in, out)
+		}
+	}
+}
+
+func TestContentText(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{``, ""}, {`null`, ""}, {`""`, ""}, {`"a"`, "a"}, {`7`, ""}, {`[]`, ""},
+		{`[{"type":"text","text":"a"},{"type":"text","text":""},{"type":"text","text":"b"}]`, "a b"},
+		{`[{"type":"image_url","image_url":{"url":"u"}},{"type":"text","text":"a"}]`, "a"},
+		{`[{"type":"other","text":"a"}]`, ""},
+		{`[{"text":"a"},{"type":null,"text":"b"},{"type":5,"text":"c"}]`, "a b c"},
+		{`[{"type":"text","text":5},{"type":"text","text":"a"}]`, "a"},
+		{`[{"type":"text","text":"a"},{"type":"text","text":{"value":"b"}}]`, "a"},
+		{`[{"type":"text","text":"a"},{"type":"text","text":["b"]},null,1,"c",[{"text":"d"}]]`, "a"},
+		{`[{"type":"image_url","text":5},{"type":"text","text":"a"}]`, "a"},
+	} {
+		if got, ok := ContentText(json.RawMessage(tc.in)); got != tc.want || ok != (tc.want != "" || tc.in == `""` || tc.in == `null`) {
+			t.Errorf("%s: got %q %v, want %q", tc.in, got, ok, tc.want)
+		}
+	}
+}
+
+func TestSetPartText(t *testing.T) {
+	got, err := SetPartText(json.RawMessage(`{"type":"text","text":"a","TEXT":"b","cache":{"n":1}}`), "c")
+	if want := `{"cache":{"n":1},"text":"c","type":"text"}`; err != nil || string(got) != want {
+		t.Errorf("got %s %v, want %s", got, err, want)
+	}
+	if _, err := SetPartText(json.RawMessage(`null`), "c"); err == nil {
+		t.Error("null became a part")
+	}
+}

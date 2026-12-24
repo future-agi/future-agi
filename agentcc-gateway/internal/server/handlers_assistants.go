@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -412,6 +413,10 @@ func (h *Handlers) readAssistantsBody(w http.ResponseWriter, r *http.Request) ([
 			Message: fmt.Sprintf("Request body exceeds maximum size of %d bytes", h.maxBodySize),
 		})
 		return nil, false
+	}
+	// A body that is not JSON is refused, or sent, as it came.
+	if json.Valid(body) {
+		body = requestview.AssistantsOneKey(body)
 	}
 	return body, true
 }
