@@ -1732,6 +1732,38 @@ class TestAgentccRequestLogAPI:
         response = auth_client.get("/agentcc/request-logs/")
         assert response.status_code == status.HTTP_200_OK
 
+    def test_list_request_logs_says_what_the_checks_did(
+        self, auth_client, gateway_id, organization, workspace
+    ):
+        """Guardrails > Logs reads why a request matched from the list."""
+        checks = [
+            {
+                "name": "keyword-blocklist",
+                "action": "redact",
+                "outcome": "redacted",
+                "message": "Redacted blocklist matches (2 found)",
+            }
+        ]
+        for request_id, results in (("req-redacted", checks), ("req-old", None)):
+            AgentccRequestLog.objects.create(
+                organization=organization,
+                workspace=workspace,
+                request_id=request_id,
+                model="gpt-4",
+                provider="openai",
+                status_code=200,
+                latency_ms=10,
+                guardrail_triggered=True,
+                guardrail_results=results,
+            )
+        response = auth_client.get("/agentcc/request-logs/?guardrail_triggered=true")
+        assert response.status_code == status.HTTP_200_OK
+        rows = {
+            row["request_id"]: row["guardrail_results"]
+            for row in response.json()["results"]
+        }
+        assert rows == {"req-redacted": checks, "req-old": None}
+
     def test_filter_by_model(self, auth_client, gateway_id, organization, workspace):
         AgentccRequestLog.objects.create(
             organization=organization,

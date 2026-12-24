@@ -165,11 +165,32 @@ describe("Sessions grid: an unnamed session", () => {
     expect(shown(grid)).not.toContain(BLANK_ID);
     expect(shown(grid)).not.toContain(NAMED_ID);
 
+    // Its short reference says the whole id on hover, the button in its label.
     const row = unnamed[0].closest("tr");
+    expect(within(row).getByText("support-…7f3a21")).toHaveAttribute(
+      "title",
+      UNNAMED_ID,
+    );
     await user.click(
-      within(row).getByRole("button", { name: "Copy session reference" }),
+      within(row).getByRole("button", {
+        name: `Copy session reference ${UNNAMED_ID}`,
+      }),
     );
     expect(writeText).toHaveBeenCalledWith(UNNAMED_ID);
+  });
+
+  // Ingestion names a session by its id and stores a batch at one time, so
+  // these two rows differ in nothing but their id.
+  it("tells unnamed sessions apart by the ends of their id", async () => {
+    renderPage();
+    const table = within(await screen.findByTestId("ag-grid"));
+    const rows = (await table.findAllByText("Unnamed session")).map((el) =>
+      within(el.closest("tr")),
+    );
+    expect(rows[0].getByText("support-…7f3a21")).toBeInTheDocument();
+    expect(rows[1].getByText("checkout…55e0d9")).toBeInTheDocument();
+    const named = table.getByText("Refund flow test").closest("tr");
+    expect(shown(named)).not.toContain("…");
   });
 
   it("keeps a named session by its name", async () => {
@@ -194,12 +215,20 @@ describe("Sessions cards at 390 px: an unnamed session", () => {
     expect(shown(named).indexOf("Refund flow test")).toBe(0);
     expect(shown(unnamed).indexOf("Unnamed session")).toBe(0);
     expect(shown(blank).indexOf("Unnamed session")).toBe(0);
+    expect(within(unnamed).getByText("support-…7f3a21")).toHaveAttribute(
+      "title",
+      UNNAMED_ID,
+    );
+    expect(within(blank).getByText("checkout…55e0d9")).toBeInTheDocument();
+    expect(shown(named)).not.toContain("…");
     expect(shown(list)).not.toContain(UNNAMED_ID);
     expect(shown(list)).not.toContain(BLANK_ID);
     expect(shown(list)).not.toContain(NAMED_ID);
 
     await user.click(
-      within(unnamed).getByRole("button", { name: "Copy session reference" }),
+      within(unnamed).getByRole("button", {
+        name: `Copy session reference ${UNNAMED_ID}`,
+      }),
     );
     expect(writeText).toHaveBeenCalledWith(UNNAMED_ID);
     await user.click(
@@ -215,7 +244,7 @@ describe("Sessions cards at 390 px: an unnamed session", () => {
     const list = await screen.findByRole("list", { name: "Sessions" });
     const [, unnamed] = within(list).getAllByRole("listitem");
     await user.click(
-      within(unnamed).getByRole("button", { name: "Copy session reference" }),
+      within(unnamed).getByRole("button", { name: /^Copy session reference/ }),
     );
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
@@ -272,6 +301,7 @@ describe("Close session: named by its name, not its id", () => {
       }),
     ).toBeInTheDocument();
     expect(shown(dialog)).not.toContain(NAMED_ID);
+    expect(within(dialog).queryByText(/Created/)).toBeNull();
     await user.click(
       within(dialog).getByRole("button", { name: "Close session" }),
     );
@@ -292,7 +322,19 @@ describe("Close session: named by its name, not its id", () => {
         name: "Close this unnamed session?",
       }),
     ).toBeInTheDocument();
+    // It says which one, as the row does.
+    expect(
+      within(dialog).getByText(
+        /^support-…7f3a21 · Created Nov 2[34], .* · 3 requests$/,
+      ),
+    ).toBeInTheDocument();
     expect(shown(dialog)).not.toContain(UNNAMED_ID);
+    await user.click(
+      within(dialog).getByRole("button", {
+        name: `Copy session reference ${UNNAMED_ID}`,
+      }),
+    );
+    expect(writeText).toHaveBeenCalledWith(UNNAMED_ID);
     await user.click(
       within(dialog).getByRole("button", { name: "Close session" }),
     );

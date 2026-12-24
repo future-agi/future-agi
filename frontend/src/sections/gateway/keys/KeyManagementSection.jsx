@@ -86,6 +86,7 @@ import {
   effectiveKeyStatus,
   keyCountSummary,
   keyDisplayName,
+  keyOwnerName,
   keyPrefixLabel,
   keyReferenceName,
   liveKeysFirst,
@@ -206,7 +207,7 @@ function accessCell(field, noun, everything) {
 // The owner's name whole: a usual name fits the column on one line, and a
 // longer one wraps onto a second line (TWO_LINE_SX), whole on hover.
 function OwnerCell({ data }) {
-  const owner = String(data?.owner ?? "").trim();
+  const owner = keyOwnerName(data);
   return (
     <Box sx={{ display: "flex", alignItems: "center", height: "100%" }}>
       <Box component="span" title={owner || undefined} sx={TWO_LINE_SX}>
@@ -848,7 +849,7 @@ export default function KeyManagementSection() {
       {
         colId: "owner",
         headerName: "Owner",
-        field: "owner",
+        valueGetter: ({ data }) => keyOwnerName(data),
         valueFormatter: ({ value }) => value || "—",
         cellRenderer: OwnerCell,
         // "Alex Rivera" (65 px in the cell font) and the cell padding; a
@@ -1017,7 +1018,7 @@ export default function KeyManagementSection() {
               >
                 {keyPrefixLabel(key.keyPrefix)}
               </Box>,
-              `Owner: ${key.owner || "—"}`,
+              `Owner: ${keyOwnerName(key) || "—"}`,
               <span key="last-used">
                 Last used{" "}
                 <EventTime value={key.last_used_at} fallback="never" />

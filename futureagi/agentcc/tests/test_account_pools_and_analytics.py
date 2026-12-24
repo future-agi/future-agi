@@ -692,7 +692,7 @@ def test_policy_get_replays_persisted_choice_to_restarted_gateway():
     gw = MagicMock()
     gw.account_pools_request.side_effect = [
         (200, {"strategy": "round_robin", "fallback_to_byok": True}),  # GET
-        (200, {}),  # replayed PUT
+        (200, {}),  # the replay
     ]
     stored = {"fallback_to_byok": False, "allow_shared_codex_subscriptions": True}
     req = factory.get("/agentcc/account-pools/policy")
@@ -701,10 +701,48 @@ def test_policy_get_replays_persisted_choice_to_restarted_gateway():
     assert resp.status_code == 200
     assert resp.data["fallback_to_byok"] is False
     assert resp.data["allow_shared_codex_subscriptions"] is True
-    put_call = gw.account_pools_request.call_args_list[1]
-    assert put_call.args[0] == "PUT"
+    replay = gw.account_pools_request.call_args_list[1]
+    # The gateway routes GET and POST here, no PUT (routes_account_pools.go).
+    assert replay.args == ("POST", "/-/account-pools/policy")
     # The Django-owned flag is never sent to the gateway.
-    assert put_call.kwargs["json_body"] == {"fallback_to_byok": False}
+    assert replay.kwargs["json_body"] == {"fallback_to_byok": False}
+
+
+def test_policy_get_replays_nothing_for_a_row_with_only_the_codex_flag():
+    # What a row saved up to v1.68.0 holds: the gateway refused the forwarded
+    # PUT, so only the flag Django keeps itself was ever stored.
+    gw = MagicMock()
+    gateway_policy = {
+        "strategy": "cache_sticky_balanced",
+        "managed_prompt_caching": True,
+        "soft_balance_cap_pct": 80,
+        "sticky_affinity_ttl_sec": 600,
+        "fallback_to_byok": True,
+    }
+    gw.account_pools_request.return_value = (200, gateway_policy)
+    stored = {"allow_shared_codex_subscriptions": True}
+    req = factory.get("/agentcc/account-pools/policy")
+    with patch.object(persistence, "get_persisted_pool_policy", return_value=stored):
+        resp, _, _ = _call(AccountPoolsPolicyView, req, gw, policy=stored)
+    assert resp.data == {**gateway_policy, **stored}
+    assert gw.account_pools_request.call_count == 1
+
+
+@pytest.mark.parametrize(
+    "choice", [{"strategy": "least_utilized"}, {"fallback_to_byok": False}]
+)
+def test_policy_put_from_the_console_reaches_the_gateway_and_is_saved(choice):
+    gw = MagicMock()
+    answer = {"strategy": "cache_sticky_balanced", "fallback_to_byok": True, **choice}
+    gw.account_pools_request.return_value = (200, answer)
+    req = factory.put("/p", choice, format="json")
+    resp, persist_policy, _ = _call(AccountPoolsPolicyView, req, gw, role="admin")
+    assert resp.status_code == 200
+    assert resp.data == answer
+    call = gw.account_pools_request.call_args
+    assert call.args == ("POST", "/-/account-pools/policy")
+    assert call.kwargs["json_body"] == choice
+    persist_policy.assert_called_once_with("org-1", choice)
 
 
 def test_policy_get_skips_replay_when_gateway_already_matches():
@@ -817,6 +855,27 @@ def test_oauth_start_reports_missing_client_so_ui_can_open_client_form():
     with patch(f"{_VIEWS}.rehydrate_oauth_configs_to_gateway", return_value=0):
         resp, _, _ = _call(AccountPoolsOAuthStartView, req, gw)
     assert resp.data["error"]["code"] == "oauth_client_not_configured"
+
+
+def test_oauth_start_passes_on_what_the_gateway_store_needs():
+    """The 503 of a gateway that cannot write its account store, word for word
+    (accountpool/handlers.go): no rule for sign-in errors may reword it."""
+    error = {
+        "code": "pool_store_unavailable",
+        "message": "This gateway has no writable place to keep connected accounts. "
+        "Set GATEWAY_POOL_STORE_PATH to a file it can write, or connect Redis, "
+        "then restart it.",
+        "type": "account_pool_error",
+    }
+    gw = MagicMock()
+    gw.account_pools_request.return_value = (503, {"error": error})
+    req = factory.post(
+        "/s", {"provider": "anthropic-oauth", "scope": "personal"}, format="json"
+    )
+    resp, _, _ = _call(AccountPoolsOAuthStartView, req, gw)
+
+    assert resp.status_code == 503
+    assert resp.data == {"error": error}
 
 
 def test_oauth_start_replays_persisted_client_config_and_retries_once():

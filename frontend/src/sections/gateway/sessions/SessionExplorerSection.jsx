@@ -23,7 +23,7 @@ import {
 } from "../components/frame";
 import EventTime from "../components/EventTime";
 import CopyReference from "../logs/CopyReference";
-import { EVENT_TIME_CELL_STYLE } from "../utils/eventTime";
+import { EVENT_TIME_CELL_STYLE, formatEventTime } from "../utils/eventTime";
 import SegmentedFilter from "../components/SegmentedFilter";
 import FaIcon from "../providers/ui/FaIcon";
 import { formatMs } from "../logs/logStatus";
@@ -51,6 +51,7 @@ import {
   SESSION_STATUS_HELP,
   UNNAMED_SESSION,
   sessionStatus,
+  shortReference,
 } from "./sessionStatus";
 
 const STATE_KEY = "gateway-sessions";
@@ -110,11 +111,22 @@ const STAYS_CLOSED =
 const CLOSE_CONFIRM_MESSAGE =
   "This is permanent. The session stays closed even if new requests use its id.";
 // The confirm and its snackbars name the session by its name; one without a
-// name reads as "this unnamed session". The id stays behind Copy session
-// reference, never on screen (A6).
+// name reads as "this unnamed session", and the confirm says which one
+// (closeFacts). The id stays behind Copy session reference, never on screen
+// (A6).
 function closeThing(session) {
   const name = ownName(session);
   return name ? `session "${name}"` : "this unnamed session";
+}
+
+// Which unnamed session the confirm closes, as its row shows it.
+function closeFacts(session) {
+  const requests = Number(session.stats?.request_count ?? 0);
+  return [
+    shortReference(session),
+    `Created ${formatEventTime(session.created_at, { showDate: true })}`,
+    `${requests.toLocaleString()} ${requests === 1 ? "request" : "requests"}`,
+  ].join(" · ");
 }
 const CLOSE_ITEM = {
   primary: "Close session",
@@ -277,8 +289,9 @@ export default function SessionExplorerSection() {
     () => [
       {
         // The session's own name; an auto-created one has only its id and
-        // reads "Unnamed session". The id itself is behind Copy session
-        // reference (1122 ruling, A6).
+        // reads "Unnamed session" with the ends of its id, so rows can be
+        // told apart. The id itself is behind Copy session reference (1122
+        // ruling, A6). In a narrow column the words give way first.
         colId: "session",
         headerName: "Session",
         minWidth: 200,
@@ -294,8 +307,18 @@ export default function SessionExplorerSection() {
             <Box sx={{ minWidth: 0, flex: "0 1 auto" }}>
               <Clipped value={value || UNNAMED_SESSION} secondary={!value} />
             </Box>
+            {shortReference(s) && (
+              <Box sx={{ flexShrink: 0 }}>
+                <Clipped value={shortReference(s)} title={s.session_id} />
+              </Box>
+            )}
             <Box sx={{ flexShrink: 0 }}>
-              <CopyReference value={s.session_id} noun="session" compact />
+              <CopyReference
+                value={s.session_id}
+                noun="session"
+                compact
+                sayValue={Boolean(shortReference(s))}
+              />
             </Box>
           </Stack>
         ),
@@ -558,7 +581,26 @@ export default function SessionExplorerSection() {
           setCloseTarget(null);
           close(target);
         }}
-      />
+      >
+        {closeTarget && !ownName(closeTarget) && (
+          <Stack
+            direction="row"
+            alignItems="center"
+            spacing={0.5}
+            sx={{ mt: 1 }}
+          >
+            <Typography typography="s2" title={closeTarget.session_id}>
+              {closeFacts(closeTarget)}
+            </Typography>
+            <CopyReference
+              value={closeTarget.session_id}
+              noun="session"
+              compact
+              sayValue
+            />
+          </Stack>
+        )}
+      </ConfirmDialog>
     </GatewayPageFrame>
   );
 }

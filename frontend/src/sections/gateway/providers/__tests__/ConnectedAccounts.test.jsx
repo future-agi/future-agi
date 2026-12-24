@@ -384,15 +384,23 @@ describe("ConnectedAccountsPage", () => {
       expect(await screen.findByTestId("pool-oauth-client-id-input")).toBeTruthy();
     });
 
-    it("disables balancing select and BYOK & Credits fallback while PUT policy is unavailable on dev", async () => {
+    it("saves the BYOK & Credits fallback, also before the first account is connected", async () => {
       accountsResponse([]);
-      axios.put.mockResolvedValue({ data: {} });
+      axios.put.mockResolvedValue({
+        data: { strategy: "cache_sticky_balanced", fallback_to_byok: false },
+      });
       renderPage();
       const checkbox = await screen.findByTestId("byok-fallback-toggle");
-      expect(checkbox).toBeDisabled();
-      expect(screen.getByTestId("pool-strategy-select")).toBeDisabled();
+      await waitFor(() => expect(checkbox).toBeEnabled());
+      expect(screen.getByTestId("pool-strategy-select")).toBeEnabled();
       fireEvent.click(checkbox);
-      expect(axios.put).not.toHaveBeenCalled();
+      await waitFor(() =>
+        expect(axios.put).toHaveBeenCalledWith(
+          "/agentcc/account-pools/policy",
+          { fallback_to_byok: false },
+          expect.any(Object),
+        ),
+      );
     });
 
     it("saves caps from the limits dialog", async () => {

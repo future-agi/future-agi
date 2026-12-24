@@ -1612,7 +1612,8 @@ action `redact`, as an organization's check, in a key policy and as a rule in
 the config file. What the check matches above its threshold is replaced with
 `[REDACTED:<type>]` in every text of the messages it reads: the content, each
 text part, and the arguments of tool calls, which stay JSON (C36). A private
-key is replaced as a whole. The request goes on only with the rewrite: it is
+key is replaced as a whole, and a `*` at the end of a keyword takes in the rest
+of its line. The request goes on only with the rewrite: it is
 refused before the provider is called, with `fail_open` on or off, when the
 check times out or fails, when the gateway cannot read the request, and when
 the match is where the gateway does not rewrite, such as a tool definition

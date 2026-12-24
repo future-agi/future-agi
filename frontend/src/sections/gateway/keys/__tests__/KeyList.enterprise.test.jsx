@@ -15,6 +15,7 @@ import {
   vi,
 } from "vitest";
 
+import payloads from "../../../../../../futureagi/agentcc/tests/api_key_list_payloads.json";
 import KeyManagementSection from "../KeyManagementSection";
 import { faTestTheme } from "../../__tests__/faTheme";
 import { lastGrid } from "../../providers/__tests__/grid-mock";
@@ -270,5 +271,41 @@ describe("API keys list (enterprise pass)", () => {
     const owner = lastGrid.props.columnDefs.find((c) => c.colId === "owner");
     const full = "dana.lee.platform-team@example.com";
     expect(owner.tooltipValueGetter?.({ value: full })).toBe(full);
+  });
+
+  // The API's own list row (futureagi/agentcc/tests/api_key_list_payloads.json,
+  // checked against the server there), for a key made without an Owner label.
+  describe("a key without an Owner label", () => {
+    beforeEach(async () => {
+      const { normalizeApiKey } = await vi.importActual("../hooks/useApiKeys");
+      const row = { ...payloads.workspace.result[0], owner: "" };
+      state.keys = [normalizeApiKey(row)];
+    });
+
+    it("shows the person it belongs to, in the list and in its details", async () => {
+      const user = userEvent.setup();
+      renderPage();
+      const owner = lastGrid.props.columnDefs.find((c) => c.colId === "owner");
+      expect(owner.valueGetter({ data: state.keys[0] })).toBe("Test User");
+      expect(
+        within(rowFor("gateway-key")).getByText("Test User"),
+      ).toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: /^View details/ }));
+      const drawer = await screen.findByRole("dialog");
+      expect(within(drawer).getByText("Test User")).toBeInTheDocument();
+    });
+
+    it("is found by that person's name", async () => {
+      const user = userEvent.setup();
+      renderPage();
+      const search = screen.getByPlaceholderText(
+        "Search name, owner or key prefix",
+      );
+      await user.type(search, "test us");
+      expect(screen.getByText(/^1 key · /)).toBeInTheDocument();
+      await user.type(search, "x");
+      expect(screen.getByText(/^0 of 1 key · /)).toBeInTheDocument();
+    });
   });
 });

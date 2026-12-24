@@ -13,6 +13,13 @@ const KEEP = {
   config: { blocked_tools: " lookup " },
 };
 
+// The Org config editor hands the section over as stored when nobody touched
+// it: with the empty `checks` a rule's switch leaves, that is no removal.
+it("reads an untouched section with an empty checks map as unchanged", () => {
+  const saved = { checks: {}, rules: [clone(KEEP)] };
+  expect(guardrailsForSave(clone(saved), saved)).toBe(saved);
+});
+
 describe.each(["rules", "checks"])("stored %s array saves", (field) => {
   it.each(["enabled", "config", "confidence_threshold"])(
     "overlays only edited %s on the effective alias entry",

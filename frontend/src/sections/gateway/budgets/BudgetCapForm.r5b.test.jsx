@@ -10,6 +10,7 @@ vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
 
 const TARGET = {
   id: "agents:budget-id-9f3a",
+  mode: "config",
   title: "Agent daily cap",
   limit: 5,
   period: "daily",
@@ -29,6 +30,10 @@ describe("R5b budget cap form: the budget id sits behind Copy reference (A6)", (
       />,
     );
     expect(container.textContent).not.toMatch(/budget-id-9f3a/);
+    // Raising a daily cap does not turn daily caps on, and the form says so.
+    expect(
+      screen.getByText(/this form does not activate admission caps/),
+    ).toBeInTheDocument();
     await userEvent.click(
       screen.getByRole("button", {
         name: "Copy reference for Agent daily cap",

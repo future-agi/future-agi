@@ -1395,6 +1395,25 @@ def test_agent_key_mint_and_revoke(gateway):
     assert console_key.status == AgentccAPIKey.ACTIVE
 
 
+def test_the_key_and_the_virtual_server_name_a_renamed_workspace_as_shown(gateway):
+    org, owner, workspace = _org()
+    _seed(org)
+    ee, _ = _ee(org, owner)
+    Workspace.no_workspace_objects.filter(pk=workspace.pk).update(
+        display_name="Platform team"
+    )
+
+    key_id = _mint(ee, workspace)["agent_key_id"]
+    vs_id = _ensure(ee, workspace, "int_4f2a9c1e7b3d", ["github"], key_id)["result"][
+        "vs_id"
+    ]
+
+    api_key = AgentccAPIKey.no_workspace_objects.get(gateway_key_id=key_id)
+    assert api_key.name == "Omega EE agent key: Platform team"
+    _, entry = _by_id(org)[vs_id]
+    assert entry["description"].endswith("in workspace Platform team.")
+
+
 def test_service_credential_lifecycle(gateway):
     """An Owner or Admin, signed in, issues EE's credential (the secret once),
     rotates it (the old pair stops at once) and revokes it. A member, an API

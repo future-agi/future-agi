@@ -77,12 +77,14 @@ import {
 } from "./hooks/useAccountPools";
 import { canManagePoolAccount, refreshModelsToast } from "./refreshModelsToast";
 
-// Django forwards strategy and fallback_to_byok via PUT /-/account-pools/policy,
-// whereas the gateway routes only GET/POST on dev (405 Method Not Allowed).
-// Codex workspace sharing (allow_shared_codex_subscriptions) is persisted by Django and stays enabled.
-const POOL_POLICY_PUT_AVAILABLE = false;
-const POOL_POLICY_UNAVAILABLE_TOOLTIP =
-  "Unavailable until backend gateway supports PUT /account-pools/policy";
+// Django takes PUT /account-pools/policy and forwards strategy and
+// fallback_to_byok to the gateway as POST /-/account-pools/policy, the method
+// the gateway serves; it saves them only when the gateway took them. Codex
+// workspace sharing (allow_shared_codex_subscriptions) is Django's own.
+// The gateway's list always holds its policy; the saved copy Django answers
+// with while the gateway is away does not, and then nothing can be changed.
+const POOL_POLICY_AWAY_TOOLTIP =
+  "The gateway did not answer, so this setting can't be changed now.";
 
 // Every balancing strategy the gateway serves (accountpool.Strategy).
 const BALANCING_OPTIONS = [
@@ -527,6 +529,7 @@ export default function AccountPoolsPanel({
   const deleteAccount = useDeletePoolAccount();
   const inRouter = useInRouterContext();
   const updatePolicy = useUpdatePoolPolicy();
+  const [savedPolicy, setSavedPolicy] = useState({});
   const refreshOAuth = useRefreshPoolOAuth();
   const refreshModels = useRefreshPoolModels();
   const [oauthNotice, setOauthNotice] = useState(null);
@@ -558,7 +561,11 @@ export default function AccountPoolsPanel({
     [payload],
   );
   const health = payload?.health;
-  const policy = payload?.policy;
+  const policyKnown = Boolean(payload?.policy);
+  const policyTooltip = payload && !policyKnown ? POOL_POLICY_AWAY_TOOLTIP : "";
+  // While the gateway is away: the saved choice as read when the page opened,
+  // with what was saved here since.
+  const policy = payload?.policy ?? { ...sharingPolicy, ...savedPolicy };
   const oauthClientConfigs = payload?.oauth_client_configs;
   const models = modelsQuery.data?.models;
 
@@ -766,7 +773,14 @@ export default function AccountPoolsPanel({
   };
 
   const handlePolicyPatch = (patch, msg) =>
-    run("policy", () => updatePolicy.mutateAsync(patch), msg);
+    run(
+      "policy",
+      async () => {
+        await updatePolicy.mutateAsync(patch);
+        setSavedPolicy((prev) => ({ ...prev, ...patch }));
+      },
+      msg,
+    );
 
   return (
     <Stack spacing={3} data-testid="account-pools-panel">
@@ -838,20 +852,12 @@ export default function AccountPoolsPanel({
               <Typography variant="s3" color="text.secondary" fontWeight={500}>
                 Balancing
               </Typography>
-              <Tooltip
-                title={
-                  POOL_POLICY_PUT_AVAILABLE
-                    ? ""
-                    : POOL_POLICY_UNAVAILABLE_TOOLTIP
-                }
-              >
+              <Tooltip title={policyTooltip}>
                 <Box component="span" sx={{ display: "inline-flex" }}>
                   <Select
                     size="small"
                     value={strategy}
-                    disabled={
-                      !POOL_POLICY_PUT_AVAILABLE || !canEdit || isBusy("policy")
-                    }
+                    disabled={!policyKnown || !canEdit || isBusy("policy")}
                     onChange={(e) => {
                       const next = e.target.value;
                       const match = strategyOptions.find((o) => o.id === next);
@@ -876,11 +882,7 @@ export default function AccountPoolsPanel({
               </Tooltip>
             </Stack>
 
-            <Tooltip
-              title={
-                POOL_POLICY_PUT_AVAILABLE ? "" : POOL_POLICY_UNAVAILABLE_TOOLTIP
-              }
-            >
+            <Tooltip title={policyTooltip}>
               <Box component="span" sx={{ display: "inline-flex" }}>
                 <FormControlLabel
                   sx={{ m: 0 }}
@@ -888,11 +890,7 @@ export default function AccountPoolsPanel({
                     <Switch
                       size="small"
                       checked={Boolean(fallbackToByok)}
-                      disabled={
-                        !POOL_POLICY_PUT_AVAILABLE ||
-                        !canEdit ||
-                        isBusy("policy")
-                      }
+                      disabled={!policyKnown || !canEdit || isBusy("policy")}
                       onChange={(e) =>
                         handlePolicyPatch(
                           { fallback_to_byok: e.target.checked },

@@ -1008,18 +1008,18 @@ func (m *OAuthManager) startDeviceAuthorization(
 		deviceCode = strings.TrimSpace(dResp.DeviceAuthID)
 	}
 	if deviceCode == "" {
-		return nil, fmt.Errorf("%w: empty device_code returned", ErrOAuthExchangeFailed)
+		return nil, fmt.Errorf("%w: empty device_code returned (status %d)", ErrOAuthExchangeFailed, resp.StatusCode)
 	}
 	verificationURI := strings.TrimSpace(dResp.VerificationURI)
 	if verificationURI == "" {
 		verificationURI = strings.TrimSpace(spec.VerificationURI)
 	}
 	if !isSafeOAuthURL(verificationURI) {
-		return nil, fmt.Errorf("%w: unsafe verification_uri returned", ErrOAuthExchangeFailed)
+		return nil, fmt.Errorf("%w: unsafe verification_uri returned (status %d)", ErrOAuthExchangeFailed, resp.StatusCode)
 	}
 	verificationURIComplete := strings.TrimSpace(dResp.VerificationURIComplete)
 	if verificationURIComplete != "" && !isSafeOAuthURL(verificationURIComplete) {
-		return nil, fmt.Errorf("%w: unsafe verification_uri_complete returned", ErrOAuthExchangeFailed)
+		return nil, fmt.Errorf("%w: unsafe verification_uri_complete returned (status %d)", ErrOAuthExchangeFailed, resp.StatusCode)
 	}
 	expiresIn := dResp.ExpiresIn
 	if expiresIn <= 0 {
@@ -1649,7 +1649,7 @@ func (m *OAuthManager) pollDeviceAuthorization(ctx context.Context, caller Calle
 		return nil, CredentialMaterial{}, fmt.Errorf("%w: status %d (%s)", ErrOAuthExchangeFailed, resp.StatusCode, tok.Error)
 	}
 	if strings.TrimSpace(tok.AccessToken) == "" {
-		return nil, CredentialMaterial{}, fmt.Errorf("%w: empty token returned", ErrOAuthExchangeFailed)
+		return nil, CredentialMaterial{}, fmt.Errorf("%w: empty token returned (status %d)", ErrOAuthExchangeFailed, resp.StatusCode)
 	}
 	if !consumedFallback && !m.consumePendingIfPresent(caller, state, now) {
 		return nil, CredentialMaterial{}, ErrInvalidOAuthState
@@ -1785,7 +1785,7 @@ func (m *OAuthManager) exchangeCode(ctx context.Context, p *oauthPendingState, c
 		mat.APIKey = tok.Key
 	}
 	if mat.ActiveSecret() == "" {
-		return CredentialMaterial{}, fmt.Errorf("%w: empty token returned", ErrOAuthExchangeFailed)
+		return CredentialMaterial{}, fmt.Errorf("%w: empty token returned (status %d)", ErrOAuthExchangeFailed, resp.StatusCode)
 	}
 	if tok.ExpiresIn > 0 {
 		exp := m.now().Add(time.Duration(tok.ExpiresIn) * time.Second)

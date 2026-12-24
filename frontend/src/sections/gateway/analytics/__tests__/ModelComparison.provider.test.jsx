@@ -321,6 +321,37 @@ describe("Model comparison: unpriced cost is never free", () => {
   });
 });
 
+// The API divides exact decimals (agentcc/services/analytics.py,
+// _format_priced_avg), so an average arrives with up to 28 digits.
+describe("Model comparison: Cost / request is an average", () => {
+  const LONG = row({
+    model: "gpt-4o-mini",
+    provider: "openai",
+    request_count: 69,
+    total_cost: "0.000335",
+    avg_cost_per_request: "0.000004855072463768115942028985507",
+    unpriced_requests: 0,
+  });
+
+  it("shows three significant digits beside the exact total", () => {
+    mockUseAnalyticsModels.mockReset();
+    mockUseAnalyticsModels.mockReturnValue({
+      isLoading: false,
+      error: null,
+      data: { group_by: "model", models: [LONG] },
+      refetch: vi.fn(),
+    });
+    render(<ModelComparison start="2026-10-01" end="2026-10-22" />);
+    const each = grid.props.columnDefs.find(
+      (c) => c.headerName === "Cost / request",
+    );
+    const value = each.valueGetter({ data: LONG });
+    expect(each.valueFormatter({ value, data: LONG })).toBe("$0.00000486");
+    expect(bodyRows()[0]).toHaveTextContent("$0.000335");
+    expect(bodyRows()[0]).not.toHaveTextContent("0.0000048550");
+  });
+});
+
 // o1-mini read "≥ $0.00" with 20 of 30 requests unpriced.
 describe("Model comparison: a priced part of 0 is unknown", () => {
   const ZERO = row({

@@ -75,13 +75,13 @@ const NotReported = ({ what }) => (
 // What a batch job is, said where the tab opens.
 const BATCH_INTRO =
   "A batch job runs a list of chat completion requests through the gateway in one submission, as your organization. Follow each job here and read or export its results.";
-// When this deployment does not offer batch submission (the gateway read's
-// delegated_batch_available false; submit-batch refuses with 409 then). The
-// read gives no reason, so the sentence names both: the switch is off here,
-// or the gateway runs as a cluster. Submit stays on screen, disabled; an
-// existing job can still be opened and cancelled.
+// The gateway read's delegated_batch_available false (submit-batch refuses
+// with 409 then). The console cannot submit a batch yet, on any deployment
+// and whatever its settings (delegated_availability.py
+// console_batch_submission_available), so the sentence does not blame the
+// deployment. An existing job can still be opened and cancelled.
 const BATCH_SUBMIT_OFF =
-  "Batch submission is off on this deployment, or its gateway runs as a cluster without a shared Redis store (batch jobs need a single gateway replica, or a cluster whose replicas share a Redis store, in this version).";
+  "Batch jobs can't be submitted from the console yet. You can open an existing job by its ID, and an Owner or Admin can cancel it.";
 
 const SAMPLE_REQUEST = {
   model: "gpt-5-mini",
@@ -412,7 +412,7 @@ const BatchJobsView = ({
               title="No batch jobs yet"
               description={
                 !submissionAvailable
-                  ? `No batch jobs submitted in this view. ${BATCH_SUBMIT_OFF.slice(0, -1)}; you can still open a job by its ID.`
+                  ? "No batch jobs in this view. Open an existing job by its ID."
                   : canEdit
                     ? "No batch jobs submitted in this view."
                     : "No batch jobs submitted in this view. An Owner or Admin can submit one."

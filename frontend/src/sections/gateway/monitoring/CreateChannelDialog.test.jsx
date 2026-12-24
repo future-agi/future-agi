@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import CreateChannelDialog from "./CreateChannelDialog";
 
 const mockUpdateMutate = vi.fn();
+const create = vi.hoisted(() => ({ state: {} }));
 
 vi.mock("../providers/hooks/useGatewayConfig", () => ({
   useTestAlertChannel: () => ({ mutate: vi.fn(), isPending: false }),
@@ -19,6 +20,7 @@ vi.mock("../providers/hooks/useGatewayConfig", () => ({
     isPending: false,
     isError: false,
     error: null,
+    ...create.state,
   }),
 }));
 
@@ -36,6 +38,31 @@ async function fillAndSubmit(user, name, url) {
 describe("CreateChannelDialog", () => {
   beforeEach(() => {
     mockUpdateMutate.mockClear();
+    create.state = {};
+  });
+
+  // Create sends the stored channels with the new one behind them, and the
+  // API checks each: the refusal names one by its place in that list.
+  it.each([
+    [
+      "alerting.channels[0].url",
+      'The URL of channel "ops" must be an https URL',
+    ],
+    ["alerting.channels[1].url", "The URL must be an https URL"],
+  ])("says whose address the API refused (%s)", (path, message) => {
+    create.state = {
+      isError: true,
+      error: { statusCode: 400, result: `${path} must be an https URL` },
+    };
+    render(
+      <CreateChannelDialog
+        open
+        onClose={vi.fn()}
+        gatewayId="default"
+        existingChannels={existingChannels}
+      />,
+    );
+    expect(screen.getByRole("alert").textContent).toBe(message);
   });
 
   it("appends to the existing channels array instead of replacing it", async () => {

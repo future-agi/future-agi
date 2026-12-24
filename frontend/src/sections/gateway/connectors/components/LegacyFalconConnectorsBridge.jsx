@@ -68,8 +68,10 @@ function LegacyFalconConnectorsBridgeContent({ canAdd }) {
 
   const count = legacyOnlyConnectors.length;
   // With MCP off, the gateway page below offers no app to connect, so this is
-  // the only place to add the first Chat connector.
-  const mayAddFirst = Boolean(data) && count === 0 && canAdd;
+  // the only place to add the first Chat connector. When the server refused
+  // Chat's list (no licence for Chat), it refuses a new connector as well.
+  const mayAddFirst =
+    Boolean(data) && !data.legacyFailed && count === 0 && canAdd;
   const { data: mcpStatus } = useMCPStatus(mayAddFirst ? GATEWAY_ID : null);
   const offerFirst = mayAddFirst && isMCPRuntimeOff(mcpStatus);
 

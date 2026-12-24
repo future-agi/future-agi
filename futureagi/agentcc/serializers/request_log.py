@@ -214,6 +214,8 @@ class AgentccRequestLogSerializer(RequestFactsSerializer, serializers.ModelSeria
             "session_id",
             "routing_strategy",
             "metadata",
+            # What the checks did and why, for the list of matched requests.
+            "guardrail_results",
             "organization",
             "workspace",
             "created_at",

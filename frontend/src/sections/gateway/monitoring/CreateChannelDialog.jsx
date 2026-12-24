@@ -198,6 +198,7 @@ const CreateChannelDialog = ({
         editing
           ? "The channel could not be saved"
           : "The channel could not be created",
+        { channels: existingChannels, names: [channel?.name, trimmedName] },
       )
     : null;
 

@@ -1,6 +1,6 @@
 import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -305,6 +305,44 @@ describe("LegacyFalconConnectorsBridge on Gateway Connectors destination", () =>
     expect(
       screen.queryByTestId("legacy-falcon-connectors-bridge"),
     ).not.toBeInTheDocument();
+  });
+
+  // The refusal of every /falcon-ai/ address without a licence for Chat
+  // (ee/usage/middleware/ee.py), as src/utils/axios rejects with it.
+  it("offers no first connector when the server refuses Chat's own list", async () => {
+    mockGet.mockImplementation((url) => {
+      if (url === MCP_STATUS) {
+        return Promise.resolve({ data: { result: MCP_OFF } });
+      }
+      if (url === "/falcon-ai/mcp-connectors/") {
+        return Promise.reject({
+          status: false,
+          type: "entitlement_error",
+          code: "ENTITLEMENT_DENIED",
+          detail: "This feature requires an EE license key",
+          message: "This feature requires an EE license key",
+          result: "This feature requires an EE license key",
+          details: { feature: ["falcon_ai"] },
+          upgrade_required: true,
+          statusCode: 402,
+        });
+      }
+      if (url === "/agentcc/connectors/catalog/") {
+        return Promise.resolve({ data: { count: 0, results: [] } });
+      }
+      return Promise.resolve({ data: { result: {} } });
+    });
+
+    renderWithRouter("/dashboard/gateway/connectors");
+
+    await waitFor(() => {
+      expect(mockGet).toHaveBeenCalledWith("/agentcc/org-config/active/");
+    });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(
+      screen.queryByRole("button", { name: "Add a Chat connector" }),
+    ).not.toBeInTheDocument();
+    expect(statusReads()).toHaveLength(0);
   });
 
   it("does not offer a first connector to a member, who may not add one", async () => {

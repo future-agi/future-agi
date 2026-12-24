@@ -117,7 +117,15 @@ const hasUnsupportedAction = (check) =>
   check?.action !== undefined &&
   !checkActionsFor(check.name).includes(check.action);
 
-export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
+// `readOnly`: the policy can be read, not saved (a Viewer; the Policies tab
+// says why).
+export default function PolicyDialog({
+  open,
+  onClose,
+  policy,
+  gatewayId,
+  readOnly = false,
+}) {
   const [form, setForm] = useState(initial);
   const [errors, setErrors] = useState({});
   const [editingCheck, setEditingCheck] = useState(null);
@@ -246,7 +254,7 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
       name: form.name.trim(),
       description: form.description,
       // This tab manages key policies only; org-wide checks are set on the
-      // Overview and Rules tabs.
+      // Rules tab.
       scope: "key",
       mode: form.mode,
       applied_keys: appliedKeys,
@@ -279,7 +287,7 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
         title={policy ? "Edit policy" : "New policy"}
         actionBtnTitle="Save policy"
         onSubmit={save}
-        isValid={!pending}
+        isValid={!pending && !readOnly}
         isLoading={pending}
         modalWidth="640px"
         paperSx={{ maxHeight: "90vh" }}
@@ -342,7 +350,7 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
                 sx={{ display: "block", mt: 0.5 }}
               >
                 This policy applies only to the keys you choose. Org-wide checks
-                are set on the Overview and Rules tabs and apply to every key.
+                are set on the Rules tab and apply to every key.
               </Typography>
             </Box>
             <FormControl error={Boolean(errors.mode)}>
@@ -595,4 +603,5 @@ PolicyDialog.propTypes = {
   onClose: PropTypes.func,
   policy: PropTypes.object,
   gatewayId: PropTypes.string,
+  readOnly: PropTypes.bool,
 };

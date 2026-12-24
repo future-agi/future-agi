@@ -25,6 +25,7 @@ const state = vi.hoisted(() => ({
   config: null,
   orgLevel: 15,
   spend: {},
+  month: null,
 }));
 
 vi.mock("src/contexts/OrganizationContext", () => ({
@@ -54,13 +55,22 @@ vi.mock("../hooks/useBudgetSpend", () => ({
 }));
 vi.mock("../../analytics/hooks/useAnalyticsOverview", () => ({
   useAnalyticsOverview: () => ({
-    data: {
-      total_cost: { value: "0.087701" },
-      total_requests: { value: 603 },
-    },
+    data: state.month,
     isLoading: false,
   }),
 }));
+
+// The overview's cost and requests as the API sends them
+// (agentcc/services/analytics.py, get_overview_kpis).
+const overview = (value, priced, unpriced) => ({
+  total_cost: {
+    value,
+    trend: null,
+    priced_requests: priced,
+    unpriced_requests: unpriced,
+  },
+  total_requests: { value: priced + unpriced, trend: null },
+});
 
 const DEMO_BUDGETS = {
   enabled: true,
@@ -115,6 +125,7 @@ describe("Budgets: the Spent / limit cell", () => {
     };
     state.orgLevel = 15;
     state.spend = { monthly: { total_spend: SPENT } };
+    state.month = overview("0.087701", 603, 0);
   });
 
   it("puts the spent and limit amounts on their own line, with the pair on hover", () => {
@@ -134,4 +145,52 @@ describe("Budgets: the Spent / limit cell", () => {
       within(used).getByRole("progressbar"),
     );
   });
+
+  // $0.087701 over 603 requests: the quotient read "$0.000145441127695".
+  it("rounds the average cost of a request, not the amount spent", () => {
+    renderPage();
+    const average = screen.getByText("Avg cost/request").parentElement;
+    expect(average).toHaveTextContent(/^Avg cost\/request\$0\.000145$/);
+    expect(screen.getByText("Spent").parentElement).toHaveTextContent(
+      /\$0\.087701/,
+    );
+  });
+
+  // A request without a price is unknown, not free, and not part of the average.
+  it.each([
+    ["no request had a price", null, 0, 6, "—", "No price found"],
+    [
+      "some requests had no price",
+      "0.060000",
+      3,
+      3,
+      "≥ $0.02",
+      "3 of 6 requests had no price found, so this average counts only the priced ones.",
+    ],
+    [
+      "the priced requests were free and others had no price",
+      "0.000000",
+      2,
+      4,
+      "—",
+      "No price found for 4 of 6 requests",
+    ],
+    ["every request was free", "0.000000", 6, 0, "$0.00", null],
+    ["there were no requests", "0", 0, 0, "—", null],
+  ])(
+    "reads the average cost when %s",
+    (_, value, priced, unpriced, shown, title) => {
+      state.month = overview(value, priced, unpriced);
+      renderPage();
+      const average = screen.getByText("Avg cost/request").parentElement;
+      expect(average.textContent.replace(/\s/g, " ")).toBe(
+        `Avg cost/request${shown}`,
+      );
+      if (title) {
+        expect(within(average).getByTitle(title)).toBeInTheDocument();
+      } else {
+        expect(average.querySelector("[title]")).toBeNull();
+      }
+    },
+  );
 });

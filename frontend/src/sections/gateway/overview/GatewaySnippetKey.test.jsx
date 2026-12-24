@@ -12,7 +12,10 @@ vi.mock("src/auth/hooks/use-auth-context", () => ({
   useSafeAuthContext: () => ({ user: { id: "user-a" } }),
 }));
 vi.mock("src/contexts/OrganizationContext", () => ({
-  useOrganization: () => ({ currentOrganizationId: state.organization }),
+  useOrganization: () => ({
+    currentOrganizationId: state.organization,
+    orgLevel: state.level,
+  }),
 }));
 vi.mock("src/contexts/WorkspaceContext", () => ({
   useWorkspace: () => ({ currentWorkspaceId: "workspace-a" }),
@@ -32,6 +35,27 @@ describe("Overview inline key", () => {
   beforeEach(() => {
     state.result = { secret: "synthetic-new-key", allowedModels: [], allowedProviders: [] };
     state.organization = "org-a";
+    state.level = 3;
+  });
+
+  it("keeps Create a key off for a Viewer and says why", () => {
+    state.level = 1;
+    render(<GatewaySnippetKey gatewayId="default">{() => null}</GatewaySnippetKey>);
+    expect(screen.getByRole("button", { name: "Create a key" })).toBeDisabled();
+    expect(
+      screen.getByText(
+        /Viewers have read-only access and cannot create gateway keys/,
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it.each([3, 15, null])("offers Create a key at org level %s", (level) => {
+    state.level = level;
+    render(<GatewaySnippetKey gatewayId="default">{() => null}</GatewaySnippetKey>);
+    expect(screen.getByRole("button", { name: "Create a key" })).toBeEnabled();
+    expect(
+      screen.getByText("Create a personal key to fill this snippet."),
+    ).toBeInTheDocument();
   });
 
   it.each([

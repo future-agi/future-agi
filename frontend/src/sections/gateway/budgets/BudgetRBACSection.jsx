@@ -51,6 +51,7 @@ import {
   cleanCost,
   formatCost,
   formatCostUpperBound,
+  roundAverageCost,
 } from "../utils/formatters";
 import { overviewCost, val } from "../utils/analyticsHelpers";
 import useCardLayout from "../components/useCardLayout";
@@ -974,12 +975,19 @@ export default function BudgetRBACSection() {
             label="Avg cost/request"
             value={(() => {
               if (!month) return "—";
-              const reqs = Number(val(month.total_requests) ?? 0);
-              const spent = Number(val(month.total_cost) ?? 0);
-              if (!Number.isFinite(reqs) || reqs <= 0 || !Number.isFinite(spent)) {
-                return "—";
-              }
-              return formatCost(spent / reqs);
+              // Over the requests that had a price, as in Analytics > Models.
+              const cost = overviewCost(month);
+              const priced =
+                Number(cost.requests ?? 0) - (Number(cost.unpriced) || 0);
+              const average =
+                priced > 0 ? Number(cost.value ?? NaN) / priced : null;
+              return (
+                <CostTotal
+                  {...cost}
+                  value={roundAverageCost(average)}
+                  of="average"
+                />
+              );
             })()}
           />
         </Box>

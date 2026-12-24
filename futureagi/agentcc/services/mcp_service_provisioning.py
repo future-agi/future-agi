@@ -785,7 +785,9 @@ def _provision_locked(org, workspace, budget, expires_at, person=None, count_cap
             raise _CapReached(live, cap)
     try:
         api_key, raw_key = auth_bridge.provision_key(
-            name=f"Omega EE agent key: {workspace.name}"[:255],
+            name=f"Omega EE agent key: {workspace.display_name or workspace.name}"[
+                :255
+            ],
             owner=EE_OWNER,
             user=person,
             organization=org,
@@ -1537,7 +1539,7 @@ def _new_entry(req: EnsureRequest, workspace) -> dict:
         "title": f"Omega EE connection {req.connection_id}",
         "description": (
             f"Provisioned by Omega EE for its connection {req.connection_id} "
-            f"in workspace {workspace.name}."
+            f"in workspace {workspace.display_name or workspace.name}."
         ),
         "members": list(req.servers),
         "naming": "prefixed",

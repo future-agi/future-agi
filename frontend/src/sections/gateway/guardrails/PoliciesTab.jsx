@@ -32,8 +32,13 @@ import {
 } from "./hooks/useGuardrailPolicies";
 import PolicyDialog from "./PolicyDialog";
 import { DORMANT_POLICY_LABEL, isDormantPolicy } from "./policyStatus";
+import { GATEWAY_VIEWER_POLICIES_REASON } from "../constants/gatewayAdmin";
+import { useGatewayReadOnly } from "../hooks/useGatewayReadOnly";
 
 export default function PoliciesTab({ gatewayId }) {
+  // The server takes policy changes from a Member and refuses a Viewer, who
+  // can still open a policy to read it.
+  const readOnly = useGatewayReadOnly();
   const {
     data: policies = [],
     isLoading,
@@ -48,8 +53,8 @@ export default function PoliciesTab({ gatewayId }) {
   const [deleting, setDeleting] = useState(null);
   const [menu, setMenu] = useState(null);
   // Only key policies are managed here. Org-wide policies (from the API) are
-  // merged into the org's checks, which the Overview and Rules tabs manage;
-  // saving one from here would replace those checks.
+  // merged into the org's checks, which the Rules tab manages; saving one
+  // from here would replace those checks.
   const visible = useMemo(
     () =>
       policies.filter(
@@ -123,11 +128,21 @@ export default function PoliciesTab({ gatewayId }) {
             size="small"
             startIcon={<Iconify icon="solar:add-linear" width={14} />}
             onClick={() => setCreating(true)}
+            disabled={readOnly}
           >
             New policy
           </Button>
         )}
       </Stack>
+      {readOnly && (
+        <Typography
+          variant="s2"
+          color="text.secondary"
+          sx={{ display: "block", mb: 2 }}
+        >
+          {GATEWAY_VIEWER_POLICIES_REASON}
+        </Typography>
+      )}
       {isError ? (
         <ErrorState title="Could not load policies" onRetry={refetch} />
       ) : isLoading ? (
@@ -137,13 +152,14 @@ export default function PoliciesTab({ gatewayId }) {
           variant="first-run"
           icon="solar:shield-check-linear"
           title="No policies yet"
-          description="Create a policy to monitor or enforce guardrails for chosen API keys. Org-wide checks are set on the Overview and Rules tabs."
+          description="Create a policy to monitor or enforce guardrails for chosen API keys. Org-wide checks are set on the Rules tab."
           action={
             <Button
               variant="contained"
               color="primary"
               size="small"
               onClick={() => setCreating(true)}
+              disabled={readOnly}
             >
               New policy
             </Button>
@@ -197,7 +213,7 @@ export default function PoliciesTab({ gatewayId }) {
                       size="small"
                       aria-label={`Active ${policy.name}`}
                       checked={policy.is_active}
-                      disabled={update.isPending}
+                      disabled={readOnly || update.isPending}
                       onChange={() => toggle(policy)}
                     />
                     {isDormantPolicy(policy) && (
@@ -248,6 +264,7 @@ export default function PoliciesTab({ gatewayId }) {
           Edit
         </MenuItem>
         <MenuItem
+          disabled={readOnly}
           onClick={() => {
             setDeleting(menu.policy);
             setMenu(null);
@@ -280,6 +297,7 @@ export default function PoliciesTab({ gatewayId }) {
         open={creating || Boolean(editing)}
         policy={editing}
         gatewayId={gatewayId}
+        readOnly={readOnly}
         onClose={close}
       />
     </Box>

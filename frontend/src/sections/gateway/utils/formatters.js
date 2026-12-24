@@ -48,6 +48,19 @@ export function formatCostCell(value) {
   return formatExactCost(denoise(value));
 }
 
+/**
+ * An average cost before it is formatted: three significant digits, and never
+ * fewer than cents. A quotient's digits need not end. For averages only: an
+ * amount that was charged is shown exactly.
+ */
+export function roundAverageCost(value) {
+  if (value == null || value === "") return value;
+  const amount = Number(value);
+  if (!Number.isFinite(amount) || amount === 0) return value;
+  const places = 2 - Math.floor(Math.log10(Math.abs(amount)));
+  return amount.toFixed(Math.min(20, Math.max(2, places)));
+}
+
 /** Exact primary text leaves no concealed digits requiring a tooltip. */
 export function costTooltip() {
   return null;

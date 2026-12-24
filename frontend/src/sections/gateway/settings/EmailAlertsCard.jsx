@@ -13,8 +13,11 @@ import { enqueueSnackbar } from "notistack";
 import CustomTooltip from "src/components/tooltip";
 import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
 
+import ConfirmDialog from "../components/ConfirmDialog";
 import EventTime from "../components/EventTime";
 import { GatewayEmptyState, GatewayGrid } from "../components/frame";
+import { GATEWAY_VIEWER_ALERTS_REASON } from "../constants/gatewayAdmin";
+import { useGatewayReadOnly } from "../hooks/useGatewayReadOnly";
 import EmailAlertDialog from "./EmailAlertDialog";
 import { EVENT_OPTIONS } from "./emailAlertEvents";
 import {
@@ -186,11 +189,13 @@ EventsCell.propTypes = { value: PropTypes.array };
 
 // Turns the alert on or off: an alert that is off sends no email.
 function ActiveCell({ data, context }) {
+  const readOnly = useGatewayReadOnly();
   return (
     <Cell>
       <Switch
         size="small"
         checked={data.is_active !== false}
+        disabled={readOnly}
         onChange={() => context.onToggle(data)}
         inputProps={{ "aria-label": `${data.name} active` }}
       />
@@ -202,32 +207,36 @@ ActiveCell.propTypes = { data: PropTypes.object, context: PropTypes.object };
 // Send test delivers one email to the alert's recipients through its stored
 // provider now, without spending its cooldown; Edit and Delete change it.
 function RowActions({ data, context }) {
+  // The card says why; a disabled button takes no tooltip.
+  const readOnly = useGatewayReadOnly();
   return (
     <Stack direction="row" gap={0.5} alignItems="center" sx={{ height: 1 }}>
       <Button
         size="small"
         variant="outlined"
         onClick={() => context.onTest(data)}
-        disabled={context.testing}
+        disabled={readOnly || context.testing}
         aria-label={`Send a test email for ${data.name}`}
         sx={{ whiteSpace: "nowrap" }}
       >
         Send test
       </Button>
-      <Tooltip title="Edit">
+      <Tooltip title={readOnly ? "" : "Edit"}>
         <IconButton
           size="small"
           aria-label={`Edit ${data.name}`}
           onClick={() => context.onEdit(data)}
+          disabled={readOnly}
         >
           <Glyph name="edit" />
         </IconButton>
       </Tooltip>
-      <Tooltip title="Delete">
+      <Tooltip title={readOnly ? "" : "Delete"}>
         <IconButton
           size="small"
           aria-label={`Delete ${data.name}`}
           onClick={() => context.onDelete(data)}
+          disabled={readOnly}
         >
           <Glyph name="delete" />
         </IconButton>
@@ -291,10 +300,16 @@ const COLUMNS = [
 // Email alerts on Gateway settings > General: the gateway sends an alert's
 // events to its recipients through its email provider, at most once per
 // cooldown. Add one, switch it on or off, edit it, send a test or delete it.
+// A Member may do all of it; the server refuses a Viewer.
 export default function EmailAlertsCard() {
+  const readOnly = useGatewayReadOnly();
   const { data: alerts = [], isLoading } = useEmailAlerts();
   const { mutate: updateAlert } = useUpdateEmailAlert();
-  const { mutate: deleteAlert } = useDeleteEmailAlert();
+  const { mutate: deleteAlert, isPending: deleting } = useDeleteEmailAlert();
+  // The alert a row asked to delete, until the person confirms. Its name
+  // stays in the window while that closes.
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleteOpen, setDeleteOpen] = useState(false);
   const { mutate: testAlert, isPending: testing } = useTestEmailAlert();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingAlert, setEditingAlert] = useState(null);
@@ -344,12 +359,18 @@ export default function EmailAlertsCard() {
               color="primary"
               startIcon={<Glyph name="add" />}
               onClick={() => openDialog(null)}
+              disabled={readOnly}
             >
               Add alert
             </Button>
           )
         }
       >
+        {readOnly && (
+          <Typography typography="s2" color="text.secondary" sx={{ mb: 1.5 }}>
+            {GATEWAY_VIEWER_ALERTS_REASON}
+          </Typography>
+        )}
         {noWorker && (
           <Alert
             severity="warning"
@@ -369,8 +390,8 @@ export default function EmailAlertsCard() {
         {!isLoading && alerts.length === 0 && (
           <GatewayEmptyState
             icon="settings"
-            actionLabel="Add alert"
-            onAction={() => openDialog(null)}
+            actionLabel={readOnly ? undefined : "Add alert"}
+            onAction={readOnly ? undefined : () => openDialog(null)}
             title="No email alerts configured"
             description="Set up email alerts to get notified about budget overages, errors, guardrail triggers, and more."
           />
@@ -398,7 +419,10 @@ export default function EmailAlertsCard() {
                     },
                   },
                 ),
-              onDelete: (alert) => deleteAlert(alert.id),
+              onDelete: (alert) => {
+                setDeleteTarget(alert);
+                setDeleteOpen(true);
+              },
             }}
           />
         )}
@@ -408,6 +432,24 @@ export default function EmailAlertsCard() {
         open={dialogOpen}
         onClose={() => setDialogOpen(false)}
         alert={editingAlert}
+      />
+      {/* A refused delete shows the app's error message; the window stays
+          open for another try. */}
+      <ConfirmDialog
+        open={deleteOpen}
+        onClose={() => setDeleteOpen(false)}
+        title="Delete email alert?"
+        message={`${deleteTarget?.name || "This alert"} stops sending emails, and this cannot be undone.`}
+        confirmLabel="Delete alert"
+        isLoading={Boolean(deleting)}
+        onConfirm={() =>
+          deleteAlert(deleteTarget.id, {
+            onSuccess: () => {
+              enqueueSnackbar("Email alert deleted", { variant: "success" });
+              setDeleteOpen(false);
+            },
+          })
+        }
       />
     </>
   );

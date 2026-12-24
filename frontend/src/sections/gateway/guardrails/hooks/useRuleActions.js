@@ -26,6 +26,7 @@ import {
   normalizeGuardrails,
   RULE_TO_CATALOG,
   ruleBodyForSave,
+  sectionHasChecks,
 } from "../catalog/rule-model";
 import { writableOrgConfig } from "../../utils/orgConfig";
 
@@ -115,11 +116,16 @@ export function useRuleActions({ gatewayId, saved, orgConfig = null }) {
   // The whole section, edited as a checks map, saved through update-config.
   const saveSection = useCallback(
     (edit, action) => {
-      const normalized = normalizeGuardrails(saved || {});
+      // A rule's switch leaves an empty `checks` beside the rules. With it, a
+      // draft without the last rule equals the stored section and the removal
+      // would send nothing, so an empty `checks` is left out here.
+      const { checks: _noChecks, ...rulesOnly } = saved || {};
+      const base = sectionHasChecks(saved) ? saved : rulesOnly;
+      const normalized = normalizeGuardrails(base);
       const edited = { ...normalized, checks: edit({ ...normalized.checks }) };
-      const toSave = guardrailsForSave(edited, saved || {});
+      const toSave = guardrailsForSave(edited, base);
       const patch = buildConfigPatch(
-        { guardrails: saved || {} },
+        { guardrails: base },
         { guardrails: toSave },
         ["guardrails"],
       );

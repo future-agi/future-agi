@@ -119,7 +119,12 @@ function CopyRequestButton() {
 // server's cause and next step instead, whatever role the page had loaded:
 // the role may have changed under the page. Plain text, never markup. The
 // request to copy stays, since asking an Owner or Admin is still the step.
-export default function GatewayAdminNotice({ error = null }) {
+//
+// `text` replaces the sentence on a page where a Member changes some things.
+export default function GatewayAdminNotice({
+  error = null,
+  text = GATEWAY_ADMIN_NOTICE,
+}) {
   const { orgLevel } = useOrganization();
   const refusal = gatewayAdminRefusal(error);
   if (
@@ -156,7 +161,7 @@ export default function GatewayAdminNotice({ error = null }) {
         }}
       >
         <Typography component="p" typography="s2" color="text.secondary">
-          {refusal ? refusal.text : GATEWAY_ADMIN_NOTICE}
+          {refusal ? refusal.text : text}
         </Typography>
         <CopyRequestButton />
       </Box>
@@ -166,4 +171,5 @@ export default function GatewayAdminNotice({ error = null }) {
 
 GatewayAdminNotice.propTypes = {
   error: PropTypes.object,
+  text: PropTypes.string,
 };

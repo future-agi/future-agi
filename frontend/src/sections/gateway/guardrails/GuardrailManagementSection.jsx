@@ -180,7 +180,8 @@ const GuardrailManagementSection = () => {
 
   return (
     <GatewayPageFrame
-      adminNotice
+      // A Member changes policies too; that tab tells a Viewer itself.
+      adminNotice={current.id !== "policies"}
       title="Guardrails"
       description="Checks on the requests through this gateway, before the model is called, and on the model's answer."
     >

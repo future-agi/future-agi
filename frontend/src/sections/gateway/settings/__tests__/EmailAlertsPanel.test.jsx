@@ -1,6 +1,6 @@
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, within } from "src/utils/test-utils";
+import { render, screen, waitFor, within } from "src/utils/test-utils";
 import userEvent from "@testing-library/user-event";
 
 import EmailAlertsCard from "../EmailAlertsCard";
@@ -14,6 +14,11 @@ const state = vi.hoisted(() => ({
   update: vi.fn(),
   test: vi.fn(),
   snackbars: [],
+  level: 3,
+}));
+
+vi.mock("src/contexts/OrganizationContext", () => ({
+  useOrganization: () => ({ orgLevel: state.level }),
 }));
 
 vi.mock("../../components/frame", async () => {
@@ -76,6 +81,7 @@ describe("Email alerts on General", () => {
     state.update = vi.fn();
     state.test = vi.fn();
     state.snackbars = [];
+    state.level = 3;
     grid.props = null;
     dialog.props = null;
   });
@@ -197,14 +203,84 @@ describe("Email alerts on General", () => {
     ]);
   });
 
-  it("deletes a saved alert from its row", async () => {
-    const user = userEvent.setup();
+  async function askToDelete(user) {
     render(<EmailAlertsCard />);
     renderActions();
     await user.click(
       screen.getByRole("button", { name: "Delete Errors to on-call" }),
     );
-    expect(state.remove).toHaveBeenCalledWith("a1");
+    return screen.findByRole("dialog", { name: "Delete email alert?" });
+  }
+
+  it("asks before it deletes an alert, and says that it did", async () => {
+    const user = userEvent.setup();
+    state.remove = vi.fn((_id, { onSuccess }) => onSuccess());
+    const ask = await askToDelete(user);
+    expect(state.remove).not.toHaveBeenCalled();
+    expect(ask).toHaveTextContent(
+      "Errors to on-call stops sending emails, and this cannot be undone.",
+    );
+    await user.click(within(ask).getByRole("button", { name: "Delete alert" }));
+    expect(state.remove).toHaveBeenCalledWith("a1", expect.any(Object));
+    expect(state.snackbars).toEqual([
+      { message: "Email alert deleted", variant: "success" },
+    ]);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("keeps the alert when the question is cancelled", async () => {
+    const user = userEvent.setup();
+    const ask = await askToDelete(user);
+    await user.click(within(ask).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(state.remove).not.toHaveBeenCalled();
+  });
+
+  // Every control of the card and its row, by the server's rule
+  // (agentcc/permissions.py IsOrganizationMemberOrAbove).
+  function controls() {
+    render(<EmailAlertsCard />);
+    const add = screen.getByRole("button", { name: "Add alert" });
+    renderActions();
+    const Active = column("Active").cellRenderer;
+    render(<Active data={ALERT} context={grid.props.context} />);
+    return [
+      add,
+      ...[
+        "Send a test email for Errors to on-call",
+        "Edit Errors to on-call",
+        "Delete Errors to on-call",
+      ].map((name) => screen.getByRole("button", { name })),
+      screen.getByRole("checkbox", { name: "Errors to on-call active" }),
+    ];
+  }
+
+  it("is read-only for a Viewer, and says so", () => {
+    state.level = 1;
+    controls().forEach((control) => expect(control).toBeDisabled());
+    expect(
+      screen.getByText(/Viewers have read-only access .* email alerts/),
+    ).toBeInTheDocument();
+  });
+
+  it("offers a Viewer no first alert", () => {
+    state.level = 1;
+    state.alerts = [];
+    render(<EmailAlertsCard />);
+    expect(screen.getByText("No email alerts configured")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add alert" })).toBeNull();
+  });
+
+  it.each([
+    ["a Member", 3],
+    ["an Admin", 8],
+    ["an Owner", 15],
+    ["a person whose role is not loaded", null],
+  ])("keeps every control for %s", (_who, level) => {
+    state.level = level;
+    controls().forEach((control) => expect(control).toBeEnabled());
+    expect(screen.queryByText(/read-only access|Owner or Admin/)).toBeNull();
+    expect(screen.queryByLabelText(/Owner or Admin/)).toBeNull();
   });
 
   it("carries no not-enforced note: the gateway sends these emails", () => {

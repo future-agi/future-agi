@@ -7,9 +7,13 @@ import { useWorkspace } from "src/contexts/WorkspaceContext";
 import CreateKeyDialog from "../keys/CreateKeyDialog";
 import { Secret } from "../keys/OneTimeKeyReveal";
 import { permits } from "../keys/keyRouteAccess";
+import { GATEWAY_VIEWER_KEY_REASON } from "../constants/gatewayAdmin";
+import { useGatewayReadOnly } from "../hooks/useGatewayReadOnly";
 import { NO_RECORDING_CLASS } from "src/sections/omega/code/noRecording";
 
 function Session({ gatewayId, route, children }) {
+  // The server refuses a Viewer's key, as on the Gateway keys page.
+  const readOnly = useGatewayReadOnly();
   const [open, setOpen] = useState(false);
   const [reveal, setReveal] = useState(null);
   const secret = reveal?.secret || "";
@@ -40,11 +44,14 @@ function Session({ gatewayId, route, children }) {
         <Typography typography="s2" color="text.secondary">
           {secret
             ? "This is the only time this secret is shown. Copy your key before leaving or forgetting it."
-            : "Create a personal key to fill this snippet."}
+            : readOnly
+              ? GATEWAY_VIEWER_KEY_REASON
+              : "Create a personal key to fill this snippet."}
         </Typography>
         <Button
           size="small"
           variant="outlined"
+          disabled={readOnly && !secret}
           onClick={() => (secret ? setReveal(null) : setOpen(true))}
         >
           {secret ? "Forget key" : "Create a key"}

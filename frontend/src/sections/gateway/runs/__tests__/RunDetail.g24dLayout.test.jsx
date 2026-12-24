@@ -9,6 +9,7 @@ import { render, screen, within } from "@testing-library/react";
 import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
 
+import { grid } from "../../logs/__tests__/fakeAgGrid";
 import RunDetailSection from "../RunDetailSection";
 import RunCards from "../RunCards";
 
@@ -140,6 +141,27 @@ describe("Run detail on a phone (g24d)", () => {
     renderDetail();
     await screen.findByRole("heading", { name: "Steps" }).catch(() => null);
     expect((await screen.findAllByTestId("ag-grid")).length).toBe(2);
+  });
+
+  // At 1680 px the page is 1460 px wide: two tables of 720 px each cut off
+  // their Cost column.
+  it("puts Steps and Models side by side only where both show every column", async () => {
+    setNarrow(false);
+    mockGet.mockResolvedValue({ data: { count: 2, results: ROWS } });
+    renderDetail();
+    const heading = await screen.findByRole("heading", { name: "Steps" });
+    const layout = heading.parentElement.parentElement;
+    expect(
+      within(layout).getByRole("heading", { name: "Models" }),
+    ).toBeInTheDocument();
+    const needed = grid.props.columnDefs.reduce(
+      (sum, { minWidth }) => sum + minWidth,
+      0,
+    );
+    expect(needed).toBeGreaterThan(720);
+    expect(getComputedStyle(layout).gridTemplateColumns).toBe(
+      `repeat(auto-fit, minmax(min(100%, ${needed}px), 1fr))`,
+    );
   });
 
   it("run cards read the duration the way the table does", () => {

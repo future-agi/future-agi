@@ -44,6 +44,7 @@ import {
   KEY_STATUS,
   effectiveKeyStatus,
   keyDisplayName,
+  keyOwnerName,
   keyPrefixLabel,
   sentenceCase,
 } from "./key-format";
@@ -428,7 +429,9 @@ const KeyDetailDrawer = ({
               <DetailRow label="Key" mono>
                 {keyPrefixLabel(keyData.keyPrefix)}
               </DetailRow>
-              <DetailRow label="Owner">{keyData.owner || "—"}</DetailRow>
+              <DetailRow label="Owner">
+                {keyOwnerName(keyData) || "—"}
+              </DetailRow>
               <DetailRow label="Created">
                 <EventTime value={keyData.created_at} fallback="—" />
               </DetailRow>

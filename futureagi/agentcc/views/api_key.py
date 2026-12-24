@@ -1,6 +1,7 @@
 from collections.abc import Mapping
 
 import structlog
+from django.db.models import Exists, OuterRef
 from django.http import Http404
 from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
@@ -30,6 +31,7 @@ from agentcc.serializers.api_key import (
     AgentccAPIKeySerializer,
     AgentccAPIKeyUpdateSerializer,
     AgentccAPIKeyWithWarningSerializer,
+    key_user_membership,
 )
 from agentcc.services import auth_bridge
 from agentcc.services.api_key_scope import scope_api_keys_for_request
@@ -115,7 +117,11 @@ class AgentccAPIKeyViewSet(
             request,
             no_workspace_read_allowed=self._no_workspace_read_allowed,
         )
-        return qs.select_related("project", "user")
+        return qs.select_related("project", "user").annotate(
+            user_in_organization=Exists(
+                key_user_membership(OuterRef("user_id"), OuterRef("organization_id"))
+            )
+        )
 
     @swagger_auto_schema(responses={200: AgentccAPIKeyListResponseSerializer})
     def list(self, request, *args, **kwargs):

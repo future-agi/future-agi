@@ -288,6 +288,49 @@ describe("useRuleActions", () => {
     ]);
   });
 
+  // A row's switch (toggle-guardrail) stores an empty `checks` map beside the
+  // rules; a section never switched has none, or an empty list.
+  it.each([
+    ["the empty map a switch leaves", { checks: {} }],
+    ["an empty list", { checks: [] }],
+    ["none", {}],
+  ])("removes the last rule beside %s in checks", async (_state, carrier) => {
+    const actions = setup({
+      ...carrier,
+      rules: [RULES.rules[0]],
+      fail_open: false,
+    });
+    await act(() =>
+      actions.current.removeRule({
+        id: "pii-detection",
+        ruleName: "pii-detection",
+        label: "PII detection",
+      }),
+    );
+    expect(post.mock.calls[0][0]).toBe(
+      "/agentcc/gateways/gw-1/update-config/",
+    );
+    expect(post.mock.calls[0][1]).toEqual({ guardrails: { rules: [] } });
+    expect(lastToast()).toEqual([
+      "PII detection removed",
+      { variant: "success" },
+    ]);
+  });
+
+  it("removes one of two rules beside the empty map a switch leaves", async () => {
+    const actions = setup({ ...RULES, checks: {} });
+    await act(() =>
+      actions.current.removeRule({
+        id: "pii-detection",
+        ruleName: "pii-detection",
+        label: "PII detection",
+      }),
+    );
+    expect(post.mock.calls[0][1]).toEqual({
+      guardrails: { rules: [RULES.rules[1]] },
+    });
+  });
+
   // Array-shaped policy-synced checks cannot be removed via DELETE update-guardrail
   // (dev only accepts POST on update-guardrail); removal must happen on Policies.
   it("refuses DELETE update-guardrail for array-shaped policy checks and exposes canRemoveRule=false", async () => {

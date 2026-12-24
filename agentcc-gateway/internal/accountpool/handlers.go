@@ -4,11 +4,24 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
+	"regexp"
 	"strings"
+
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 const maxAccountPoolBodyBytes = 64 << 10 // 64 KiB
+
+// storeUnavailableMessage is shown on the Connected accounts page as it is.
+const storeUnavailableMessage = "This gateway has no writable place to keep connected accounts. " +
+	"Set GATEWAY_POOL_STORE_PATH to a file it can write, or connect Redis, then restart it."
+
+// providerStatusPattern finds the provider's HTTP status in the text of an
+// ErrOAuthExchangeFailed. oauth.go writes it ahead of any word of the provider;
+// a failure without an answer has none.
+var providerStatusPattern = regexp.MustCompile(`status (\d{3})`)
 
 // CallerResolver extracts and verifies the authenticated workspace/user caller from an HTTP request.
 // It MUST fail closed (returning ErrUnauthenticated) whenever the request is unauthenticated.
@@ -497,10 +510,21 @@ func writeMappedError(w http.ResponseWriter, err error) {
 	case errors.Is(err, ErrInvalidInput), errors.Is(err, ErrUnsupportedProvider), errors.Is(err, ErrInvalidOAuthState):
 		writePoolError(w, http.StatusBadRequest, "invalid_request", err.Error())
 	case errors.Is(err, ErrOAuthExchangeFailed):
+		// Its text can hold words of the provider: only the status is for the log.
+		status := "none"
+		if found := providerStatusPattern.FindStringSubmatch(err.Error()); found != nil {
+			status = found[1]
+		}
+		slog.Warn("oauth token exchange failed", "provider_status", status)
 		writePoolError(w, http.StatusBadGateway, "oauth_exchange_failed", "OAuth token exchange failed")
 	case errors.Is(err, ErrNoEligibleAccount):
 		writePoolError(w, http.StatusServiceUnavailable, "no_eligible_account", "No eligible pooled account available")
+	case errors.Is(err, ErrStoreUnavailable):
+		// The cause names a path on the gateway's host: it is for the log only.
+		slog.Error("account pool store write failed", "error", models.RedactSecrets(err.Error()))
+		writePoolError(w, http.StatusServiceUnavailable, "pool_store_unavailable", storeUnavailableMessage)
 	default:
+		slog.Error("account pool request failed", "error", models.RedactSecrets(err.Error()))
 		writePoolError(w, http.StatusInternalServerError, "internal_error", "Internal account pool error")
 	}
 }

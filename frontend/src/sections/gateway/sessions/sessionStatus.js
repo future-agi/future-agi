@@ -33,3 +33,16 @@ export const UNNAMED_SESSION = "Unnamed session";
 export function sessionTitle(session) {
   return ownName(session) || UNNAMED_SESSION;
 }
+
+/**
+ * What tells one unnamed session from the next: the ends of its id
+ * ("support-…7f3a21"), as a key shows the ends of its secret, and only the last
+ * six characters of a short one. The id itself stays behind Copy session
+ * reference (A6), whose label says all of it, as does hovering this: ids that
+ * differ only in the middle read the same here. "" for a session with a name.
+ */
+export function shortReference(session) {
+  const id = String(session?.session_id ?? "");
+  if (!id || ownName(session)) return "";
+  return `${id.length > 16 ? id.slice(0, 8) : ""}…${id.slice(-6)}`;
+}

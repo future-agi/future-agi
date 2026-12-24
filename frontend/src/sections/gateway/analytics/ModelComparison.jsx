@@ -10,7 +10,7 @@ import StackedRowCards from "../components/StackedRowCards";
 import StackedCardsSkeleton from "../components/StackedCardsSkeleton";
 import useCardLayout from "../components/useCardLayout";
 import { formatMs } from "../logs/logStatus";
-import { EMPTY, costTotal } from "../utils/formatters";
+import { EMPTY, costTotal, roundAverageCost } from "../utils/formatters";
 import { providerLabel } from "../utils/providerLabel";
 import { useAnalyticsModels } from "./hooks/useAnalyticsModels";
 import { AnalyticsQueryState } from "./ChartPanel";
@@ -135,7 +135,8 @@ const columnsFor = (isPhone, cacheOff) =>
       flex: 0.8,
       valueGetter: ({ data }) => costOrUnknown(data.avg_cost_per_request, data),
       valueFormatter: ({ data }) =>
-        rowCost(data.avg_cost_per_request, data, "average").text,
+        rowCost(roundAverageCost(data.avg_cost_per_request), data, "average")
+          .text,
       tooltipValueGetter: ({ data }) =>
         rowCost(data.avg_cost_per_request, data, "average").title,
     },

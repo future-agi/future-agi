@@ -11,7 +11,7 @@ from rest_framework.test import APIRequestFactory, force_authenticate
 from accounts.models import User
 from accounts.models.organization_membership import OrganizationMembership
 from agentcc.contracts.gateway_admin import MCPAdminStatus
-from agentcc.models import AgentccMCPApproval, AgentccOrgConfig
+from agentcc.models import AgentccAPIKey, AgentccMCPApproval, AgentccOrgConfig
 from agentcc.models.mcp_oauth import AgentccMCPOAuthClient
 from agentcc.services.gateway_client import GatewayClientError
 from agentcc.services.mcp_approval_summary import NAME_LIMIT, summarize
@@ -254,6 +254,44 @@ def test_a_call_never_shows_another_organizations_approval():
     reference = hashlib.sha256(SEALED_ID.encode()).hexdigest()
     call = _create_call(org, "evt-peer", outcome="denied", approval_id=reference)
     assert _outcomes(org, admin, call) == {"approval_id": reference, "status": None}
+
+
+def test_an_approval_request_names_the_owner_of_its_key_only_within_the_organization():
+    org, admin = _make_org_and_user("live-key")
+    _, stranger = _make_org_and_user("live-stranger")
+    for key_id, person in (("gw-own", admin), ("gw-stranger", stranger)):
+        AgentccAPIKey.objects.create(
+            organization=org,
+            gateway_key_id=key_id,
+            name=key_id,
+            owner="build team",
+            user=person,
+        )
+
+    def record(key_id):
+        now = datetime.now(UTC)
+        return {
+            "approval_id": f"appr-{key_id}",
+            "org_id": str(org.pk),
+            "virtual_server_id": "vs-1",
+            "tool": "gmail/send_email",
+            "args_hash": "a" * 64,
+            "agent_run_id": "run-1",
+            "principal": {"kind": "key", "key_id": key_id},
+            "status": "pending",
+            "requested_at": now.isoformat(),
+            "expires_at": (now + timedelta(minutes=15)).isoformat(),
+        }
+
+    own, other = summarize(org, [record("gw-own"), record("gw-stranger")])
+    assert own["requested_by"] == {
+        "key_name": "gw-own",
+        "key_owner": admin.name or admin.email,
+    }
+    assert other["requested_by"] == {
+        "key_name": "gw-stranger",
+        "key_owner": "build team",
+    }
 
 
 def test_an_approval_request_names_its_mcp_client():

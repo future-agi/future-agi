@@ -250,6 +250,12 @@ const breakdownColumns = (keyHeader) => [
 
 const STEP_COLUMNS = breakdownColumns("Step");
 const MODEL_COLUMNS = breakdownColumns("Model");
+// One table shows every column from this width on. Steps and Models stand side
+// by side only where the page has room for two of them.
+const BREAKDOWN_MIN_WIDTH = STEP_COLUMNS.reduce(
+  (sum, { minWidth }) => sum + minWidth,
+  0,
+);
 
 // Steps and Models: a grid, or below 640px one card per row carrying every
 // column (the grid would scroll sideways inside the page).
@@ -528,7 +534,7 @@ export default function RunDetailSection() {
               display: "grid",
               gap: 2.5,
               alignItems: "start",
-              gridTemplateColumns: { xs: "1fr", xl: "1fr 1fr" },
+              gridTemplateColumns: `repeat(auto-fit, minmax(min(100%, ${BREAKDOWN_MIN_WIDTH}px), 1fr))`,
             }}
           >
             <Box sx={{ minWidth: 0 }}>

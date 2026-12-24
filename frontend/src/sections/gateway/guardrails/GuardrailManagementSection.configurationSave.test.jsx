@@ -3,7 +3,7 @@
 // beside it keeps both, as stored, when only Fail Open changes.
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { screen } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import { renderPage } from "./__tests__/helpers";
@@ -86,5 +86,42 @@ describe("Guardrails > Configuration Save & Activate", () => {
     expect(guardrails.fail_open).toBe(true);
     expect(guardrails.checks).toEqual(POLICY_CHECKS);
     expect(guardrails.rules).toEqual([PARTNER_RULE]);
+  });
+
+  // `checks: {}` is what a rule's switch on the Rules tab stores beside it.
+  it.each([
+    ["with the empty checks a switch leaves", { checks: {} }],
+    ["never switched", {}],
+  ])("removes the last rule, %s", async (_state, carrier) => {
+    const user = userEvent.setup();
+    stored.guardrails = {
+      ...carrier,
+      rules: [
+        {
+          name: "keyword-blocklist",
+          stage: "pre",
+          mode: "sync",
+          action: "block",
+          threshold: 0.8,
+          enabled: true,
+          config: { words: ["internal only"] },
+        },
+      ],
+    };
+    renderPage(<GuardrailManagementSection />);
+
+    await user.click(screen.getByRole("button", { name: /^Remove/ }));
+    await user.click(
+      await screen.findByRole("button", { name: "Remove from draft" }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: /^Remove/ })).toBeNull(),
+    );
+    await user.click(screen.getByRole("button", { name: "Save & Activate" }));
+
+    expect(mutate.mock.calls[0][0].guardrails).toEqual({
+      ...carrier,
+      rules: [],
+    });
   });
 });

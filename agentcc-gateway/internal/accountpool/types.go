@@ -77,6 +77,7 @@ var (
 	ErrOAuthExpiredToken         = errors.New("oauth device code expired")
 	ErrOAuthOnly                 = errors.New("connected accounts only supports OAuth subscriptions; manage API keys on Gateway Providers")
 	ErrDurableStoreRequired      = errors.New("durable account pool store (Redis or GATEWAY_POOL_STORE_PATH) is required in hosted/cloud mode")
+	ErrStoreUnavailable          = errors.New("account pool store file cannot be written")
 )
 
 // Caller identifies the authenticated principal invoking the account pool API or router.

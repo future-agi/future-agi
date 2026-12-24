@@ -252,4 +252,44 @@ describe("CreateChannelDialog edit mode", () => {
       /changes its address or auth settings/,
     );
   });
+
+  // The two paths the API answers with (outbound_settings.py
+  // alerting_settings_error): by place in a list, by name in a map.
+  it.each(["alerting.channels[0].url", "alerting.channels.teams.url"])(
+    "names the address as the form does, not by its place in the settings (%s)",
+    (path) => {
+      edit.state = {
+        isError: true,
+        error: {
+          statusCode: 400,
+          result: `${path} must be an https URL`,
+        },
+      };
+      open();
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        /^The URL must be an https URL$/,
+      );
+    },
+  );
+
+  // A save checks every stored channel that is on, so the refusal can be
+  // about another one than the channel in the form.
+  it.each(["alerting.channels[1].url", "alerting.channels.on.call.url"])(
+    "names the other channel whose address is refused (%s)",
+    (path) => {
+      edit.state = {
+        isError: true,
+        error: { statusCode: 400, result: `${path} could not be resolved` },
+      };
+      open(TEAMS, {
+        existingChannels: [
+          TEAMS,
+          { name: "on.call", type: "webhook", url: "https://gone.example/x" },
+        ],
+      });
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        /^The URL of channel "on\.call" could not be resolved$/,
+      );
+    },
+  );
 });

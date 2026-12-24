@@ -2,6 +2,7 @@ from django.utils import timezone
 from drf_yasg.utils import swagger_serializer_method
 from rest_framework import serializers
 
+from accounts.models.organization_membership import OrganizationMembership
 from agentcc.models import AgentccAPIKey
 from agentcc.services.key_metadata import (
     RESERVED_KEY_METADATA_MESSAGE,
@@ -28,10 +29,33 @@ def _validate_key_expiry(value):
     return value
 
 
+def key_user_membership(user_id, organization_id):
+    """The active membership of a key's person in the key's organization."""
+    return OrganizationMembership.no_workspace_objects.filter(
+        user_id=user_id, organization_id=organization_id, is_active=True
+    )
+
+
 class AgentccAPIKeySerializer(serializers.ModelSerializer):
+    # The name of the person the key belongs to, for reading only. ``owner`` is
+    # a free label the gateway takes as a request's user, so it is not filled in
+    # from here. Someone outside the organization (support, a person who left)
+    # is not named, and no address is shown.
+    user_name = serializers.SerializerMethodField()
     # Whether the secret the last rotation replaced still authenticates. The
     # previous secret's hash is never returned.
     previous_secret_active = serializers.SerializerMethodField()
+
+    def get_user_name(self, instance) -> str:
+        if instance.user_id is None:
+            return ""
+        # The key list reads this for all its keys in one query.
+        in_organization = getattr(instance, "user_in_organization", None)
+        if in_organization is None:
+            in_organization = key_user_membership(
+                instance.user_id, instance.organization_id
+            ).exists()
+        return instance.user.name if in_organization else ""
 
     def get_previous_secret_active(self, instance):
         return instance.status == AgentccAPIKey.ACTIVE and (
@@ -54,6 +78,7 @@ class AgentccAPIKeySerializer(serializers.ModelSerializer):
             "id",
             "project",
             "user",
+            "user_name",
             "gateway_key_id",
             "key_prefix",
             "name",
@@ -95,6 +120,7 @@ class AgentccAPIKeyListItemSerializer(serializers.Serializer):
     id = serializers.UUIDField()
     project = serializers.UUIDField(allow_null=True)
     user = serializers.UUIDField(allow_null=True)
+    user_name = serializers.CharField(allow_blank=True)
     gateway_key_id = serializers.CharField(max_length=255)
     key_prefix = serializers.CharField(max_length=20, allow_blank=True)
     name = serializers.CharField(max_length=255)

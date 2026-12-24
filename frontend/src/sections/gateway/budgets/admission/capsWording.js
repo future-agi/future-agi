@@ -1,6 +1,8 @@
 // What daily admission caps do in this release, in the same words wherever a
-// cap shows. No gateway reports the spend ledger that switching caps on needs,
-// so caps can't be turned on; caps already on stay enforced.
+// cap shows. Switching caps on needs the gateway's spend ledger status. The
+// gateway reports it (/readyz), but the server does not read it yet
+// (cap_ledger_status.py), so caps can't be turned on; caps already on stay
+// enforced.
 export const CAPS_OFF_MESSAGE =
   "Daily caps can't be turned on in this release. Budgets in Gateway > Budgets still limit spend.";
 

@@ -481,10 +481,20 @@ func (s *FileStore) load() error {
 	return nil
 }
 
+// persistLocked saves the store to its file. A failure is an
+// ErrStoreUnavailable: without GATEWAY_POOL_STORE_PATH or Redis the file is in
+// the working directory, which the gateway image's user cannot write.
 func (s *FileStore) persistLocked() error {
 	if s.path == "" {
 		return nil
 	}
+	if err := s.writeFileLocked(); err != nil {
+		return fmt.Errorf("%w: %w", ErrStoreUnavailable, err)
+	}
+	return nil
+}
+
+func (s *FileStore) writeFileLocked() error {
 	dir := filepath.Dir(s.path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("creating store dir: %w", err)

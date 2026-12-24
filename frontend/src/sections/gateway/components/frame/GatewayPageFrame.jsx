@@ -21,7 +21,8 @@ const GatewayAdminNotice = lazy(() => import("../GatewayAdminNotice"));
 // Spacing and type are the Future AGI list pages' own (p: 2, gap 1.5, m2 /
 // s1). Below sm the actions wrap under the title. A config page, whose
 // writes are Owner or Admin only, passes `adminNotice`: a Member or a Viewer
-// then reads why, and who to ask, under the title (GatewayAdminNotice). A
+// then reads why, and who to ask, under the title (GatewayAdminNotice). Where
+// a Member changes some things, `adminNotice` is the sentence to show. A
 // page with a long toolbar before its table can pass `skipLink` ({ label,
 // onActivate }): the page's first Tab stop, hidden until focused, that
 // jumps to the table. Hidden, it is the visually-hidden 1 px box. The sizes
@@ -152,7 +153,9 @@ export default function GatewayPageFrame({
         />
         {adminNotice && (
           <Suspense fallback={null}>
-            <GatewayAdminNotice />
+            <GatewayAdminNotice
+              text={typeof adminNotice === "string" ? adminNotice : undefined}
+            />
           </Suspense>
         )}
       </Box>
@@ -197,5 +200,5 @@ GatewayPageFrame.propTypes = {
     label: PropTypes.string.isRequired,
     onActivate: PropTypes.func.isRequired,
   }),
-  adminNotice: PropTypes.bool,
+  adminNotice: PropTypes.oneOfType([PropTypes.bool, PropTypes.string]),
 };
