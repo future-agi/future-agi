@@ -1188,7 +1188,8 @@ def _topic_read(explanation, metric, event, added, peers, window) -> dict | None
     from tracer.services.why import topic_compare
 
     since, until = window
-    followers = _first_seen(event, _own_lane(explanation, event, added, peers))
+    lane = _own_lane(explanation, event, added, peers)
+    followers = _first_seen(event, lane)
     if followers and event["kind"] != "prompt":
         ran = topic_compare.ran_before(explanation.project, metric, event, since)
         followers = [
@@ -1203,6 +1204,7 @@ def _topic_read(explanation, metric, event, added, peers, window) -> dict | None
         peers,
         after=_held_over(explanation, event, followers),
         followers=followers,
+        successors=_successors(event, lane),
     )
     return read
 
@@ -1269,10 +1271,12 @@ def _project_reads(explanation, metric, module, picked, at, window, added=()):
         later = [span_release(other) or str(other["ref"]) for other in followers]
         if kind == "prompt":
             candidate["peers"] = [peer for peer in peers if peer not in later]
-        elif later:
+        if later:
             candidate["later"] = later
         if replaced := model_lane.replaced(event):
             candidate["replaces"] = replaced
+            if after_it := [str(other["ref"]) for other in _successors(event, lane)]:
+                candidate["successors"] = after_it
         since, until = _compare_window(event, at, start, end)
         try:
             comparisons[event["id"]] = module.compare(

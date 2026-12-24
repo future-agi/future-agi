@@ -181,16 +181,14 @@ def ran_before(project, metric, event: dict, start) -> set[str]:
     return {str(level) for level in rows if level}
 
 
-def later_values(kind: str, followers) -> set[str]:
-    """The values a session holds when it ran a model or a release of
-    ``followers``, the changes first seen after the one compared."""
-    values: set[str] = set()
-    for event in followers:
-        if kind == MODEL:
-            values |= model_values(str(event["ref"]))
-        elif kind == AGENT:
-            values |= release_values(event)
-    return values
+def later_values(project, kind: str, changes: list[dict]) -> set[str]:
+    """The values a session holds when it ran one of ``changes``, changes of
+    the lane ``kind`` that came after the one compared."""
+    if kind == PROMPT and changes:
+        first, *rest = (str(event["ref"]) for event in changes)
+        named = prompt_values(project, first, rest)
+        return named[0] | named[1] if named else set()
+    return {value for event in changes for value in values_of(event)}
 
 
 def side_of(level, got: set, other: set | None, later=frozenset()) -> bool | None:
@@ -305,11 +303,14 @@ def elsewhere(
 
 
 def _cells(
-    project, metric, start, end, kind, got, other, later=frozenset(), took=None
+    project, metric, start, end, kind, got, other, later=frozenset(), ran=None
 ) -> list[dict]:
     """The topic's sessions with a reading, by UTC hour, value of the change's
     lane and value of the other lane, as ``compare.summarise`` reads cells.
-    ``took`` holds the values of the model the change took the place of."""
+    ``ran`` holds the models that tell the change's own lane ran, for a model
+    that took another's place: the two and what came after them, as any other
+    may be another agent's. Without it every value compared and every
+    ``later`` one tells."""
     peer_column = why_compare.dimension_column(other_lane(kind))
     rows = (
         topic_series._facts(project, metric, start, end)
@@ -334,11 +335,12 @@ def _cells(
         n = int(row["sessions"] or 0)
         if not n:
             continue
-        had = side_of(row["level"], got, other, later)
+        level = str(row["level"] or "")
+        had = side_of(level, got, other, later)
         total = float(row["total"] or 0.0) * scale
         hour = utc(row["hour"])
         by_hour = ([int(hour.timestamp())], [n])
-        own = str(row["level"]) in got | took if took else had is not None
+        own = level in ran if ran else had is not None or level in later
         cells.append(
             {
                 **dict.fromkeys(compare.SUMS, 0.0),
@@ -643,7 +645,15 @@ def auto_split(project, metric, before, after, skip=frozenset()) -> dict:
 
 
 def compare_change(
-    project, metric, start, end, event, peers=None, after=None, followers=()
+    project,
+    metric,
+    start,
+    end,
+    event,
+    peers=None,
+    after=None,
+    followers=(),
+    successors=(),
 ) -> dict | None:
     """``compare.compare``'s result for one change inside the topic over
     ``[start, end)``: ``{with, without, effect, p, share, later_share,
@@ -652,11 +662,13 @@ def compare_change(
     its value on each of the same days, which is what a tool change is read
     against. ``peers`` are the other versions of a prompt version's
     template, and ``after`` the stretches of time ``later_share`` is counted
-    over. ``followers`` are the changes of its lane first seen after it: a
-    session on one of theirs is in neither group. None when the change is
-    neither a prompt version (by id), a model nor a named release."""
+    over. ``successors`` are the changes of its lane that came after it, new
+    or gone back to: where only their sessions ran, the change held none.
+    ``followers`` are those of them first seen after it: a session on one of
+    theirs is in neither group. None when the change is neither a prompt
+    version (by id), a model nor a named release."""
     kind = event["kind"]
-    later = later_values(kind, followers)
+    later = later_values(project, kind, followers)
     if kind == PROMPT:
         gone = {str(follower["ref"]) for follower in followers}
         before = [peer for peer in peers or [] if peer not in gone]
@@ -672,9 +684,10 @@ def compare_change(
             return None
     else:
         return None
-    replaced = model_lane.replaced(event) if kind == MODEL else ""
-    took = model_values(replaced) if replaced else None
-    cells = _cells(project, metric, start, end, kind, got, other, later, took)
+    ran: set[str] = set()
+    if kind == MODEL and (replaced := model_lane.replaced(event)):
+        ran = got | model_values(replaced) | later_values(project, kind, successors)
+    cells = _cells(project, metric, start, end, kind, got, other, later, ran)
     dims = [compare.DAY, other_lane(kind)]
     found = compare.summarise(metric, cells, kind, dims, after)
     found["unit"] = topic_series.unit_of(metric)

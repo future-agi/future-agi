@@ -472,9 +472,11 @@ def compare(
 
     ``candidate`` is ``{kind, value}``, plus ``peers`` for a prompt version
     (the other versions of its template), ``replaces`` for a model that took
-    another's place, and ``later``, the models or releases first seen after
-    a candidate of their kind: a trace on one of those is in neither group,
-    as it says nothing of what the candidate changed. Each side's ``value``
+    another's place, with the models that came after it (``successors``), and
+    ``later``, what was first seen after a candidate of its kind: a trace on
+    one of those is in neither group, as it says nothing of what the
+    candidate changed. Where only what came after it ran, the candidate held
+    none of the metric. Each side's ``value``
     is the mean of its items on the same days, ``n`` its traces and ``items``
     the eval rows or spans the value is the mean of. ``effect`` is with minus without
     in the metric's points inside each day, weighted by the with group's
@@ -537,9 +539,10 @@ def compare(
 
 def _held(rows, since: datetime, until: datetime) -> float | None:
     """The with group's items over all the metric's items in the hours from
-    ``since`` up to ``until``. None when neither the change nor what it took
-    the place of (``own_hours``) had an item there: what it held was not read,
-    which is not the same as none."""
+    ``since`` up to ``until``. None when nothing of the change's own lane had
+    an item there (``own_hours``: the change, what it took the place of or
+    what came after it): what it held was not read, which is not the same as
+    none."""
     lo, hi = since.timestamp(), until.timestamp()
 
     def items(row, key) -> float:

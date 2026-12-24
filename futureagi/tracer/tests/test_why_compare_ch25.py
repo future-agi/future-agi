@@ -634,6 +634,55 @@ def test_each_cell_says_how_many_items_each_hour_held(ch_runs):
     }
 
 
+def test_the_hours_of_what_came_after_a_candidate_are_its_own_lanes(ch_runs):
+    """An hour each on what the candidate replaced, on the candidate and on
+    what came after it, when another agent's trace ran too: the last hour is
+    the candidate's lane's as well, but for that other trace. A later model
+    that ran before the candidate too is in the without group."""
+    project = uuid.UUID(int=709)
+    third = uuid.UUID("00000000-0000-4000-8000-0000000000f3")
+    at = [H0 + timedelta(hours=offset) for offset in (-1, 0, 1)]
+    ran = [
+        ("replaced", at[0], OLD, "gpt-4o", "1.8"),
+        ("candidate", at[1], NEW, "gpt-5", "1.9"),
+        ("after", at[2], third, "gpt-5.2", "2.0"),
+        ("job", at[2], None, "gpt-4.1", ""),
+    ]
+    ch_runs.execute(
+        "INSERT INTO spans (project_id, observation_type, start_time, trace_id, id,"
+        " prompt_version_id, model, provider, release) VALUES",
+        [
+            (project, "llm", start, trace, trace, version, model, "openai", release)
+            for trace, start, version, model, release in ran
+        ],
+    )
+    first, second, last = (int(hour.replace(tzinfo=UTC).timestamp()) for hour in at)
+
+    def read(candidate):
+        query = why_compare.compare_query(project, ERROR_RATE, *WINDOW, candidate, [])
+        return {
+            (row["member"], row["had"]): (list(row["own_hours"][0]), row["m_sum"])
+            for row in run(ch_runs, query)
+        }
+
+    later = ["openai/gpt-5.2"]
+    switched = {**GPT_5, "replaces": "openai/gpt-4o", "successors": later}
+    assert read({**switched, "later": later}) == {
+        (1, 1): ([second], 1.0),
+        (1, 0): ([first], 2.0),
+        (0, 0): ([last], 1.0),
+    }
+    assert read(switched) == {(1, 1): ([second], 1.0), (1, 0): ([first, last], 3.0)}
+    alike = {
+        (1, 1): ([second], 1.0),
+        (1, 0): ([first], 1.0),
+        (0, 0): ([last], 2.0),
+    }
+    assert read({**prompt([OLD]), "later": [str(third)]}) == alike
+    release = {"kind": "release", "value": "1.9", "later": ["2.0"]}
+    assert read(release) == alike
+
+
 def test_an_evals_rows_are_counted_by_the_hour_they_were_scored(ch, settings):
     settings.CH25_EVAL_LOGGER_TABLE = "tracer_eval_logger"
     query = why_compare.compare_query(PROJECT, METRIC, *WINDOW, prompt([OLD]), [])
