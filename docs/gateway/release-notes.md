@@ -43,7 +43,9 @@ Limiting) replace parts of C66:
   number is added (at most 1024 for a model the gateway does not know). A
   key's own `rate_limit_tpm` adds no output for such a request. When the
   request finishes, the estimate is replaced by the usage it reports, and a
-  request that failed with no answer counts none.
+  request that failed with no answer counts none. Counting tokens
+  (`/v1/messages/count_tokens`, Gemini `countTokens`) holds and counts no
+  tokens, as before.
 - A request whose estimate alone is larger than a token limit is refused at
   once with 429 `rate_limit_exceeded` (on Anthropic Messages and Gemini,
   that API's own error), metadata `retryable: false` and
@@ -419,14 +421,12 @@ EE-linked contract checking remain release gates.
 
 Shared bearer/API-key grants now carry a push-only `revision`. **Deploy the
 matching gateway and Django/backend-worker versions as one coordinated change,
-not independent rolling upgrades.** Complete the reviewed `prism` migration
-`0063_mcp_credential_grant_revision` (after `0062_mcp_cleanup_receipts`) before
-new Django writers run, after old shared-credential writers have drained.
-Do not overlap the backfill with old-version credential creation or rotation:
-those writers do not assign revisions. It numbers existing shared grants;
-zero is not a valid distributed grant revision. Verify no active shared-static
-row still has revision zero before refreshing configs. This does not enable
-MCP or managed tools.
+not independent rolling upgrades.** Complete the `prism` migration
+`0042_agentcc_mcp_credential` before new Django writers run. It creates the
+credential table with the revision column, so there is no backfill; zero is not
+a valid distributed grant revision. Verify no active shared-static row still has
+revision zero before refreshing configs. This does not enable MCP or managed
+tools.
 
 If the deploy cannot be atomic, upgrade **all gateway replicas first**, then
 immediately Django and its workers, and refresh all active org configs through
@@ -904,6 +904,9 @@ left to migrate, or exits 1 naming each organization, config version, and path
 (never a value). Run `python manage.py agentcc_mcp_migrate_secrets --apply`
 to move remaining inline MCP server secrets into the MCP credential vault (and
 `--remove-kept --apply` when cleaning up any unaccepted/revoked kept values).
+A gateway with Redis refuses a server whose key is still inline with
+`needs_reauth`, as v1.68 did. A server added with a key in the Servers tab's
+dialog keeps that key inline at first, so run `--apply` again after adding one.
 
 **U26. Give the platform the gateway's public URL.** Omega EE's
 scoped agent-key provisioning API hands out each virtual server's address as
@@ -3248,8 +3251,8 @@ as `****`.
   credential, sent only to the URL that server is configured with, and
   answers whether it connected, its MCP version, its tool count and the
   hash of its tool list.
-- A config write that carries an MCP secret is refused (F13), and so is a
-  save that moves a server with a stored credential to another origin
+- A save in the Servers tab's dialog that moves a server with a stored
+  credential to another origin, without the key entered again, is refused
   (C83).
 
 **N15. Virtual servers.** An organization's config can define virtual
@@ -3710,24 +3713,18 @@ stored in clear before this release (U13), and run
 `python manage.py agentcc_mcp_migrate_secrets --apply` to move inline MCP
 secrets into the vault (U25).
 
-**F13. An MCP server secret is never written into an org config.** A config
-write (`POST /agentcc/org-configs/`, update-config, the server actions in
-Connectors & MCP, or activating a version) that would put an MCP server
-credential into the config as a value (`auth.token`, `auth.key`,
-`credential.secret` or a managed-tool secret), a mask included, is refused
-400 `secret_in_config`, naming the path, and nothing is saved. A write that
-changes a credential reference the vault owns is refused 400
-`mcp_credential_vault_owned`. The Servers tab's dialog
-(`update-mcp-server`) and `/agentcc/mcp/credentials/` store the credential
-in the vault (N14); a config with no MCP secret saves. A read-back mask
-(`__encrypted__`, alone or with its fingerprint) sent there as a secret is
-refused 400 too; to keep a stored credential, send no `auth`. Each stored
-credential is bound to the origin of the URL its secret was entered with:
-the push and the probe send it only to its server at that origin, and
-activating a config version that puts its server anywhere else, or that
-names a credential bound to none, is refused 400
-`mcp_credential_origin_changed` with nothing pushed; enter the credential
-again with its server.
+**F13. An MCP server's key can be kept out of the org config.**
+`/agentcc/mcp/credentials/` stores an MCP server's credential in the vault
+(N14), and so does the Servers tab's dialog (`update-mcp-server`) for a
+server that already has one there. A key (`auth.token` or `auth.key`)
+entered for any other server in the dialog, or sent to
+`POST /agentcc/org-configs/` or update-config, is still saved in the config
+until `python manage.py agentcc_mcp_migrate_secrets --apply` moves it into
+the vault (U25). A key read back as a mask keeps the stored one while the
+server's URL stays the same. Each credential in the vault is bound to the
+origin of the URL its secret was entered with: the push and the probe send
+it only to its server at that origin. After activating a config version that
+puts its server anywhere else, enter the credential again with its server.
 
 **F14. Removing an organization's last guardrail policy switches its checks
 off.** Deactivating or deleting the last guardrail policy that held a check

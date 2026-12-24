@@ -480,6 +480,9 @@ export default function AccountPoolsPanel({
   });
   const [clientDialogOpen, setClientDialogOpen] = useState(false);
   const [busyIds, setBusyIds] = useState(() => new Set());
+  // Accounts whose last Refresh failed: their row offers Reconnect while the
+  // token is expired.
+  const [refreshFailedIds, setRefreshFailedIds] = useState(() => new Set());
   const [removeTarget, setRemoveTarget] = useState(null);
   const [limitsFor, setLimitsFor] = useState(null);
   const [limits, setLimits] = useState({
@@ -668,7 +671,19 @@ export default function AccountPoolsPanel({
   const handleRefreshOAuth = (account) =>
     run(
       account.id,
-      () => refreshOAuth.mutateAsync(account.id),
+      async () => {
+        try {
+          await refreshOAuth.mutateAsync(account.id);
+          setRefreshFailedIds((prev) => {
+            const next = new Set(prev);
+            next.delete(account.id);
+            return next;
+          });
+        } catch (err) {
+          setRefreshFailedIds((prev) => new Set(prev).add(account.id));
+          throw err;
+        }
+      },
       `Refreshed OAuth token for ${account.label || account.provider}`,
     );
 
@@ -1107,6 +1122,7 @@ export default function AccountPoolsPanel({
                         mobile
                         account={account}
                         busy={isBusy(account.id)}
+                        refreshFailed={refreshFailedIds.has(account.id)}
                         canMutate={canMutateAccount(account)}
                         canToggleScope={canEdit}
                         onToggleScope={handleToggleScope}
@@ -1137,6 +1153,7 @@ export default function AccountPoolsPanel({
                             key={account.id}
                             account={account}
                             busy={isBusy(account.id)}
+                            refreshFailed={refreshFailedIds.has(account.id)}
                             canMutate={canMutateAccount(account)}
                             canToggleScope={canEdit}
                             onToggleScope={handleToggleScope}

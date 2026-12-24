@@ -5,7 +5,11 @@ import {
   useRef,
   useState,
 } from "react";
-import { UNSAFE_LocationContext, UNSAFE_NavigationContext, useLocation } from "react-router-dom";
+import {
+  UNSAFE_LocationContext,
+  UNSAFE_NavigationContext,
+  useLocation,
+} from "react-router-dom";
 
 // Report only a boolean; draft values never leave their form for navigation.
 export function useReportConnectorDraft(report, dirty) {
@@ -161,7 +165,6 @@ export function useConnectorNavigationGuard(onDiscard) {
     discard,
   };
 }
-
 
 // Generic dirty-form navigation guard for gateway configuration screens
 // (Fallbacks, Auto routing). Safe when rendered outside a Router in unit tests.

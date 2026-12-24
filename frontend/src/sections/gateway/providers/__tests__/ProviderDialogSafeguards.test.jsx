@@ -110,7 +110,9 @@ describe("AddProviderDialog safeguards", () => {
       },
     });
 
-    expect(screen.getByTestId("disabled-provider-collision-alert")).toBeTruthy();
+    expect(
+      screen.getByTestId("disabled-provider-collision-alert"),
+    ).toBeTruthy();
     const saveBtn = screen.getByRole("button", { name: /add provider|save/i });
     expect(saveBtn.disabled).toBe(true);
   });

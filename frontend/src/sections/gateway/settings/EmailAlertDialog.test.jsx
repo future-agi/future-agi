@@ -295,6 +295,124 @@ describe("EmailAlertDialog", () => {
     await vi.waitFor(() => expect(update).toBeDisabled());
   });
 
+  const namedAlert = (fields) => ({
+    id: "alert-4",
+    name: "Named sender",
+    recipients: ["Ops <ops@example.com>"],
+    events: ["error.occurred"],
+    provider: "resend",
+    provider_config: {
+      api_key: "****",
+      from_email: "Acme Alerts <alerts@acme.example>",
+    },
+    cooldown_minutes: 5,
+    is_active: true,
+    ...fields,
+  });
+
+  it.each([
+    ["resend", { api_key: "****" }],
+    ["smtp", { host: "smtp.example.com", port: 587 }],
+  ])("edits a %s alert whose addresses carry a name", async (provider, cfg) => {
+    const user = userEvent.setup();
+    render(
+      <EmailAlertDialog
+        open
+        onClose={vi.fn()}
+        alert={namedAlert({
+          provider,
+          provider_config: {
+            ...cfg,
+            from_email: '"Acme, Inc." <alerts@acme.example>',
+          },
+        })}
+      />,
+    );
+    const update = screen.getByRole("button", { name: "Update" });
+    await vi.waitFor(() => expect(update).toBeEnabled());
+    await user.click(update);
+
+    // Sent as saved: the name is part of the email's From line.
+    expect(mockUpdateMutate.mock.calls[0][0]).toMatchObject({
+      recipients: ["Ops <ops@example.com>"],
+      provider_config: { from_email: '"Acme, Inc." <alerts@acme.example>' },
+    });
+  });
+
+  it.each([
+    "a@example.com, Bob <b@example.com>",
+    "Acme, Inc. <a@example.com>",
+    "Acme <not an address>",
+    "Acme <a@example.com",
+  ])("refuses %s as a sender", async (from_email) => {
+    render(
+      <EmailAlertDialog
+        open
+        onClose={vi.fn()}
+        alert={namedAlert({ provider_config: { api_key: "****", from_email } })}
+      />,
+    );
+    expect(
+      await screen.findByText("Enter a valid email address."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Update" })).toBeDisabled();
+  });
+
+  it("takes only plain addresses for SendGrid, and says so after a switch", async () => {
+    const user = userEvent.setup();
+    render(<EmailAlertDialog open onClose={vi.fn()} alert={namedAlert()} />);
+    const update = screen.getByRole("button", { name: "Update" });
+    await vi.waitFor(() => expect(update).toBeEnabled());
+
+    await user.click(screen.getByLabelText(/Email provider/));
+    await user.click(screen.getByRole("option", { name: "SendGrid" }));
+    await user.type(screen.getByLabelText(/API Key/), "sg.new");
+
+    expect(
+      await screen.findByText("Enter a valid email address."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Not a valid email: Ops <ops@example.com>"),
+    ).toBeInTheDocument();
+    expect(update).toBeDisabled();
+  });
+
+  it("checks the addresses of a new alert again when the provider changes", async () => {
+    const user = userEvent.setup();
+    render(<EmailAlertDialog open onClose={vi.fn()} />);
+    const choose = async (provider) => {
+      await user.click(screen.getByLabelText(/Email provider/));
+      await user.click(screen.getByRole("option", { name: provider }));
+      await user.click(screen.getByLabelText(/Alert name/));
+    };
+    const badRecipient = "Not a valid email: Ops <ops@example.com>";
+
+    // SendGrid, the default, takes only plain addresses.
+    await user.type(
+      screen.getByLabelText(/Recipients/),
+      "Ops <ops@example.com>{Enter}",
+    );
+    await user.tab();
+    expect(await screen.findByText(badRecipient)).toBeInTheDocument();
+
+    await choose("Resend");
+    await vi.waitFor(() =>
+      expect(screen.queryByText(badRecipient)).not.toBeInTheDocument(),
+    );
+    // Not visited yet, so nothing is asked for.
+    expect(screen.queryByText("Enter the from email.")).not.toBeInTheDocument();
+
+    await user.type(
+      screen.getByLabelText(/From email/),
+      "Acme <alerts@acme.example>",
+    );
+    await choose("SendGrid");
+    expect(
+      await screen.findByText("Enter a valid email address."),
+    ).toBeInTheDocument();
+    expect(screen.getByText(badRecipient)).toBeInTheDocument();
+  });
+
   it("shows what a saved alert is missing as soon as it opens", async () => {
     render(
       <EmailAlertDialog

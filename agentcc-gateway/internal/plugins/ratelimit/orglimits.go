@@ -200,9 +200,9 @@ func (h *requestHold) finalize(rc *models.RequestContext, fromPostPlugin bool) {
 
 // shouldRefundEstimate reports whether a pre-request TPM reservation with no
 // recorded actual usage should be refunded. Any counted request without an
-// upstream response refunds unless it completed cleanly on a non-response
-// native pass-through endpoint (genai_embed, anthropic_count_tokens,
-// genai_count_tokens) with no errors or timeout.
+// upstream response refunds unless it completed cleanly on the non-response
+// native pass-through endpoint that uses tokens (genai_embed) with no errors
+// or timeout. A token count reserves nothing (estimateTokens).
 func shouldRefundEstimate(rc *models.RequestContext, fromPostPlugin bool) bool {
 	if rc == nil {
 		return true
@@ -214,7 +214,7 @@ func shouldRefundEstimate(rc *models.RequestContext, fromPostPlugin bool) bool {
 		return true
 	}
 	switch rc.EndpointType {
-	case "genai_embed", "anthropic_count_tokens", "genai_count_tokens":
+	case "genai_embed":
 		if rc.Metadata != nil {
 			if code, err := strconv.Atoi(rc.Metadata[models.ResponseStatusMetadataKey]); err == nil && code >= 400 {
 				return true
@@ -943,6 +943,12 @@ func (p *Plugin) getModelDB() *modeldb.ModelDB {
 // reserved for output, so a request without max_tokens holds its prompt only.
 func (p *Plugin) estimateTokens(ctx context.Context, rc *models.RequestContext, orgRL *tenant.RateLimitConfig) int64 {
 	if rc == nil {
+		return 0
+	}
+	// Counting tokens uses none, whatever the prompt's size. A count is still a
+	// request, and is refused once the minute's tokens are spent.
+	switch rc.EndpointType {
+	case "anthropic_count_tokens", "genai_count_tokens":
 		return 0
 	}
 	switch {

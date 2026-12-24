@@ -738,6 +738,68 @@ def test_shipped_bundle_serves_rest_apps_with_tenant_urls_when_runtime_set(
 
 @pytest.mark.unit
 @pytest.mark.parametrize(
+    "app_id",
+    [
+        "activecampaign",
+        "adyen",
+        "auth0",
+        "brave-search",
+        "clockify",
+        "confluence",
+        "discord",
+        "elasticsearch",
+        "ghost-cms",
+        "jira",
+        "line",
+        "mailgun",
+        "mailjet",
+        "metabase",
+        "okta",
+        "openai",
+        "printify",
+        "sendgrid",
+        "serper",
+        "shipengine",
+        "shopify",
+        "twilio",
+        "woocommerce",
+    ],
+)
+def test_shipped_bundle_holds_rest_apps_when_no_runtime_is_set(monkeypatch, app_id):
+    """deploy/env-reference.toml: without AGENTCC_CONNECTORS_RUNTIME_URL the
+    catalog shows these apps as not available, with no other setting."""
+    for name in (
+        "AGENTCC_CONNECTOR_CATALOG_PATH",
+        "AGENTCC_CONNECTORS_RUNTIME_URL",
+        "AGENTCC_REST_CONNECTORS_RUNTIME_URL",
+        "AGENTCC_REST_RUNTIME_CONFIGURED",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(catalog_views, "_CACHED_KEY", None)
+    monkeypatch.setattr(catalog_views, "_CACHED_BUNDLE", None)
+
+    org = SimpleNamespace(id="org-shipped-no-runtime")
+    with patch(
+        "agentcc.views.connector_catalog._connected_app_ids", return_value=set()
+    ):
+        detail = ConnectorCatalogAppView.as_view()(
+            _make_request(f"/agentcc/connectors/catalog/{app_id}/", org=org),
+            app_id=app_id,
+        )
+        listed = ConnectorCatalogListView.as_view()(
+            _make_request(f"/agentcc/connectors/catalog/?q={app_id}&limit=200", org=org)
+        )
+    assert detail.status_code == 200
+    assert listed.status_code == 200
+    by_id = {app["id"]: app for app in listed.data["results"]}
+    for app in (detail.data["result"], by_id[app_id]):
+        assert app["status"] == "coming_soon"
+        assert app["unavailable_reason"] == REST_RUNTIME_NOT_CONFIGURED_REASON
+        assert app["default_provider"] is None
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
     "sunset_app_id",
     [
         "akeneo",

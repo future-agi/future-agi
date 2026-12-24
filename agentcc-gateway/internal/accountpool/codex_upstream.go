@@ -57,25 +57,21 @@ type CodexReasoningConfig struct {
 // CodexResponsesRequest is the request payload sent to chatgpt.com/backend-api/codex/responses.
 //
 // Chat Completions features the ChatGPT Codex backend does not accept
-// (temperature, audio input and output, file parts, unknown response formats)
-// have no field here: TranslateChatToCodexResponses leaves them out and still
-// sends the call. Many SDKs set a temperature on every request.
+// (temperature, an output token limit, audio input and output, file parts,
+// unknown response formats) have no field here: TranslateChatToCodexResponses
+// leaves them out and still sends the call. Many SDKs set a temperature on
+// every request, and the Messages API requires max_tokens.
 type CodexResponsesRequest struct {
-	Model           string                `json:"model"`
-	Instructions    string                `json:"instructions"`
-	Input           []map[string]any      `json:"input"`
-	Tools           []map[string]any      `json:"tools,omitempty"`
-	ToolChoice      json.RawMessage       `json:"tool_choice,omitempty"`
-	MaxOutputTokens *int                  `json:"max_output_tokens,omitempty"`
-	Text            *CodexTextConfig      `json:"text,omitempty"`
-	Reasoning       *CodexReasoningConfig `json:"reasoning,omitempty"`
-	Store           bool                  `json:"store"`
-	Stream          bool                  `json:"stream"`
+	Model        string                `json:"model"`
+	Instructions string                `json:"instructions"`
+	Input        []map[string]any      `json:"input"`
+	Tools        []map[string]any      `json:"tools,omitempty"`
+	ToolChoice   json.RawMessage       `json:"tool_choice,omitempty"`
+	Text         *CodexTextConfig      `json:"text,omitempty"`
+	Reasoning    *CodexReasoningConfig `json:"reasoning,omitempty"`
+	Store        bool                  `json:"store"`
+	Stream       bool                  `json:"stream"`
 }
-
-// codexMinOutputTokens is the smallest max_output_tokens the ChatGPT Codex
-// backend accepts; smaller limits are raised to it rather than refused.
-const codexMinOutputTokens = 16
 
 // CodexUpstreamProvider implements providers.Provider for OpenAI Codex OAuth accounts,
 // translating standard OpenAI Chat Completions requests/responses/SSE streams to and from
@@ -247,19 +243,6 @@ func TranslateChatToCodexResponses(req *models.ChatCompletionRequest) (CodexResp
 		tools = append(tools, entry)
 	}
 
-	var maxOut *int
-	if req.MaxCompletionTokens != nil && *req.MaxCompletionTokens > 0 {
-		v := *req.MaxCompletionTokens
-		maxOut = &v
-	} else if req.MaxTokens != nil && *req.MaxTokens > 0 {
-		v := *req.MaxTokens
-		maxOut = &v
-	}
-	if maxOut != nil && *maxOut < codexMinOutputTokens {
-		v := codexMinOutputTokens
-		maxOut = &v
-	}
-
 	var textCfg *CodexTextConfig
 	if req.ResponseFormat != nil && strings.TrimSpace(req.ResponseFormat.Type) != "" {
 		fmtCfg, err := translateResponseFormatToCodex(req.ResponseFormat)
@@ -277,16 +260,15 @@ func TranslateChatToCodexResponses(req *models.ChatCompletionRequest) (CodexResp
 	}
 
 	return CodexResponsesRequest{
-		Model:           model,
-		Instructions:    instructions,
-		Input:           input,
-		Tools:           tools,
-		ToolChoice:      req.ToolChoice,
-		MaxOutputTokens: maxOut,
-		Text:            textCfg,
-		Reasoning:       reasoningCfg,
-		Store:           false,
-		Stream:          true,
+		Model:        model,
+		Instructions: instructions,
+		Input:        input,
+		Tools:        tools,
+		ToolChoice:   req.ToolChoice,
+		Text:         textCfg,
+		Reasoning:    reasoningCfg,
+		Store:        false,
+		Stream:       true,
 	}, nil
 }
 

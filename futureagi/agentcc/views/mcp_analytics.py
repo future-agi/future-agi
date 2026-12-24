@@ -462,13 +462,21 @@ def _annotate_analytics_fields(qs, personal_server_ids: set[str]):
         ),
     )
 
+    # The gateway sends the guardrail lists with every call, and leaves them
+    # empty also when it blocked the call: denied_by names what refused it. So
+    # an object with an empty "blocked" says nothing.
     guardrail_flagged_q = (
         Q(_gr_action__in=_GUARDRAIL_BLOCK_ACTIONS)
         | (
             Q(guardrail__has_key="blocked")
-            & ~Q(_gr_blocked_text__in=("", "false", "0"))
+            & ~Q(_gr_blocked_text__in=("", "false", "0", "[]"))
         )
-        | (Q(_outcome="denied") & Q(guardrail__isnull=False) & ~Q(guardrail={}))
+        | (
+            Q(_outcome="denied")
+            & Q(guardrail__isnull=False)
+            & ~Q(guardrail={})
+            & ~Q(guardrail__has_key="blocked")
+        )
     )
     is_block_q = (
         Q(_denied_by__in=_GUARDRAIL_DENIED_BY)
@@ -476,10 +484,11 @@ def _annotate_analytics_fields(qs, personal_server_ids: set[str]):
         | guardrail_flagged_q
     )
     is_success_q = Q(_outcome="success") & Q(is_error=False) & ~is_block_q
-    is_error_call_q = ~is_success_q & (
-        Q(_outcome__in=_ERROR_OUTCOMES)
-        | Q(is_error=True)
-        | (Q(_outcome="denied") & ~is_block_q)
+    # A refusal answered in band has is_error set too: a block is no error.
+    is_error_call_q = (
+        ~is_success_q
+        & ~is_block_q
+        & (Q(_outcome__in=_ERROR_OUTCOMES) | Q(is_error=True) | Q(_outcome="denied"))
     )
     is_managed_oauth_q = (
         Q(_billing_mode="managed")

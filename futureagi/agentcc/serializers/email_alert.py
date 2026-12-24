@@ -1,4 +1,5 @@
 import logging
+import re
 from typing import Any
 
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -26,6 +27,8 @@ SMTP_PASSWORD_REQUIRED = (
     "Enter the SMTP password again: the saved one is only sent to the host "
     "and port it was saved for."
 )
+# "Name <address>"; a name with a comma or an @ in it must be quoted.
+_NAMED_ADDRESS = re.compile(r'(?:"[^"<>\r\n]*"[ \t]*|[^"<>,@\r\n]*)<([^<>\s]+)>')
 
 
 class AgentccEmailAlertSerializer(serializers.ModelSerializer):
@@ -103,6 +106,15 @@ def _is_email(value) -> bool:
     return True
 
 
+def _is_mailbox(value) -> bool:
+    """An email address, plain or as 'Name <address>'. Resend and SMTP take
+    both; SendGrid takes only the plain address."""
+    if not isinstance(value, str):
+        return False
+    named = _NAMED_ADDRESS.fullmatch(value)
+    return _is_email(named.group(1) if named else value)
+
+
 def _has_text(value) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
@@ -117,7 +129,8 @@ def _provider_config_errors(provider: str, config: dict) -> list[str]:
             errors.append("SMTP host is required.")
         if _has_text(config.get("username")) != _has_text(config.get("password")):
             errors.append("Enter both an SMTP username and password, or neither.")
-    if not _is_email(config.get("from_email")):
+    valid_sender = _is_email if provider == "sendgrid" else _is_mailbox
+    if not valid_sender(config.get("from_email")):
         errors.append("From email must be a valid email address.")
     return errors
 
@@ -169,8 +182,9 @@ class AgentccEmailAlertWriteSerializer(serializers.ModelSerializer):
     def validate_recipients(self, value):
         if not isinstance(value, list):
             raise serializers.ValidationError("recipients must be a JSON array")
+        # validate() refuses the 'Name <address>' form for SendGrid.
         for email in value:
-            if not _is_email(email):
+            if not _is_mailbox(email):
                 raise serializers.ValidationError(f"Invalid email: {email}")
         return value
 
@@ -225,6 +239,10 @@ class AgentccEmailAlertWriteSerializer(serializers.ModelSerializer):
         )
         if not recipients:
             errors["recipients"] = "Add at least one recipient."
+        elif provider == "sendgrid" and ("recipients" in attrs or "provider" in attrs):
+            named = [email for email in recipients if not _is_email(email)]
+            if named:
+                errors["recipients"] = f"Invalid email: {named[0]}"
         events = attrs.get("events", instance.events if instance is not None else [])
         if not events:
             errors["events"] = "Select at least one event."

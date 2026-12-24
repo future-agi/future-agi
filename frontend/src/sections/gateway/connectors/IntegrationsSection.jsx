@@ -61,7 +61,10 @@ import Typography from "@mui/material/Typography";
 import { MCP_SETUP_GUIDE } from "../mcp/MCPOffState";
 import { MCP_SAVED_SERVERS } from "../mcp/runtimeStrings";
 import ServersTab from "../mcp/servers/ServersTab";
-import { isMCPRuntimeOff } from "../mcp/hooks/mcpRuntimeState";
+import {
+  isMCPRuntimeKnownOn,
+  isMCPRuntimeOff,
+} from "../mcp/hooks/mcpRuntimeState";
 import {
   HOSTED_UNAVAILABLE_MESSAGE,
   HOSTED_UNAVAILABLE_TITLE,
@@ -1632,7 +1635,13 @@ export default function IntegrationsSection() {
       />
     </Box>
   );
-  if (hostedDeployment && (statusError || mcpStatus?.reason === "gateway_unreachable")) {
+  // Not after the gateway has said that it serves MCP: returning here would
+  // unmount the open tab with whatever is typed in it.
+  if (
+    hostedDeployment &&
+    !isMCPRuntimeKnownOn(mcpStatus) &&
+    (statusError || mcpStatus?.reason === "gateway_unreachable")
+  ) {
     return (
       <GatewayPageFrame
         adminNotice

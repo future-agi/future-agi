@@ -117,19 +117,10 @@ func TestCodexUpstream_OutboundBodyMapsChatFields(t *testing.T) {
 			},
 		},
 		{
-			name: "max_tokens maps to max_output_tokens",
-			req:  `{"model":"gpt-5.3-codex","max_tokens":20,"messages":[{"role":"user","content":"hi"}]}`,
-			want: map[string]any{"max_output_tokens": float64(20)},
-		},
-		{
-			name: "max_completion_tokens wins over max_tokens",
-			req:  `{"model":"gpt-5.3-codex","max_tokens":20,"max_completion_tokens":300,"messages":[{"role":"user","content":"hi"}]}`,
-			want: map[string]any{"max_output_tokens": float64(300)},
-		},
-		{
-			name: "limit below the backend minimum is raised to it",
-			req:  `{"model":"gpt-5.3-codex","max_tokens":5,"messages":[{"role":"user","content":"hi"}]}`,
-			want: map[string]any{"max_output_tokens": float64(codexMinOutputTokens)},
+			name:   "an output token limit is left out, not refused",
+			req:    `{"model":"gpt-5.3-codex","max_tokens":20,"max_completion_tokens":300,"messages":[{"role":"user","content":"hi"}]}`,
+			want:   map[string]any{"input.0.content.0.text": "hi"},
+			absent: []string{"max_output_tokens", "max_tokens", "max_completion_tokens"},
 		},
 		{
 			name: "reasoning_effort maps to reasoning.effort",

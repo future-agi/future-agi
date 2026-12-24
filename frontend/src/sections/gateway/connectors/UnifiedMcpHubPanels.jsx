@@ -269,6 +269,12 @@ export default function UnifiedMcpHubPanels({
     isLoading: statusLoading,
   };
   const features = releaseFeatures(statusFeatureRead);
+  // A failed background read keeps the tabs of the last good answer, so a form
+  // that is open in one stays. Saving waits for the status (useMCPWriteHold).
+  const tabFeatures = releaseFeatures({
+    ...statusFeatureRead,
+    isError: statusError && !mcpStatus,
+  });
   const switchesOff = releaseSwitchesOff(statusFeatureRead);
   const { explorer: toolCallExplorer } = toolCallFeatures(statusFeatureRead);
   const clientOAuth = features.clientOAuth;
@@ -279,8 +285,8 @@ export default function UnifiedMcpHubPanels({
       clientOAuth,
       clientInstalls,
       toolCallExplorer,
-      credentialVault: features.credentialVault,
-      virtualServers: features.virtualServers,
+      credentialVault: tabFeatures.credentialVault,
+      virtualServers: tabFeatures.virtualServers,
       credentialVaultOff: switchesOff.credentialVault,
       virtualServersOff: switchesOff.virtualServers,
       runtimeOff: mcpOff,

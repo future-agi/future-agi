@@ -142,6 +142,109 @@ def test_incomplete_saved_alert_turns_off_but_not_on(auth_client, user):
     assert alert.is_active is False
 
 
+NAMED = "Acme Alerts <alerts@acme.example>"
+SAVED_CONFIGS = {
+    "sendgrid": {"api_key": "sg.saved"},
+    "resend": {"api_key": "re.saved"},
+    "smtp": {"host": "smtp.example.com", "port": 587},
+}
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures("_alert_env")
+@pytest.mark.parametrize("provider", ["resend", "smtp"])
+@pytest.mark.parametrize(
+    "sender", [NAMED, '"Acme, Inc." <alerts@acme.example>', "<alerts@acme.example>"]
+)
+def test_a_saved_named_sender_and_recipient_can_be_edited_and_switched_on(
+    auth_client, user, provider, sender
+):
+    alert = _saved_alert(
+        user,
+        provider=provider,
+        is_active=False,
+        recipients=["Ops <ops@example.com>"],
+        encrypted_config=CredentialManager.encrypt(
+            {**SAVED_CONFIGS[provider], "from_email": sender}
+        ),
+    )
+    url = f"{ALERTS_URL}{alert.id}/"
+
+    switched_on = auth_client.patch(url, {"is_active": True}, format="json")
+    edited = auth_client.patch(
+        url,
+        {"recipients": ["Ops <ops@example.com>", "dev@example.com"]},
+        format="json",
+    )
+
+    assert switched_on.status_code == 200, switched_on.content
+    assert edited.status_code == 200, edited.content
+    alert.refresh_from_db()
+    assert alert.is_active is True
+    assert alert.recipients == ["Ops <ops@example.com>", "dev@example.com"]
+    # Kept as typed: the display name is part of the email's From line.
+    saved = CredentialManager.decrypt(bytes(alert.encrypted_config))
+    assert saved["from_email"] == sender
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures("_alert_env")
+def test_sendgrid_takes_only_plain_addresses(auth_client, user):
+    named_recipient = auth_client.post(
+        ALERTS_URL, _sendgrid_payload(recipients=[NAMED]), format="json"
+    )
+    named_sender = auth_client.post(
+        ALERTS_URL,
+        _sendgrid_payload(provider_config={"api_key": "sg.test", "from_email": NAMED}),
+        format="json",
+    )
+    resend = _saved_alert(
+        user,
+        provider="resend",
+        recipients=[NAMED],
+        encrypted_config=CredentialManager.encrypt(
+            {"api_key": "re.saved", "from_email": "alerts@example.com"}
+        ),
+    )
+    switched = auth_client.patch(
+        f"{ALERTS_URL}{resend.id}/",
+        {
+            "provider": "sendgrid",
+            "provider_config": {
+                "api_key": "sg.new",
+                "from_email": "alerts@example.com",
+            },
+        },
+        format="json",
+    )
+
+    assert named_recipient.status_code == 400
+    assert "recipients" in named_recipient.json()["details"]
+    assert named_sender.status_code == 400
+    assert "provider_config" in named_sender.json()["details"]
+    assert switched.status_code == 400
+    assert "recipients" in switched.json()["details"]
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "a@example.com, Bob <b@example.com>",
+        "Acme, Inc. <a@example.com>",
+        "Acme <a@example.com>, b@example.com",
+        "Acme <not an address>",
+        "Acme <a@example.com",
+        "Acme\r\nBcc: x@example.com <a@example.com>",
+        "Acme <a@example.com>\n",
+        "",
+        None,
+    ],
+)
+def test_text_that_is_not_one_address_is_refused(bad):
+    with pytest.raises(ValidationError):
+        AgentccEmailAlertWriteSerializer().validate_recipients([bad])
+
+
 @pytest.mark.django_db
 @pytest.mark.usefixtures("_alert_env")
 def test_provider_switch_does_not_keep_the_old_key(auth_client, user):

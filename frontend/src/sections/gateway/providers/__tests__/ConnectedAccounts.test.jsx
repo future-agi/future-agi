@@ -276,6 +276,51 @@ describe("ConnectedAccountsPage", () => {
       expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
     });
 
+    it("keeps Refresh for an account whose access token only ran out, and offers Reconnect once a refresh fails", async () => {
+      const account = {
+        id: "acc_idle",
+        label: "Idle",
+        provider: "google",
+        auth_type: "oauth",
+        scope: "personal",
+        status: "expired",
+        token_expires_at: new Date(Date.now() - 60_000).toISOString(),
+      };
+      accountsResponse([account]);
+      renderPage();
+
+      // The gateway still uses this account and renews its token itself.
+      const button = await screen.findByTestId(
+        "pool-refresh-oauth-btn-acc_idle",
+      );
+      expect(button).toHaveTextContent("Refresh");
+      expect(
+        screen.getByTestId("pool-health-badge-acc_idle"),
+      ).toHaveTextContent("Token expired");
+      expect(screen.queryByText("Re-auth needed")).toBeNull();
+
+      axios.post.mockRejectedValue({
+        response: {
+          status: 502,
+          data: {
+            error: {
+              code: "oauth_exchange_failed",
+              message: "OAuth token exchange failed",
+            },
+          },
+        },
+      });
+      fireEvent.click(button);
+      await waitFor(() => expect(button).toHaveTextContent("Reconnect"));
+      expect(axios.post).toHaveBeenCalledWith(
+        expect.stringContaining(
+          "/agentcc/account-pools/acc_idle/oauth/refresh",
+        ),
+        {},
+        expect.any(Object),
+      );
+    });
+
     it("preserves scope and label when an admin reconnects a personal account", async () => {
       const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
       accountsResponse([

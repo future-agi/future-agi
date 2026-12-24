@@ -476,6 +476,8 @@ const AddProviderDialog = ({
   const [hasFetched, setHasFetched] = useState(false);
   // Kept out of `errors` so a failed fetch does not raise the Save-time summary.
   const [keyFetchError, setKeyFetchError] = useState("");
+  // The provider answered the typed key with an error, not with an empty list.
+  const [keyRefused, setKeyRefused] = useState(false);
   // A debounced fetch is armed but has not fired yet.
   const [fetchScheduled, setFetchScheduled] = useState(false);
   const fetchSeqRef = useRef(0);
@@ -509,6 +511,7 @@ const AddProviderDialog = ({
       setCurrentOmittedCount(0);
       setFetchError("");
       setKeyFetchError("");
+      setKeyRefused(false);
       setHasFetched(false);
       // A by-name fetch uses the stored credential; no key here to blame.
       const blameKey = !usingSavedKey;
@@ -535,7 +538,10 @@ const AddProviderDialog = ({
                 ? result?.error || "Provider returned no models"
                 : "";
             setFetchError(emptyReason);
-            if (emptyReason && blameKey) setKeyFetchError(KEY_FETCH_FAILED);
+            if (emptyReason && blameKey) {
+              setKeyFetchError(KEY_FETCH_FAILED);
+              setKeyRefused(authRejected || Boolean(result?.error));
+            }
             fetched.forEach((m) => offeredModels.current.add(m));
             setModelOptions(fetched);
             const hasVerdict =
@@ -1169,6 +1175,12 @@ const AddProviderDialog = ({
     (PROVIDER_MODEL_DISCOVERY_ENABLED &&
       pendingUnlistedModels.some((m) => !offeredModels.current.has(m)));
 
+  // Replacing the key of a provider that already has models: an address that
+  // lists none (many self-hosted ones do not) says nothing about the new key,
+  // so its models stand. A key the provider refused still holds Save.
+  const savedModelsStand =
+    isEditMode && savedLoadedCount > 0 && models.length > 0 && !keyRefused;
+
   const validate = (timeoutSeconds) => {
     const newErrors = {};
 
@@ -1268,7 +1280,8 @@ const AddProviderDialog = ({
         apiKey.trim() &&
         hasFetched &&
         modelOptions.length === 0 &&
-        !manualModels
+        !manualModels &&
+        !savedModelsStand
       ) {
         newErrors.apiKey = KEY_FETCH_FAILED;
       }
@@ -1452,8 +1465,10 @@ const AddProviderDialog = ({
     !requiresDeploymentIds &&
     (Boolean(apiKey.trim()) || (isEditMode && Boolean(provider?.name)));
 
-  // A typed key answered with an empty list; hand-entered models lift it.
-  const typedKeyUnverified = !isSystemOne && !!keyFetchError && !manualModels;
+  // A typed key answered with an empty list; hand-entered models lift it, and
+  // so do the provider's saved ones unless the key was refused.
+  const typedKeyUnverified =
+    !isSystemOne && !!keyFetchError && !manualModels && !savedModelsStand;
 
   // Every saved model is held back (none could be loaded), so an edit may
   // save without models: the request leaves the list out and the server keeps

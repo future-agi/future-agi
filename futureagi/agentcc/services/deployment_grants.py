@@ -70,6 +70,7 @@ from datetime import timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
+import httpx
 import structlog
 from django.db import router, transaction
 from django.db.models import Count, Q, Sum
@@ -973,6 +974,15 @@ def _revoke_on_gateway(gateway_key_id: str) -> bool:
             "ee_deployment_grant_revoke_not_synced",
             key_id=gateway_key_id,
             status_code=exc.status_code,
+        )
+        return False
+    except httpx.HTTPError as exc:
+        # The client passes on a connection that breaks during the answer. The
+        # caller's next grant key must still be sent.
+        logger.warning(
+            "ee_deployment_grant_revoke_not_synced",
+            key_id=gateway_key_id,
+            error_class=type(exc).__name__,
         )
         return False
     return True

@@ -12,6 +12,7 @@ import sys
 import types
 import uuid
 from collections.abc import Iterable, Mapping
+from contextlib import nullcontext
 from typing import Any, NamedTuple, Union, get_args, get_origin
 
 import httpx
@@ -2054,6 +2055,12 @@ def _assemble_mcp_credentials(org_id) -> dict[str, dict[str, Any]]:
     return mcp_credentials.assemble_for_push(org_id)
 
 
+def _takes_secret(reference: dict[str, Any]) -> bool:
+    """An active reference that names its grant revision. The gateway matches
+    a removal by the revision, so a secret is never sent without it."""
+    return reference.get("state") == "active" and bool(reference.get("revision"))
+
+
 def _mcp_payload(org_id, mcp):
     """Return org MCP config for push with vault secrets and group members resolved.
 
@@ -2062,6 +2069,8 @@ def _mcp_payload(org_id, mcp):
     ``virtual_servers[*].access``. Active shared static credentials from
     ``mcp_credentials.assemble_for_push`` and active workspace-group member user
     IDs are attached only on a copy of ``mcp``, leaving ``config.mcp`` untouched.
+    Each shared credential also carries its vault state, expiry and grant
+    revision (``_takes_secret``). A failed lookup raises: nothing is sent.
     The virtual server served at /mcp also gets its connectors' own policies.
     """
     if not isinstance(mcp, dict):
@@ -2078,6 +2087,9 @@ def _mcp_payload(org_id, mcp):
         return mcp
     result = copy.deepcopy(mcp)
     if has_creds:
+        from agentcc.services import mcp_credentials
+
+        result = mcp_credentials.with_current_lifetimes(org_id, mcp)
         servers = result.get("servers")
         if isinstance(servers, dict):
             for server in servers.values():
@@ -2097,20 +2109,18 @@ def _mcp_payload(org_id, mcp):
                         entry.pop("secret", None)
                 managed_creds_maps.append(creds)
 
-        from agentcc.services import mcp_credentials
-
         secrets = _assemble_mcp_credentials(org_id)
         for server_id, secret in secrets.items():
             if mcp_credentials.is_managed(server_id):
                 for creds in managed_creds_maps:
                     entry = creds.get(server_id)
-                    if isinstance(entry, dict) and entry.get("state") == "active":
+                    if isinstance(entry, dict) and _takes_secret(entry):
                         entry["secret"] = secret
                         break
             elif isinstance(servers, dict):
                 server = servers.get(server_id)
                 cred = server.get("credential") if isinstance(server, dict) else None
-                if isinstance(cred, dict) and cred.get("state") == "active":
+                if isinstance(cred, dict) and _takes_secret(cred):
                     cred["secret"] = secret
     if has_groups:
         result = expand_virtual_server_group_access(org_id, result)
@@ -2559,7 +2569,11 @@ def push_org_config(org_id, config, *, replica_only=False):
     """
     try:
         client = get_gateway_client()
-        built = _built_for_push(org_id, config)
+        # A caller that pushes in its save's transaction gets a savepoint: a
+        # database error here is answered with False, and the save stays usable.
+        in_transaction = transaction.get_connection().in_atomic_block
+        with transaction.atomic() if in_transaction else nullcontext():
+            built = _built_for_push(org_id, config)
         if built is None:
             return False
         payload, size = built

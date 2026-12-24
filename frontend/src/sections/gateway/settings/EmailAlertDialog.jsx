@@ -111,6 +111,14 @@ const PROVIDER_OPTIONS = [
 
 const WHOLE_NUMBER = /^\d+$/;
 const isEmail = (value) => z.email().safeParse(value).success;
+// "Name <address>"; a name with a comma or an @ in it must be quoted. The same
+// rule as agentcc/serializers/email_alert.py: Resend and SMTP take this form,
+// SendGrid takes only the plain address.
+const NAMED_ADDRESS = /^(?:"[^"<>\r\n]*"[ \t]*|[^"<>,@\r\n]*)<([^<>\s]+)>$/;
+const isAddressFor = (provider, value) =>
+  isEmail(
+    provider === "sendgrid" ? value : value.match(NAMED_ADDRESS)?.[1] ?? value,
+  );
 const hasText = (value) => Boolean(value?.trim());
 
 const storedConfigOf = (alert) =>
@@ -181,7 +189,7 @@ const alertSchema = (alert) => {
 
       if (!hasText(values.name)) fail(["name"], "Enter an alert name.");
       const badRecipients = values.recipients.filter(
-        (email) => !isEmail(email),
+        (email) => !isAddressFor(values.provider, email),
       );
       if (values.recipients.length === 0) {
         fail(["recipients"], "Add at least one recipient.");
@@ -233,7 +241,7 @@ const alertSchema = (alert) => {
       }
       if (!hasText(values.fromEmail)) {
         fail(["fromEmail"], "Enter the from email.");
-      } else if (!isEmail(values.fromEmail.trim())) {
+      } else if (!isAddressFor(values.provider, values.fromEmail.trim())) {
         fail(["fromEmail"], "Enter a valid email address.");
       }
 
@@ -458,7 +466,9 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
                       variant="outlined"
                       label={option}
                       size="small"
-                      color={isEmail(option) ? "default" : "error"}
+                      color={
+                        isAddressFor(provider, option) ? "default" : "error"
+                      }
                       {...getTagProps({ index })}
                       key={option}
                     />
@@ -599,6 +609,10 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
           <FormField
             control={control}
             name="provider"
+            // Which addresses are valid depends on the provider.
+            deps={["recipients", "fromEmail"].filter(
+              (field) => isEdit || formState.touchedFields[field],
+            )}
             select
             label="Email provider"
             required
