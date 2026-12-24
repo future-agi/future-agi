@@ -1079,6 +1079,57 @@ def _build_byok_credential_secret(
     return secret_obj
 
 
+def _find_org_default_virtual_server(vservers: dict[str, Any]) -> str | None:
+    """Return the first virtual server slug whose access marks it as the org
+    default (``access.default_for_org is True``), sorted deterministically."""
+    for slug in sorted(vservers.keys()):
+        vs = vservers.get(slug)
+        if not isinstance(vs, dict):
+            continue
+        access = vs.get("access")
+        if isinstance(access, dict) and (
+            access.get("default_for_org") is True or access.get("defaultForOrg") is True
+        ):
+            return slug
+    return None
+
+
+def _pick_org_default_slug(vservers: dict[str, Any]) -> str:
+    """Return an unused slug for a newly created org-default virtual server.
+    Prefers ``"default"`` when free; otherwise falls back to
+    ``"connectors-default"``, ``"connectors-default-2"``, ... so an existing
+    non-default virtual server named ``"default"`` is never modified."""
+    if "default" not in vservers:
+        return "default"
+    candidate = "connectors-default"
+    suffix = 2
+    while candidate in vservers:
+        candidate = f"connectors-default-{suffix}"
+        suffix += 1
+    return candidate
+
+
+def _own_mcp_servers_served_on_default(
+    mcp_cfg: dict[str, Any], servers: dict[str, Any]
+) -> list[str]:
+    """Return existing enabled non-catalog server IDs when the org's MCP access
+    policy defaults to ``"allow"``. Catalog servers (entries with a truthy
+    ``catalog_ref``) and disabled servers are excluded."""
+    access = mcp_cfg.get("access")
+    if not isinstance(access, dict) or access.get("default") != "allow":
+        return []
+    own: list[str] = []
+    for sid, entry in servers.items():
+        if not isinstance(entry, dict):
+            continue
+        if entry.get("catalog_ref"):
+            continue
+        if entry.get("enabled") is False:
+            continue
+        own.append(sid)
+    return own
+
+
 def _persist_org_mcp_server(
     org,
     *,
@@ -1160,34 +1211,32 @@ def _persist_org_mcp_server(
             )
 
         mcp_cfg["enabled"] = True
-        if not isinstance(mcp_cfg.get("access"), dict):
-            mcp_cfg["access"] = {"default": "allow"}
         raw_servers = mcp_cfg.get("servers")
         servers: dict[str, Any] = (
             dict(raw_servers) if isinstance(raw_servers, dict) else {}
         )
+        existing_own_servers = _own_mcp_servers_served_on_default(mcp_cfg, servers)
         servers[server_id] = server_entry
         mcp_cfg["servers"] = servers
         raw_vservers = mcp_cfg.get("virtual_servers")
         vservers: dict[str, Any] = (
             copy.deepcopy(raw_vservers) if isinstance(raw_vservers, dict) else {}
         )
-        default_vs = vservers.get("default")
-        if not isinstance(default_vs, dict):
-            default_vs = {
-                "members": [],
+        default_slug = _find_org_default_virtual_server(vservers)
+        if default_slug is not None:
+            default_vs = vservers[default_slug]
+            members = list(default_vs.get("members") or [])
+            if server_id not in members:
+                members.append(server_id)
+            default_vs["members"] = members
+        else:
+            default_slug = _pick_org_default_slug(vservers)
+            members = [sid for sid in existing_own_servers if sid != server_id]
+            members.append(server_id)
+            vservers[default_slug] = {
+                "members": members,
                 "access": {"default_for_org": True},
             }
-        members = list(default_vs.get("members") or [])
-        if server_id not in members:
-            members.append(server_id)
-        default_vs["members"] = members
-        access = default_vs.get("access")
-        if not isinstance(access, dict):
-            default_vs["access"] = {"default_for_org": True}
-        else:
-            access.setdefault("default_for_org", True)
-        vservers["default"] = default_vs
         mcp_cfg["virtual_servers"] = vservers
         new_config.mcp = mcp_cfg
         validate_org_config(new_config)
@@ -1254,9 +1303,7 @@ def _remove_org_mcp_servers(
                     continue
                 members = list(vs.get("members") or [])
                 kept = [m for m in members if m not in removed_set]
-                if vs_id != "default" and (
-                    vs_id in removed_set or (members and not kept)
-                ):
+                if vs_id in removed_set or (members and not kept):
                     vservers.pop(vs_id, None)
                     removed_vservers.append(vs_id)
                 else:

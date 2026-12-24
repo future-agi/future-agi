@@ -962,7 +962,7 @@ def test_connector_add_duplicate_conflict_409_and_delete_removal(tmp_path, monke
             organization=org, is_active=True, deleted=False
         )
         assert "tavily" not in after_del.mcp["servers"]
-        assert "tavily" not in after_del.mcp["virtual_servers"]["default"]["members"]
+        assert "default" not in after_del.mcp.get("virtual_servers", {})
 
         # Second DELETE -> 404
         d2 = rf.delete("/agentcc/connectors/apps/tavily/add/")
