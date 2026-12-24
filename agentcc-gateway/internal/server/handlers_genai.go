@@ -555,7 +555,6 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 	}
 	closeStream := closeNativeStreamOnce(stream)
 	defer closeStream()
-	models.StreamStarted(ctx)
 
 	var usage genaifmt.StreamUsageScanner
 	// The text the stream sends, for an output check that reads the answer.
@@ -656,6 +655,9 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 	var sawTerminal bool
 	for {
 		ev, readErr := events.Next()
+		if !keepsAlive(ev) {
+			models.StreamStarted(ctx)
+		}
 		// The usage is counted before any read error: tokens a cut-off event
 		// reported were still spent, and the request is priced for them.
 		usage.Write(ev.Raw)
