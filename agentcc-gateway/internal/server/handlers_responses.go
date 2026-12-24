@@ -162,12 +162,31 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Resolve provider.
+	// Resolve provider. When previous_response_id is present, pin to the
+	// provider that created that response instead of letting load balancing
+	// pick another target.
 	var provider providers.Provider
 	var orgModelResolved bool
 	sentModel := req.Model
 
-	if orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
+	previousID, prevErr := extractPreviousResponseID(body)
+	if prevErr != nil {
+		models.WriteError(w, prevErr)
+		return
+	}
+	if previousID != "" {
+		pinned, pinErr := h.resolveContinuationTarget(ctx, rc, orgID, orgCfg, ownerOrgID, previousID)
+		if pinErr != nil {
+			models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, pinErr))
+			return
+		}
+		if pinned != nil {
+			provider = pinned
+			orgModelResolved = true
+		}
+	}
+
+	if !orgModelResolved && orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
 		// A provider the org lists the model under (host != ""): this route does
 		// not apply the org's model_map (resolveOrgProvider's rule), as before
 		// the map was read.
@@ -431,13 +450,14 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 		if contRefusal != nil {
 			return refuseContinuation(contRefusal)
 		}
+		continuation.providerID = targetProviderID
 		continuation.providerSecrets = callRC.ProviderSecrets()
 		if background {
 			retriever, ok := targetRP.(providers.ResponsesRetriever)
 			if !ok || h.responsesStore == nil {
 				return models.ErrBadRequest("background_not_supported", "Background responses require provider retrieval and response storage; use background:false")
 			}
-			continuation.retriever, continuation.providerID = retriever, targetProviderID
+			continuation.retriever = retriever
 		}
 		body, statusCode, err := targetRP.CreateResponse(dispatchCtx, nativeBody)
 		stampProvider(err, targetProviderID)
@@ -686,6 +706,7 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 		if refusal != nil {
 			return refuseContinuation(refusal)
 		}
+		continuation.providerID = targetProviderID
 		continuation.providerSecrets = callRC.ProviderSecrets()
 		ttft.begin()
 		s, _, err := targetRP.StreamResponse(dispatchCtx, body)
