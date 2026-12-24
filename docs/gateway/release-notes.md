@@ -1736,6 +1736,61 @@ output too, and its requests without `max_tokens` are refused every time
 when the prompt plus that number is above its token limit.
 Embeddings traffic now counts against the organization's limits.
 
+### A rate limit per model holds with and without the provider in the name
+
+- `gpt-4o` and `openai/gpt-4o`, sent to the provider `openai`, are one model for
+  `rate_limiting`: they share the count of `per_model_rpm` and of
+  `defaults.model`. Before, each name had a count of its own.
+- Two providers that requests name, `openai/gpt-4o` and `azure/gpt-4o`, keep a
+  count each, as before. Requests that send the plain name `gpt-4o` also count
+  together, whichever provider serves them, as before.
+- What is saved for a name in `rate_limiting.models` stays valid for the requests
+  that send this name. With 20 for `gpt-4o` and 2 for `openai/gpt-4o`, each keeps its
+  own limit and its own count, as before.
+- A name without a limit of its own now has the one of the other name. A limit for
+  `openai/gpt-4o` also holds for the requests to `openai` that send `gpt-4o`, and one
+  for `gpt-4o` for each full name. The general limit holds where neither has one.
+- Requests per minute, tokens per minute, requests per second and requests at the
+  same time are looked up one by one. An entry that sets only tokens leaves the
+  limit of requests to the other name.
+- The letter case of the provider does not matter, in a request or in a saved name.
+  Where two spellings have a limit, the larger holds.
+- `openai/gpt-4o` can also be a model that another provider lists, such as
+  OpenRouter. It has a count of its own there, and a limit for that name then holds
+  for the requests that send it, not for `gpt-4o` at `openai`. The general limit
+  holds at each of the two providers by itself.
+- The usage of a limit (`GET /-/orgs/{org_id}/ratelimits/usage`) is that of the
+  fullest count it holds for, so a limit that refuses does not look unused.
+- `gpt-4o:nitro` and `gpt-4o:floor` count as `gpt-4o`, the model they are served
+  with, unless a provider lists that name itself.
+- Only the provider that the request goes to counts as the part in front.
+  `deepseek/deepseek-r1` on OpenRouter is still one name.
+
+Proof: `TestModelLimitCountsBothNamesOfAModelTogether`,
+`TestModelLimitCountsEachNamedProviderApart`,
+`TestModelLimitKeepsOtherNamesApart`, `TestModelLimitCountsARequestOnce`,
+`TestModelLimitSetForEitherName`, `TestModelLimitSetForOneNameAndTheOther`,
+`TestModelLimitOfEachKindIsLookedUpByItself`,
+`TestModelLimitKeepsAModelOfAnotherProviderApart`,
+`TestModelLimitOfANameAnotherProviderListsIsForThatName`,
+`TestModelLimitSavedInAnotherLetterCase`,
+`TestModelLimitUsageShowsTheCountThatRefuses`,
+`TestModelLimitUsageShowsALimitOfTheOtherName`,
+`TestModelLimitCountsAnEndingRoutingCuts`,
+`TestR7PerModelRPMThroughGatewayWithProviderInTheName`,
+`TestR7PerModelRPMThroughGatewayOfTwoNamedProviders`,
+`TestR7PerModelRPMThroughGatewayOfAModelAnotherProviderLists`,
+`TestR7PerModelRPMThroughGatewayWithAnEnding`.
+
+**Who notices:** an organization with a limit per model whose clients use both
+names of one provider's model: they share it now and reach it sooner. An
+organization that saved a limit for one of the names only: it now holds for the
+other name too, instead of the general limit, be it lower or higher. While old and
+new gateways run side by side in an update, they count the full names apart. **What
+to do:** save a limit for each name where they should differ. For up to two
+minutes, earlier requests with the plain name still count against the new limit of
+the full one.
+
 ### A budget switched on in the middle of a period counts the earlier spend on large installs
 
 - When an organization's config changes, the gateway reads the spend of that
@@ -5280,7 +5335,8 @@ it):
   the key itself (`auth.keys` `rate_limit_rpm`) is used instead.
 - `per_key_tpm`: each key's tokens per minute.
 - `per_model_rpm`: each model's requests per minute from every key of the
-  organization, counted by the model name the request sends.
+  organization. `gpt-4o` and `openai/gpt-4o` count as one model when `openai`
+  serves both. The model at another provider, named in full, has its own count.
 - `per_user_rpm`: each end user's requests per minute from every key. On
   chat completions the user is `x-agentcc-user-id` (or
   `metadata.agent.user_id`), else the body's `user`; on completions and
