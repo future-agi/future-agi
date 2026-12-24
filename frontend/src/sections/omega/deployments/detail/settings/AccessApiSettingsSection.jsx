@@ -369,16 +369,15 @@ function LegacyAccessTokenCard({ deployment, canManage, onUpdated }) {
               {pending ? "Rotating…" : "Rotate access token"}
             </Button>
             {previousUntil ? (
-              <Button
-                size="small"
-                variant="outlined"
-                color="error"
+              <DangerButton
+                title="Stop the previous token now?"
+                description={`Programs that still use it can no longer call ${deployment.name}. The new token goes on working.`}
                 disabled={pending}
-                onClick={handleStopPrevious}
-                data-testid="legacy-token-stop-previous-btn"
+                onConfirm={handleStopPrevious}
+                testId="legacy-token-stop-previous-btn"
               >
                 Stop previous token now
-              </Button>
+              </DangerButton>
             ) : null}
           </Box>
         </Box>

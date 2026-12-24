@@ -662,7 +662,12 @@ function GithubAndPreviewsCard({ deployment, canManage, onUpdated }) {
                 </Button>
                 <DangerButton
                   title="Disconnect this repository?"
-                  description="A push no longer deploys, and the open previews are taken down. What runs now stays."
+                  description={
+                    // The server takes the previews down only for this kind.
+                    source.mode === "public-webhook"
+                      ? "A push no longer deploys, and the open previews are taken down. What runs now stays."
+                      : "A push no longer deploys. What runs now stays."
+                  }
                   disabled={!canManage || saving}
                   onConfirm={handleDisconnect}
                   testId="github-disconnect-btn"

@@ -1,5 +1,5 @@
 /* eslint-disable react-refresh/only-export-components */
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
@@ -315,6 +315,13 @@ export function DangerButton({
   testId,
 }) {
   const [asking, setAsking] = useState(false);
+  // The question can still be pressed while it fades out. It is answered once:
+  // a double click sends one request, and after Cancel none.
+  const open = useRef(false);
+  const ask = (next) => {
+    open.current = next;
+    setAsking(next);
+  };
   return (
     <>
       <Button
@@ -322,7 +329,7 @@ export function DangerButton({
         variant="outlined"
         color="error"
         disabled={disabled}
-        onClick={() => setAsking(true)}
+        onClick={() => ask(true)}
         data-testid={testId}
       >
         {children}
@@ -332,9 +339,10 @@ export function DangerButton({
         title={title}
         description={description}
         confirmLabel={children}
-        onClose={() => setAsking(false)}
+        onClose={() => ask(false)}
         onConfirm={() => {
-          setAsking(false);
+          if (!open.current) return;
+          ask(false);
           onConfirm();
         }}
         testId={testId ? `${testId}-dialog` : undefined}

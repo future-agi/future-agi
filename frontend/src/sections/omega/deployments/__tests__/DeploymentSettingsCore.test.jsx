@@ -296,6 +296,9 @@ describe("Deployment settings core sections (General, Environment & Groups, Doma
     );
 
     await userEvent.click(screen.getByTestId("legacy-token-stop-previous-btn"));
+    await userEvent.click(
+      await screen.findByTestId("legacy-token-stop-previous-btn-dialog-submit"),
+    );
     await waitFor(() => expect(api.stopPreviousToken).toHaveBeenCalledWith(ID));
 
     await userEvent.type(
