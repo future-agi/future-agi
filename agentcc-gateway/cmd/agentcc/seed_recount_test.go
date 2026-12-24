@@ -769,6 +769,56 @@ func TestTwoGatewaysThatStartInAnOutageKeepOneBudget(t *testing.T) {
 	}
 }
 
+// A budget is set while logs are in doubt, and calls go on during the second read, also
+// when that takes longer than their logs are held. The counter of an org and that of a
+// user have all of them in the end.
+func TestTheCountersInRedisHaveTheCallsDuringTheSecondRead(t *testing.T) {
+	const inDoubt, later, limit = 6, 8, 100
+	for _, level := range []string{"org", "user"} {
+		for _, slow := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/slow %v", level, slow), func(t *testing.T) {
+				c, prefix := seedRedis(t)
+				call, key := paidCall{user: "u"}, ""
+				budgets := blocking(limit, "daily")
+				if level == "user" {
+					budgets, key = &tenant.BudgetsConfig{Enabled: true, Users: map[string]*tenant.BudgetLevelConfig{"u": {Limit: limit, Period: "daily"}}}, "u"
+				}
+				plane := newLoggedCalls(t)
+				plane.status = http.StatusUnauthorized
+				store := redisstate.NewBudgetStore(c, prefix+"budget:")
+				g := newRecountGatewayWith(t, plane, config.BudgetsConfig{}, map[string]*tenant.BudgetsConfig{recountOrg: {}}, store,
+					func(logspool.Spool) logspool.Spool { return logspool.NewStore(c, prefix, "monthly", 0) })
+				g.flusher = logging.NewLogFlusher(logging.FormatLogsWebhookURL(plane.URL), "", 200*time.Millisecond, 100)
+				g.flusher.SetSpool(g.spool, g.key)
+				g.seeder.waiting.sendWith(g.flusher)
+				g.seeder.recountFirst = 500 * time.Millisecond // after the change of the settings
+				g.wait(true, calls(inDoubt, "waiting", call)...)
+				g.seeder.run()
+				g.changed(recountOrg, budgets)
+				plane.set(func() {
+					plane.status = 0
+					plane.after = func() {
+						for _, one := range calls(later, "meanwhile", call) {
+							g.call(one)
+						}
+						if slow {
+							time.Sleep(500 * time.Millisecond)
+						}
+					}
+				})
+				ctx, stop := context.WithCancel(context.Background())
+				defer stop()
+				go g.flusher.Run(ctx)
+				g.settled()
+				if spend, _, _ := store.GetSpend(recountOrg, level, key, "daily"); spend != inDoubt+later {
+					t.Errorf("Redis counts %v, want %d", spend, inDoubt+later)
+				}
+				g.wantLeft("after 14 calls of 100", call, limit-inDoubt-later)
+			})
+		}
+	}
+}
+
 // The gateway's own budgets are counted in Redis too when video is on.
 func TestTheGatewaysOwnBudgetInRedisHasLogsInDoubt(t *testing.T) {
 	c, prefix := seedRedis(t)

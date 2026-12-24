@@ -58,6 +58,12 @@ func TestLogsInDoubtInASharedCounter(t *testing.T) {
 			seed(3, budgetpkg.DoubtInAny, 10, 30)
 			lower(b, 40, true)
 		}, 30},
+		"a seed after a settled one is settled on its own": {func(seed func(uint64, budgetpkg.DoubtIn, float64, float64), lower func(uint64, float64, bool), call func(float64)) {
+			seed(a, budgetpkg.DoubtInAny, 10, 50)
+			lower(a, 40, true)
+			seed(b, budgetpkg.DoubtInAny, 10, 30)
+			lower(b, 20, true)
+		}, 10},
 		"a counter that has them already": {func(seed func(uint64, budgetpkg.DoubtIn, float64, float64), lower func(uint64, float64, bool), call func(float64)) {
 			call(45)
 			seed(a, budgetpkg.DoubtInAny, 10, 50)
