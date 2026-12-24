@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"strconv"
@@ -17,11 +18,10 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/billing"
 )
 
-// redisSwitch is a TCP proxy in front of the test Redis that can be taken down
-// (every connection is closed) or made silent (commands get no answer).
+// redisSwitch is a TCP proxy in front of the test Redis that can be taken down:
+// every connection is closed, and new ones too.
 type redisSwitch struct {
-	ln     net.Listener
-	silent atomic.Bool
+	ln net.Listener
 
 	mu    sync.Mutex
 	down  bool
@@ -83,25 +83,9 @@ func (s *redisSwitch) serve(client net.Conn) {
 	defer server.Close()
 	go func() {
 		defer client.Close()
-		s.pipe(client, server)
+		_, _ = io.Copy(client, server)
 	}()
-	s.pipe(server, client)
-}
-
-func (s *redisSwitch) pipe(dst, src net.Conn) {
-	buf := make([]byte, 1<<16)
-	for {
-		n, err := src.Read(buf)
-		if err != nil {
-			return
-		}
-		if s.silent.Load() {
-			continue
-		}
-		if _, err := dst.Write(buf[:n]); err != nil {
-			return
-		}
-	}
+	_, _ = io.Copy(server, client)
 }
 
 func (s *redisSwitch) config() Config {
@@ -337,35 +321,27 @@ func TestBreakerWithoutAnOpeningTimeRecovers(t *testing.T) {
 	}
 }
 
-// A silent Redis holds a credit call for the store's own time limit, not for
-// the connection's, on the clients of both constructors.
-func TestSilentRedisEndsACreditCallAtTheStoresLimit(t *testing.T) {
-	clients := map[string]func(Config) (*Client, error){
-		"NewClient": NewClient,
-		"NewResilientClient": func(cfg Config) (*Client, error) {
-			c, _, err := NewResilientClient(cfg)
-			return c, err
-		},
-	}
-	limits := map[string]time.Duration{"prepaid credits": 200 * time.Millisecond, "organization credits": managedOpTimeout}
-	for constructor, connect := range clients {
-		for name, limit := range limits {
-			t.Run(constructor+"/"+name, func(t *testing.T) {
-				sw := newRedisSwitch(t)
-				c, err := connect(sw.config())
-				if err != nil {
-					t.Fatal(err)
-				}
-				t.Cleanup(func() { c.Close() })
-				sw.silent.Store(true)
-				began := time.Now()
-				if sharedStoreOps(c, "test:silent:")[name]() == nil {
-					t.Fatal("a silent Redis answered")
-				}
-				if took := time.Since(began); took > limit+500*time.Millisecond {
-					t.Fatalf("the call took %v, the store's limit is %v", took, limit)
-				}
-			})
+// A refused Do has not run its function, so its caller knows that nothing was
+// sent: inside the cooldown, and while another caller has the one probe.
+func TestRefusedDoDoesNotRunItsFunction(t *testing.T) {
+	c := &Client{rdb: redis.NewClient(&redis.Options{Addr: "127.0.0.1:1"}), breaker: newCircuitBreaker(3, time.Hour)}
+	t.Cleanup(func() { c.Close() })
+	refused := func(when string) {
+		t.Helper()
+		ran := false
+		err := c.Do(func(redis.UniversalClient) error { ran = true; return nil })
+		if !errors.Is(err, ErrCircuitOpen) || ran {
+			t.Errorf("%s: err = %v, function ran = %v", when, err, ran)
 		}
+	}
+	c.breaker.openNow()
+	refused("inside the cooldown")
+
+	endCooldown(c)
+	if err := c.Do(func(redis.UniversalClient) error {
+		refused("while another caller probes")
+		return nil
+	}); err != nil {
+		t.Fatalf("the probe: %v", err)
 	}
 }

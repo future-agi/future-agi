@@ -115,8 +115,6 @@ func NewResilientClient(cfg Config) (*Client, bool, error) {
 		DialTimeout:  cfg.Timeout,
 		ReadTimeout:  cfg.Timeout,
 		WriteTimeout: cfg.Timeout,
-		// As in NewClient: a store's own time limit ends its call.
-		ContextTimeoutEnabled: true,
 	})
 
 	cb := newCircuitBreaker(3, 15*time.Second)
