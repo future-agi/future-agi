@@ -30,6 +30,12 @@ export const LAST_RESORT =
 // (packages/server/src/workspace/project-deployments/views.ts at 2128123a).
 export const ID = "dep-0123456789abcdef";
 
+/**
+ * The moment after which a press in a question is an answer, no longer the
+ * second half of the double click that opened it. Undo: `vi.useRealTimers()`.
+ */
+export const questionIsRead = () => vi.setSystemTime(Date.now() + 1000);
+
 /** Who made an access token: the person and organization it is held for. */
 export const TOKEN_OWNER = Object.freeze({
   userId: "user-1",

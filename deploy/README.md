@@ -1131,6 +1131,10 @@ server to a new install or to one that runs already, Standalone or Distributed.
    OMEGA_EE_ARGS=--backend openai --model <model>
    OPENAI_API_KEY=<your key>
    ```
+
+   The model has to be one your Omega EE build knows. With another one its
+   server stops at the start with `invalid_agent_loop` in its log, and the
+   installer says that `omega-ee` keeps stopping.
 3. **Address.** If people open Future AGI on anything but
    `http://localhost:3000`, set `OMEGA_ALLOWED_ORIGINS` to that address, for
    example `https://futureagi.example.com`. For a plain `http` address of this
@@ -1152,8 +1156,9 @@ its profiles in `COMPOSE_FILE` and `COMPOSE_PROFILES`, so plain
 answers `{"ready":true}` on `/omega/api/readyz`, or names the service that does
 not run and exits with 1; Future AGI keeps running.
 
-- **Your own Omega EE elsewhere:** set `OMEGA_REMOTE_BASE_URL` to its address
-  before step 4. The installer then adds the gateway and the Console only.
+- **Your own Omega EE on another machine:** first do steps 1 to 4 of
+  [Connect Omega to Future AGI](CONNECT-OMEGA.md). With `OMEGA_REMOTE_BASE_URL`
+  set, the installer adds the gateway and the Console only.
 - **`docker-compose.override.yml`:** Compose does not load it by itself once
   `COMPOSE_FILE` is set. When `.env` has no such setting yet, the installer
   adds a file that is there, as the last one. If you make the file later, or
@@ -1242,7 +1247,7 @@ Compose refuses to start the overlay until the first three are set:
 
 | Setting | What it is |
 | --- | --- |
-| `OMEGA_HOST_EVENTS_SECRETS_FILE` | Host path of the secrets file Future AGI, `omega-gateway` and Omega EE share. `OMEGA_GATEWAY_HOST_EVENTS_KEY_ID` picks the key in it, by its whole name (default `selfhost-1`). |
+| `OMEGA_HOST_EVENTS_SECRETS_FILE` | Host path of the secrets file Future AGI, `omega-gateway` and Omega EE share. `OMEGA_GATEWAY_HOST_EVENTS_KEY_ID` picks the key in it, by its whole name (default `selfhost-1`). Future AGI takes the same key unless `OMEGA_HOST_EVENTS_KEY_ID` names another one. |
 | `OMEGA_ASSERTION_JWKS_FILE` | Host path of the public keys (JWKS) people's Omega sessions are checked with. |
 | `OMEGA_GATEWAY_ROUTE_POLICY_FILE` | Host path of the gateway route policy file; `services/omega-gateway/config/selfhost-route-policy.json` is the default one. |
 | `OMEGA_ISSUER_PRIVATE_KEY_PATH` | Host path of the private key Future AGI signs those sessions with. It has to be the other half of a key in the file above, named `OMEGA_SQUAD_DELEGATION_KEY_ID` there (default `selfhost-1`). Without it nobody can open Omega. |
@@ -1278,7 +1283,8 @@ Compose builds the gateway from this checkout's `services/omega-gateway` and
 tags it `futureagi/omega-gateway:local` (add `--build` to `up` to rebuild after
 an update). The Compose `pull` command leaves an Omega image that is on this
 machine as it is; until the gateway is built once, pass it
-`--ignore-buildable`. Set
+`--ignore-buildable`. When a tag has moved to a newer image, add `--policy always` and
+the service's name to fetch it. Set
 `OMEGA_GATEWAY_IMAGE` to run an image you can pull instead (if pulling that tag
 fails, standard Compose `image` + `build` behaviour builds from
 `services/omega-gateway` under that tag).

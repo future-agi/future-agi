@@ -11,7 +11,8 @@
 #
 # Usage: ./services/omega-gateway/scripts/init-keys.sh [folder] [key-id]
 #   folder  default: .futureagi-omega in this checkout (ignored by git and by image builds)
-#   key-id  default: selfhost-1, the name the overlays look for; two more lines set another
+#   key-id  default: selfhost-1, the name the overlays look for; two more lines set another.
+#           Keys that are already there keep their name, and the lines give that one
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &>/dev/null && pwd)"
@@ -33,15 +34,16 @@ mkdir -p "$KEYS_DIR"
 chmod 700 "$KEYS_DIR"
 
 # One run at a time: two at once could leave a private key and public keys that
-# do not belong together. A folder, because not every machine has `flock`.
+# do not belong together. Bash itself makes the lock file, because not every
+# machine has `flock`, and `mkdir` lets two win at once on Ubuntu 26.04.
 LOCK="${KEYS_DIR}/.lock"
 waited=0
-until mkdir "$LOCK" 2>/dev/null; do
+until (set -C; : > "$LOCK") 2>/dev/null; do
   (( waited < 60 )) || fail "another run has been making keys in ${KEYS_DIR} for a minute. If none is running, remove ${LOCK} and try again"
   waited=$((waited + 1))
   sleep 1
 done
-trap 'rmdir "$LOCK" 2>/dev/null || true' EXIT
+trap 'rm -f "$LOCK"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
@@ -72,6 +74,22 @@ if [[ ! -s "$ISSUER_JWKS" ]]; then
   mv -f "${ISSUER_JWKS}.new" "$ISSUER_JWKS"
 fi
 
+# The name of the key in a file: the one asked for when it is there, else the first. Never
+# printed when it cannot be a name: then it may be a secret in the wrong place.
+name_in() { # file, field
+  local names name
+  names="$(tr -d '[:space:]' < "$1" | grep -oE "\"$2\":\"[^\"]*\"" | cut -d'"' -f4)" || fail "$1 has no \"$2\""
+  name="${names%%$'\n'*}"
+  if grep -qxF -- "$KEY_ID" <<<"$names"; then name="$KEY_ID"; fi
+  [[ "$name" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || fail "the \"$2\" in $1 is not a name of 1 to 64 letters, digits, dots, underscores or dashes"
+  printf '%s' "$name"
+}
+EVENTS_KEY="$(name_in "$HOST_EVENTS" keyId)"
+SIGNING_KEY="$(name_in "$ISSUER_JWKS" kid)"
+if [[ -n "${2:-}" && ( "$EVENTS_KEY" != "$2" || "$SIGNING_KEY" != "$2" ) ]]; then
+  printf 'Note: there were keys in %s already. They keep their name, not %s.\n' "$KEYS_DIR" "$2" >&2
+fi
+
 cat <<LINES
 OMEGA_HOST_EVENTS_SECRETS_FILE=${HOST_EVENTS}
 OMEGA_ASSERTION_JWKS_FILE=${ISSUER_JWKS}
@@ -79,6 +97,5 @@ OMEGA_ISSUER_PRIVATE_KEY_PATH=${ISSUER_KEY}
 OMEGA_GATEWAY_ROUTE_POLICY_FILE=${REPO_DIR}/services/omega-gateway/config/selfhost-route-policy.json
 LINES
 # The overlays look for keys named selfhost-1 unless .env names another.
-if [[ "$KEY_ID" != selfhost-1 ]]; then
-  printf "%s=%s\n" OMEGA_GATEWAY_HOST_EVENTS_KEY_ID "$KEY_ID" OMEGA_SQUAD_DELEGATION_KEY_ID "$KEY_ID"
-fi
+if [[ "$EVENTS_KEY" != selfhost-1 ]]; then printf 'OMEGA_GATEWAY_HOST_EVENTS_KEY_ID=%s\n' "$EVENTS_KEY"; fi
+if [[ "$SIGNING_KEY" != selfhost-1 ]]; then printf 'OMEGA_SQUAD_DELEGATION_KEY_ID=%s\n' "$SIGNING_KEY"; fi

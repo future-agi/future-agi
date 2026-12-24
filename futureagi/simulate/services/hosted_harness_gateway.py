@@ -5227,19 +5227,6 @@ def attach_platform_simulator_secret_refs(
     return dispatched
 
 
-def _effective_metadata(payload: Mapping[str, Any]) -> Mapping[str, Any]:
-    """Return surface-merged metadata without mutating ``payload``."""
-    if (
-        isinstance(payload.get("surface_overrides"), Mapping)
-        and payload["surface_overrides"]
-    ):
-        from simulate.services.browser_surface import effective_surface_metadata
-
-        return effective_surface_metadata(payload)
-    metadata = payload.get("metadata")
-    return metadata if isinstance(metadata, Mapping) else {}
-
-
 def resolve_platform_browser_provider_secrets(
     payload: Mapping[str, Any],
 ) -> dict[str, str]:
@@ -5250,7 +5237,7 @@ def resolve_platform_browser_provider_secrets(
     Fails loud when a remote browser job has neither a user-supplied nor a
     platform-configured provider credential.
     """
-    metadata = _effective_metadata(payload)
+    metadata = url_gym.effective_metadata(payload)
     remote_browser = metadata.get("remote_browser")
     if remote_browser is None:
         return {}
@@ -5316,6 +5303,26 @@ def resolve_platform_browser_provider_secrets(
             status_code=503 if env_name else 422,
         )
     return {alias: secret_value}
+
+
+def require_website_remote_browser(payload: Mapping[str, Any]) -> dict[str, Any]:
+    """Ensure a website authoring job has a customer or platform remote browser and
+    valid provider credentials, returning a non-mutating ephemeral payload copy."""
+    if not url_gym.is_website_job(payload):
+        return dict(payload)
+    effective = url_gym.with_website_remote_browser(payload)
+    if url_gym.effective_metadata(effective).get("remote_browser") is None:
+        raise HostedHarnessError(
+            "website_capture_requires_remote_browser",
+            (
+                "Website capture requires a configured remote cloud browser. "
+                "Supply metadata.remote_browser with a browser_provider credential, "
+                "or configure a platform cloud browser provider."
+            ),
+            status_code=422,
+        )
+    resolve_platform_browser_provider_secrets(effective)
+    return effective
 
 
 def attach_platform_browser_provider_secret_refs(
@@ -6708,7 +6715,7 @@ def _resolved_egress_domains(
     # Cloud browser provider API and WSS hosts must be in the sandbox's egress so the
     # harness process can open and drive remote browser sessions. They are excluded when
     # populating the agent proxy's egress_allowed_hosts (K3).
-    values.extend(_remote_browser_provider_hosts(_effective_metadata(payload)))
+    values.extend(_remote_browser_provider_hosts(url_gym.effective_metadata(payload)))
     if callback_host:
         values.append(callback_host)
     return _normalize_egress_domains(values)
@@ -8467,8 +8474,15 @@ class HostedHarnessGateway:
         if policy is not None:
             secrets_map = {**secrets_map, POLICY_SECRET_ALIAS: policy[1]}
         # Cloud browser provider key (Future AGI-managed account): rides secrets.json with
-        # purpose=browser_provider so only the harness process can read it.
-        browser_provider_secrets = resolve_platform_browser_provider_secrets(payload)
+        # purpose=browser_provider so only the harness process can read it. Constructed
+        # strictly after _launch_payload_edits so platform defaults are never persisted.
+        is_website_authoring = release is None and url_gym.is_website_job(payload)
+        effective_payload = (
+            require_website_remote_browser(payload) if is_website_authoring else payload
+        )
+        browser_provider_secrets = resolve_platform_browser_provider_secrets(
+            effective_payload
+        )
         if browser_provider_secrets:
             secrets_map = {**secrets_map, **browser_provider_secrets}
         # A job still stored on ``auto`` with Vapi or Retell keys is refused below,
@@ -8526,11 +8540,11 @@ class HostedHarnessGateway:
         selected_snapshot = capacity.snapshot_name or self.client.runtime_name
         platform_host = _hostname_from_url(endpoint_base_url)
         allowed_domains = _resolved_egress_domains(
-            payload,
+            effective_payload,
             secrets_map,
             simulator_env,
             platform_host,
-            browser_sites=browser_sites_at_pin(payload),
+            browser_sites=browser_sites_at_pin(effective_payload),
         )
         code_agent_release = release is not None and isinstance(
             (payload.get("metadata") or {}).get(CODE_AGENT), dict
@@ -8560,9 +8574,9 @@ class HostedHarnessGateway:
             allowed_domains = _normalize_egress_domains(
                 [*allowed_domains, *authoring_hosts]
             )
-        if release is None and url_gym.is_website_job(job):
+        if is_website_authoring:
             allowed_domains = _normalize_egress_domains(
-                [*allowed_domains, *url_gym.authoring_egress(job)]
+                [*allowed_domains, *url_gym.authoring_egress(effective_payload)]
             )
         if benchmark_job is not None:
             allowed_domains = _normalize_egress_domains(
@@ -8725,11 +8739,12 @@ class HostedHarnessGateway:
         if export_plan.egress_domains is not None:
             allowed_domains = set(export_plan.egress_domains)
         prepared_dispatch = prepare_dispatch_payload(
-            payload,
+            effective_payload,
             secrets_map,
             simulator_secrets=simulator_env,
             browser_provider_secrets=browser_provider_secrets,
             job=job,
+            authoring=(release is None),
         )
         ephemeral_key_run_id = f"job-{job.id}"
         minted_key_id: str | None = None
@@ -10620,12 +10635,20 @@ class HostedHarnessGateway:
             give_up_platform_landing,
             platform_landing_pending,
             settle_stop_only_queue,
+            unbuilt_prelaunch_closed,
         )
+
+        if job.state == HostedHarnessJob.State.RECEIVED:
+            return None
 
         attempt = None
         wanted = None
         skipped_give_up = False
-        if job.environment_id is None and job.state in terminal_states:
+        if (
+            job.environment_id is None
+            and job.state in terminal_states
+            and not unbuilt_prelaunch_closed(job)
+        ):
             if rebuild.landing_pending(job):
                 # A rebuild's result is landing; chat restarts once it has.
                 return None
@@ -10709,8 +10732,23 @@ class HostedHarnessGateway:
                 .filter(conversation=conversation)
                 .first()
             )
+            # Plain non-locking read preserves the job -> conversation lock order while
+            # closing the race where a RECEIVED job transitions to FAILED (reading_failed /
+            # discarded / held-build failed) after pre-lock checks and before the lock.
+            fresh_job = (
+                HostedHarnessJob.no_workspace_objects.filter(pk=job.id)
+                .only("id", "state", "payload", "failure", "current_attempt_number")
+                .first()
+            )
+            if fresh_job is None or fresh_job.state == HostedHarnessJob.State.RECEIVED:
+                return None
             home = attempt.id if attempt is not None else None
-            if (
+            if fresh_job.state in terminal_states and unbuilt_prelaunch_closed(
+                fresh_job
+            ):
+                retired_ref = _retire_stale_chat_lease(lease)
+                nothing_to_start = True
+            elif (
                 lease is not None
                 and lease.attempt_id == home
                 and runtime_is_live(lease, now=now)
@@ -11513,7 +11551,7 @@ class HostedHarnessGateway:
             sandbox.fs.upload_file(source_archive, "/work/source.tar.gz")
             sandbox.fs.upload_file(workspace_archive, "/work/conversation.tar.gz")
             provider_hosts = _remote_browser_provider_hosts(
-                _effective_metadata(job.payload)
+                url_gym.effective_metadata(job.payload)
             ) | url_gym.authoring_egress(job)
             shared = _with_used_scenario_keys(
                 _with_browser_allowed_sites(
@@ -16374,6 +16412,7 @@ def prepare_dispatch_payload(
     simulator_secrets: dict[str, str] | None = None,
     browser_provider_secrets: Mapping[str, str] | None = None,
     job: Any = None,
+    authoring: bool = False,
 ) -> dict[str, Any]:
     """Add non-secret connector configuration derived from run-scoped secrets.
 
@@ -16458,7 +16497,8 @@ def prepare_dispatch_payload(
             check_live_web_run_budget_for_dispatch,
         )
 
-        check_live_web_run_budget_for_dispatch(dispatched, job=job)
+        if not (authoring and url_gym.is_website_job(dispatched)):
+            check_live_web_run_budget_for_dispatch(dispatched, job=job)
         if job is not None:
             acquire_remote_browser_semaphore_for_job(dispatched, job=job)
     return dispatched

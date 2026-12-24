@@ -1,0 +1,21 @@
+case_key: vercel_ai_sdk_shopbuddy
+name: Vercel AI SDK ShopBuddy agent
+tiers:
+- full
+source:
+  kind: github
+  repository: learnwithsumit/vercel-ai-sdk-shopbuddy
+  commit_sha: 68135ec43db08f05fd8398eeeca73b20956aabee
+agent:
+  connector: auto
+  credentials:
+  - gemini-agentcc
+  env_preset: agentcc-gemini
+  env:
+    GOOGLE_GENERATIVE_AI_BASE_URL: https://gateway.futureagi.com/v1beta
+authorization: futureagi
+expect:
+  outcome: completed
+known_issue:
+  url: https://github.com/future-agi/future-agi/issues/14908
+  reason: agent_crash_on_start_vercel_ai_sdk_shopbuddy
