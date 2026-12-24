@@ -1048,7 +1048,6 @@ describe("FixFinishedView", () => {
   });
 
   it.each([
-    ["a ready epoch's Ship", "fix-ready-archive", {}, /^Ship /],
     ["a failed epoch's Retry", "fix-failed", {}, /^Retry Epoch/],
     ["a stopped epoch's rerun", "fix-stopped", {}, "Run Epoch again"],
     [
@@ -1065,6 +1064,29 @@ describe("FixFinishedView", () => {
     try {
       view(fixOf(id, extra));
       const button = screen.getByRole("button", { name });
+      expect(button).toBeDisabled();
+      await userEvent.setup().hover(button.parentElement);
+      expect(
+        await screen.findByText("You don't have permission to start runs."),
+      ).toBeInTheDocument();
+    } finally {
+      vi.mocked(useSimulationAccess).mockReturnValue({
+        canEdit: true,
+        canRun: true,
+      });
+    }
+  });
+
+  it("locks a ready epoch's Ship for a viewer, with why", async () => {
+    vi.mocked(useSimulationAccess).mockReturnValue({
+      canEdit: false,
+      canRun: false,
+    });
+    try {
+      renderUi(
+        <FinishedActions fix={fixOf("fix-ready-archive")} onReview={vi.fn()} />,
+      );
+      const button = screen.getByRole("button", { name: /^Ship / });
       expect(button).toBeDisabled();
       await userEvent.setup().hover(button.parentElement);
       expect(

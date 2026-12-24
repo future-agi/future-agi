@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, userEvent } from "src/utils/test-utils";
+import { fireEvent, render, screen, userEvent } from "src/utils/test-utils";
 import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
 import ErrorStatusChip from "../ErrorStatusChip";
 import ErrorFeedFilters from "../ErrorFeedFilters";
@@ -197,7 +197,7 @@ describe("Reopened status across Error Feed UI", () => {
     expect(screen.getByText(/^Reopened$/)).toBeInTheDocument();
   });
 
-  it("locks Fix again for a Viewer and omits the CTA sentence", async () => {
+  it("locks Fix again for a Viewer and omits the CTA sentence", () => {
     vi.mocked(useSimulationAccess).mockReturnValue({
       canEdit: false,
       canRun: false,
@@ -223,7 +223,7 @@ describe("Reopened status across Error Feed UI", () => {
       expect(
         screen.queryByText(/Fix again starts a new Epoch/i),
       ).not.toBeInTheDocument();
-      await userEvent.click(button);
+      fireEvent.click(button);
       expect(onFixAgain).not.toHaveBeenCalled();
     } finally {
       vi.mocked(useSimulationAccess).mockReturnValue({

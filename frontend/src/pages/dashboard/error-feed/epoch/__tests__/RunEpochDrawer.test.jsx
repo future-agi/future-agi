@@ -1138,15 +1138,28 @@ describe("RunEpochDrawer: T24 linked agent, diagnosis override, fit warnings, an
 
     it("locks Link agent after clicking Run Epoch again from an ended job", async () => {
       await withViewer(async () => {
-        const endedJob = { ...reviewJob, phase: "ended", ending: "stopped" };
-        jobs = listed(endedJob);
-        detail = () => Promise.resolve({ data: endedJob });
+        const measuringJob = { ...reviewJob, phase: "measuring" };
+        jobs = listed(measuringJob);
+        detail = () => Promise.resolve({ data: measuringJob });
         plans.none = {
           ...plan({ id: ENV, name: "Support line" }),
           project_linked: false,
         };
         const user = userEvent.setup();
-        renderDrawer();
+        const client = renderDrawer();
+        expect(
+          await screen.findByTestId("epoch-step-measuring"),
+        ).toBeInTheDocument();
+
+        const endedJob = {
+          ...reviewJob,
+          phase: "ended",
+          ending: { code: "fix_targets_passed", message: "raw" },
+        };
+        jobs = listed(endedJob);
+        detail = () => Promise.resolve({ data: endedJob });
+        await client.refetchQueries();
+
         await user.click(
           await screen.findByRole("button", { name: "Run Epoch again" }),
         );
