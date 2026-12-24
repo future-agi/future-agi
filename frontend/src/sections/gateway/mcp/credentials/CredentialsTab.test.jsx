@@ -317,14 +317,15 @@ describe("credential audit regressions", () => {
         expect(screen.getByRole("button", { name })).toBeDisabled();
         fireEvent.click(screen.getByRole("button", { name }));
       }
-      expect(screen.getByText("Owner or Admin only")).toBeInTheDocument();
+      // The page frame's admin notice says why; the tab does not repeat it.
+      expect(screen.queryByText("Owner or Admin only")).toBeNull();
       expect(screen.queryByRole("dialog")).toBeNull();
       expect(api.post).not.toHaveBeenCalled();
       expect(api.delete).not.toHaveBeenCalled();
     },
   );
 
-  it("shows no empty vault creation control for a Member, and says why", async () => {
+  it("shows no empty vault creation control for a Member", async () => {
     org.level = 3;
     api.rows = [];
     renderMcp(<CredentialsTab gatewayId="gw-1" />);
@@ -332,7 +333,8 @@ describe("credential audit regressions", () => {
     expect(screen.queryByRole("button", { name: "Add credential" })).toBeNull();
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(api.post).not.toHaveBeenCalled();
-    expect(screen.getByText("Owner or Admin only")).toBeInTheDocument();
+    // The page frame's admin notice says why; the tab does not repeat it.
+    expect(screen.queryByText("Owner or Admin only")).toBeNull();
   });
 });
 

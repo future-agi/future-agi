@@ -22,7 +22,11 @@ from tracer.services.clickhouse.query_builders.base import NIL_UUID
 from tracer.services.clickhouse.v2.trace_session_dict_reader import (
     resolve_session_fields,
 )
-from tracer.views.trace_session import TraceSessionView, _resolve_ch_session_fields
+from tracer.views.trace_session import (
+    TraceSessionView,
+    _project_queryset_for_request,
+    _resolve_ch_session_fields,
+)
 
 _PASSWORD = "testpassword123"
 _OTHER_PROJECT_OVERLAY_NAME = "PRIVATE_OTHER_PROJECT_OVERLAY_LABEL"
@@ -540,6 +544,44 @@ def test_ch_only_delete_with_remapped_alias_targets_canonical_survivor(overlay_e
     assert foreign_overlay.bookmarked is True
 
 
+@pytest.mark.django_db
+def test_a_repeated_session_delete_queues_its_span_tombstones_again(overlay_env):
+    # The marker was written but the queued task was lost: the session is still
+    # listed, and deleting it again is the way out. A marker in a project
+    # outside the caller's scope stays not found.
+    env = overlay_env
+    session_id, foreign_id = str(uuid.uuid4()), str(uuid.uuid4())
+    for marked_id, project in (
+        (session_id, env["project_a"]),
+        (foreign_id, env["project_b"]),
+    ):
+        TraceSessionOverlay._base_manager.create(
+            trace_session_id=marked_id, project_id=project.id, deleted=True
+        )
+    client = _jwt_client(env["member_a"], env["org"], env["ws_a"])
+    writer_client = mock.Mock()
+    with (
+        mock.patch(
+            "tracer.services.clickhouse.v2.trace_session_dict_reader._get_client",
+            return_value=_fake_ch_reader_client([]),
+        ),
+        mock.patch(
+            "tracer.services.clickhouse.v2.curated_writer._get_client",
+            return_value=writer_client,
+        ),
+        mock.patch(
+            "tracer.services.clickhouse.v2.span_writer.retire_session_spans_on_commit"
+        ) as retire,
+    ):
+        again = client.delete(f"/tracer/trace-session/{session_id}/")
+        outside = client.delete(f"/tracer/trace-session/{foreign_id}/")
+
+    assert again.status_code == status.HTTP_204_NO_CONTENT, again.content
+    assert outside.status_code == status.HTTP_404_NOT_FOUND, outside.content
+    retire.assert_called_once_with(env["project_a"].id, [session_id])
+    writer_client.insert.assert_not_called()
+
+
 @pytest.mark.django_db(transaction=True)
 def test_unique_index_creation_race_handles_foreign_and_same_owner():
     env = _build_overlay_env()
@@ -755,3 +797,99 @@ def test_foreign_deleted_overlay_does_not_hide_live_ch_session_or_allow_mutation
     assert foreign_deleted.project_id == other_org_project.id
     assert foreign_deleted.deleted is True
     assert foreign_deleted.display_name is None
+
+
+def _workspace_a_request(env):
+    return mock.Mock(
+        organization=env["org"],
+        workspace=env["ws_a"],
+        user=env["member_a"],
+        no_workspace_access=False,
+    )
+
+
+@pytest.mark.django_db
+def test_ch_session_detail_read_is_scoped_to_the_projects_its_gate_admits(
+    overlay_env,
+):
+    env = overlay_env
+    project_a = env["project_a"]
+    session_id = str(uuid.uuid4())
+    first_seen = datetime(2026, 11, 1, 12, 0, tzinfo=UTC)
+    request = _workspace_a_request(env)
+    admitted = {
+        str(value)
+        for value in _project_queryset_for_request(request).values_list("id", flat=True)
+    }
+    client = _fake_ch_reader_client(
+        [(session_id, session_id, "ext-live", first_seen, str(project_a.id))]
+    )
+
+    with mock.patch(
+        "tracer.services.clickhouse.v2.trace_session_dict_reader._get_client",
+        return_value=client,
+    ):
+        resolved = _resolve_ch_session_fields(request, session_id)
+
+    assert resolved is not None
+    assert resolved["project_id"] == str(project_a.id)
+    sql = client.query.call_args.args[0]
+    parameters = client.query.call_args.kwargs["parameters"]
+    assert "ts.project_id IN %(pids)s" in sql
+    assert set(parameters["pids"]) == admitted
+    assert str(project_a.id) in admitted
+    assert str(env["other_org_project"].id) not in admitted
+
+
+@pytest.mark.django_db
+def test_ch_session_detail_read_keeps_its_gate_after_the_scoped_read(overlay_env):
+    env = overlay_env
+    session_id = str(uuid.uuid4())
+    first_seen = datetime(2026, 11, 1, 12, 0, tzinfo=UTC)
+    # A reader that ignores the scope still cannot hand back another tenant's
+    # session: the project gate after the read is unchanged.
+    client = _fake_ch_reader_client(
+        [
+            (
+                session_id,
+                session_id,
+                "ext-foreign",
+                first_seen,
+                str(env["other_org_project"].id),
+            )
+        ]
+    )
+
+    with mock.patch(
+        "tracer.services.clickhouse.v2.trace_session_dict_reader._get_client",
+        return_value=client,
+    ):
+        resolved = _resolve_ch_session_fields(_workspace_a_request(env), session_id)
+
+    assert resolved is None
+
+
+@pytest.mark.django_db
+def test_ch_session_detail_resolves_when_the_workspace_has_too_many_projects_to_bind(
+    overlay_env,
+):
+    env = overlay_env
+    session_id = str(uuid.uuid4())
+    first_seen = datetime(2026, 11, 1, 12, 0, tzinfo=UTC)
+
+    def resolve(project):
+        client = _fake_ch_reader_client(
+            [(session_id, session_id, "ext-live", first_seen, str(project.id))]
+        )
+        reader = "tracer.services.clickhouse.v2.trace_session_dict_reader"
+        with (
+            mock.patch(f"{reader}._get_client", return_value=client),
+            mock.patch(f"{reader}._MAX_BOUND_PROJECT_IDS", 1),
+        ):
+            fields = _resolve_ch_session_fields(_workspace_a_request(env), session_id)
+        # Workspace A has two projects, more than the limit set here.
+        assert "pids" not in client.query.call_args.kwargs["parameters"]
+        return fields
+
+    assert resolve(env["project_a"])["project_id"] == str(env["project_a"].id)
+    assert resolve(env["other_org_project"]) is None

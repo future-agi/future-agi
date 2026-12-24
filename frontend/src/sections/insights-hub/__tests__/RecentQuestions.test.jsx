@@ -108,6 +108,20 @@ const capabilities = (allowed) => ({
       oss_baseline: false,
     },
   },
+  experiment_run_sources: {
+    workspace_id: null,
+    sources: Object.fromEntries(
+      ["prompt", "agent", "http", "a2a", "mcp_tool", "traces", "voice"].map(
+        (kind) => [
+          kind,
+          {
+            available: false,
+            reason: "Select a workspace to create an experiment.",
+          },
+        ],
+      ),
+    ),
+  },
 });
 // The server's refusal once Instant eval is off the plan: the shared 402
 // envelope, its `error` an object.
@@ -520,6 +534,21 @@ describe("RecentQuestions", () => {
     expect(screen.getByText("run page")).toBeInTheDocument();
     expect(screen.getByTestId("location")).toHaveTextContent(
       "/dashboard/insights/p1/ask?run=t1&unit=sessions",
+    );
+  });
+
+  it("says on each row which project it opens the question in", async () => {
+    serve({ recent: () => ok([row(), CATEGORY]) });
+    renderCard();
+    const list = await screen.findByRole("list", { name: "Recent questions" });
+    const links = within(list).getAllByRole("link");
+    fireEvent.mouseOver(links[1]);
+    expect(
+      await screen.findByText("Opens this question in Shop agent"),
+    ).toBeInTheDocument();
+    // The tooltip describes the row; its name stays the row's own text.
+    expect(links[1]).toHaveAccessibleDescription(
+      "Opens this question in Shop agent",
     );
   });
 

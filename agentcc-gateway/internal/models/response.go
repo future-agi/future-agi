@@ -77,7 +77,7 @@ type Choice struct {
 func (c Choice) MarshalJSON() ([]byte, error) {
 	type Alias Choice
 	if c.Message.Content == nil {
-		if len(c.Message.ToolCalls) > 0 || c.Message.Audio != nil || c.Message.Refusal != nil {
+		if c.Message.HasCalls() || c.Message.Audio != nil || c.Message.Refusal != nil {
 			c.Message.Content = json.RawMessage(`null`)
 		} else {
 			c.Message.Content = json.RawMessage(`""`)
@@ -111,6 +111,9 @@ type Usage struct {
 	// breaks that subset down by lifetime when the upstream reports it.
 	CacheCreationInputTokens int            `json:"cache_creation_input_tokens,omitempty"`
 	CacheCreation            *CacheCreation `json:"cache_creation,omitempty"`
+	// HalfDayWriteTokens is the part of an OpenAI prompt's cache writes kept
+	// for 12 hours, which cost more than the default 30 minutes.
+	HalfDayWriteTokens int `json:"-"`
 	// ServerToolUse counts provider-executed tool calls, which are billed per
 	// call on top of tokens.  A response that reports tokens alone understates
 	// what the request cost.
@@ -227,7 +230,25 @@ func (u *Usage) UnmarshalJSON(data []byte) error {
 		extra[key] = raw
 	}
 	u.Extra = extra
+	u.adoptTopLevelCachedTokens()
 	return nil
+}
+
+// adoptTopLevelCachedTokens copies a top-level cached_tokens, which Moonshot
+// documents, into the prompt details, where every reader looks for the count.
+// A cached_tokens key in prompt_tokens_details wins.
+func (u *Usage) adoptTopLevelCachedTokens() {
+	var cached int
+	if json.Unmarshal(u.Extra["cached_tokens"], &cached) != nil || cached <= 0 {
+		return
+	}
+	var details map[string]json.RawMessage
+	if u.PromptTokensDetails != nil && json.Unmarshal(*u.PromptTokensDetails, &details) != nil {
+		return
+	}
+	if _, stated := details["cached_tokens"]; !stated {
+		u.PromptTokensDetails = mergeTokenDetails(u.PromptTokensDetails, map[string]int{"cached_tokens": cached})
+	}
 }
 
 // vendorCostKeys are the usage keys the typed Cost, IsByok and CostDetails
@@ -326,6 +347,8 @@ type PromptTokensDetails struct {
 // gateway reads.
 type CompletionTokensDetails struct {
 	ReasoningTokens int `json:"reasoning_tokens,omitempty"`
+	AudioTokens     int `json:"audio_tokens,omitempty"`
+	ImageTokens     int `json:"image_tokens,omitempty"`
 }
 
 // ServerToolUsage mirrors Anthropic's usage.server_tool_use block, and
@@ -483,6 +506,8 @@ type Delta struct {
 	Reasoning        *string         `json:"reasoning,omitempty"`
 	ReasoningDetails json.RawMessage `json:"reasoning_details,omitempty"`
 	ToolCalls        []ToolCallDelta `json:"tool_calls,omitempty"`
+	// FunctionCall is a part of the legacy form of one call.
+	FunctionCall *FunctionCallDelta `json:"function_call,omitempty"`
 }
 
 type ToolCallDelta struct {

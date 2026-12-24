@@ -187,6 +187,7 @@ class FakeGateway:
         owner="",
         models=None,
         providers=None,
+        allowed_ips=None,
         metadata=None,
         metadata_enforcement="off",
         expires_at=None,
@@ -201,7 +202,7 @@ class FakeGateway:
         )
         return {"id": key_id, "key": raw, "key_prefix": raw[:14]}
 
-    def revoke_key(self, key_id):
+    def revoke_key(self, key_id, timeout=None):
         self.revoked.append(key_id)
         if self.revoke_status is not None:
             raise GatewayClientError("revoke failed", status_code=self.revoke_status)

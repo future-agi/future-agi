@@ -149,6 +149,9 @@ SENSITIVE_BODY_PATH_PREFIXES = (
     # Skills webhook settings: the destination URL can carry a receiver token,
     # and a create response returns the one-time signing secret.
     "/model-hub/skills/webhooks/",
+    # Skills library search: request body carries typed search text and
+    # response carries matching file excerpts.
+    "/model-hub/skills/search/",
 )
 # Collection paths whose bodies are never recorded, matched as the path itself
 # only: the list and query actions routed below each one are still recorded.
@@ -237,10 +240,15 @@ def is_skill_library_path(path: str) -> bool:
     return path.rstrip("/") == "/model-hub/skills"
 
 
+def is_skill_library_search_path(path: str) -> bool:
+    return path.rstrip("/") == "/model-hub/skills/search"
+
+
 def is_skill_library_query(request: HttpRequest) -> bool:
-    """A query on the skills collection, whatever its parameter names: any of
-    them may carry a private file-search phrase, so none is recorded."""
-    return is_skill_library_path(request.path_info) and bool(
+    """A query on the skills collection or search route, whatever its parameter
+    names: any of them may carry a private search phrase, so none is recorded."""
+    path = request.path_info
+    return (is_skill_library_path(path) or is_skill_library_search_path(path)) and bool(
         request.META.get("QUERY_STRING")
     )
 
@@ -475,7 +483,6 @@ class OTelContextMiddleware:
         structlog.contextvars.bind_contextvars(
             http_method=request.method,
             http_path=redact_token_path(_exported(recorded_path(request))),
-            client_ip=self._get_client_ip(request),
         )
 
         # Set OTel span context

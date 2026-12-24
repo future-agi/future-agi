@@ -110,7 +110,7 @@ describe("activated rotation copy, byte for byte", () => {
     expect(dialog).toHaveAccessibleDescription(exact(1));
     expect(
       within(dialog).getByRole("button", { name: "Rotate key" }),
-    ).toHaveClass("MuiButton-containedError");
+    ).toHaveClass("MuiButton-containedPrimary");
   });
 
   it("renders KEYS-ROTATE-7 alongside the separate enforcement state", async () => {

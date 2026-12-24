@@ -47,6 +47,9 @@ import { alpha } from "@mui/material/styles";
 import ReactApexChart from "react-apexcharts";
 import ChartLegend from "./ChartLegend";
 import WidgetPieCharts from "./WidgetPieCharts";
+import WidgetGroupByControl, {
+  buildWidgetGroupBy,
+} from "./WidgetGroupByControl";
 import WidgetScoreDistribution from "./WidgetScoreDistribution";
 import DashboardSkillValuePicker, {
   FilterValuePickerFrame,
@@ -102,6 +105,7 @@ import {
   useLegacyCursorAttributeInventory,
 } from "src/sections/projects/LLMTracing/useCursorAttributeInventory";
 import useCanEditDashboard from "./hooks/useCanEditDashboard";
+import WIDGET_TEMPLATES from "./widgetTemplates";
 import useClampedChartTooltips from "./hooks/useClampedChartTooltips";
 import { seriesColors } from "src/theme/data-colors";
 import {
@@ -2746,6 +2750,15 @@ function WidgetEditorBody() {
   // The widget's saved project bounds (query_config.project_ids).
   const [widgetProjectIds, setWidgetProjectIds] = useState([]);
   const [breakdowns, setBreakdowns] = useState([]);
+  const [groupByLimit, setGroupByLimit] = useState(null);
+  const supportsTopValues =
+    chartType !== DISTRIBUTION_CHART_TYPE &&
+    metrics.length > 0 &&
+    metrics.every(
+      (metric) =>
+        ["system", "system_metric", "custom_attribute"].includes(metric.type) &&
+        (!metric.source || metric.source === "traces"),
+    );
   const [rightTab, setRightTab] = useState(0);
   // Shared picker state: used for metric, filter, and breakdown pickers
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -2768,6 +2781,32 @@ function WidgetEditorBody() {
   const [mfValueTarget, setMfValueTarget] = useState(null); // { metricIdx, filterIdx }
   const mfValueRefs = useRef({});
   const [initialized, setInitialized] = useState(false);
+  const [templateMenuAnchor, setTemplateMenuAnchor] = useState(null);
+
+  const applyWidgetTemplate = useCallback((template) => {
+    const qc = template.queryConfig || {};
+    const cc = template.chartConfig || {};
+    setChartName(template.name || "");
+    setChartDescription(template.description || "");
+    setTimePreset(qc.timeRange?.preset || "7D");
+    setCustomDateRange(null);
+    setGranularity(qc.granularity || "day");
+    setChartType(cc.chartType || "line");
+    setMetrics(
+      (qc.metrics || []).map((m) => ({
+        ...restoreWidgetQueryItem(m, m.source || "traces", "number"),
+        filters: [],
+      })),
+    );
+    setFilters([]);
+    setBreakdowns(
+      (qc.breakdowns || []).map((b) =>
+        restoreWidgetQueryItem(b, b.source || "traces", "string"),
+      ),
+    );
+    setTemplateMenuAnchor(null);
+    setInitialized(true);
+  }, []);
   // "chart" = chart only, "split-chart" = chart bigger, "split-table" = table bigger, "table" = table only
   const [viewMode, setViewMode] = useState("split-chart");
   const [chartHeight, setChartHeight] = useState(300);
@@ -3337,10 +3376,25 @@ function WidgetEditorBody() {
         setFilters(restoreSavedFilters(qc.filters));
         // Restore breakdowns — saved format uses "name" as the key,
         // but the frontend picker/filter logic expects "id".
-        const savedBreakdowns = (qc.breakdowns || []).map((b) =>
+        const rawBreakdowns = qc.breakdowns?.length
+          ? qc.breakdowns
+          : qc.group_by
+            ? [
+                {
+                  name: qc.group_by.key,
+                  type:
+                    qc.group_by.type === "attribute"
+                      ? "custom_attribute"
+                      : "system_metric",
+                  source: "traces",
+                },
+              ]
+            : [];
+        const savedBreakdowns = rawBreakdowns.map((b) =>
           restoreWidgetQueryItem(b, fallbackSource, "string"),
         );
         setBreakdowns(savedBreakdowns);
+        setGroupByLimit(qc.group_by ? (qc.group_by.limit ?? 5) : null);
         setInitialized(true);
       }
     }
@@ -3557,7 +3611,11 @@ function WidgetEditorBody() {
 
   const buildQueryConfig = useCallback(() => {
     const timeRange = buildTimeRangePayload(timePreset, customDateRange);
+    const groupBy = supportsTopValues
+      ? buildWidgetGroupBy(breakdowns, groupByLimit)
+      : undefined;
     const queryConfig = {
+      ...(groupBy && { group_by: groupBy }),
       project_ids: widgetProjectIds,
       time_range: timeRange,
       granularity,
@@ -3581,6 +3639,8 @@ function WidgetEditorBody() {
     metrics,
     filters,
     breakdowns,
+    groupByLimit,
+    supportsTopValues,
     isDistributionChart,
   ]);
 
@@ -4865,7 +4925,10 @@ function WidgetEditorBody() {
               formatter: (val, { seriesIndex, dataPointIndex, w } = {}) =>
                 isAbsentChartPoint(w, seriesIndex, dataPointIndex)
                   ? "-"
-                  : formatVal(val),
+                  : escapeHtml(String(formatVal(val) ?? "")),
+              title: {
+                formatter: (seriesName) => escapeHtml(String(seriesName ?? "")),
+              },
             },
           }
         : {
@@ -5187,6 +5250,51 @@ function WidgetEditorBody() {
           width={13}
           sx={{ color: "text.disabled", flexShrink: 0 }}
         />
+
+        {/* Starter template picker for new widgets */}
+        {!isEditing && !isReadOnly && (
+          <>
+            <Button
+              size="small"
+              variant="outlined"
+              startIcon={<Iconify icon="solar:widget-add-linear" width={15} />}
+              onClick={(e) => setTemplateMenuAnchor(e.currentTarget)}
+              sx={{ flexShrink: 0 }}
+            >
+              Start from template
+            </Button>
+            <Menu
+              anchorEl={templateMenuAnchor}
+              open={Boolean(templateMenuAnchor)}
+              onClose={() => setTemplateMenuAnchor(null)}
+              slotProps={{ paper: { sx: { width: 280, maxHeight: 360 } } }}
+            >
+              {WIDGET_TEMPLATES.map((tpl) => (
+                <MenuItem
+                  key={tpl.id}
+                  onClick={() => applyWidgetTemplate(tpl)}
+                  sx={{ py: 1, alignItems: "flex-start" }}
+                >
+                  <ListItemIcon sx={{ minWidth: 32, mt: 0.25 }}>
+                    <Iconify icon={tpl.icon} width={18} />
+                  </ListItemIcon>
+                  <ListItemText
+                    primary={tpl.name}
+                    secondary={tpl.description}
+                    primaryTypographyProps={{
+                      variant: "body2",
+                      fontWeight: "fontWeightMedium",
+                    }}
+                    secondaryTypographyProps={{
+                      variant: "caption",
+                      color: "text.secondary",
+                    }}
+                  />
+                </MenuItem>
+              ))}
+            </Menu>
+          </>
+        )}
 
         {/* Inline editable name */}
         {editingName ? (
@@ -7065,7 +7173,11 @@ function WidgetEditorBody() {
           >
             {/* Tabs */}
             <Box sx={{ px: 2 }}>
-              <Tabs value={rightTab} onChange={(_, v) => setRightTab(v)}>
+              <Tabs
+                value={rightTab}
+                onChange={(_, v) => setRightTab(v)}
+                sx={{ boxShadow: "none" }}
+              >
                 <Tab label="Query" />
                 <Tab label="Chart" />
               </Tabs>
@@ -8383,6 +8495,16 @@ function WidgetEditorBody() {
                         )}
                     </Box>
                   ))}
+                  <Box sx={{ mt: 1 }}>
+                    <WidgetGroupByControl
+                      breakdowns={breakdowns}
+                      limit={groupByLimit}
+                      supported={supportsTopValues}
+                      selectAriaLabel="Add breakdown"
+                      onSelect={(event) => openPicker(event, "breakdown")}
+                      onChange={setGroupByLimit}
+                    />
+                  </Box>
                   {hasBreakdown &&
                     !queryMutation.isPending &&
                     hasCombinedTotalSeriesData &&

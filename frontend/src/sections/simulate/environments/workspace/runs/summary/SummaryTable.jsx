@@ -98,6 +98,7 @@ export default function SummaryTable({
   selectedIds = [],
   canSelect,
   onToggleSelect,
+  liveViewEnabled = false,
 }) {
   // Scenario columns show once the server counts scenarios per run.
   const scenarioCols = rows.some((r) => r.scenarioCounts);
@@ -170,6 +171,7 @@ export default function SummaryTable({
                   selected={selectedIds.includes(r.executionId)}
                   selectable={!!canSelect?.(r)}
                   onToggleSelect={onToggleSelect}
+                  liveViewEnabled={liveViewEnabled}
                 />
               );
             })}
@@ -190,6 +192,7 @@ SummaryTable.propTypes = {
   selectedIds: PropTypes.arrayOf(PropTypes.string),
   canSelect: PropTypes.func,
   onToggleSelect: PropTypes.func,
+  liveViewEnabled: PropTypes.bool,
 };
 
 function SummaryRow({
@@ -202,6 +205,7 @@ function SummaryRow({
   selected,
   selectable,
   onToggleSelect,
+  liveViewEnabled = false,
 }) {
   const clickable = !!(row.executionId || row.adaptationJobId);
   const open = () => clickable && onOpenRun?.(row);
@@ -415,6 +419,7 @@ function SummaryRow({
             <StopRunControl
               executionId={row.executionId}
               stoppable={row.stoppable}
+              liveViewEnabled={liveViewEnabled}
             />
           )}
         </Stack>
@@ -455,6 +460,14 @@ function SummaryRow({
           row.passRate != null ? (
             <>
               <span>{format(row.passRate, "percent")}</span>
+              {row.passMeasured > 0 ? (
+                <Typography
+                  component="span"
+                  sx={{ typography: "s3", color: "text.secondary", ml: 0.5 }}
+                >
+                  {`${row.passPassed ?? 0}/${row.passMeasured}`}
+                </Typography>
+              ) : null}
               <Change delta={callPassDelta} unit=" pts" vs={againstLabel} />
             </>
           ) : row.status === "no_score" ? (
@@ -514,6 +527,7 @@ SummaryRow.propTypes = {
   selected: PropTypes.bool,
   selectable: PropTypes.bool,
   onToggleSelect: PropTypes.func,
+  liveViewEnabled: PropTypes.bool,
 };
 
 function NumCell({ value, bold, muted }) {

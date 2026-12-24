@@ -15,6 +15,7 @@ from .harness_bundle_upload import *  # noqa: F403
 from .harness_nudges import *  # noqa: F403
 from .hosted_harness_conversation import *  # noqa: F403
 from .hosted_harness_key_retirement import *  # noqa: F403
+from .hosted_harness_submit import *  # noqa: F403
 from .rl_evaluations import *  # noqa: F403
 from .rl_sessions import *  # noqa: F403
 from .sandbox_admission import *  # noqa: F403

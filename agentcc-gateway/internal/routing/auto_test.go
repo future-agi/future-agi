@@ -175,6 +175,48 @@ func TestIsAutoModel(t *testing.T) {
 	}
 }
 
+func TestChooseAutoCostSkipsPromptGuardAndSafetyClassifiers(t *testing.T) {
+	db := modeldb.New(modeldb.BundledModels, nil)
+	promptGuard22m, ok := db.ForProvider("groq", "meta-llama/llama-prompt-guard-2-22m")
+	if !ok {
+		t.Fatal("expected bundled modeldb entry for groq/meta-llama/llama-prompt-guard-2-22m")
+	}
+	promptGuard86m, ok := db.ForProvider("groq", "meta-llama/llama-prompt-guard-2-86m")
+	if !ok {
+		t.Fatal("expected bundled modeldb entry for groq/meta-llama/llama-prompt-guard-2-86m")
+	}
+
+	req := &models.ChatCompletionRequest{Messages: []models.Message{userMsg("Explain TCP handshakes briefly.")}}
+	pool := []AutoCandidate{
+		// Bundled entries (mapped to ModeModeration by modeldb).
+		{Model: "meta-llama/llama-prompt-guard-2-22m", ProviderID: "groq", Info: promptGuard22m},
+		{Model: "meta-llama/llama-prompt-guard-2-86m", ProviderID: "groq", Info: promptGuard86m},
+		// Even if an override or custom catalog entry marks a classifier as ModeChat,
+		// ChooseAuto must still exclude it.
+		{Model: "meta-llama/llama-guard-4-12b", ProviderID: "groq", Info: autoInfo(0.01, 0.01, modeldb.CapabilityFlags{})},
+		{Model: "openai/gpt-oss-safeguard-20b", ProviderID: "groq", Info: autoInfo(0.02, 0.02, modeldb.CapabilityFlags{})},
+		{Model: "openai/gpt-oss-20b", ProviderID: "groq", Info: autoInfo(0.10, 0.30, allCaps)},
+	}
+
+	d, err := ChooseAuto(req, pool, AutoPolicy{Preference: AutoPreferCost})
+	if err != nil {
+		t.Fatalf("ChooseAuto: %v", err)
+	}
+	if d.Model != "openai/gpt-oss-20b" {
+		t.Fatalf("ChooseAuto(cost) = %q, want openai/gpt-oss-20b (ranked=%+v)", d.Model, d.Ranked)
+	}
+	for _, bad := range []string{
+		"meta-llama/llama-prompt-guard-2-22m",
+		"meta-llama/llama-prompt-guard-2-86m",
+		"meta-llama/llama-guard-4-12b",
+		"openai/gpt-oss-safeguard-20b",
+	} {
+		if !rejected(d, bad) {
+			t.Errorf("expected classifier %q to be rejected; rejected=%+v", bad, d.Rejected)
+		}
+	}
+}
+
 func contains(xs []string, s string) bool {
 	for _, x := range xs {
 		if x == s {

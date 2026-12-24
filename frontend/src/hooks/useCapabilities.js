@@ -52,6 +52,7 @@ export const CAPABILITY = Object.freeze({
   INSTANT_EVAL: "instant_eval",
   INSIGHTS: "insights",
   FIX_MY_AGENT: "fix_my_agent",
+  SIMULATE_LIVE_VIEW: "simulate.liveView",
   // Service states reported directly by the capabilities view.
   CUSTOM_CODE_EVALS: "custom_code_evals",
   HUGGING_FACE_IMPORT: "huggingface_import",

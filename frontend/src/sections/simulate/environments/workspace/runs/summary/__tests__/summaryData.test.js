@@ -84,6 +84,10 @@ describe("buildSummaryRow", () => {
       {},
     );
     expect(row.passRate).toBe(66.67);
+    expect(row.passPassed).toBe(2);
+    expect(row.passMeasured).toBe(3);
+    expect(buildSummaryRow(run, {}).passPassed).toBeNull();
+    expect(buildSummaryRow(run, {}).passMeasured).toBeNull();
   });
 
   it("carries capacityQueue onto the summary row when waiting for capacity", () => {

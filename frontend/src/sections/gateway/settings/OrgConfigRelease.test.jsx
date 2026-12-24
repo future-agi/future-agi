@@ -107,7 +107,8 @@ afterEach(cleanup);
 describe("organization config release controls", () => {
   it("discloses that saved checks are not enforced while the node pipeline is off", () => {
     render(<OrgConfigSection />);
-    const figure = screen.getByRole("region", { name: "Guardrail checks" });
+    const figure = screen.getByTestId("org-config-checks");
+    expect(figure).toHaveTextContent("Guardrail checks");
     expect(figure).toHaveTextContent(
       "Not enforced: guardrails are off on this gateway",
     );
@@ -118,9 +119,10 @@ describe("organization config release controls", () => {
     (enabled) => {
       state.config = { guardrail_pipeline: { enabled } };
       render(<OrgConfigSection />);
-      expect(
-        screen.getByRole("region", { name: "Guardrail checks" }),
-      ).toHaveTextContent("1 overrides");
+      // The figure states the count once; no "1 overrides" caption.
+      expect(screen.getByTestId("org-config-checks")).toHaveTextContent(
+        /^Guardrail checks1$/,
+      );
       expect(screen.queryByText(/Not enforced/)).toBeNull();
     },
   );

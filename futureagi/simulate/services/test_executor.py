@@ -75,6 +75,26 @@ _TEXT_CALL_NO_START_MARKER = "no-started-at"
 # via TEXT_CALL usage events for this call.
 TEXT_CALL_BILLED_TOKENS_KEY = "billed_text_tokens"
 
+# Key in CallExecution.call_metadata recording durable prompt-chat usage
+# receipts so a failed emit() can be replayed with the exact same event_id.
+TEXT_CALL_USAGE_RECEIPTS_KEY = "text_call_usage_receipts"
+
+_TEXT_CALL_RESERVED_METADATA_KEYS = frozenset(
+    {TEXT_CALL_BILLED_TOKENS_KEY, TEXT_CALL_USAGE_RECEIPTS_KEY}
+)
+
+# Optional receipt metadata (turns, outcome) threaded from emit_text_call_usage
+# into advance_text_call_billed_watermark without changing its 2-arg signature.
+_text_call_receipt_context: contextvars.ContextVar[dict[str, Any] | None] = (
+    contextvars.ContextVar("simulate_text_call_receipt_context", default=None)
+)
+
+# A run whose saved dataset rows are all gone is refused with this sentence.
+SAVED_ROWS_NONE_LEFT = (
+    "None of the dataset rows saved for this test are available any more. "
+    "Clear the row selection or pick rows again."
+)
+
 # The call ids whose TEXT_CALL usage event was emitted inside the current
 # ``text_call_emission_scope`` (one prompt-chat attempt); None outside a scope.
 _text_call_emitted: contextvars.ContextVar[set[str] | None] = contextvars.ContextVar(
@@ -131,6 +151,17 @@ def get_text_call_billed_watermark(call_execution) -> int:
     return value if value > 0 else 0
 
 
+def get_text_call_usage_receipts(call_execution) -> list[dict[str, Any]]:
+    """Return a copy of prompt-chat usage receipts stored in ``call_metadata``."""
+    metadata = getattr(call_execution, "call_metadata", None) or {}
+    if not isinstance(metadata, dict):
+        return []
+    raw = metadata.get(TEXT_CALL_USAGE_RECEIPTS_KEY)
+    if not isinstance(raw, list):
+        return []
+    return [dict(item) for item in raw if isinstance(item, dict)]
+
+
 def merge_call_metadata_preserving_watermark(
     call_execution,
     patch: dict[str, Any],
@@ -138,14 +169,17 @@ def merge_call_metadata_preserving_watermark(
     fence: dict[str, Any] | None = None,
     extra_fields: dict[str, Any] | None = None,
 ) -> int:
-    """Atomically merge non-watermark keys into ``CallExecution.call_metadata``.
+    """Atomically merge non-billing keys into ``CallExecution.call_metadata``.
 
-    Never writes or resets ``billed_text_tokens`` in the database, so a
-    concurrent or mid-chat metadata write (such as ``initiate_chat`` or
-    ``eval_started``) cannot move or reset the billing watermark.
+    Never writes or resets ``billed_text_tokens`` or ``text_call_usage_receipts``
+    in the database, so a concurrent or mid-chat metadata write (such as
+    ``initiate_chat`` or ``eval_started``) cannot move the billing watermark or
+    drop pending/emitted usage receipts.
     """
     safe_patch = {
-        k: v for k, v in (patch or {}).items() if k != TEXT_CALL_BILLED_TOKENS_KEY
+        k: v
+        for k, v in (patch or {}).items()
+        if k not in _TEXT_CALL_RESERVED_METADATA_KEYS
     }
     qs = CallExecution.objects.filter(id=call_execution.id)
     if fence is not None:
@@ -231,10 +265,47 @@ def advance_text_call_billed_watermark(
                 | Q(**{f"call_metadata__{TEXT_CALL_BILLED_TOKENS_KEY}": 0})
             )
 
+        receipt_ctx = _text_call_receipt_context.get() or {}
+        receipt_entry: dict[str, Any] = {
+            "event_id": text_call_usage_event_id(call_execution, watermark=current_w),
+            "watermark_from": current_w,
+            "watermark_to": new_total,
+            "amount": delta,
+            "turns": int(receipt_ctx.get("turns", 0)),
+            "outcome": str(receipt_ctx.get("outcome", "")),
+            "status": "pending",
+            "created_at": timezone.now().isoformat(),
+        }
+        receipt_array_json = json.dumps([receipt_entry])
+
         updated = qs.update(
             call_metadata=RawSQL(
-                "jsonb_set(COALESCE(call_metadata, '{}'::jsonb), ARRAY[%s]::text[], %s::jsonb, true)",
-                (TEXT_CALL_BILLED_TOKENS_KEY, json.dumps(new_total)),
+                """
+                jsonb_set(
+                    jsonb_set(
+                        COALESCE(call_metadata, '{}'::jsonb),
+                        ARRAY[%s]::text[],
+                        %s::jsonb,
+                        true
+                    ),
+                    ARRAY[%s]::text[],
+                    CASE
+                        WHEN jsonb_typeof(COALESCE(call_metadata, '{}'::jsonb) -> %s) = 'array'
+                        THEN (COALESCE(call_metadata, '{}'::jsonb) -> %s) || %s::jsonb
+                        ELSE %s::jsonb
+                    END,
+                    true
+                )
+                """,
+                (
+                    TEXT_CALL_BILLED_TOKENS_KEY,
+                    json.dumps(new_total),
+                    TEXT_CALL_USAGE_RECEIPTS_KEY,
+                    TEXT_CALL_USAGE_RECEIPTS_KEY,
+                    TEXT_CALL_USAGE_RECEIPTS_KEY,
+                    receipt_array_json,
+                    receipt_array_json,
+                ),
             )
         )
         if updated == 1:
@@ -244,6 +315,14 @@ def advance_text_call_billed_watermark(
                 else {}
             )
             in_mem[TEXT_CALL_BILLED_TOKENS_KEY] = new_total
+            existing_receipts = in_mem.get(TEXT_CALL_USAGE_RECEIPTS_KEY)
+            if isinstance(existing_receipts, list):
+                in_mem[TEXT_CALL_USAGE_RECEIPTS_KEY] = [
+                    *existing_receipts,
+                    receipt_entry,
+                ]
+            else:
+                in_mem[TEXT_CALL_USAGE_RECEIPTS_KEY] = [receipt_entry]
             call_execution.call_metadata = in_mem
             return current_w, delta
 
@@ -405,6 +484,157 @@ def text_call_usage_totals(
     return turns, total_tokens
 
 
+def _mark_text_call_usage_receipt_emitted(
+    call_execution, event_id: str, *, emitted_at: str | None = None
+) -> bool:
+    """Atomically mark a pending prompt-chat usage receipt as emitted."""
+    ts = emitted_at or timezone.now().isoformat()
+    patch_json = json.dumps({"status": "emitted", "emitted_at": ts})
+    updated = CallExecution.objects.filter(id=call_execution.id).update(
+        call_metadata=RawSQL(
+            """
+            jsonb_set(
+                COALESCE(call_metadata, '{}'::jsonb),
+                ARRAY[%s]::text[],
+                COALESCE(
+                    (
+                        SELECT jsonb_agg(
+                            CASE
+                                WHEN t.elem->>'event_id' = %s
+                                    AND t.elem->>'status' = 'pending'
+                                THEN t.elem || %s::jsonb
+                                ELSE t.elem
+                            END
+                            ORDER BY t.ord
+                        )
+                        FROM jsonb_array_elements(
+                            CASE
+                                WHEN jsonb_typeof(COALESCE(call_metadata, '{}'::jsonb) -> %s) = 'array'
+                                THEN COALESCE(call_metadata, '{}'::jsonb) -> %s
+                                ELSE '[]'::jsonb
+                            END
+                        ) WITH ORDINALITY AS t(elem, ord)
+                    ),
+                    '[]'::jsonb
+                ),
+                true
+            )
+            """,
+            (
+                TEXT_CALL_USAGE_RECEIPTS_KEY,
+                event_id,
+                patch_json,
+                TEXT_CALL_USAGE_RECEIPTS_KEY,
+                TEXT_CALL_USAGE_RECEIPTS_KEY,
+            ),
+        )
+    )
+    if updated and isinstance(call_execution.call_metadata, dict):
+        receipts = call_execution.call_metadata.get(TEXT_CALL_USAGE_RECEIPTS_KEY)
+        if isinstance(receipts, list):
+            in_mem = dict(call_execution.call_metadata)
+            in_mem[TEXT_CALL_USAGE_RECEIPTS_KEY] = [
+                (
+                    {**item, "status": "emitted", "emitted_at": ts}
+                    if isinstance(item, dict)
+                    and item.get("event_id") == event_id
+                    and item.get("status") == "pending"
+                    else item
+                )
+                for item in receipts
+            ]
+            call_execution.call_metadata = in_mem
+    return bool(updated)
+
+
+def replay_pending_text_call_usage_receipts(
+    call_execution,
+    *,
+    org_id: str,
+) -> int:
+    """Replay any pending prompt-chat usage receipts recorded on ``call_execution``.
+
+    Returns the number of pending receipts successfully emitted and confirmed.
+    """
+    try:
+        from ee.usage.schemas.event_types import BillingEventType
+        from ee.usage.schemas.events import UsageEvent
+        from ee.usage.services.emitter import emit
+    except ImportError:
+        return 0
+
+    metadata = (
+        CallExecution.objects.filter(id=call_execution.id)
+        .values_list("call_metadata", flat=True)
+        .first()
+    )
+    if not isinstance(metadata, dict):
+        return 0
+    raw_receipts = metadata.get(TEXT_CALL_USAGE_RECEIPTS_KEY)
+    if not isinstance(raw_receipts, list):
+        return 0
+
+    replayed = 0
+    for entry in raw_receipts:
+        if not isinstance(entry, dict) or entry.get("status") != "pending":
+            continue
+        event_id = entry.get("event_id")
+        amount = entry.get("amount")
+        if (
+            not isinstance(event_id, str)
+            or not event_id
+            or isinstance(amount, bool)
+            or not isinstance(amount, int)
+            or amount <= 0
+        ):
+            continue
+        raw_from = entry.get("watermark_from", 0)
+        wm_from = (
+            raw_from
+            if isinstance(raw_from, int) and not isinstance(raw_from, bool)
+            else 0
+        )
+        raw_to = entry.get("watermark_to", wm_from + amount)
+        wm_to = (
+            raw_to
+            if isinstance(raw_to, int) and not isinstance(raw_to, bool)
+            else wm_from + amount
+        )
+        raw_turns = entry.get("turns", 0)
+        receipt_turns = (
+            raw_turns
+            if isinstance(raw_turns, int) and not isinstance(raw_turns, bool)
+            else 0
+        )
+        receipt_outcome = str(entry.get("outcome") or "")
+
+        emit(
+            UsageEvent(
+                event_id=event_id,
+                org_id=str(org_id),
+                event_type=BillingEventType.TEXT_CALL,
+                amount=amount,
+                properties={
+                    "source": "simulate",
+                    "source_id": str(call_execution.id),
+                    "unit": "tokens",
+                    "turns": receipt_turns,
+                    "total_tokens": amount,
+                    "cumulative_tokens": wm_to,
+                    "watermark_from": wm_from,
+                    "watermark_to": wm_to,
+                    "outcome": receipt_outcome,
+                },
+            )
+        )
+        _mark_text_call_usage_receipt_emitted(call_execution, event_id)
+        emitted = _text_call_emitted.get()
+        if emitted is not None:
+            emitted.add(str(call_execution.id))
+        replayed += 1
+    return replayed
+
+
 def emit_text_call_usage(
     call_execution,
     *,
@@ -417,14 +647,15 @@ def emit_text_call_usage(
 
     Compares ``total_tokens`` (the sum of all stored messages for the call)
     against ``call_metadata['billed_text_tokens']`` (``W``) via an atomic
-    conditional UPDATE. Only the single winner emits, with
-    ``event_id = text_call_usage_event_id(call_execution, watermark=W)``
-    and ``amount = total_tokens - W``.
+    conditional UPDATE that also appends a durable ``pending`` receipt in
+    ``call_metadata['text_call_usage_receipts']``. Only the single winner
+    emits, with ``event_id = text_call_usage_event_id(call_execution, watermark=W)``
+    and ``amount = total_tokens - W``, then confirms the receipt as ``emitted``.
+    If ``emit`` raises, the ``pending`` receipt remains durably journaled and
+    is replayed with the exact same ``event_id`` on the next retry.
 
-    No new tokens, no event: an amount of 0 is not usage, so nothing is sent
-    (False). Without the usage module nothing is sent either."""
-    if total_tokens <= 0:
-        return False
+    No new tokens and no pending receipts, no event (False). Without the usage
+    module nothing is sent either."""
     try:
         from ee.usage.schemas.event_types import BillingEventType
         from ee.usage.schemas.events import UsageEvent
@@ -432,14 +663,28 @@ def emit_text_call_usage(
     except ImportError:
         return False
 
-    claimed = advance_text_call_billed_watermark(call_execution, total_tokens)
+    persisted_row = isinstance(call_execution, CallExecution)
+    replayed = (
+        replay_pending_text_call_usage_receipts(call_execution, org_id=org_id)
+        if persisted_row
+        else 0
+    )
+    if total_tokens <= 0:
+        return replayed > 0
+
+    ctx_token = _text_call_receipt_context.set({"turns": turns, "outcome": outcome})
+    try:
+        claimed = advance_text_call_billed_watermark(call_execution, total_tokens)
+    finally:
+        _text_call_receipt_context.reset(ctx_token)
     if claimed is None:
-        return False
+        return replayed > 0
     prev_watermark, delta = claimed
+    event_id = text_call_usage_event_id(call_execution, watermark=prev_watermark)
 
     emit(
         UsageEvent(
-            event_id=text_call_usage_event_id(call_execution, watermark=prev_watermark),
+            event_id=event_id,
             org_id=str(org_id),
             event_type=BillingEventType.TEXT_CALL,
             amount=delta,
@@ -456,6 +701,8 @@ def emit_text_call_usage(
             },
         )
     )
+    if persisted_row:
+        _mark_text_call_usage_receipt_emitted(call_execution, event_id)
     emitted = _text_call_emitted.get()
     if emitted is not None:
         emitted.add(str(call_execution.id))
@@ -801,6 +1048,16 @@ def _persist_tool_outputs(call_execution: Any, expected_reset: Any) -> bool:
         return True
     call_execution.save(update_fields=["tool_outputs"])
     return True
+
+
+def _strip_legacy_provider_key(call_data: dict[str, Any]) -> dict[str, Any]:
+    """Return a shallow copy with any legacy per-call metadata provider key removed."""
+    extra_metadata = call_data.get("metadata")
+    if not isinstance(extra_metadata, dict) or "user_api_key" not in extra_metadata:
+        return call_data
+    cleaned_metadata = extra_metadata.copy()
+    cleaned_metadata.pop("user_api_key", None)
+    return {**call_data, "metadata": cleaned_metadata}
 
 
 class TestExecutor:
@@ -1169,6 +1426,21 @@ class TestExecutor:
                     "run_test_id": run_test_id,
                 }
 
+            selected_row_ids, skipped_row_count = self._saved_row_selection(run_test)
+            if skipped_row_count:
+                logger.warning(
+                    "saved_dataset_rows_skipped",
+                    run_test_id=str(run_test.id),
+                    skipped_row_count=skipped_row_count,
+                    remaining_row_count=len(selected_row_ids),
+                )
+                if not selected_row_ids:
+                    return {
+                        "success": False,
+                        "error": SAVED_ROWS_NONE_LEFT,
+                        "run_test_id": run_test_id,
+                    }
+
             # Create TestExecution record in a separate transaction
             try:
                 # Get simulator agent and agent definition
@@ -1215,6 +1487,8 @@ class TestExecutor:
                 exec_meta: dict[str, Any] = {
                     GRADING_SNAPSHOT_KEY: build_grading_snapshot(run_test),
                 }
+                if selected_row_ids:
+                    exec_meta["skipped_dataset_row_count"] = skipped_row_count
                 if should_track_budget and (
                     max_credits is not None or is_cloud_billing_active()
                 ):
@@ -1274,6 +1548,10 @@ class TestExecutor:
                     scenario_objects[scenario_id] = scenario
 
                     row_ids = self._parse_dataset_scenario(scenario)
+                    if selected_row_ids:
+                        row_ids = [
+                            row_id for row_id in row_ids if row_id in selected_row_ids
+                        ]
                     # Convert row IDs to call data format
                     calls_to_make = [
                         {"row_id": row_id, "metadata": {}} for row_id in row_ids
@@ -1397,6 +1675,7 @@ class TestExecutor:
                 "status": "started",
                 "total_scenarios": len(scenario_ids),
                 "total_calls": total_calls,
+                "skipped_dataset_row_count": skipped_row_count,
             }
 
         except ObjectDoesNotExist:
@@ -1530,6 +1809,35 @@ class TestExecutor:
                     len(calls_to_make) if "calls_to_make" in locals() else 0
                 ),
             }
+
+    def _saved_row_selection(self, run_test: RunTest) -> tuple[set[str], int]:
+        """The saved dataset rows a run can still run, and how many it skips."""
+        raw_saved = run_test.dataset_row_ids or []
+        if not raw_saved:
+            return set(), 0
+        saved_row_ids = {
+            str(UUID(str(row_id))) if _is_uuid(row_id) else str(row_id)
+            for row_id in raw_saved
+        }
+        row_ids = {row_id for row_id in saved_row_ids if _is_uuid(row_id)}
+        if not row_ids:
+            return set(), len(saved_row_ids)
+        from simulate.models.scenarios import run_test_column_scope
+
+        attached_dataset_ids = run_test.scenarios.filter(
+            run_test_scenario_scope(run_test),
+            deleted=False,
+        ).values_list("dataset_id", flat=True)
+        available_row_ids = {
+            str(row_id)
+            for row_id in Row.objects.filter(
+                run_test_column_scope(run_test),
+                id__in=row_ids,
+                dataset_id__in=attached_dataset_ids,
+                dataset__deleted=False,
+            ).values_list("id", flat=True)
+        }
+        return available_row_ids, len(saved_row_ids) - len(available_row_ids)
 
     def _parse_dataset_scenario(self, scenario: Scenarios) -> list[str]:
         """Parse dataset scenario to extract row IDs for dynamic prompts"""
@@ -3135,6 +3443,7 @@ class TestExecutor:
                 logger.info(
                     f"Using dynamic prompt for row {call_data['row_id']}: {system_prompt[:100]}..."
                 )
+            call_data = _strip_legacy_provider_key(call_data)
             logger.info(f"Call data received: {call_data}")
 
             call_execution_phone_number = phone_number if inbound else ""
@@ -6183,8 +6492,8 @@ class TestExecutor:
                     call_execution.simulation_call_type
                     == CallExecution.SimulationCallType.TEXT
                 ):
-                    transcripts = call_execution.chat_messages.all().order_by(
-                        "created_at"
+                    transcripts = call_execution.chat_messages.order_by(
+                        *ChatMessageModel.TRANSCRIPT_ORDER
                     )
                 else:
                     transcripts = call_execution.transcripts.all().order_by(
@@ -6759,11 +7068,15 @@ class TestExecutor:
                 call_context_for,
                 is_harness_call,
             )
+            from simulate.services.harness_evals import resolve_simulation_eval_model
 
+            effective_model = resolve_simulation_eval_model(
+                eval_config.model, eval_config.mapping
+            )
             if is_harness_call(call_execution):
                 _call_context = (
                     call_context_for(
-                        call_execution, config, eval_template, eval_config.model
+                        call_execution, config, eval_template, effective_model
                     )
                     or _call_context
                 )
@@ -6805,12 +7118,16 @@ class TestExecutor:
                     mappings=updated_mapping,
                     template=eval_template,
                     org=organization,
-                    model=eval_config.model,
+                    model=effective_model,
                     kb_id=resolve_eval_config_kb_id(eval_config),
                     error_localizer=eval_config.error_localizer and not check_run,
                     workspace=call_execution.test_execution.run_test.workspace,
                     source=source,
                     call_context=_call_context,
+                    usage_properties={
+                        "test_execution_id": str(call_execution.test_execution_id),
+                        "call_execution_id": str(call_execution.id),
+                    },
                     on_billed=partial(
                         accrue_run_eval_cost,
                         call_execution.test_execution_id,
@@ -6882,12 +7199,17 @@ class TestExecutor:
                             f"Error triggering error localization for evaluation {eval_config.id}: {str(e)}"
                         )
 
-                if getattr(eval_config, "status", None) != StatusType.COMPLETED.value:
-                    eval_config.status = StatusType.COMPLETED.value
-                    # Only the status: this instance was loaded before grading
-                    # began, so a full save would write back a removal or rename
-                    # made while the eval was running.
-                    eval_config.save(update_fields=["status", "updated_at"])
+                from simulate.services.scoring_status import (
+                    update_eval_config_status_if_changed,
+                )
+
+                # Only the status (and only when it actually changed): this
+                # instance was loaded before grading began, so a full save
+                # would write back a removal or rename made while the eval was
+                # running, and unconditional writes contend on the shared row.
+                update_eval_config_status_if_changed(
+                    eval_config, StatusType.COMPLETED.value
+                )
 
                 logger.info(f"Successfully completed evaluation {eval_config.id}")
             else:
@@ -6941,7 +7263,10 @@ class TestExecutor:
                 fields=list(missing.fields),
             )
         except Exception as e:  # noqa: BLE001 - persist failed eval row before re-raising
-            from simulate.services.scoring_status import locked_store_eval_row
+            from simulate.services.scoring_status import (
+                locked_store_eval_row,
+                update_eval_config_status_if_changed,
+            )
 
             logger.error(
                 "simulate_evaluation_failed",
@@ -6969,9 +7294,7 @@ class TestExecutor:
             if not stored_err and expected_reset is not None:
                 return
 
-            if getattr(eval_config, "status", None) != StatusType.FAILED.value:
-                eval_config.status = StatusType.FAILED.value
-                eval_config.save(update_fields=["status", "updated_at"])
+            update_eval_config_status_if_changed(eval_config, StatusType.FAILED.value)
 
             raise
 

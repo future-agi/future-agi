@@ -103,10 +103,10 @@ describe("Guardrails analytics: one set of numbers", () => {
   it("says what each number counts", async () => {
     renderPage(<GuardrailAnalyticsTab gatewayId="gw-1" />);
     await screen.findByTestId("row-pii-detection");
+    // How each total counts is on its label (a tooltip), not a paragraph.
+    expect(screen.queryByText(/Matched counts requests/)).toBeNull();
     expect(
-      screen.getByText(
-        "Matched counts requests, as the chart does. Rule blocks and rule warnings count rule results, as the table does: one request can match more than one rule, so they are counts, not a share of requests.",
-      ),
-    ).toBeInTheDocument();
+      screen.getByRole("group", { name: "Last 7 days" }),
+    ).toHaveTextContent("Rule blocks");
   });
 });

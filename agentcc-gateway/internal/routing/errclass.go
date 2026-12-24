@@ -34,6 +34,9 @@ func ClassifyError(err error, status int) (models.ErrorClass, models.ErrorOrigin
 		if reason == models.ReasonSkippedInsufficientCredits {
 			return models.ErrClassInsufficientCredits, models.OriginGateway
 		}
+		if reason == models.ReasonSkippedBudget {
+			return models.ErrClassBudget, models.OriginGateway
+		}
 		return models.ErrClassPolicy, models.OriginGateway
 	}
 	if errors.Is(err, ErrCircuitOpen) {
@@ -135,9 +138,10 @@ var providerStatusCodes = map[string]int{
 
 // upstreamStatusOf is the HTTP status the provider itself answered e with,
 // 0 when it is unknown: the status the adapter kept on the error, else the
-// one in its code ("provider_<status>", or a named code above). Status lists
-// match it beside e.Status (contract K5), so a list naming the provider's
-// 503 matches the 502 the gateway answers for it.
+// one in its code ("provider_<status>", or a named code above). Retry and
+// circuit breaker lists match it beside e.Status (contract K5), so a list
+// naming the provider's 503 matches the 502 the gateway answers for it.
+// Failover lists do not match both: see MatchesFailoverStatus.
 func upstreamStatusOf(e *models.APIError) int {
 	if e.UpstreamStatus > 0 {
 		return e.UpstreamStatus
@@ -176,6 +180,35 @@ func MatchesStatusCode(codes []int, err error) bool {
 		return slices.Contains(codes, up)
 	}
 	return false
+}
+
+// MatchesFailoverStatus reports whether codes, a failover status list, moves a
+// request that failed with err to another provider or model. Unlike
+// MatchesStatusCode, a provider's 4xx is judged by that status alone: an
+// adapter that cannot parse its body answers 502, and the body's format must
+// not decide. A 401, 402, 403 or 404 of the gateway's own, and a provider's
+// content-moderation 403, never move a request.
+func MatchesFailoverStatus(codes []int, err error) bool {
+	var apiErr *models.APIError
+	if !errors.As(err, &apiErr) {
+		return false
+	}
+	up := apiErr.ProviderStatus
+	if up == 0 {
+		up = upstreamStatusOf(apiErr)
+	}
+	// An outage of the gateway's own account keeps the 503 it was given.
+	gatewayAnswer := apiErr.ProviderStatus == 0 && models.IsGatewayCode(apiErr.Code)
+	if up >= http.StatusBadRequest && up < http.StatusInternalServerError && !gatewayAnswer {
+		return slices.Contains(codes, up) && !(up == http.StatusForbidden && IsContentModerationBlock(apiErr))
+	}
+	if up == 0 {
+		switch apiErr.Status {
+		case http.StatusUnauthorized, http.StatusPaymentRequired, http.StatusForbidden, http.StatusNotFound:
+			return false
+		}
+	}
+	return slices.Contains(codes, apiErr.Status) || slices.Contains(codes, up)
 }
 
 // IsProviderTimeout reports whether err indicates the provider did not
@@ -232,8 +265,8 @@ func classifyStatus(status int) models.ErrorClass {
 }
 
 // contextLengthPhrases are how upstreams word an over-long prompt: OpenAI and
-// its compatibles, Anthropic, and Gemini.
-var contextLengthPhrases = []string{"context length", "context_length", "context window", "prompt is too long", "too many tokens", "input token count"}
+// its compatibles, Anthropic, Gemini, and Groq.
+var contextLengthPhrases = []string{"context length", "context_length", "context window", "prompt is too long", "too many tokens", "input token count", "reduce the length of the messages"}
 
 func isContextLength(e *models.APIError) bool {
 	if e.Code == "context_length_exceeded" || e.Code == "string_above_max_length" {
@@ -324,11 +357,14 @@ var authCredentialPhrases = []string{
 	"invalid_api_key",
 	"incorrect api key",
 	"api key not valid",
+	"api_key_invalid",
+	"please pass a valid api key",
 	"invalid auth",
 	"authentication failed",
 	"api key is revoked",
 	"api key has been revoked",
 	"api key expired",
+	"api key is expired",
 }
 
 // IsModelOrPolicyRefusal reports whether err is a model-level or content/policy
@@ -417,6 +453,134 @@ func isContentFilter(e *models.APIError) bool {
 	}
 	msg := strings.ToLower(e.Message)
 	return strings.Contains(msg, "content filter") || strings.Contains(msg, "content management policy")
+}
+
+var invalidModelCodes = map[string]bool{
+	"invalid_model":        true,
+	"model_not_found":      true,
+	"unknown_model":        true,
+	"model_decommissioned": true,
+	"model_not_available":  true,
+	"model_not_supported":  true,
+	"unsupported_model":    true,
+	"deprecated_model":     true,
+}
+
+var invalidModelPhrases = []string{
+	"invalid model",
+	"invalid_model",
+	"unknown model",
+	"unknown_model",
+	"model not found",
+	"model_not_found",
+	"not a valid model",
+	"model is not supported",
+	"unsupported model",
+	"no endpoints found",
+}
+
+func isInvalidModelError(e *models.APIError) bool {
+	if e == nil || isContentFilter(e) || isContextLength(e) {
+		return false
+	}
+	if invalidModelCodes[strings.ToLower(strings.TrimSpace(e.Code))] ||
+		invalidModelCodes[strings.ToLower(strings.TrimSpace(e.Type))] {
+		return true
+	}
+	if e.Param != nil && strings.EqualFold(strings.TrimSpace(*e.Param), "model") {
+		return true
+	}
+	msg := strings.ToLower(e.Message)
+	for _, phrase := range invalidModelPhrases {
+		if strings.Contains(msg, phrase) {
+			return true
+		}
+	}
+	if strings.Contains(msg, "model") && (strings.Contains(msg, "does not exist") || strings.Contains(msg, "decommissioned")) {
+		return true
+	}
+	return false
+}
+
+// IsContentModerationBlock reports whether e says that content moderation
+// flagged the input: by its code or message, or by the provider's own mark.
+func IsContentModerationBlock(e *models.APIError) bool {
+	if e == nil {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(e.Code)) {
+	case "content_blocked", "moderation_blocked", "content_filter":
+		return true
+	}
+	return e.ContentModerated || isContentFilter(e)
+}
+
+func isBadRequestAuthError(e *models.APIError) bool {
+	if e == nil || isContentFilter(e) || isContextLength(e) {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(e.Code)) {
+	case "api_key_invalid", "invalid_api_key", "provider_auth_failed":
+		return true
+	}
+	msg := strings.ToLower(e.Message)
+	for _, phrase := range authCredentialPhrases {
+		if strings.Contains(msg, phrase) {
+			return true
+		}
+	}
+	return false
+}
+
+// ShouldAutoFallback reports whether err should advance an auto-routed request
+// to its next eligible candidate. Because auto chose the provider and model,
+// provider-side failures (401/402/403 auth, billing, or model-access blocks,
+// 404 missing model/endpoint, 400 invalid-model or API-key auth rejections,
+// 429, 5xx, timeouts, network errors, and open circuits) fall back, while
+// client cancellations, content-filter refusals, gateway refusals, and genuine
+// client payload errors do not.
+func ShouldAutoFallback(err error) bool {
+	if err == nil || DispatchRejection(err) != nil || IsGatewayToolRefusal(err) {
+		return false
+	}
+	if IsCircuitOpen(err) || errors.Is(err, ErrCircuitOpen) || models.IsProviderBusy(err) || isProviderTimeout(err) {
+		return true
+	}
+	var apiErr *models.APIError
+	hasAPI := errors.As(err, &apiErr) && apiErr != nil
+	if hasAPI && apiErr.IsLocalAdmission() && apiErr.Code == "circuit_open" {
+		return true
+	}
+	if hasAPI && (apiErr.IsLocalAdmission() || apiErr.IsJSONBodyRefusal() || apiErr.Refusal != nil) {
+		return false
+	}
+
+	class, origin := ClassifyError(err, 0)
+	switch class {
+	case models.ErrClassCancelled, models.ErrClassContentFilter:
+		return false
+	case models.ErrClassRateLimited, models.ErrClassUpstream5xx, models.ErrClassTimeout, models.ErrClassNetwork, models.ErrClassCircuitOpen:
+		return true
+	case models.ErrClassAuth, models.ErrClassInsufficientCredits, models.ErrClassPolicy:
+		return origin == models.OriginUpstream && !IsContentModerationBlock(apiErr)
+	}
+	if !hasAPI {
+		return false
+	}
+	status := apiErr.ProviderStatus
+	if status == 0 {
+		status = upstreamStatusOf(apiErr)
+	}
+	if status == 0 {
+		status = apiErr.Status
+	}
+	if status == http.StatusNotFound {
+		return true
+	}
+	if status == http.StatusBadRequest {
+		return isInvalidModelError(apiErr) || isBadRequestAuthError(apiErr)
+	}
+	return false
 }
 
 // AttemptReason is the reason (plan section 6.1) for an attempt made after

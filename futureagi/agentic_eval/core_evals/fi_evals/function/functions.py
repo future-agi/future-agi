@@ -5,6 +5,7 @@ import os
 import re
 import string
 import subprocess
+import sys
 import tempfile
 from decimal import Decimal, InvalidOperation
 from fractions import Fraction
@@ -49,6 +50,31 @@ from tfc.utils.api_call_policy import (
 from tfc.utils.ssrf_guard import HostNotResolved, SsrfBlocked, safe_fetch
 
 
+def tool_call_loop_repetition(
+    output,
+    window_size=100,
+    min_repeats=3,
+    max_cycle_length=4,
+    near_duplicate_threshold=0.92,
+    also_compare_results=True,
+    **kwargs,
+):
+    """Score completed tool calls without changing their execution."""
+    from agentic_eval.metrics.tool_call_loop_repetition import (
+        evaluate_tool_call_loop_repetition,
+    )
+
+    result = evaluate_tool_call_loop_repetition(
+        output,
+        window_size=window_size,
+        min_repeats=min_repeats,
+        max_cycle_length=max_cycle_length,
+        near_duplicate_threshold=near_duplicate_threshold,
+        also_compare_results=also_compare_results,
+    )
+    return {"result": result["score"], "reason": result["reason"]}
+
+
 def _standardize_url(url):
     """
     Generate a standardized URL by adding 'http://' if it's missing.
@@ -91,25 +117,105 @@ def _preprocess_strings(keywords, text, case_sensitive):
     return keywords, text
 
 
-def regex(pattern, text, **kwargs):
+DEFAULT_REGEX_TIMEOUT_SECONDS = 2.0
+_REGEX_TIMEOUT_ENV = "FI_EVAL_REGEX_TIMEOUT_SECONDS"
+
+
+class RegexMatchTimeoutError(TimeoutError):
+    """Raised when the Regex eval function exceeds its configured time limit."""
+
+    def __init__(self, timeout_seconds: float):
+        self.timeout_seconds = timeout_seconds
+        super().__init__(
+            f"Regex match exceeded the configured limit of {timeout_seconds:g}s"
+        )
+
+
+def _resolve_regex_timeout(timeout_seconds: float | None) -> float:
+    if timeout_seconds is not None:
+        limit = float(timeout_seconds)
+    else:
+        raw = os.getenv(_REGEX_TIMEOUT_ENV, "").strip()
+        if raw:
+            try:
+                limit = float(raw)
+            except ValueError as exc:
+                raise ValueError(
+                    f"{_REGEX_TIMEOUT_ENV} must be a positive number"
+                ) from exc
+        else:
+            limit = DEFAULT_REGEX_TIMEOUT_SECONDS
+    if not math.isfinite(limit) or limit <= 0:
+        raise ValueError("timeout_seconds must be a finite positive number")
+    return limit
+
+
+_REGEX_WORKER_SCRIPT = (
+    "import json, re, sys; "
+    "data = json.load(sys.stdin); "
+    "sys.stdout.write('1' if re.search(data['p'], data['t']) is not None else '0')"
+)
+
+
+def _bounded_re_search(pattern: str, text: str, timeout_seconds: float) -> bool:
+    """Run ``re.search(pattern, text)`` in an isolated child process with a hard limit.
+
+    Spawns ``python -I -c`` (zero Django/project imports, ~25ms startup) running
+    stdlib ``re.search`` directly for exact parity with unbounded ``re.search``,
+    while guaranteeing hard termination on catastrophic backtracking without
+    leaking threads. Under concurrent calls, each call runs at most one
+    short-lived stdlib-only child process bounded by ``timeout_seconds``.
+    """
+    # Compile in-process first so invalid patterns fail fast with re.error
+    # without paying process-spawn overhead.
+    re.compile(pattern)
+
+    payload = json.dumps({"p": pattern, "t": text})
+    try:
+        completed = subprocess.run(
+            [sys.executable, "-I", "-c", _REGEX_WORKER_SCRIPT],
+            input=payload,
+            capture_output=True,
+            text=True,
+            timeout=timeout_seconds,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RegexMatchTimeoutError(timeout_seconds) from exc
+
+    if completed.returncode != 0:
+        detail = (completed.stderr or "").strip()
+        raise RuntimeError(
+            f"Regex worker failed (exit code {completed.returncode}): {detail}"
+        )
+    return completed.stdout == "1"
+
+
+def regex(pattern, text, timeout_seconds=None, **kwargs):
     """
     Perform a regex search on the text and return a dictionary indicating whether the pattern was found.
+
+    Uses ``re.search`` in a bounded worker process so catastrophic backtracking
+    stops at ``timeout_seconds`` (default ``DEFAULT_REGEX_TIMEOUT_SECONDS`` or
+    ``FI_EVAL_REGEX_TIMEOUT_SECONDS``) and raises ``RegexMatchTimeoutError``
+    instead of hanging the caller or silently returning False.
 
     Args:
         pattern (str): The regex pattern to search for.
         text (str): The text string to search within.
+        timeout_seconds (float | None): Optional match time limit in seconds.
 
     Returns:
         dict: A dictionary containing the result of the regex search and the reason for the result.
     """
-    match = re.search(pattern, text)
-    if match:
+    limit = _resolve_regex_timeout(timeout_seconds)
+    matched = _bounded_re_search(pattern, text, limit)
+    if matched:
         return {"result": True, "reason": f"regex pattern {pattern} found in output"}
-    else:
-        return {
-            "result": False,
-            "reason": f"regex pattern {pattern} not found in output",
-        }
+    return {
+        "result": False,
+        "reason": f"regex pattern {pattern} not found in output",
+    }
 
 
 def contains_any(keywords, text: str, case_sensitive=False, **kwargs):
@@ -3415,6 +3521,96 @@ def _align_counts(ref: list[str], hyp: list[str]) -> tuple[int, int, int, int]:
     return hits, substitutions, deletions, insertions
 
 
+_ASR_HW_KATAKANA_VOICED = {
+    "ｶﾞ": "ガ",
+    "ｷﾞ": "ギ",
+    "ｸﾞ": "グ",
+    "ｹﾞ": "ゲ",
+    "ｺﾞ": "ゴ",
+    "ｻﾞ": "ザ",
+    "ｼﾞ": "ジ",
+    "ｽﾞ": "ズ",
+    "ｾﾞ": "ゼ",
+    "ｿﾞ": "ゾ",
+    "ﾀﾞ": "ダ",
+    "ﾁﾞ": "ヂ",
+    "ﾂﾞ": "ヅ",
+    "ﾃﾞ": "デ",
+    "ﾄﾞ": "ド",
+    "ﾊﾞ": "バ",
+    "ﾋﾞ": "ビ",
+    "ﾌﾞ": "ブ",
+    "ﾍﾞ": "ベ",
+    "ﾎﾞ": "ボ",
+    "ﾊﾟ": "パ",
+    "ﾋﾟ": "ピ",
+    "ﾌﾟ": "プ",
+    "ﾍﾟ": "ペ",
+    "ﾎﾟ": "ポ",
+    "ｳﾞ": "ヴ",
+    "ﾜﾞ": "ヷ",
+    "ｦﾞ": "ヺ",
+}
+_ASR_HW_KATAKANA_VOICED_RE = re.compile("|".join(_ASR_HW_KATAKANA_VOICED))
+_ASR_FULLWIDTH_TRANS = str.maketrans(
+    {
+        **{c: chr(c - 0xFEE0) for c in range(0xFF01, 0xFF5F)},
+        **{
+            ord(hw): fw
+            for hw, fw in zip(
+                "ｦｧｨｩｪｫｬｭｮｯｰｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜﾝﾞﾟ",
+                "ヲァィゥェォャュョッーアイウエオカキクケコサシスセソタチツテト"
+                "ナニヌネノハヒフヘホマミムメモヤユヨラリルレロワン゛゜",
+                strict=True,
+            )
+        },
+        0x3000: " ",
+    }
+)
+_ASR_PUNCT_RE = re.compile(
+    r"[\x21-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e"
+    r"\u2000-\u206f\u3001-\u3004\u3008-\u3020\u303d-\u303f"
+    r"\ufe10-\ufe1f\ufe30-\ufe6f\uff00-\uff65\uffe0-\uffef]"
+)
+_ASR_CJK_TOKEN_RE = re.compile(
+    r"[\u3005-\u3007\u3031-\u3035\u303b\u3040-\u30ff\u31f0-\u31ff"
+    r"\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff]"
+    r"|[^\s\u3005-\u3007\u3031-\u3035\u303b\u3040-\u30ff\u31f0-\u31ff"
+    r"\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff]+"
+)
+
+
+def _tokenize_asr_text(text, *, normalize=False, tokenize=None, default_mode="word"):
+    if normalize is None or normalize == "":
+        normalize = False
+    if not isinstance(normalize, bool):
+        raise ValueError("normalize must be a boolean")
+    if tokenize is None or (isinstance(tokenize, str) and not tokenize.strip()):
+        mode = default_mode
+    else:
+        mode = str(tokenize).strip().lower()
+    if mode not in ("auto", "word", "char"):
+        raise ValueError(f"Unsupported tokenize mode: {tokenize!r}")
+    s = str(text if text is not None else "")
+    if normalize:
+        s = _ASR_HW_KATAKANA_VOICED_RE.sub(
+            lambda m: _ASR_HW_KATAKANA_VOICED[m.group(0)], s
+        )
+        s = s.translate(_ASR_FULLWIDTH_TRANS).casefold()
+        s = re.sub(r"['\u2018\u2019\u02bc]", "", s)
+        s = _ASR_PUNCT_RE.sub(" ", s)
+        s = re.sub(r"\s+", " ", s).strip()
+    else:
+        s = s.strip().lower()
+    if not s:
+        return []
+    if mode == "word":
+        return s.split()
+    if mode == "char":
+        return [ch for ch in s if not ch.isspace()] if normalize else list(s)
+    return _ASR_CJK_TOKEN_RE.findall(s)
+
+
 def calculate_word_error_rate(reference, hypothesis, **kwargs):
     """
     Compute Word Error Rate (WER) for ASR/STT evaluation.
@@ -3428,8 +3624,14 @@ def calculate_word_error_rate(reference, hypothesis, **kwargs):
     Returns:
         dict: {"result": float (0-1), "reason": str}
     """
-    ref_words = str(reference).strip().lower().split()
-    hyp_words = str(hypothesis).strip().lower().split()
+    normalize = kwargs.get("normalize", False)
+    tokenize = kwargs.get("tokenize", "word")
+    ref_words = _tokenize_asr_text(
+        reference, normalize=normalize, tokenize=tokenize, default_mode="word"
+    )
+    hyp_words = _tokenize_asr_text(
+        hypothesis, normalize=normalize, tokenize=tokenize, default_mode="word"
+    )
 
     if not ref_words and not hyp_words:
         return {"result": 1.0, "reason": "WER: 0.0% (both empty)"}
@@ -3461,8 +3663,14 @@ def calculate_character_error_rate(reference, hypothesis, **kwargs):
     Returns:
         dict: {"result": float (0-1), "reason": str}
     """
-    ref_chars = list(str(reference).strip().lower())
-    hyp_chars = list(str(hypothesis).strip().lower())
+    normalize = kwargs.get("normalize", False)
+    tokenize = kwargs.get("tokenize", "char")
+    ref_chars = _tokenize_asr_text(
+        reference, normalize=normalize, tokenize=tokenize, default_mode="char"
+    )
+    hyp_chars = _tokenize_asr_text(
+        hypothesis, normalize=normalize, tokenize=tokenize, default_mode="char"
+    )
 
     if not ref_chars and not hyp_chars:
         return {"result": 1.0, "reason": "CER: 0.0% (both empty)"}
@@ -3472,7 +3680,7 @@ def calculate_character_error_rate(reference, hypothesis, **kwargs):
             "reason": f"CER: 100%+ ({len(hyp_chars)} insertions, empty reference)",
         }
 
-    distance = Levenshtein.distance("".join(ref_chars), "".join(hyp_chars))
+    distance = Levenshtein.distance(ref_chars, hyp_chars)
     cer = distance / len(ref_chars)
     score = max(0.0, 1.0 - cer)
     return {
@@ -4839,8 +5047,14 @@ def calculate_squad_score(output, expected, **kwargs):
 
 def calculate_match_error_rate(reference, hypothesis, **kwargs):
     """Compute Match Error Rate (MER) for speech. MER = edits / (hits + edits)."""
-    ref_words = str(reference).strip().lower().split()
-    hyp_words = str(hypothesis).strip().lower().split()
+    normalize = kwargs.get("normalize", False)
+    tokenize = kwargs.get("tokenize", "word")
+    ref_words = _tokenize_asr_text(
+        reference, normalize=normalize, tokenize=tokenize, default_mode="word"
+    )
+    hyp_words = _tokenize_asr_text(
+        hypothesis, normalize=normalize, tokenize=tokenize, default_mode="word"
+    )
     if not ref_words and not hyp_words:
         return {"result": 1.0, "reason": "MER: 0.0% (both empty)"}
     if not ref_words:
@@ -4854,9 +5068,13 @@ def calculate_match_error_rate(reference, hypothesis, **kwargs):
 
 def calculate_word_info_lost(reference, hypothesis, **kwargs):
     """Compute Word Information Lost (WIL). WIL = 1 - (hits/ref_len * hits/hyp_len)."""
-    ref_words = str(reference if reference is not None else "").strip().lower().split()
-    hyp_words = (
-        str(hypothesis if hypothesis is not None else "").strip().lower().split()
+    normalize = kwargs.get("normalize", False)
+    tokenize = kwargs.get("tokenize", "word")
+    ref_words = _tokenize_asr_text(
+        reference, normalize=normalize, tokenize=tokenize, default_mode="word"
+    )
+    hyp_words = _tokenize_asr_text(
+        hypothesis, normalize=normalize, tokenize=tokenize, default_mode="word"
     )
     if not ref_words and not hyp_words:
         return {"result": 1.0, "reason": "WIL: 0.0 (both empty)"}
@@ -4874,9 +5092,13 @@ def calculate_word_info_lost(reference, hypothesis, **kwargs):
 
 def calculate_word_info_preserved(reference, hypothesis, **kwargs):
     """Compute Word Information Preserved (WIP). WIP = hits/ref_len * hits/hyp_len."""
-    ref_words = str(reference if reference is not None else "").strip().lower().split()
-    hyp_words = (
-        str(hypothesis if hypothesis is not None else "").strip().lower().split()
+    normalize = kwargs.get("normalize", False)
+    tokenize = kwargs.get("tokenize", "word")
+    ref_words = _tokenize_asr_text(
+        reference, normalize=normalize, tokenize=tokenize, default_mode="word"
+    )
+    hyp_words = _tokenize_asr_text(
+        hypothesis, normalize=normalize, tokenize=tokenize, default_mode="word"
     )
     if not ref_words and not hyp_words:
         return {"result": 1.0, "reason": "WIP: 1.0 (both empty)"}
@@ -5193,6 +5415,7 @@ operations = {
     "ReadabilityScore": calculate_readability_score,
     "SentenceCount": sentence_count,
     "ToolCallAccuracy": tool_call_accuracy,
+    "ToolCallLoopRepetition": tool_call_loop_repetition,
     "Ssim": calculate_ssim,
     "Psnr": calculate_psnr,
     "ImageProperties": image_properties,

@@ -807,6 +807,21 @@ def test_eval_rows_with_no_trace_are_read_apart_from_the_traces():
     assert "toUInt8(0) AS session_row" in spans
 
 
+def test_the_comparison_read_gets_its_own_longer_cap():
+    # One statement reads every span of the window, so it gets more than
+    # the lanes' cap, and only while it runs.
+    caps = []
+
+    def run(query, params):
+        caps.append(events.read_cap_ms())
+        return [cell(DAY1, True, 30, 20), cell(DAY1, False, 25, 25)]
+
+    compare.compare(PROJECT, PASS_RATE, START, END, MODEL, (), run)
+    assert caps == [compare.READ_CAP_MS]
+    assert compare.READ_CAP_MS > events.READ_CAP_MS
+    assert events.read_cap_ms() == events.READ_CAP_MS
+
+
 @pytest.mark.parametrize("metric", [PASS_RATE, ERROR_RATE])
 def test_the_comparison_read_is_bounded_per_config_and_window(metric):
     query, params = sql.compare_query("p1", metric, START, END, MODEL, [sql.DAY])
@@ -1366,6 +1381,37 @@ def test_compare_api_refuses_what_it_cannot_compare(
     response = auth_client.post(COMPARE, errors, format="json")
     assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
     assert b"not_connected" in response.content
+
+
+@pytest.mark.django_db
+def test_compare_api_compares_an_agent_release_by_the_release_its_spans_name(
+    auth_client, observe_project, licensed, monkeypatch
+):
+    asked = []
+
+    def compared(project, metric, start, end, candidate, balance_on, run=None):
+        asked.append((candidate, balance_on))
+        found = compare.summarise(metric, [], candidate["kind"], balance_on)
+        return {**found, "skipped_session_rows": 0}
+
+    monkeypatch.setattr(compare, "compare", compared)
+    request = {
+        "project_id": str(observe_project.id),
+        "metric": ERROR_RATE,
+        "start": "2026-11-24T00:00:00Z",
+        "end": "2026-12-01T00:00:00Z",
+        "candidate": {"kind": "agent", "value": "Agent 1.9"},
+    }
+    response = auth_client.post(COMPARE, request, format="json")
+    assert response.status_code == status.HTTP_200_OK, response.content
+    # The agent lane's release is read as the release its spans carry, and
+    # balanced on the model, as an explanation compares it.
+    candidate, balance_on = asked[0]
+    assert candidate == {"kind": sql.RELEASE, "value": "Agent 1.9"}
+    assert balance_on == ["day", "model"]
+    # Any other kind is still refused.
+    other = {**request, "candidate": {"kind": "tool", "value": "refund.create"}}
+    assert auth_client.post(COMPARE, other, format="json").status_code == 400
 
 
 @pytest.mark.django_db

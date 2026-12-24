@@ -187,3 +187,97 @@ class TestPromptRunEvalTemplateVisibility:
                 org_a.id,
                 template=prompt_tpl,
             )
+
+    @pytest.mark.parametrize("template_key", ["own", "builtin", "legacy"])
+    def test_resolves_bound_templates_for_prompt_without_workspace(self, template_key):
+        org_a, _user, _default_ws, _sibling_ws, templates = (
+            _make_scoped_eval_templates()
+        )
+        tpl = templates[template_key]
+        prompt_tpl = SimpleNamespace(organization_id=org_a.id, workspace=None)
+        evaluation = SimpleNamespace(eval_template=tpl, prompt_template=prompt_tpl)
+
+        with (
+            patch(
+                "evaluations.engine.version_switch.build_from_version_enabled",
+                side_effect=_ResolvedSentinel(),
+            ),
+            pytest.raises(_ResolvedSentinel),
+        ):
+            PromptTemplateViewSet().run_evaluation(
+                evaluation,
+                "synthetic response",
+                [],
+                {},
+                org_a.id,
+                template=prompt_tpl,
+            )
+
+    @pytest.mark.parametrize(
+        "template_key",
+        ["sibling", "foreign_org", "orgless_user", "scoped_system", "deleted"],
+    )
+    def test_refuses_unbindable_templates_for_prompt_without_workspace(
+        self, template_key
+    ):
+        org_a, _user, _default_ws, _sibling_ws, templates = (
+            _make_scoped_eval_templates()
+        )
+        tpl = templates[template_key]
+        prompt_tpl = SimpleNamespace(organization_id=org_a.id, workspace=None)
+        evaluation = SimpleNamespace(eval_template=tpl, prompt_template=prompt_tpl)
+
+        value, payload = PromptTemplateViewSet().run_evaluation(
+            evaluation,
+            "synthetic response",
+            [],
+            {},
+            org_a.id,
+            template=prompt_tpl,
+        )
+
+        assert value is None
+        assert payload["failure"] is True
+        assert payload["reason"] == "Invalid Evaluation ID"
+
+    def test_refuses_own_template_in_inactive_default_workspace_without_workspace(self):
+        org_a, _user, default_ws, _sibling_ws, templates = _make_scoped_eval_templates()
+        Workspace.objects.filter(pk=default_ws.pk).update(is_active=False)
+        tpl = templates["own"]
+        prompt_tpl = SimpleNamespace(organization_id=org_a.id, workspace=None)
+        evaluation = SimpleNamespace(eval_template=tpl, prompt_template=prompt_tpl)
+
+        value, payload = PromptTemplateViewSet().run_evaluation(
+            evaluation,
+            "synthetic response",
+            [],
+            {},
+            org_a.id,
+            template=prompt_tpl,
+        )
+
+        assert value is None
+        assert payload["reason"] == "Invalid Evaluation ID"
+
+    @pytest.mark.parametrize("template_key", ["own", "legacy"])
+    def test_refuses_org_templates_for_orgless_prompt_without_workspace(
+        self, template_key
+    ):
+        org_a, _user, _default_ws, _sibling_ws, templates = (
+            _make_scoped_eval_templates()
+        )
+        tpl = templates[template_key]
+        prompt_tpl = SimpleNamespace(organization_id=None, workspace=None)
+        evaluation = SimpleNamespace(eval_template=tpl, prompt_template=prompt_tpl)
+
+        value, payload = PromptTemplateViewSet().run_evaluation(
+            evaluation,
+            "synthetic response",
+            [],
+            {},
+            org_a.id,
+            template=prompt_tpl,
+        )
+
+        assert value is None
+        assert payload["reason"] == "Invalid Evaluation ID"

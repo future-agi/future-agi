@@ -13,12 +13,12 @@ import threading
 import time
 import zipfile
 import zlib
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any
-from urllib.parse import quote, quote_plus
+from urllib.parse import quote, quote_plus, urlparse
 from uuid import UUID, uuid4
 
 import structlog
@@ -60,10 +60,14 @@ from simulate.services.hosted_harness_diagnostics import (
 )
 from simulate.services.hosted_harness_gateway import (
     _CHAT_RUNTIME_PATH,
+    _PRIVATE_HOST_PATTERNS,
     _alk_source_overlay,
     _authoring_egress_domains,
     _hostname_from_url,
+    _normalize_egress_domains,
+    _platform_egress_hosts,
     _platform_simulator_material,
+    _validate_egress_host,
     _validate_resolved_egress_domains,
     acquire_source_archive,
     detect_source_prebuild_gate,
@@ -80,9 +84,19 @@ from simulate.services.hosted_sandbox import (
 )
 from simulate.services.reading_archive import scope_archive_to_subfolder
 from simulate.services.reading_model_credentials import (
+    EXPIRY_GRACE_SECONDS,
+    MAX_LIFETIME_SECONDS,
+    mark_direct_route,
+    sandbox_model_material,
+    spend_cap_micro,
+)
+from simulate.services.reading_model_credentials import (
     revoke as revoke_model_token,
 )
-from simulate.services.reading_model_credentials import sandbox_model_material
+from simulate.services.sandbox_ephemeral_key import (
+    issue_platform_sandbox_key,
+    revoke_ephemeral_sandbox_key,
+)
 from simulate.services.sandbox_stop_watch import stop_when_unwanted
 from simulate.temporal.constants import READING_ACTIVITY_TIMEOUT_SECONDS
 
@@ -137,6 +151,9 @@ _READING_MATERIAL = frozenset(
         "AGENTCC_API_KEY",
     }
 )
+# Written to SIMULATOR_SECRETS_PATH only, never to command env or command strings.
+ALK_READING_DIRECT_GATEWAY_URL = "ALK_READING_DIRECT_GATEWAY_URL"
+ALK_READING_DIRECT_GATEWAY_API_KEY = "ALK_READING_DIRECT_GATEWAY_API_KEY"
 
 
 @dataclass(frozen=True)
@@ -313,30 +330,139 @@ def _provider() -> SandboxRuntimeProvider:
     return get_sandbox_provider()
 
 
+@dataclass(frozen=True)
+class _ReadingLaunch:
+    spec: SandboxLaunchSpec
+    env: dict[str, str]
+    material: dict[str, str]
+    direct_gateway_url: str | None = None
+    direct_fallback_reason: str | None = None
+
+
+@dataclass(frozen=True)
+class _ReadingLaunchSpec:
+    spec: SandboxLaunchSpec
+    env: dict[str, str]
+    material: dict[str, str]
+    timeout_seconds: int
+    token: str
+    direct_gateway_url: str | None = None
+    direct_fallback_reason: str | None = None
+
+
+@dataclass(frozen=True)
+class _ReadyReadingSandbox:
+    sandbox: Any
+    env: dict[str, str]
+    timeout_seconds: int
+    secrets_material: dict[str, str]
+
+
+def _resolve_direct_gateway_egress(
+    domains: set[str],
+    direct_gateway_url: str | None,
+    *,
+    max_domains: int | None,
+) -> tuple[set[str], str | None, str | None]:
+    """Screen the gateway host against egress rules without ever refusing a launch."""
+    url = direct_gateway_url.strip() if isinstance(direct_gateway_url, str) else ""
+    if not url:
+        return domains, None, "missing_gateway_url"
+    try:
+        parsed = urlparse(url)
+        raw_host = parsed.hostname if parsed.scheme in ("http", "https") else None
+    except ValueError:
+        raw_host = None
+    gateway_host = raw_host.strip().lower().rstrip(".") if raw_host else ""
+    if not gateway_host or any(ch.isspace() for ch in gateway_host):
+        logger.info(
+            "agent_reading_direct_gateway_host_skipped",
+            reason="invalid_gateway_url",
+        )
+        return domains, None, "invalid_gateway_url"
+    # Screen private/reserved hosts before _platform_egress_hosts, which keeps them so
+    # callers fail closed; a reading degrades to the backend route instead.
+    is_private = False
+    try:
+        _validate_egress_host(gateway_host)
+    except HostedHarnessError as exc:
+        if exc.code == "egress_domain_private" or _PRIVATE_HOST_PATTERNS.match(
+            gateway_host
+        ):
+            is_private = True
+    if is_private:
+        logger.info(
+            "agent_reading_direct_gateway_host_skipped",
+            host=gateway_host,
+            reason="private_host",
+        )
+        return domains, None, "private_host"
+    platform_hosts = _platform_egress_hosts([gateway_host])
+    if not platform_hosts:
+        return domains, url, None
+    candidate = domains | platform_hosts
+    normalized_candidate = _normalize_egress_domains(candidate)
+    if max_domains is not None and len(normalized_candidate) > max_domains:
+        logger.info(
+            "agent_reading_direct_gateway_host_skipped",
+            host=gateway_host,
+            reason="egress_cap",
+            max_domains=max_domains,
+        )
+        return domains, None, "egress_cap"
+    if normalized_candidate == _normalize_egress_domains(domains):
+        return domains, url, None
+    return candidate, url, None
+
+
 def _launch_spec(
     provider: SandboxRuntimeProvider,
     labels: dict[str, str],
     organization_id: Any = None,
-):
+) -> _ReadingLaunchSpec:
     """The sandbox's spec, environment, private simulator file and timeout, and the run's
-    model token. The sandbox reaches models only through the platform's endpoint on that
-    token, never with a platform gateway key. The caller revokes the token."""
+    model token. A reading's launch makes a temporary gateway key and passes it in the
+    secrets file. The caller revokes the token."""
     timeout = min(
         int(getattr(settings, "ALK_HOSTED_READING_TIMEOUT", 2400)),
         READING_ACTIVITY_TIMEOUT_SECONDS - _SANDBOX_OVERHEAD_SECONDS,
     )
+    platform_material = _platform_simulator_material()
+    direct_gateway_url = (
+        str(
+            platform_material.get("AGENTCC_BASE_URL")
+            or platform_material.get("ALK_CLAUDE_GATEWAY_URL")
+            or ""
+        )
+        .strip()
+        .rstrip("/")
+    )
     simulator_env, token = sandbox_model_material(
-        _platform_simulator_material(),
+        platform_material,
         organization_id=organization_id,
         run_seconds=timeout,
         label=",".join(f"{k}={v}" for k, v in sorted(labels.items())) or "reading",
     )
     try:
-        launch = _reading_launch(provider, labels, simulator_env, timeout)
+        launch = _reading_launch(
+            provider,
+            labels,
+            simulator_env,
+            timeout,
+            direct_gateway_url=direct_gateway_url or None,
+        )
     except BaseException:
         revoke_model_token(token)
         raise
-    return (*launch, timeout, token)
+    return _ReadingLaunchSpec(
+        spec=launch.spec,
+        env=launch.env,
+        material=launch.material,
+        timeout_seconds=timeout,
+        token=token,
+        direct_gateway_url=launch.direct_gateway_url,
+        direct_fallback_reason=launch.direct_fallback_reason,
+    )
 
 
 def _reading_launch(
@@ -344,13 +470,23 @@ def _reading_launch(
     labels: dict[str, str],
     simulator_env: Mapping[str, str],
     timeout: int,
-):
+    *,
+    direct_gateway_url: str | None = None,
+) -> _ReadingLaunch:
     domains = set(_authoring_egress_domains(simulator_env, "", provider_profile=False))
     # The model endpoint is on the platform; a configured domain list may not name it.
     platform_host = _hostname_from_url(simulator_env["AGENTCC_BASE_URL"])
     if platform_host:
         domains.add(platform_host)
-    _validate_resolved_egress_domains(domains, max_domains=provider.max_egress_domains)
+    domains, active_gateway_url, fallback_reason = _resolve_direct_gateway_egress(
+        domains,
+        direct_gateway_url,
+        max_domains=provider.max_egress_domains,
+    )
+    resolved = _validate_resolved_egress_domains(
+        domains, max_domains=provider.max_egress_domains
+    )
+    allowed_domains = tuple(sorted(resolved if resolved is not None else domains))
     if provider.name == "e2b":
         cpu_units, memory_mb, disk_gb = E2BSandboxRuntimeProvider.configured_resources()
     else:
@@ -363,7 +499,7 @@ def _reading_launch(
         ttl_seconds=ttl_seconds,
         os_user=str(getattr(settings, "ALK_HOSTED_SANDBOX_OS_USER", "svc-control")),
         labels=labels,
-        allowed_domains=tuple(sorted(domains)),
+        allowed_domains=allowed_domains,
     )
     material = {
         **{
@@ -384,7 +520,13 @@ def _reading_launch(
             int(getattr(settings, "ALK_HOSTED_READING_MAX_MODEL_CALLS", 60))
         ),
     }
-    return spec, env, material
+    return _ReadingLaunch(
+        spec=spec,
+        env=env,
+        material=material,
+        direct_gateway_url=active_gateway_url,
+        direct_fallback_reason=fallback_reason,
+    )
 
 
 _CAPACITY_WAIT_STATE = threading.local()
@@ -450,7 +592,7 @@ def _sandbox(
     still_wanted: Callable[[], bool] | None = None,
     *,
     organization_id: Any = None,
-):
+) -> Iterator[_ReadyReadingSandbox]:
     """A sandbox with the source and job document in place, deleted on the way out.
     With ``still_wanted``, it is deleted as soon as that answers False, and the
     reading ends with ``reading_stopped``. The run's model token is revoked on the
@@ -483,9 +625,16 @@ def _sandbox(
         raise _reading_stopped()
 
     provider = _provider()
-    spec, env, material, timeout, token = _launch_spec(
-        provider, labels, organization_id
-    )
+    launch = _launch_spec(provider, labels, organization_id)
+    spec = launch.spec
+    env = launch.env
+    material = launch.material
+    timeout = launch.timeout_seconds
+    token = launch.token
+    direct_gateway_url = launch.direct_gateway_url
+    direct_fallback_reason = launch.direct_fallback_reason
+    ephemeral_run_id: str | None = None
+    ephemeral_key_id: str | None = None
     (
         yield_on_capacity,
         environment_id,
@@ -629,11 +778,112 @@ def _sandbox(
             try:
                 if on_created is not None:
                     on_created(sandbox)
+                if stopped.is_set():
+                    raise _reading_stopped()
+                if still_wanted is not None:
+                    try:
+                        wanted = bool(still_wanted())
+                    except Exception as exc:  # noqa: BLE001 - carry on past transient stop-check errors
+                        logger.warning(
+                            "agent_reading_stop_check_failed",
+                            sandbox_id=str(sandbox.id),
+                            error_type=type(exc).__name__,
+                        )
+                        wanted = True
+                    if not wanted:
+                        raise _reading_stopped()
+                upload_material = dict(material)
+                fallback_reason = direct_fallback_reason
+                ephemeral = None
+                if direct_gateway_url is not None:
+                    reading_model = str(material.get("ALK_HARNESS_MODEL") or "").strip()
+                    if not reading_model or reading_model == "*":
+                        fallback_reason = "missing_model"
+                    else:
+                        base_run_id = (
+                            str(job_document.get("run_id") or "").strip() or owner_id
+                        )
+                        candidate_run_id = f"{uuid_mod.uuid4().hex[:8]}-{base_run_id}"
+                        key_ttl = min(
+                            max(0, int(timeout)) + EXPIRY_GRACE_SECONDS,
+                            MAX_LIFETIME_SECONDS,
+                        )
+                        try:
+                            ephemeral = issue_platform_sandbox_key(
+                                run_id=candidate_run_id,
+                                models=[reading_model],
+                                customer_organization_id=organization_id,
+                                max_spend_usd=spend_cap_micro() / 1_000_000,
+                                ttl_seconds=key_ttl,
+                                speech_relay=False,
+                            )
+                        except Exception as exc:  # noqa: BLE001 - readings degrade to backend route
+                            fallback_reason = (
+                                getattr(exc, "code", None) or "key_issue_failed"
+                            )
+                            logger.warning(
+                                "agent_reading_direct_key_issue_failed",
+                                run_id=candidate_run_id,
+                                reason=fallback_reason,
+                                error_type=type(exc).__name__,
+                            )
+                            ephemeral = None
+                        else:
+                            if (
+                                ephemeral is None
+                                or not str(
+                                    getattr(ephemeral, "api_key", "") or ""
+                                ).strip()
+                                or not str(
+                                    getattr(ephemeral, "key_id", "") or ""
+                                ).strip()
+                            ):
+                                fallback_reason = "no_key_returned"
+                                ephemeral = None
+                            else:
+                                ephemeral_run_id = candidate_run_id
+                                ephemeral_key_id = ephemeral.key_id
+                reading_kind = (
+                    labels.get("futureagi.reading")
+                    if isinstance(labels, Mapping)
+                    else None
+                )
+                if ephemeral is not None and direct_gateway_url is not None:
+                    upload_material[ALK_READING_DIRECT_GATEWAY_URL] = direct_gateway_url
+                    upload_material[ALK_READING_DIRECT_GATEWAY_API_KEY] = (
+                        ephemeral.api_key
+                    )
+                    mark_direct_route(token)
+                    logger.info(
+                        "agent_reading_model_route_selected",
+                        route="direct",
+                        sandbox_id=str(sandbox.id),
+                        run_id=ephemeral_run_id,
+                        reading=reading_kind,
+                    )
+                else:
+                    logger.info(
+                        "agent_reading_model_route_selected",
+                        route="backend",
+                        reason=fallback_reason or "no_key_returned",
+                        sandbox_id=str(sandbox.id),
+                        reading=reading_kind,
+                    )
                 with slot_lease_heartbeat(slot.id, acquiring=False):
                     ready, ready_env = _prepared(
-                        sandbox, source_archive, job_document, material, files, env
+                        sandbox,
+                        source_archive,
+                        job_document,
+                        upload_material,
+                        files,
+                        env,
                     )
-                    yield ready, ready_env, timeout
+                    yield _ReadyReadingSandbox(
+                        sandbox=ready,
+                        env=ready_env,
+                        timeout_seconds=timeout,
+                        secrets_material=upload_material,
+                    )
                 if stopped.is_set():
                     raise _reading_stopped()
             except Exception:
@@ -657,7 +907,23 @@ def _sandbox(
                 if absent:
                     release_slot_by_provider_ref(str(sandbox.id), reason="deleted")
     finally:
-        revoke_model_token(token)
+        try:
+            revoke_model_token(token)
+        except Exception:  # noqa: BLE001 - token still expires on its own
+            logger.warning(
+                "agent_reading_model_token_revoke_failed",
+                exc_info=True,
+            )
+        if ephemeral_key_id is not None and ephemeral_run_id is not None:
+            try:
+                revoke_ephemeral_sandbox_key(ephemeral_run_id, key_id=ephemeral_key_id)
+            except Exception:  # noqa: BLE001 - failed revokes are retried by sweep
+                logger.warning(
+                    "agent_reading_direct_key_revoke_failed",
+                    run_id=ephemeral_run_id,
+                    key_id=ephemeral_key_id,
+                    exc_info=True,
+                )
 
 
 def _prepared(sandbox, source_archive, job_document, material, files, env):
@@ -975,14 +1241,14 @@ def run_reading(
         on_created,
         still_wanted=still_wanted,
         organization_id=organization_id,
-    ) as (
-        sandbox,
-        env,
-        timeout,
-    ):
+    ) as ready:
+        sandbox = ready.sandbox
+        env = ready.env
+        timeout = ready.timeout_seconds
+        secrets_material = ready.secrets_material
         started_at = timezone.now()
         command = f"rm -rf {READING_DIR} && {ENTRYPOINT} {args}"
-        secret_values = redaction_values(env)
+        secret_values = redaction_values(env, secrets_material)
         if _supports_async_session(sandbox.process):
             exit_code, raw_output, finished_at = _run_async_reading(
                 sandbox,
@@ -2140,12 +2406,19 @@ def _store_required_names(
         NoAnswer,
         merge_required_names,
         reading_required_names,
+        replacing_parent_choices,
     )
 
     # Storing the document may have saved the payload (the prompt's own mark comes off),
     # so it is read again under the lock already held.
     locked.refresh_from_db(
-        fields=["agent_payload", "required_variable_names", "preflight_status"]
+        fields=[
+            "agent_payload",
+            "parent_id",
+            "required_variable_names",
+            "required_variable_choices",
+            "preflight_status",
+        ]
     )
     names = reading_required_names(contract, locked.agent_payload or {})
     if isinstance(names, NoAnswer):
@@ -2156,16 +2429,24 @@ def _store_required_names(
             agent_version_id=str(locked.agent_version_id),
         )
         return
+    pending = locked.preflight_status == Status.PENDING
+    replacing_parent = replacing_parent_choices(
+        locked,
+        locked.agent_payload,
+        pending=pending,
+    )
     required, own_payload = merge_required_names(
         locked.required_variable_names,
         locked.agent_payload,
         names,
-        pending=locked.preflight_status == Status.PENDING,
+        pending=pending,
     )
     changes: dict[str, Any] = {
         "required_variable_names": required,
         "updated_at": timezone.now(),
     }
+    if replacing_parent:
+        changes["required_variable_choices"] = []
     if own_payload is not None:
         changes["agent_payload"] = own_payload
     HarnessAgentVersionRuntime.no_workspace_objects.filter(id=locked.id).update(

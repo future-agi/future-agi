@@ -38,6 +38,11 @@ from tracer.services.clickhouse.read_budget import (
     is_clickhouse_query_error,
     is_read_budget_error,
 )
+from tracer.services.eval_tasks.dataset_source import (
+    SOURCE_TYPE_DATASET,
+    resolve_dataset_task_project,
+    unique_eval_config_name,
+)
 from tracer.services.eval_tasks.entries import soft_delete_eval_results
 from tracer.utils.eval import evaluate_observation_span
 from tracer.utils.eval_tags import span_type_eval_tags
@@ -47,10 +52,12 @@ logger = structlog.get_logger(__name__)
 # run_evaluation lists, soft-deletes and dispatches inside the HTTP request,
 # one blocking Temporal start per span, so a version with millions of spans
 # would time out mid-run. Above the cap the re-run is refused before anything
-# is deleted; settings can override both numbers. The cap is near the one
-# fan-out size on record (769 spans, tracer/utils/eval.py), not derived from
-# a measured start latency.
-RUN_EVALUATION_MAX_SPANS = 1_000
+# is deleted; settings can override both numbers (the cap from the
+# RUN_EVALUATION_MAX_SPANS environment variable). The default keeps re-runs of
+# experiment-sized versions (thousands of spans) working, as they did before
+# the cap; it is not derived from a measured start latency. This value is the
+# fallback when settings define no cap and must match the settings default.
+RUN_EVALUATION_MAX_SPANS = 10_000
 RUN_EVALUATION_BATCH_SIZE = 500
 # Each Temporal start waits at most this long; outside an activity a start
 # otherwise has no deadline and could hold the request for ever.
@@ -161,7 +168,10 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
 
     def create(self, request, *args, **kwargs):
         try:
-            data = request.data
+            if hasattr(request.data, "copy"):
+                data = request.data.copy()
+            else:
+                data = dict(request.data)
 
             eval_template_id = str(data.get("eval_template"))
             try:
@@ -174,6 +184,20 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
             if eval_template.name == "tone":
                 choices = eval_template.choices
                 data["config"]["choices"] = choices
+
+            dataset_mode = (
+                not data.get("project")
+                and data.get("source_type") == SOURCE_TYPE_DATASET
+            )
+            if dataset_mode:
+                host = resolve_dataset_task_project(request)
+                if host is None:
+                    return self._gm.bad_request(
+                        "A project in your workspace is required to create "
+                        "an eval task."
+                    )
+                data["project"] = str(host.id)
+                data["name"] = unique_eval_config_name(host, data.get("name"))
 
             serializer = self.get_serializer(data=data)
             if not serializer.is_valid():
@@ -196,7 +220,12 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
             serializer.validated_data["mapping"] = mapping
             custom_eval_config = serializer.save()
 
-            return self._gm.success_response({"id": str(custom_eval_config.id)})
+            return self._gm.success_response(
+                {
+                    "id": str(custom_eval_config.id),
+                    "name": custom_eval_config.name,
+                }
+            )
 
         except Exception as e:
             traceback.print_exc()

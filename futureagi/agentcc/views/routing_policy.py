@@ -275,6 +275,9 @@ class AgentccRoutingPolicyViewSet(
                     audit=config.audit,
                     model_database=config.model_database,
                     model_map=config.model_map,
+                    managed_models=config.managed_models,
+                    tools=config.tools,
+                    identity=config.identity,
                     is_active=True,
                     change_description="Routing policy sync",
                 )

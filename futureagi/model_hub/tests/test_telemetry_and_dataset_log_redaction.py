@@ -210,6 +210,10 @@ def test_prompt_preview_does_not_log_unused_column_cell_values():
     client = APIClient()
     client.force_authenticate(user=user)
     with (
+        patch(
+            "model_hub.views.run_prompt.request_organization",
+            return_value=org,
+        ),
         patch("model_hub.views.run_prompt.LiteLLMModelManager") as mock_mgr,
         patch(
             "model_hub.views.run_prompt.RunPrompt.litellm_response",

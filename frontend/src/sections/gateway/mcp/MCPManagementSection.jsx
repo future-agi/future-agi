@@ -10,6 +10,7 @@ import React, {
 import PropTypes from "prop-types";
 import Typography from "@mui/material/Typography";
 import Box from "@mui/material/Box";
+import Chip from "@mui/material/Chip";
 import Button from "@mui/material/Button";
 import MenuItem from "@mui/material/MenuItem";
 import Skeleton from "@mui/material/Skeleton";
@@ -40,7 +41,6 @@ import { MCPClientsBlockedNotice } from "./clients/MCPClientsAccessNotice";
 import { isClientOAuthStatusKnown } from "./clients/clientStatus";
 import MCPStatusBanner, {
   MCP_ORG_OFF_HINT,
-  MCP_ORG_OFF_LINE,
   MCP_TURN_ON_TO_TEST,
   mcpVerdict,
 } from "./MCPStatusBanner";
@@ -85,8 +85,6 @@ const ORG_OFF_TAB_SELECTOR = `& .MuiTab-root.${ORG_OFF_TAB_CLASS}:not(.Mui-selec
 // console's sliding underline (the theme's, as on every gateway tab row).
 const TAB_ROW_SX = {
   minHeight: 40,
-  borderBottom: 1,
-  borderColor: "divider",
   "& .MuiTabs-flexContainer": { flexWrap: "wrap" },
   // Tab padding and gaps come from the theme, as on Providers.
   "& .MuiTab-root": {
@@ -110,7 +108,7 @@ const TAB_ROW_SX = {
   },
 };
 
-// The desktop tab and phone shortcut show the count in an amber pill. A
+// The desktop tab and phone shortcut show the count in a neutral chip. A
 // screen reader hears the label and how many are still pending.
 function ApprovalsTabLabel({ count, label }) {
   if (count === 0) return label;
@@ -120,25 +118,15 @@ function ApprovalsTabLabel({ count, label }) {
       sx={{ display: "inline-flex", alignItems: "center", gap: 0.75 }}
     >
       {label}
-      <Box
+      <Chip
         component="span"
+        size="small"
+        variant="outlined"
+        color="warning"
         aria-hidden="true"
         data-testid="approvals-pending-count"
-        sx={{
-          minWidth: 18,
-          height: 18,
-          px: 0.625,
-          borderRadius: 9,
-          bgcolor: "warning.main",
-          color: "warning.contrastText",
-          typography: "caption",
-          fontWeight: 600,
-          lineHeight: "16px",
-          textAlign: "center",
-        }}
-      >
-        {count}
-      </Box>
+        label={count}
+      />
       <Box component="span" sx={visuallyHidden}>
         {`(${count} pending)`}
       </Box>
@@ -774,16 +762,6 @@ const MCPManagementSession = ({
           />
         ) : (
           <>
-            {orgOff && (
-              <Typography
-                typography="s2"
-                color="text.secondary"
-                data-testid="mcp-org-off-line"
-                sx={{ mb: offNotice ? 0.5 : 1.5 }}
-              >
-                {MCP_ORG_OFF_LINE}
-              </Typography>
-            )}
             {offNotice && (
               <Typography
                 typography="s2"

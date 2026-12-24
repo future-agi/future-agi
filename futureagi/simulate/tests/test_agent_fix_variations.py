@@ -249,6 +249,7 @@ class TestTheBuilderMessage:
     ):
         command = _command(fix_run)
 
+        assert command.payload["command_kind"] == "fix_variations"
         assert command.payload["from_platform"] is True
         assert command.payload["land_on_turn_complete"] is True
         assert command.payload["_origin"] == "fix"
@@ -320,6 +321,83 @@ class TestTheBuilderMessage:
             ).count()
             == 1
         )
+
+    def test_serialized_conversation_hides_fix_variations_and_preserves_sandbox_poll(
+        self, fix_run, builder
+    ):
+        from simulate.services.hosted_harness_conversation import (
+            pending_commands,
+            serialize_conversation,
+        )
+
+        command = _command(fix_run)
+        assert command.payload["command_kind"] == variations.FIX_VARIATIONS_COMMAND_KIND
+
+        snapshot = serialize_conversation(command.conversation)
+        snap_msg = next(
+            m for m in snapshot["messages"] if m["message_id"] == str(command.id)
+        )
+        assert snap_msg["content"] == ""
+        assert (
+            snap_msg["payload"]["command_kind"]
+            == variations.FIX_VARIATIONS_COMMAND_KIND
+        )
+
+        polled = pending_commands(command.conversation, after=0)
+        polled_fix = next(
+            c for c in polled["commands"] if c["message_id"] == str(command.id)
+        )
+        assert polled_fix["kind"] == variations.FIX_VARIATIONS_COMMAND_KIND
+        assert polled_fix["payload"]["content"] == command.content
+
+    def test_serialize_message_normalizes_legacy_fix_origin_and_keeps_other_origins(
+        self, fix_run, builder
+    ):
+        from simulate.services.hosted_harness_conversation import (
+            _serialize_message,
+            enqueue_message,
+        )
+
+        _command(fix_run)
+
+        _conv, legacy_cmd, _ = enqueue_message(
+            fix_run.environment,
+            content="internal-legacy-briefing",
+            client_request_id="legacy-fix-variations",
+            kind="user_message",
+            payload={"from_platform": True},
+            server_payload={
+                "_origin": variations.FIX_ORIGIN,
+                "_fix_run_id": str(fix_run.id),
+            },
+        )
+        legacy_serialized = _serialize_message(legacy_cmd)
+        assert legacy_serialized["content"] == ""
+        assert (
+            legacy_serialized["payload"]["command_kind"]
+            == variations.FIX_VARIATIONS_COMMAND_KIND
+        )
+
+        _conv, evidence_cmd, _ = enqueue_message(
+            fix_run.environment,
+            content="evidence-briefing",
+            client_request_id="evidence-origin-msg",
+            kind="user_message",
+            payload={"from_platform": True},
+            server_payload={"_origin": "evidence"},
+        )
+        evidence_serialized = _serialize_message(evidence_cmd)
+        assert evidence_serialized["content"] == "evidence-briefing"
+        assert evidence_serialized["payload"]["command_kind"] == "user_message"
+
+        _conv, user_msg, _ = enqueue_message(
+            fix_run.environment,
+            content="plain-user-message",
+            client_request_id="normal-user-msg",
+        )
+        user_serialized = _serialize_message(user_msg)
+        assert user_serialized["content"] == "plain-user-message"
+        assert user_serialized["payload"]["command_kind"] == "user_message"
 
     def test_inlines_compact_parent_authoring_fields_without_reading_storage(
         self, source_run, user
@@ -686,6 +764,13 @@ class TestThePrivateSuite:
             source_run.environment_version_id,
         )
         assert version.documents["variations"] == dict.fromkeys(names, PARENT)
+        # The private suite copies member snapshots, not the identities of existing cases.
+        inherited = HarnessSuiteMember.no_workspace_objects.filter(
+            scenario_key__in=KEYS
+        ).values_list("scenario_key", "scenario_id")
+        assert set(inherited.filter(suite_version=version)) == set(
+            inherited.filter(suite_version_id=source_run.suite_version_id)
+        )
         members = dict(
             HarnessSuiteMember.no_workspace_objects.filter(
                 suite_version=version
@@ -1443,6 +1528,272 @@ class TestWhatAFixLeavesBehind:
         assert still["variation_rows_left"] == 1
         assert counts["variation_rows_left"] == 0
         assert not _bound(environment, fix_run).exists()
+
+    def test_closing_epoch_during_enqueue_marks_message_failed_without_scheduling(
+        self, source_run, user, builder
+    ):
+        fix_run = launch_fix_run(
+            source_run,
+            target_scenario_keys=[PARENT],
+            surfaces=[Surface.PROMPT],
+            locked_paths=[],
+            budget_usd=5.0,
+            max_minutes=30,
+            user=user,
+        )
+        real_enqueue = variations.enqueue_message
+
+        # Closes the run on the same connection while the AgentFixRun row lock
+        # is held to exercise the post-enqueue state re-check in _ask_builder.
+        def close_before_enqueue(*args, **kwargs):
+            close_fix_run(fix_run.id, AgentFixRun.State.STOPPED)
+            return real_enqueue(*args, **kwargs)
+
+        with patch.object(
+            variations, "enqueue_message", side_effect=close_before_enqueue
+        ):
+            step = variations.advance(str(fix_run.id))
+
+        assert step == VariationsStep.ENDED
+        assert _command(fix_run).state == HostedHarnessConversationMessage.State.FAILED
+        builder.assert_not_called()
+
+    def test_hand_back_for_finished_command_leaves_newer_turn_lease_and_invocation(
+        self, environment, fix_run
+    ):
+        from simulate.models import HostedHarnessConversation
+        from simulate.services.harness_versioning.rebuild import hand_back_chat
+        from simulate.services.hosted_harness_conversation import enqueue_message
+
+        command = _command(fix_run)
+        conversation = command.conversation
+        HostedHarnessConversationMessage.no_workspace_objects.filter(
+            id=command.id
+        ).update(state=HostedHarnessConversationMessage.State.DELIVERED)
+        HostedHarnessConversation.no_workspace_objects.filter(
+            id=conversation.id
+        ).update(
+            state=HostedHarnessConversation.State.RESPONDING,
+            active_invocation_id="inv-variations",
+        )
+        _turn_ended(command, sequence=1)
+
+        _, newer_command, _ = enqueue_message(
+            environment,
+            content="user follow-up turn",
+            client_request_id="user-newer-turn",
+        )
+        HostedHarnessConversationMessage.no_workspace_objects.filter(
+            id=newer_command.id
+        ).update(state=HostedHarnessConversationMessage.State.DELIVERED)
+        newer_lease = _lease(conversation)
+        HostedHarnessConversation.no_workspace_objects.filter(
+            id=conversation.id
+        ).update(
+            state=HostedHarnessConversation.State.RESPONDING,
+            active_invocation_id="inv-user-newer",
+        )
+
+        handed = hand_back_chat(
+            str(environment.id),
+            command_id=str(command.id),
+            invocation_id="inv-variations",
+        )
+
+        assert handed is None
+        newer_lease.refresh_from_db()
+        conversation.refresh_from_db()
+        assert newer_lease.state == HostedHarnessConversationLease.State.ACTIVE
+        assert conversation.active_invocation_id == "inv-user-newer"
+        assert conversation.state == HostedHarnessConversation.State.RESPONDING
+
+    def test_hand_back_ignores_earlier_delivered_user_message_and_turn_started(
+        self, environment, user
+    ):
+        from simulate.models import (
+            HostedHarnessConversation,
+            HostedHarnessConversationEvent,
+        )
+        from simulate.services.harness_versioning.rebuild import hand_back_chat
+        from simulate.services.hosted_harness_conversation import enqueue_message
+
+        conversation, earlier_command, _ = enqueue_message(
+            environment,
+            content="earlier user message",
+            client_request_id="user-earlier-turn",
+        )
+        HostedHarnessConversationMessage.no_workspace_objects.filter(
+            id=earlier_command.id
+        ).update(state=HostedHarnessConversationMessage.State.DELIVERED)
+        HostedHarnessConversationEvent.no_workspace_objects.create(
+            conversation=conversation,
+            sequence=1,
+            kind="turn_started",
+            emitted_at=timezone.now(),
+            payload={"command_message_id": str(earlier_command.id)},
+        )
+
+        _, variations_command, _ = enqueue_message(
+            environment,
+            content="variations turn after earlier delivered message",
+            client_request_id="variations-after-earlier",
+        )
+        HostedHarnessConversationMessage.no_workspace_objects.filter(
+            id=variations_command.id
+        ).update(state=HostedHarnessConversationMessage.State.DELIVERED)
+        active_lease = _lease(conversation)
+        HostedHarnessConversation.no_workspace_objects.filter(
+            id=conversation.id
+        ).update(
+            state=HostedHarnessConversation.State.RESPONDING,
+            active_invocation_id="inv-variations-current",
+        )
+
+        handed = hand_back_chat(
+            str(environment.id),
+            command_id=str(variations_command.id),
+            invocation_id="inv-variations-current",
+        )
+
+        assert handed is not None
+        active_lease.refresh_from_db()
+        assert active_lease.state == HostedHarnessConversationLease.State.EXPIRED
+
+    def test_stopping_epoch_expires_lease_and_stops_sandbox_despite_earlier_delivered_user_command(
+        self, environment, source_run, user
+    ):
+        from simulate.models import HostedHarnessConversation
+        from simulate.services.hosted_harness_conversation import enqueue_message
+
+        # Earlier user command was acknowledged (DELIVERED) and started, then
+        # left in DELIVERED state (e.g. after a cold settle).
+        conversation, earlier_command, _ = enqueue_message(
+            environment,
+            content="earlier user message",
+            client_request_id="user-earlier-delivered",
+        )
+        HostedHarnessConversationMessage.no_workspace_objects.filter(
+            id=earlier_command.id
+        ).update(state=HostedHarnessConversationMessage.State.DELIVERED)
+        HostedHarnessConversationEvent.no_workspace_objects.create(
+            event_id="evt-earlier-turn-started",
+            conversation=conversation,
+            sequence=1,
+            kind="turn_started",
+            digest="sha256:" + "a" * 64,
+            emitted_at=timezone.now(),
+            payload={"command_message_id": str(earlier_command.id)},
+        )
+
+        fix_run = launch_fix_run(
+            source_run,
+            target_scenario_keys=[PARENT],
+            surfaces=[Surface.PROMPT],
+            locked_paths=[],
+            budget_usd=5.0,
+            max_minutes=30,
+            user=user,
+        )
+        assert variations.advance(str(fix_run.id)) == VariationsStep.WRITING
+        command = _command(fix_run)
+        assert command.sequence > earlier_command.sequence
+        HostedHarnessConversationMessage.no_workspace_objects.filter(
+            id=command.id
+        ).update(state=HostedHarnessConversationMessage.State.DELIVERED)
+        lease = _lease(conversation)
+        HostedHarnessConversation.no_workspace_objects.filter(
+            id=conversation.id
+        ).update(
+            state=HostedHarnessConversation.State.RESPONDING,
+            active_invocation_id="inv-variations-active",
+        )
+
+        with (
+            patch("simulate.tasks.harness_nudges.schedule_sandbox_stop") as stop,
+            TestCase.captureOnCommitCallbacks(execute=True),
+        ):
+            close_fix_run(fix_run.id, AgentFixRun.State.STOPPED)
+
+        lease.refresh_from_db()
+        assert lease.state == HostedHarnessConversationLease.State.EXPIRED
+        stop.assert_called_once_with(str(conversation.id), lease.provider_ref)
+        assert _command(fix_run).state == HostedHarnessConversationMessage.State.FAILED
+
+    def test_hand_back_ignores_reply_to_answer_and_non_uuid_turn_started(
+        self, environment, fix_run
+    ):
+        import uuid
+
+        from simulate.models import HostedHarnessConversation
+        from simulate.services.harness_versioning.rebuild import hand_back_chat
+
+        command = _command(fix_run)
+        conversation = command.conversation
+        HostedHarnessConversationMessage.no_workspace_objects.filter(
+            id=command.id
+        ).update(state=HostedHarnessConversationMessage.State.DELIVERED)
+        HostedHarnessConversationMessage.no_workspace_objects.create(
+            conversation=conversation,
+            sequence=command.sequence + 1,
+            role=HostedHarnessConversationMessage.Role.USER,
+            state=HostedHarnessConversationMessage.State.DELIVERED,
+            content="answer to question asked during fix turn",
+            reply_to=uuid.uuid4(),
+        )
+        HostedHarnessConversationEvent.no_workspace_objects.create(
+            event_id="evt-non-uuid-turn-started",
+            conversation=conversation,
+            sequence=1,
+            kind="turn_started",
+            digest="sha256:" + "b" * 64,
+            emitted_at=timezone.now(),
+            payload={"command_message_id": "not-a-uuid"},
+        )
+        active_lease = _lease(conversation)
+        HostedHarnessConversation.no_workspace_objects.filter(
+            id=conversation.id
+        ).update(
+            state=HostedHarnessConversation.State.RESPONDING,
+            active_invocation_id="inv-variations-reply",
+        )
+
+        handed = hand_back_chat(
+            str(environment.id),
+            command_id=str(command.id),
+            invocation_id="inv-variations-reply",
+        )
+
+        assert handed is not None
+        active_lease.refresh_from_db()
+        assert active_lease.state == HostedHarnessConversationLease.State.EXPIRED
+
+    def test_hand_back_leaves_newer_invocation_alone_even_without_turn_completed(
+        self, environment, fix_run
+    ):
+        from simulate.models import HostedHarnessConversation
+        from simulate.services.harness_versioning.rebuild import hand_back_chat
+
+        command = _command(fix_run)
+        conversation = command.conversation
+        newer_lease = _lease(conversation)
+        HostedHarnessConversation.no_workspace_objects.filter(
+            id=conversation.id
+        ).update(
+            state=HostedHarnessConversation.State.RESPONDING,
+            active_invocation_id="inv-user-newer",
+        )
+
+        handed = hand_back_chat(
+            str(environment.id),
+            command_id=str(command.id),
+            invocation_id="inv-variations",
+        )
+
+        assert handed is None
+        newer_lease.refresh_from_db()
+        conversation.refresh_from_db()
+        assert newer_lease.state == HostedHarnessConversationLease.State.ACTIVE
+        assert conversation.active_invocation_id == "inv-user-newer"
 
 
 def _clean_fix_after(fix_run):

@@ -207,8 +207,9 @@ func TestMultiScope_NativePassThroughTPMEstimationAndCap4096(t *testing.T) {
 	tenants := tenant.NewStore()
 	tenants.Set("org-native", &tenant.OrgConfig{
 		RateLimiting: &tenant.RateLimitConfig{
-			Enabled:   true,
-			GlobalTPM: 5000,
+			Enabled:             true,
+			GlobalTPM:           5000,
+			DefaultOutputTokens: 4096,
 		},
 	})
 	mdb := modeldb.New(modeldb.BundledModels, nil)
@@ -244,9 +245,10 @@ func TestMultiScope_NativePassThroughTPMEstimationAndCap4096(t *testing.T) {
 		t.Fatalf("native Responses max_output_tokens=5500 under GlobalTPM=5000: got %v, want 429", res.Error)
 	}
 
-	// Native Gemini /v1beta with no maxOutputTokens uses cap-4096 for gpt-4o-mini
-	// (MaxOutputTokens=16384 -> capped at 4096), fitting under 5000 once, then
-	// rejecting a second concurrent call (4096+4096 > 5000).
+	// Native Gemini /v1beta with no maxOutputTokens uses the org's
+	// default_output_tokens=4096 cap for gpt-4o-mini (MaxOutputTokens=16384 ->
+	// capped at 4096), fitting under 5000 once, then rejecting a second
+	// concurrent call (4096+4096 > 5000).
 	gemRC1 := models.AcquireRequestContext()
 	t.Cleanup(gemRC1.Release)
 	gemRC1.EndpointType = "genai_generate"
@@ -274,6 +276,79 @@ func TestMultiScope_NativePassThroughTPMEstimationAndCap4096(t *testing.T) {
 		t.Fatalf("native Gemini after settlement refused: %v", res.Error)
 	}
 	p.ProcessResponse(ctx, gemRC2)
+}
+
+// An org config saved without default_output_tokens reserves no output tokens
+// for a request that sets no max_tokens, as token limits did before the field:
+// a global_tpm far below 4096 admits such requests side by side instead of
+// refusing each one for good. Setting default_output_tokens opts into the
+// output reservation.
+func TestMultiScope_UnsetDefaultOutputTokensReservesPromptOnly(t *testing.T) {
+	ctx := context.Background()
+	mdb := modeldb.New(modeldb.BundledModels, nil)
+	newPlugin := func(rl *tenant.RateLimitConfig) *ratelimitplugin.Plugin {
+		tenants := tenant.NewStore()
+		tenants.Set("org-compat", &tenant.OrgConfig{RateLimiting: rl})
+		limiter := ratelimitplugin.NewRateLimiter()
+		t.Cleanup(limiter.Stop)
+		p := ratelimitplugin.New(config.RateLimitConfig{Enabled: true}, nil, limiter)
+		t.Cleanup(p.Stop)
+		p.SetTenantStore(tenants)
+		p.SetModelDB(func() *modeldb.ModelDB { return mdb })
+		return p
+	}
+	// gpt-4o-mini declares 16384 output tokens; the request sets no max_tokens.
+	chat := func() *models.RequestContext {
+		rc := models.AcquireRequestContext()
+		t.Cleanup(rc.Release)
+		rc.Metadata["org_id"] = "org-compat"
+		rc.Metadata["auth_key_id"] = "k1"
+		rc.Model = "gpt-4o-mini"
+		rc.Request = &models.ChatCompletionRequest{
+			Model:    "gpt-4o-mini",
+			Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"hello"`)}},
+		}
+		return rc
+	}
+
+	// Unset: each request holds its prompt only, so several fit at once.
+	p := newPlugin(&tenant.RateLimitConfig{Enabled: true, GlobalTPM: 1000})
+	var last *models.RequestContext
+	for i := 0; i < 3; i++ {
+		last = chat()
+		if res := p.ProcessRequest(ctx, last); res.Error != nil {
+			t.Fatalf("request %d without max_tokens under global_tpm=1000 (default_output_tokens unset): refused %v", i+1, res.Error)
+		}
+	}
+	rem, err := strconv.Atoi(headerMap(last)["x-ratelimit-remaining-tokens"])
+	if err != nil || rem < 900 {
+		t.Errorf("x-ratelimit-remaining-tokens after three prompt-only holds = %d (err %v), want >= 900", rem, err)
+	}
+
+	// default_output_tokens=500: the estimate is the prompt plus 500, so a
+	// second concurrent request no longer fits under 1000.
+	p = newPlugin(&tenant.RateLimitConfig{Enabled: true, GlobalTPM: 1000, DefaultOutputTokens: 500})
+	if res := p.ProcessRequest(ctx, chat()); res.Error != nil {
+		t.Fatalf("first request with default_output_tokens=500: refused %v", res.Error)
+	}
+	res := p.ProcessRequest(ctx, chat())
+	if res.Error == nil || res.Error.Status != http.StatusTooManyRequests {
+		t.Fatalf("second concurrent request with default_output_tokens=500: got %v, want 429", res.Error)
+	}
+	if res.Error.RetryAfter == "" {
+		t.Errorf("a request that fits once the first settles must carry Retry-After")
+	}
+
+	// default_output_tokens=4096: the estimate alone exceeds 1000, refused
+	// for good with no Retry-After.
+	p = newPlugin(&tenant.RateLimitConfig{Enabled: true, GlobalTPM: 1000, DefaultOutputTokens: 4096})
+	res = p.ProcessRequest(ctx, chat())
+	if res.Error == nil || res.Error.Status != http.StatusTooManyRequests {
+		t.Fatalf("request with default_output_tokens=4096 under global_tpm=1000: got %v, want 429", res.Error)
+	}
+	if meta, ok := res.Error.Metadata.(map[string]any); !ok || meta["retryable"] != false {
+		t.Errorf("oversized estimate metadata = %#v, want retryable=false", res.Error.Metadata)
+	}
 }
 
 func TestMultiScope_HotReloadAndAdminUsageEndpoint(t *testing.T) {

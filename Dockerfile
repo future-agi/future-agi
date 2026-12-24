@@ -18,7 +18,7 @@ RUN pip install --no-cache-dir \
     "channels-redis==4.3.0" \
     "asgiref==3.11.0" \
     "django==5.2.20" \
-    "litellm==1.100.4" \
+    "litellm==1.101.3" \
     "boto3==1.44.3" \
     "botocore==1.44.3" \
     "s3transfer==0.19.3" \
@@ -29,7 +29,7 @@ RUN pip install --no-cache-dir \
     "mcp==1.30.0" \
     "nltk==3.10.4" \
     "pillow==13.0.0" \
-    "pypdf==6.21.4" \
+    "pypdf==7.4.2" \
     "pdfplumber==0.11.10" \
     "pdfminer.six==20260107" \
     "pypdfium2==5.14.0" \
@@ -42,8 +42,8 @@ RUN pip install --no-cache-dir \
 # (CVE-2025-64459, CVE-2026-35030, CVE-2026-49468, CVE-2026-48526); v1.0.5 still
 # carries the vulnerable django 5.1.8 / litellm 1.81.11 / pyjwt 2.10.1, so they
 # are reinstalled here until the base is rebuilt. openai>=2.20.0 is required by
-# litellm 1.100.x, so the base's 2.15.0 has to move with it.
-# litellm 1.100.x also needs boto3>=1.43.1, pydantic-settings>=2.14.1 and
+# litellm 1.101.x, so the base's 2.15.0 has to move with it.
+# litellm 1.101.x also needs boto3>=1.43.1, pydantic-settings>=2.14.1 and
 # aiohttp>=3.14.2. The base's boto3 1.42.28 and pydantic-settings 2.12.0 are
 # older, so boto3, botocore, s3transfer, pydantic-settings and the
 # python-dotenv it needs are pinned at the futureagi/uv.lock versions rather

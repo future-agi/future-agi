@@ -3,6 +3,7 @@
 import json
 
 from django.contrib.auth.tokens import PasswordResetTokenGenerator
+from django.core import signing
 from django.utils.crypto import constant_time_compare
 from django.utils.http import base36_to_int
 
@@ -89,3 +90,54 @@ class InviteTokenGenerator(PasswordResetTokenGenerator):
 
 
 invite_token_generator = InviteTokenGenerator()
+
+
+EXISTING_USER_INVITE_TOKEN_SALT = "accounts.existing-user-invite-accept"
+
+
+def make_existing_user_invite_token(user, offer) -> str:
+    """Sign an invite-accept token for an existing active user.
+
+    Unlike PasswordResetTokenGenerator, this token does not depend on
+    ``user.last_login``, so an invited user who clicks the email link while
+    signed out can sign in and still accept the pending invite.
+    """
+    payload = {
+        "i": str(offer.pk),
+        "o": str(offer.organization_id),
+        "u": str(user.pk),
+    }
+    return signing.dumps(payload, salt=EXISTING_USER_INVITE_TOKEN_SALT, compress=True)
+
+
+def parse_existing_user_invite_token(token: str) -> dict[str, str] | None:
+    """Verify and decode an existing-user invite-accept token."""
+    if not isinstance(token, str) or not token:
+        return None
+    try:
+        payload = signing.loads(
+            token,
+            salt=EXISTING_USER_INVITE_TOKEN_SALT,
+            max_age=INVITE_TOKEN_TIMEOUT_SECONDS,
+        )
+    except signing.BadSignature:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    invite_id = payload.get("i")
+    organization_id = payload.get("o")
+    user_id = payload.get("u")
+    if not (
+        isinstance(invite_id, str)
+        and invite_id
+        and isinstance(organization_id, str)
+        and organization_id
+        and isinstance(user_id, str)
+        and user_id
+    ):
+        return None
+    return {
+        "invite_id": invite_id,
+        "organization_id": organization_id,
+        "user_id": user_id,
+    }

@@ -527,6 +527,8 @@ class TwoFactorVerifyPasskeyView(APIView):
                 credential_response = json.loads(credential_response)
             except (json.JSONDecodeError, TypeError):
                 return self._gm.bad_request("Invalid credential data.")
+        if not isinstance(credential_response, dict):
+            return self._gm.bad_request("Invalid credential data.")
 
         # ``session_id`` keys the one-time WebAuthn challenge in Redis.
         # Clients send it at the top level; the ``_session_id`` fallback
@@ -536,16 +538,16 @@ class TwoFactorVerifyPasskeyView(APIView):
         ) or credential_response.pop("_session_id", "")
         challenge_cache_key = WEBAUTHN_AUTH_CHALLENGE_KEY.format(session_id)
         raw_challenge_data = cache.get(challenge_cache_key)
-        if not raw_challenge_data:
+        # Invalidate the challenge atomically the moment we read it — only the
+        # request that actually removes the key may proceed with verification.
+        if not raw_challenge_data or not cache.delete(challenge_cache_key):
             return self._gm.bad_request("WebAuthn challenge expired.")
-
-        # Invalidate the challenge the moment we read it — matches the
-        # one-time-use contract regardless of whether verification below
-        # succeeds, and narrows the replay window to a single request.
-        cache.delete(challenge_cache_key)
 
         try:
             webauthn_challenge_data = json.loads(raw_challenge_data)
+            bound_user_id = webauthn_challenge_data.get("user_id")
+            if bound_user_id is not None and str(bound_user_id) != str(user.id):
+                raise ValueError("Challenge bound to a different user.")
             expected_challenge = base64url_to_bytes(
                 webauthn_challenge_data["challenge"]
             )

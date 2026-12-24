@@ -42,6 +42,38 @@ describe("SummaryTable Pass column", () => {
     expect(passCell("Run 3")).toHaveTextContent(format(66.67, "percent"));
     expect(passCell("Run 3")).not.toHaveTextContent("66.67");
   });
+
+  it("shows the measured denominator inline when passMeasured is positive", () => {
+    render(
+      <SummaryTable
+        evals={[]}
+        rows={[
+          {
+            id: "a",
+            label: "Run 2",
+            status: "failed",
+            tasks: 40,
+            passRate: 75.76,
+            passPassed: 25,
+            passMeasured: 33,
+          },
+          {
+            id: "b",
+            label: "Run 1",
+            status: "failed",
+            tasks: 10,
+            passRate: 80,
+            passPassed: 0,
+            passMeasured: 0,
+          },
+        ]}
+      />,
+    );
+    expect(passCell("Run 2")).toHaveTextContent(format(75.76, "percent"));
+    expect(passCell("Run 2")).toHaveTextContent("25/33");
+    expect(passCell("Run 1")).toHaveTextContent("80%");
+    expect(passCell("Run 1")).not.toHaveTextContent("0/0");
+  });
 });
 
 describe("SummaryTable changes against the baseline run", () => {

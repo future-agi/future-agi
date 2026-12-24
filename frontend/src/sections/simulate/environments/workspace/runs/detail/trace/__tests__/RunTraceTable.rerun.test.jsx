@@ -185,30 +185,6 @@ describe("RunTraceTable — selecting calls to re-run", () => {
     expect(rowBox("refund · Trial 3")).not.toBeChecked();
   });
 
-  it("tells the run page it has calls to tick", () => {
-    const onTickableChange = vi.fn();
-    renderTable({ onTickableChange });
-
-    expect(onTickableChange).toHaveBeenLastCalledWith(true);
-  });
-
-  it("tells the run page when none of its calls can be ticked", () => {
-    const untagged = [task("u1", null, null), task("u2", null, null)];
-    useRunCalls.mockImplementation(() => ({
-      tasks: untagged,
-      columns: [],
-      groups: [],
-      facets: {},
-      count: untagged.length,
-      totalPages: 1,
-      isLoading: false,
-    }));
-    const onTickableChange = vi.fn();
-    renderTable({ onTickableChange });
-
-    expect(onTickableChange).toHaveBeenLastCalledWith(false);
-  });
-
   it("shows no checkbox column for a run with no call to tick, even once filtered", async () => {
     const user = userEvent.setup();
     const untagged = [task("u1", null, null), task("u2", null, null, "failed")];
@@ -250,38 +226,6 @@ describe("RunTraceTable — selecting calls to re-run", () => {
     expect(
       screen.queryByRole("checkbox", { name: "Select all calls on this page" }),
     ).not.toBeInTheDocument();
-  });
-
-  it("says nothing while a filter decides which calls show", () => {
-    useRunCalls.mockImplementation(() => ({
-      tasks: [],
-      columns: [],
-      groups: [],
-      facets: {},
-      count: 0,
-      totalPages: 1,
-      isLoading: false,
-    }));
-    const onTickableChange = vi.fn();
-    renderTable({ onTickableChange, initialFilters: { status: ["failed"] } });
-
-    expect(onTickableChange).not.toHaveBeenCalled();
-  });
-
-  it("says nothing while the calls are still loading", () => {
-    useRunCalls.mockImplementation(() => ({
-      tasks: [],
-      columns: [],
-      groups: [],
-      facets: {},
-      count: 0,
-      totalPages: 1,
-      isLoading: true,
-    }));
-    const onTickableChange = vi.fn();
-    renderTable({ onTickableChange });
-
-    expect(onTickableChange).not.toHaveBeenCalled();
   });
 
   it("gives a call without a scenario no checkbox", async () => {

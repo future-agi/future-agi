@@ -81,10 +81,33 @@ _ACCEPT_CONFIRMATION_RE = re.compile(
 )
 
 
+# Falcon general-chat tools that discard work, ship/open PRs, publish or
+# relabel skills, or start spending runs always require explicit user
+# confirmation before executing.
+_CONFIRM_BEFORE_RUN_TOOLS: frozenset[str] = frozenset(
+    {
+        "discard_evidence_import",
+        "make_epoch_candidate_default",
+        "open_epoch_candidate_pull_request",
+        "publish_skill",
+        "set_skill_label",
+        "replace_skill_version_labels",
+        "submit_skill_release_request",
+        "launch_epoch",
+        "retry_epoch",
+        "start_issue_epoch",
+        "run_issue_epoch",
+        "submit_epoch_attempt",
+    }
+)
+
+
 def _is_destructive_tool(tool: Any) -> bool:
-    """Return True when a tool declares destructive behavior."""
+    """Return True when a tool requires unconditional user confirmation."""
     if tool is None:
         return False
+    if getattr(tool, "name", "") in _CONFIRM_BEFORE_RUN_TOOLS:
+        return True
     annotations = getattr(tool, "annotations", None)
     if isinstance(annotations, dict) and annotations.get("destructiveHint") is True:
         return True

@@ -51,6 +51,10 @@ services:
       -c full_page_writes=off
       -c checkpoint_timeout=1h
       -c max_wal_size=2GB
+    # Parallel queries share memory through /dev/shm, which Docker caps at
+    # 64 MB: a few large grouped reads at once (the Topics pages read their
+    # parts at once) then fail with "could not resize shared memory segment".
+    shm_size: 1gb
     healthcheck:
       interval: 5s
       start_period: 30s
@@ -207,6 +211,8 @@ services:
       LITELLM_LOCAL_MODEL_COST_MAP: "True"
       # The app and worker must share one key to decrypt OAuth credentials.
       INTEGRATION_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+      # Test-stack Fernet key for outbound webhook secrets/URLs (SET-E2E-019).
+      WEBHOOKS_ENCRYPTION_KEYS: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
       SLACK_CLIENT_ID: e2e-client
       SLACK_CLIENT_SECRET: e2e-secret
       SLACK_OAUTH_AUTHORIZE_URL: http://localhost:28081/oauth/v2/authorize
@@ -239,6 +245,10 @@ services:
       WHY_EXPLAINER: "on"
       TOPICS_EXPLORE: "on"
       TOPICS_LIVE: ${TOPICS_LIVE:-off}
+      # The server's Insights hub switch follows the web app's (settings.py:
+      # "set both"), so the reads only the hub makes (Ask's recent questions
+      # across projects) answer where the hub shows.
+      INSIGHTS_HUB: ${VITE_INSIGHTS_HUB:-}
       # Test-only: lets `manage.py topics_fault` fail a Topics read to record
       # its error states (e2e/demo/insights/README.md). Off unless set to 1;
       # only tfc.settings.e2e reads it.
@@ -252,6 +262,8 @@ services:
       # Ask's cost confirm appears above this many rows (5,000 in production,
       # tfc/settings/settings.py); OBS-E2E-064 reaches it with four traces.
       INSTANT_EVAL_CONFIRM_ROWS: "3"
+      LIVE_VIEW_BACKEND_LOG_PATH: ${LIVE_VIEW_BACKEND_LOG_PATH:-/tmp/futureagi-e2e-backend.log}
+      HARNESS_FAKE_GUEST_BASE_URL: ${HARNESS_FAKE_GUEST_BASE_URL:-http://127.0.0.1:80}
       # E2E throughput & latency tuning (production defaults stay unchanged).
       # postgres-schema-bootstrap already migrated Postgres and depends_on gates
       # postgres: service_healthy, so backend skips redundant wait_for_db (and
@@ -289,6 +301,7 @@ services:
       SKILLS_LABEL_CONSEQUENCES_ENABLED: "true"
       LITELLM_LOCAL_MODEL_COST_MAP: "True"
       INTEGRATION_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+      WEBHOOKS_ENCRYPTION_KEYS: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
       SLACK_API_URL: http://mock-slack:8080/api
       HARNESS_BUNDLE_CERTIFY_ENABLED: "true"
       # Metric activities re-check the rollout flag at execution (see backend).
@@ -297,9 +310,12 @@ services:
       WHY_EXPLAINER: "on"
       TOPICS_EXPLORE: "on"
       TOPICS_LIVE: ${TOPICS_LIVE:-off}
+      # As the backend: the server's Insights hub switch follows the web app's.
+      INSIGHTS_HUB: ${VITE_INSIGHTS_HUB:-}
       # Route unlicensed agent evaluator calls through the mock gateway instead of live providers.
       FALCON_AI_LLM_URL: http://agentcc-gateway:8080
       FALCON_AI_API_KEY: ${AGENTCC_INTERNAL_API_KEY:-local-dev-only-shared-secret-replace-me}
+      LIVE_VIEW_WORKER_LOG_PATH: ${LIVE_VIEW_WORKER_LOG_PATH:-/tmp/futureagi-e2e-worker.log}
       AGENTCC_ADMIN_URL: http://agentcc-gateway:8080
       TEMPORAL_WORKER_RELOAD: "false"
       <<: *e2e-attachments-env
@@ -426,6 +442,7 @@ services:
       LITELLM_LOCAL_MODEL_COST_MAP: "True"
       TEMPORAL_WORKER_RELOAD: "false"
       INTEGRATION_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+      WEBHOOKS_ENCRYPTION_KEYS: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
       TEMPORAL_ALL_QUEUES: "false"
       TEMPORAL_TASK_QUEUE: simulation_runner
       TEMPORAL_EXCLUDED_QUEUES: ""
@@ -609,6 +626,7 @@ services:
       # The key the backend and workers above use, so the credentials this job
       # encrypts stay readable to them.
       INTEGRATION_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+      WEBHOOKS_ENCRYPTION_KEYS: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
 
   # Dedicated executor selection/fallback policy reuses the executor harness.
   # Its only networks are internal: no default route to real destinations.

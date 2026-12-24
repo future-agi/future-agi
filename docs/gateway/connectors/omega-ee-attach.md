@@ -1027,7 +1027,7 @@ package, which must then agree with the bundled validator on every fixture.
 **Pinning.** Consumers pin the public contract by version and set digest.
 
 <!-- prettier-ignore -->
-Contract: `omega-ee-attach/v1`. Set digest: `sha256:84caf76e2a9a5b803bdd4903fe69460bf9d4973c3218c8691b609acf7bb9836e`
+Contract: `omega-ee-attach/v1`. Set digest: `sha256:a7faa03e78bcc0f7ec1125905994c85126afc88c8d8597edb08ca8f0c254b687`
 (the sha256 of `SHA256SUMS`).
 
 The protocol fixtures match the gateway error helpers. The key gate uses
@@ -1086,7 +1086,18 @@ tightens what EE must send. Its inclusion in `v1` requires the only consumer
 to adopt idempotent minting before making calls under this gateway contract.
 Compatible EE and gateway builds must use the same mint protocol: deploy them together.
 An EE build without the required header gets 400 on every mint. This change
-moves the set digest from `sha256:2ddbacd0…d718d` to the one above.
+moved the set digest from `sha256:2ddbacd0…d718d` to `sha256:317a7cae…fd9a8`.
+
+The fourth change (2026-12): the 503 `feature_unavailable` answer every
+provisioning route gives while provisioning is off
+(`provision/error-unavailable.response.json`), and the key gate's 401 with its
+current message and `metadata.reason`. The other fixture edits are the two
+`tool_denied` fixtures, which follow the gateway's current message, the final
+period in the MCP-not-served 404 message, and the example agent key id. No
+field, status or code EE reads is removed or renamed, and EE sends nothing new. It
+moves the set digest from `sha256:317a7cae…fd9a8` to the one above. The digest
+`sha256:84caf76e…b9836e`, which this page named for a time, did not match the
+fixtures it was published with, so no consumer can pin it.
 
 ## 12. Integration requirements and constraints
 

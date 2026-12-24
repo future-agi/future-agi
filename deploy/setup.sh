@@ -133,6 +133,15 @@ setting_missing() { # NAME
   [[ -z "$raw" || "$raw" == '""' || "$raw" == "''" ]]
 }
 
+# Whether ENV_FILE has a NAME=... line at all, even an empty one.
+setting_assigned() { # NAME
+  local line pattern="^[[:space:]]*(export[[:space:]]+)?${1}[[:space:]]*="
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    if [[ "$line" =~ $pattern ]]; then return 0; fi
+  done < "$ENV_FILE"
+  return 1
+}
+
 setting_literal() { # NAME
   local raw value
   local single="^'([^'\\\\]*)'[[:space:]]*(#.*)?$" double='^"([^"\\$]*)"[[:space:]]*(#.*)?$'
@@ -207,6 +216,21 @@ if [[ -f "$ENV_FILE" ]]; then
     say "Keeping existing $ENV_FILE unchanged; reuse its installed credentials."
   fi
   say "Other missing settings must be added explicitly; apart from a published API secret pepper, setup never rotates retained credentials."
+  # Releases up to v1.68.0 published the UI and gateway on every interface; the
+  # compose files now default both binds to 127.0.0.1. Say so; never write them.
+  # That default is for an unset bind only: set to empty, in the file or the
+  # shell, it is every interface.
+  unset_binds="" unset_ports=""
+  for name in FI_UI_BIND FI_GATEWAY_BIND; do
+    if ! setting_assigned "$name" && [[ -z "${!name+x}" ]]; then
+      unset_binds+="${unset_binds:+ and }$name"
+      if [[ "$name" == FI_UI_BIND ]]; then port="the UI (3000)"; else port="the LLM gateway (8090)"; fi
+      unset_ports+="${unset_ports:+ and }$port"
+    fi
+  done
+  if [[ -n "$unset_binds" ]]; then
+    warn "$ENV_FILE does not set $unset_binds, so this release publishes $unset_ports on 127.0.0.1 only; releases up to v1.68.0 used every interface. If a proxy, load balancer or client on another machine reaches it, set ${unset_binds// and /=0.0.0.0 and }=0.0.0.0 in $ENV_FILE, firewall the port to it, and run setup again. A proxy on this host forwarding to 127.0.0.1 needs nothing. See deploy/README.md, Upgrading a production install."
+  fi
 else
   warn "New configuration only: for retained data, restore the original environment file instead."
   say ""
@@ -292,6 +316,12 @@ VITE_HOST_API=${VITE_HOST_API}
 APP_URL=${APP_URL:-${FRONTEND_URL}}
 FUTURE_AGI_TELEMETRY_DISABLED=true
 
+# Host binds of the UI (3000) and LLM gateway (8090): this machine only, for a
+# TLS proxy on this host. Set 0.0.0.0 only when a proxy or clients on another
+# machine reach them, and firewall the ports to it (plain HTTP).
+FI_UI_BIND=127.0.0.1
+FI_GATEWAY_BIND=127.0.0.1
+
 EOF
   for name in "${INITIAL_SECRET_NAMES[@]}"; do
     printf '%s=' "$name"
@@ -337,6 +367,32 @@ fi
 if (( ! CONFIRM_INITIALIZED )); then
   err "Boot requires --confirm-initialized: separately approved PG migrations, native/index schemas, grants and compatible PeerDB mirrors must already exist. See deploy/README.md; setup never applies initialization."
   exit 1
+fi
+
+# Docker starts code-executor only under the AppArmor profile its security_opt
+# names (default fa-code-executor), and only ./bin/install loads that profile:
+# stop before anything restarts while this Linux host visibly has not loaded it.
+# Only the profile name leaves the resolved configuration.
+executor_profile=$("${COMPOSE[@]}" config --format json 2>/dev/null | python3 -I -c '
+import json, re, sys
+service = (json.load(sys.stdin).get("services") or {}).get("code-executor") or {}
+names = [m.group(1).strip() for m in (re.match(r"apparmor[:=](.+)$", str(o).strip()) for o in service.get("security_opt") or []) if m]
+print(names[-1] if names else "")
+' 2>/dev/null) || executor_profile=""
+if [[ -n "$executor_profile" && "$executor_profile" != unconfined && "$(uname -s 2>/dev/null || true)" == Linux ]]; then
+  # shellcheck source=../bin/lib/sandbox-host.sh
+  . "${REPO_ROOT}/bin/lib/sandbox-host.sh"
+  executor_loaded=0
+  sandbox_apparmor_loaded "$executor_profile" || executor_loaded=$?
+  if (( executor_loaded == 1 )); then
+    if [[ "$executor_profile" == fa-code-executor ]]; then
+      printf -v executor_load 'cd %q && sudo bash bin/lib/sandbox-profile.sh --no-recreate' "$REPO_ROOT"
+    else
+      executor_load="load it on this host with apparmor_parser"
+    fi
+    err "code-executor runs under the AppArmor profile ${executor_profile}, which this host has not loaded, so Docker cannot start it and code evals would not run. Load it first (${executor_load}), or set CODE_EXECUTOR_APPARMOR_PROFILE in $ENV_FILE to fa-code-executor-relaxed (once loaded) or unconfined; see INSTALLATION.md › Code evals and the sandbox. Nothing was started."
+    exit 1
+  fi
 fi
 
 say ""

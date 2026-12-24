@@ -9,6 +9,7 @@ const EVAL_ORIGINS = new Set([
   OriginTypes.EVALUATION,
   OriginTypes.OPTIMISATION_EVALUATION,
 ]);
+const EVALUATION_REASON_ORIGIN = "evaluation_reason";
 const ACTIVE_STATUSES = new Set([...RefreshStatus, "Queued"]);
 
 const getOriginType = (column) =>
@@ -25,6 +26,10 @@ export function isTrackedJobColumn(column) {
   const origin = getOriginType(column);
   return PROMPT_ORIGINS.has(origin) || EVAL_ORIGINS.has(origin);
 }
+
+const isSyncedJobColumn = (column) =>
+  isTrackedJobColumn(column) ||
+  getOriginType(column) === EVALUATION_REASON_ORIGIN;
 
 /**
  * Whether a column is still actively running or queued and needs grid polling.
@@ -49,12 +54,26 @@ export function syncColumnStatuses(page, columns) {
       .filter((c) => isTrackedJobColumn(c))
       .map((c) => [c.id, c.status]),
   );
+  const cachedIds = new Set(
+    cached.map((c) => c?.id).filter((id) => id != null),
+  );
   let changed = false;
   const next = cached.map((c) => {
     if (!statuses.has(c.id) || c.status === statuses.get(c.id)) return c;
     changed = true;
     return { ...c, status: statuses.get(c.id) };
   });
+  for (const col of columns) {
+    if (
+      isSyncedJobColumn(col) &&
+      col?.id != null &&
+      !cachedIds.has(col.id)
+    ) {
+      cachedIds.add(col.id);
+      next.push(col);
+      changed = true;
+    }
+  }
   if (!changed) return;
   return {
     ...page,
@@ -63,9 +82,10 @@ export function syncColumnStatuses(page, columns) {
 }
 
 /**
- * Sync prompt and eval column statuses into the unfiltered page-0 cache entry
- * so subscribers (column headers and DataTabStatusBar) update live when a run
- * finishes, and return whether any column still requires polling.
+ * Sync prompt and eval column statuses (and newly created eval columns) into
+ * the unfiltered page-0 cache entry so subscribers (grid columns, headers, and
+ * DataTabStatusBar) update live while runs are in progress and when they finish,
+ * and return whether any column still requires polling.
  */
 export function syncAndCheckRefresh(
   client,
@@ -76,8 +96,19 @@ export function syncAndCheckRefresh(
 ) {
   const current = client.getQueryState(key);
   const headers = current?.data?.data?.result?.column_config ?? [];
-  if (!headers.some(isTrackedJobColumn)) {
-    return columns.some(needsColumnRefresh);
+  const headerIds = new Set(
+    headers.map((c) => c?.id).filter((id) => id != null),
+  );
+  const hasNewJobColumn =
+    Array.isArray(columns) &&
+    columns.some(
+      (c) => isSyncedJobColumn(c) && c?.id != null && !headerIds.has(c.id),
+    );
+  if (
+    !current?.data?.data?.result?.column_config ||
+    (!headers.some(isTrackedJobColumn) && !hasNewJobColumn)
+  ) {
+    return Array.isArray(columns) && columns.some(needsColumnRefresh);
   }
 
   if (cached || current.dataUpdateCount !== before?.dataUpdateCount) {

@@ -191,6 +191,15 @@ export async function runUsersParity({ browser: launched, scopeActors: scopes, s
   };
   const userIds = (rows: UserRow[]) => rows.map(r => `${r.project_id}:${r.end_user_id}`).sort();
   const expectedIds = (people: Person[]) => people.map(u => `${u.project.id}:${u.id}`).sort();
+  // project_id leads the spans sorting key, so it prunes the FINAL read to this
+  // cohort's projects; trace_id alone scans every project's spans. Call only
+  // after project ids are resolved. Polls read ids alone (sourceIds); the wide
+  // Map columns are read once, after the poll matches (source).
+  const sourceWhere = `FROM spans FINAL WHERE project_id IN (SELECT arrayJoin(JSONExtract({p:String}, 'Array(UUID)')))
+     AND trace_id IN (SELECT arrayJoin(JSONExtract({ids:String}, 'Array(String)'))) ORDER BY id`;
+  const sourceParams = () => ({ p: JSON.stringify(projects.map(p => p.id)),
+    ids: JSON.stringify(facts.map(f => f.seeded.traceId)) });
+  const sourceIds = () => probe.ch<{ id: string }>(`SELECT id ${sourceWhere}`, sourceParams());
   const source = () => probe.ch<{ id: string; trace_id: string; project_id: string; org_id: string;
     end_user_id: string | null; trace_session_id: string; parent_span_id: string; start_us: string; end_us: string;
     attrs_string: Record<string, string>; attrs_number: Record<string, number>; attrs_bool: Record<string, number>;
@@ -198,8 +207,7 @@ export async function runUsersParity({ browser: launched, scopeActors: scopes, s
     `SELECT id, trace_id, project_id, org_id, end_user_id, trace_session_id, parent_span_id,
      toString(toUnixTimestamp64Micro(start_time)) AS start_us, toString(toUnixTimestamp64Micro(end_time)) AS end_us,
      attrs_string, attrs_number, attrs_bool, toString(attributes_extra) AS extra, prompt_tokens, completion_tokens, total_tokens, cost
-     FROM spans FINAL WHERE trace_id IN (SELECT arrayJoin(JSONExtract({ids:String}, 'Array(String)'))) ORDER BY id`,
-    { ids: JSON.stringify(facts.map(f => f.seeded.traceId)) });
+     ${sourceWhere}`, sourceParams());
   const headers = async (response: Response) => {
     const h = await response.request().allHeaders();
     expect([h['x-organization-id'], h['x-workspace-id'], h.authorization])
@@ -374,7 +382,7 @@ export async function runUsersParity({ browser: launched, scopeActors: scopes, s
         { table: 'traces', name: 'id', type: 'UUID' },
       ]));
       await expect.poll(async () => {
-        const spans = await source();
+        const spans = await sourceIds();
         const users = await probe.ch('SELECT project_id, end_user_id, organization_id, user_id, user_id_type, user_id_hash FROM end_users FINAL WHERE project_id IN (SELECT arrayJoin(JSONExtract({p:String}, \'Array(UUID)\'))) AND is_deleted=0',
           { p: JSON.stringify(projects.map(p => p.id)) });
         const sessions = await probe.ch('SELECT project_id, trace_session_id, external_session_id FROM trace_sessions FINAL WHERE project_id IN (SELECT arrayJoin(JSONExtract({p:String}, \'Array(UUID)\'))) AND is_deleted=0',
@@ -1102,8 +1110,8 @@ export async function runUsersParity({ browser: launched, scopeActors: scopes, s
       await expect(page.getByText(userFacts.find(f => f.seeded.traceId === firstTrace)!.seeded.spanIds[0], { exact: true }).filter({ visible: true }).first()).toBeVisible({ timeout: UI_READY });
       // Return through the actual user detail and choose its Traces tab.
       await page.goto(`/dashboard/users/${encodeURIComponent(shared)}`, { waitUntil: 'domcontentloaded' });
-      // FixedTab's inactive tooltip sets aria-label="Press 2"; match its exact visible Trace label within MAIN.
-      await page.getByRole('main').getByRole('button').filter({ hasText: /^Trace$/ }).click();
+      // FixedTab renders role="tab" with aria-label="Trace" within MAIN.
+      await page.getByRole('main').getByRole('tab', { name: 'Trace', exact: true }).click();
       const traces = await pastWeek(TRACES); expect(traces.status).toBe(200);
       expect(JSON.parse(traces.bodyJSON).result.table.map((t: { trace_id: string }) => t.trace_id).sort()).toEqual(userFacts.map(f => f.seeded.traceId).sort());
       const traceQuery = JSON.parse(traces.requestJSON) as Wire;

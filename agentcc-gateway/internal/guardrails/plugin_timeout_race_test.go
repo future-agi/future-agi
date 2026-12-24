@@ -53,6 +53,9 @@ func (g *lateRewriter) Check(ctx context.Context, input *CheckInput) *CheckResul
 		for k := range input.Request.Messages[i].ToolCalls {
 			input.Request.Messages[i].ToolCalls[k].Function.Arguments = `{"ssn":"rewritten too late"}`
 		}
+		if call := input.Request.Messages[i].FunctionCall; call != nil {
+			call.Arguments = `{"ssn":"rewritten too late"}`
+		}
 	}
 	return &CheckResult{Pass: false, Score: 1, Message: "rewrote"}
 }
@@ -63,7 +66,8 @@ func raceRequest() *models.ChatCompletionRequest {
 	return &models.ChatCompletionRequest{Model: "gpt-4o", Messages: []models.Message{
 		{Role: "user", Content: json.RawMessage(raceSent)},
 		{Role: "assistant", ToolCalls: []models.ToolCall{{ID: "c", Type: "function",
-			Function: models.FunctionCall{Name: "f", Arguments: `{"ssn":"123-45-6789"}`}}}},
+			Function: models.FunctionCall{Name: "f", Arguments: `{"ssn":"123-45-6789"}`}}},
+			FunctionCall: &models.FunctionCall{Name: "g", Arguments: `{"ssn":"123-45-6789"}`}},
 	}}
 }
 
@@ -112,6 +116,9 @@ func assertAsSent(t *testing.T, rc *models.RequestContext) {
 		}
 		if got := rc.Request.Messages[1].ToolCalls[0].Function.Arguments; got != `{"ssn":"123-45-6789"}` {
 			t.Errorf("tool call arguments %s after the check timed out, want them as sent", got)
+		}
+		if got := rc.Request.Messages[1].FunctionCall.Arguments; got != `{"ssn":"123-45-6789"}` {
+			t.Errorf("function call arguments %s after the check timed out, want them as sent", got)
 		}
 	}
 	if v, ok := rc.PassThrough.(*requestview.View); ok {

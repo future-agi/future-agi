@@ -26,6 +26,7 @@ import {
 import { useKnowledgeBaseList } from "src/api/knowledge-base/files";
 import { useParams } from "react-router";
 import SwitchField from "src/components/Switch/SwitchField";
+import CallDirectionField from "../CallDirectionField";
 import LanguageMultiSelect from "../CreateNewAgent/AgentBasicInfoStep/LanguageMultiSelect";
 import { useWatch } from "react-hook-form";
 import {
@@ -33,7 +34,6 @@ import {
   AUTH_METHODS_BY_PROVIDER,
   defaultAuthMethodForProvider,
   VOICE_CHAT_PROVIDERS,
-  INBOUND_OUTBOUND_COPY,
   TARGET_SPEAKS_FIRST_COPY,
   VOICE_TRANSPORT,
   VOICE_TRANSPORT_COPY,
@@ -274,15 +274,19 @@ const EditAgentDetails = ({
   useEffect(() => {
     // A code agent has no key or assistant id to wait for.
     if (isSourceAgent) return;
+    // Import that is already on keeps running on this deployment, so saving
+    // the form must not turn it off; only turning it on is unavailable.
+    const savedOn = control?._defaultValues?.observabilityEnabled === true;
     if (
       observabilityEnabled &&
-      (!apiKey || !assistantId || voiceProviderImportUnavailable)
+      (!apiKey || !assistantId || (voiceProviderImportUnavailable && !savedOn))
     ) {
       setValue("observabilityEnabled", false);
     }
   }, [
     apiKey,
     assistantId,
+    control,
     isSourceAgent,
     observabilityEnabled,
     setValue,
@@ -984,62 +988,14 @@ const EditAgentDetails = ({
         {/* Inbound Switch */}
         <ShowComponent condition={agentType === AGENT_TYPES.VOICE}>
           <Stack spacing={1}>
-            <Box
-              display="flex"
-              justifyContent="space-between"
-              alignItems="center"
-              border={"1px solid"}
-              borderColor={"background.neutral"}
-              borderRadius={"8px !important"}
-              p={1.5}
-              zIndex={999}
-            >
-              <Box display={"flex"} flexDirection={"column"}>
-                <Typography
-                  typography="s1"
-                  fontWeight={"fontWeightMedium"}
-                  color={"text.primary"}
-                >
-                  {inbound
-                    ? INBOUND_OUTBOUND_COPY.inbound.title
-                    : INBOUND_OUTBOUND_COPY.outbound.title}
-                </Typography>
-                <Typography
-                  typography="s2_1"
-                  fontWeight={"fontWeightRegular"}
-                  color={"text.primary"}
-                >
-                  {inbound
-                    ? INBOUND_OUTBOUND_COPY.inbound.description
-                    : INBOUND_OUTBOUND_COPY.outbound.description}
-                </Typography>
-              </Box>
-              <CustomTooltip
-                show={true}
-                title={
-                  outboundLocked
-                    ? "Outbound calls aren't supported for the Others provider. The agent uses your own endpoint, so only inbound is available."
-                    : inbound
-                      ? INBOUND_OUTBOUND_COPY.inbound.tooltip
-                      : INBOUND_OUTBOUND_COPY.outbound.tooltip
-                }
-                placement="bottom"
-                arrow
-                size="small"
-                type="black"
-              >
-                <Box>
-                  <SwitchField
-                    control={control}
-                    fieldName="inbound"
-                    label=""
-                    onChange={() => trigger(["apiKey", "assistantId"])}
-                    labelPlacement="end"
-                    disabled={outboundLocked}
-                  />
-                </Box>
-              </CustomTooltip>
-            </Box>
+            <CallDirectionField
+              inbound={Boolean(inbound)}
+              outboundLocked={outboundLocked}
+              onChange={(nextInbound) => {
+                setValue("inbound", nextInbound, { shouldDirty: true });
+                trigger(["apiKey", "assistantId"]);
+              }}
+            />
             {outboundLocked && (
               <Typography
                 typography="s2_1"

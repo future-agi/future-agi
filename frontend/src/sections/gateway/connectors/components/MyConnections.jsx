@@ -44,11 +44,11 @@ const NOT_CONNECTED = { tone: "neutral", label: "Not connected" };
 const NOT_STARTABLE = {
   microsoft_coming_soon: NOT_IN_RELEASE,
   org_oauth_app_required:
-    "This app signs in only through your organization's own OAuth app registration with its vendor, such as your Google or Microsoft app. An Owner or Admin registers it under Connectors before anyone can connect.",
+    "This app signs in only through your organization's own OAuth app registration with its vendor, such as Google or Microsoft. An Owner or Admin must register it under Connectors first.",
   oauth_client_unreadable:
-    "Your organization's OAuth app for this server cannot be read. An Owner or Admin replaces it before anyone can connect.",
+    "Your organization's OAuth app for this server cannot be read. An Owner or Admin must replace it first.",
   client_not_confirmed:
-    "Future AGI cannot confirm from here that this server accepts a sign-in without your organization's own OAuth app. An Owner or Admin can add one for it.",
+    "Future AGI cannot confirm from here that this server accepts a sign-in without your own OAuth app. An Owner or Admin can add one.",
   // The page banner's own words for the switch (mcp-turn-on.js).
   mcp_off: CONNECTORS_OFF,
   per_user_channel_off:
@@ -83,13 +83,13 @@ const REFUSED = {
     "This server no longer connects each person's own account.",
   server_not_found: "This server is no longer in your organization.",
   oauth_client_unavailable:
-    "This server did not accept the available OAuth client. An Owner or Admin should check the app and the server's supported sign-in methods; an app may already be installed.",
+    "This server refused the available OAuth client. An Owner or Admin should check the app, any installed app and the server's sign-in methods.",
   individual_required: "Sign in with your own individual account to connect.",
   cleanup_pending: "Retry disconnect cleanup before connecting again.",
   connector_oauth_org_client_required:
-    "This app signs in only through your organization's own OAuth app registration with its vendor. An Owner or Admin registers it under Connectors before anyone can connect.",
+    "This app signs in only through your organization's own OAuth app registration with its vendor. An Owner or Admin must register it under Connectors first.",
   connector_oauth_client_unreadable:
-    "Your organization's OAuth app for this server cannot be read. An Owner or Admin replaces it before anyone can connect.",
+    "Your organization's OAuth app for this server cannot be read. An Owner or Admin must replace it first.",
   discovery_failed:
     "Future AGI could not read this server's sign-in settings. Try again later.",
   discovery_refused:
@@ -300,12 +300,13 @@ export default function MyConnections({
         )}
         {vendor && <Typography>{vendor}</Typography>}
         {needsCheck && (
-          <Button onClick={onRetry} disabled={refreshing}>
+          <Button variant="outlined" onClick={onRetry} disabled={refreshing}>
             Check again
           </Button>
         )}
         {standalone && !blocked && (
           <Button
+            variant="outlined"
             onClick={() =>
               setOutcomes((current) => {
                 const next = { ...current };
@@ -340,9 +341,8 @@ export default function MyConnections({
           Your accounts
         </Typography>
         <Typography typography="s2" color="text.secondary">
-          Your own accounts on your organization&apos;s MCP servers. Your agents
-          call each server with your account once you connect it; no one
-          else&apos;s calls use it.
+          Your own accounts on your organization&apos;s MCP servers, used only
+          by your agents.
         </Typography>
       </Box>
 
@@ -360,6 +360,7 @@ export default function MyConnections({
               " The accounts below are from the last successful read."}
           </Typography>
           <Button
+            variant="outlined"
             onClick={onRetry}
             disabled={retrying}
             aria-label="Retry your accounts"
@@ -506,8 +507,7 @@ export default function MyConnections({
                     {offerConnect && (
                       <Button
                         size="small"
-                        variant="contained"
-                        color="primary"
+                        variant="outlined"
                         aria-label={
                           afterRemoval
                             ? signInActionLabel(labelOf(id))
@@ -589,6 +589,7 @@ export default function MyConnections({
         }
         message={confirming ? OWN_DISCONNECT_SCOPE : ""}
         confirmLabel="Disconnect your account"
+        confirmColor="error"
         isLoading={disconnect.isPending}
       />
     </Box>

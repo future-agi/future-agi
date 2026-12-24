@@ -255,7 +255,8 @@ class ShardRetryTest(unittest.TestCase):
         cases = {
             # More failures are a break, not a flake.
             "11 failures": ({"first": 1, "failed": 11, "retry": 0}, 1),
-            # The hang watchdog ends the process before the file is written.
+            # The hang watchdog ended the process, or an xdist worker with tests
+            # still queued: no file is written.
             "no failed-ids file": ({"first": 1, "failed": None, "retry": 0}, 1),
             # Exit 1 with nothing failed (a collection error) has nothing to retry.
             "no failed tests": ({"first": 1, "failed": 0, "retry": 0}, 1),

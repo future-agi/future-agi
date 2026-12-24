@@ -79,7 +79,8 @@ export const canRetryFailure = (failure) =>
 
 export const canRetry = (v, now = Date.now()) =>
   (v.check === "failed" && canRetryFailure(v.checkFailure)) ||
-  isStalled(v, now);
+  isStalled(v, now) ||
+  (v.check === "passed" && Boolean(v.canSettleConnector));
 
 export const missingCredentials = (failure) =>
   failure?.code === "credentials_missing" ? failure.missing ?? [] : [];

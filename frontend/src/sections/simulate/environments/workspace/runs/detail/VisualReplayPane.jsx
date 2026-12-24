@@ -18,6 +18,11 @@ import {
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { TruncTooltip } from "../../scenarios/ScenarioTableCells";
+import DocumentGradePanel from "./DocumentGradePanel";
+import DocumentLayersPanel from "./DocumentLayersPanel";
+import GeoReplayPanel from "./GeoReplayPanel";
+import ProofTracePanel from "./ProofTracePanel";
+import AestheticVerdictPanel from "./AestheticVerdictPanel";
 
 const SPEEDS = [0.5, 1, 2];
 
@@ -1847,6 +1852,36 @@ export default function VisualReplayPane({
           </Table>
         </Box>
       )}
+
+      {/* Document layers & final render */}
+      {(visualEvidence.document_layers || visualEvidence.final_render_url) && (
+        <DocumentLayersPanel
+          documentLayers={visualEvidence.document_layers}
+          finalRenderUrl={visualEvidence.final_render_url}
+        />
+      )}
+
+      {/* DesignWorld graded layers */}
+      {visualEvidence.document_grade && (
+        <DocumentGradePanel documentGrade={visualEvidence.document_grade} />
+      )}
+
+      {/* Street Geolocation replay */}
+      {visualEvidence.geo_replay && (
+        <GeoReplayPanel geoReplay={visualEvidence.geo_replay} />
+      )}
+
+      {/* Math / Lean proof trace */}
+      {visualEvidence.proof_trace && (
+        <ProofTracePanel proofTrace={visualEvidence.proof_trace} />
+      )}
+
+      {/* Watercolour aesthetic verdict */}
+      {visualEvidence.aesthetic_verdict && (
+        <AestheticVerdictPanel
+          aestheticVerdict={visualEvidence.aesthetic_verdict}
+        />
+      )}
     </Stack>
   );
 }
@@ -1905,6 +1940,15 @@ VisualReplayPane.propTypes = {
     surface_measurement_status: PropTypes.string,
     measurement_status: PropTypes.string,
     bot_challenge_step: PropTypes.number,
+    document_layers: PropTypes.oneOfType([
+      PropTypes.object,
+      PropTypes.arrayOf(PropTypes.object),
+    ]),
+    final_render_url: PropTypes.string,
+    document_grade: PropTypes.object,
+    geo_replay: PropTypes.object,
+    proof_trace: PropTypes.object,
+    aesthetic_verdict: PropTypes.object,
   }),
   turns: PropTypes.arrayOf(PropTypes.object),
   onOpenProviderReplay: PropTypes.func,

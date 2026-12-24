@@ -100,9 +100,12 @@ function sameScope(task, projectId, wanted) {
 
 // Before the first run only the question is known. After that run, its
 // saved evaluator names identify the task even if its display name differs.
+// With `prefix` instead of a question, any task whose question starts with
+// it matches: a topic's eval whose "Passes when" was edited is still found.
 export async function findSessionTask({
   projectId,
   question,
+  prefix,
   items,
   scopeFilters,
   userId,
@@ -113,7 +116,13 @@ export async function findSessionTask({
   const names = items && new Set(items.map((item) => item.name));
   if (names && (!names.size || [...names].some((name) => !name)))
     throw new LiveTaskUnchecked();
-  const name = names ? PREFIX : liveTaskName(question);
+  const name = names ? PREFIX : liveTaskName(prefix ?? question);
+  const matches = (taskName) => {
+    const saved = String(taskName ?? "").toLowerCase();
+    return prefix == null
+      ? saved === name.toLowerCase()
+      : saved.startsWith(name.toLowerCase());
+  };
   let paused = null;
   for (let page = 0; page < MAX_PAGES; page += 1) {
     // eslint-disable-next-line no-await-in-loop
@@ -148,8 +157,7 @@ export async function findSessionTask({
           ![...names].every((item) => evals.includes(item))
         )
           continue;
-      } else if (String(task.name ?? "").toLowerCase() !== name.toLowerCase())
-        continue;
+      } else if (!matches(task.name)) continue;
       if (task.status === "running" || task.status === "pending") return task;
       paused ??= task;
     }

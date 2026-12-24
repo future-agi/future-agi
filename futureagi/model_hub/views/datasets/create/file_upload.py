@@ -42,7 +42,14 @@ from model_hub.serializers.develop_dataset_contracts import (
     DatasetCreationProgressResponseSerializer,
     LocalFileDatasetCreateStartedResponseSerializer,
 )
+from model_hub.services.file_media_dispatch import (
+    MEDIA_FAILURE_MESSAGE,
+    dispatch_import_media,
+    refresh_media_dispatch,
+)
+from model_hub.services.row_activity_writes import file_import_activity
 from model_hub.utils.file_reader import FileProcessor
+from model_hub.utils.workspace_scope import request_organization
 from model_hub.validators import dataset_validators
 from model_hub.views.utils.dataset_limit import (
     dataset_add_refusal,
@@ -81,7 +88,7 @@ logger = structlog.get_logger(__name__)
 
 
 def _request_organization(request):
-    return getattr(request, "organization", None) or request.user.organization
+    return request_organization(request)
 
 
 def _request_workspace_filter(request, field_name="workspace"):
@@ -106,9 +113,12 @@ def _request_workspace_filter(request, field_name="workspace"):
 
 
 def _request_dataset_queryset(request):
+    organization = _request_organization(request)
+    if organization is None:
+        return Dataset.objects.none()
     return Dataset.objects.filter(
         _request_workspace_filter(request),
-        organization=_request_organization(request),
+        organization=organization,
         deleted=False,
     )
 
@@ -496,7 +506,17 @@ def handle_columns_bulk(dataset_id, data, column_mapping, row_mapping):
         close_old_connections()
 
 
+def _resume_import_media_dispatch(dataset):
+    if (dataset.dataset_config or {}).get("file_media_dispatch_status") == "pending":
+        transaction.on_commit(
+            lambda: dispatch_import_media(
+                dataset.id, dataset.organization_id, process_media_uploads.delay
+            )
+        )
+
+
 @temporal_activity(time_limit=3600 * 2, queue="tasks_l")
+@file_import_activity
 def process_dataset_from_file(dataset_id, file_url, original_filename):
     """
     Celery task to process dataset creation from uploaded file in background
@@ -506,19 +526,26 @@ def process_dataset_from_file(dataset_id, file_url, original_filename):
 
         logger.info(f"Starting background processing for dataset {dataset_id}")
 
-        # Update dataset metadata to show processing started
-        dataset = Dataset.objects.get(id=dataset_id)
-        dataset_config = dataset.dataset_config or {}
-        dataset_config.update(
-            {
-                "file_processing_status": "processing",
-                "file_processing_started_at": pd.Timestamp.now().isoformat(),
-                "original_filename": original_filename,
-                "file_url": file_url,
-            }
-        )
-        dataset.dataset_config = dataset_config
-        dataset.save()
+        # Update dataset metadata to show processing started; if table publication
+        # already completed, only resume pending media dispatch without re-importing.
+        with transaction.atomic():
+            dataset = Dataset.no_workspace_objects.select_for_update(of=("self",)).get(
+                id=dataset_id
+            )
+            dataset_config = dict(dataset.dataset_config or {})
+            if dataset_config.get("file_processing_status") == "completed":
+                _resume_import_media_dispatch(dataset)
+                return
+            dataset_config.update(
+                {
+                    "file_processing_status": "processing",
+                    "file_processing_started_at": pd.Timestamp.now().isoformat(),
+                    "original_filename": original_filename,
+                    "file_url": file_url,
+                }
+            )
+            dataset.dataset_config = dataset_config
+            dataset.save(update_fields=["dataset_config"])
 
         # Download file from Minio to temporary location
         temp_file_path = download_file_from_minio(
@@ -648,10 +675,7 @@ def process_dataset_from_file(dataset_id, file_url, original_filename):
                 status=CellStatus.RUNNING.value,
                 column__data_type__in=media_column_types,
             ).exists()
-            if has_media_cells:
-                # Start media upload processing in a separate task to avoid threading conflicts.
-                process_media_uploads.delay(str(dataset.id))
-            else:
+            if not has_media_cells:
                 logger.info(
                     f"No media cells to process for dataset {dataset_id}; skipping media upload task"
                 )
@@ -660,20 +684,33 @@ def process_dataset_from_file(dataset_id, file_url, original_filename):
                 "Skipping recommendations to avoid threading conflicts with gevent"
             )
 
-            # Update final status
-            dataset_config.update(
-                {
-                    "file_processing_status": "completed",
-                    "file_processing_completed_at": pd.Timestamp.now().isoformat(),
-                    "completed_columns": (
-                        int(completed_cols) if completed_cols is not None else 0
-                    ),
-                    "error_columns": int(error_cols) if error_cols is not None else 0,
-                    "dataset_source_local": True,
-                }
-            )
-            dataset.dataset_config = dataset_config
-            dataset.save()
+            # Commit completed publication and media handoff intent atomically;
+            # schedule media dispatch outside the transaction via on_commit.
+            with transaction.atomic():
+                dataset = Dataset.no_workspace_objects.select_for_update(
+                    of=("self",)
+                ).get(id=dataset_id)
+                dataset_config = dict(dataset.dataset_config or {})
+                dataset_config.update(
+                    {
+                        "file_processing_status": "completed",
+                        "file_processing_completed_at": pd.Timestamp.now().isoformat(),
+                        "completed_columns": (
+                            int(completed_cols) if completed_cols is not None else 0
+                        ),
+                        "error_columns": int(error_cols)
+                        if error_cols is not None
+                        else 0,
+                        "dataset_source_local": True,
+                    }
+                )
+                dataset_config.pop("file_processing_error", None)
+                dataset_config.pop("file_processing_failed_at", None)
+                if has_media_cells:
+                    dataset_config["file_media_dispatch_status"] = "pending"
+                dataset.dataset_config = dataset_config
+                dataset.save(update_fields=["dataset_config"])
+                _resume_import_media_dispatch(dataset)
 
             logger.info(f"Successfully completed processing for dataset {dataset_id}")
 
@@ -683,21 +720,30 @@ def process_dataset_from_file(dataset_id, file_url, original_filename):
                 os.unlink(temp_file_path)
 
     except Exception as e:
-        logger.exception(f"Error processing dataset {dataset_id}: {str(e)}")
+        logger.error(
+            "dataset_processing_failed",
+            dataset_id=str(dataset_id),
+            error_class=type(e).__name__,
+        )
 
-        # Update dataset with error status
+        # Update dataset with error status only if publication has not completed;
+        # a post-commit media dispatch failure leaves publication intact.
         try:
-            dataset = Dataset.objects.get(id=dataset_id)
-            dataset_config = dataset.dataset_config or {}
-            dataset_config.update(
-                {
-                    "file_processing_status": "failed",
-                    "file_processing_error": str(e),
-                    "file_processing_failed_at": pd.Timestamp.now().isoformat(),
-                }
-            )
-            dataset.dataset_config = dataset_config
-            dataset.save()
+            with transaction.atomic():
+                dataset = Dataset.no_workspace_objects.select_for_update(
+                    of=("self",)
+                ).get(id=dataset_id)
+                dataset_config = dict(dataset.dataset_config or {})
+                if dataset_config.get("file_processing_status") != "completed":
+                    dataset_config.update(
+                        {
+                            "file_processing_status": "failed",
+                            "file_processing_error": str(e),
+                            "file_processing_failed_at": pd.Timestamp.now().isoformat(),
+                        }
+                    )
+                    dataset.dataset_config = dataset_config
+                    dataset.save(update_fields=["dataset_config"])
         except Exception as save_error:
             logger.exception(f"Error updating dataset status: {str(save_error)}")
 
@@ -1286,6 +1332,8 @@ class DatasetCreationProgressView(APIView):
                     "This endpoint is only for file-based datasets"
                 )
 
+            dataset_config = refresh_media_dispatch(dataset)
+
             # Extract processing status information
             status = dataset_config.get("file_processing_status", "unknown")
 
@@ -1301,6 +1349,20 @@ class DatasetCreationProgressView(APIView):
                 "is_processing": is_processing,
                 "is_completed": is_completed,
                 "is_failed": is_failed,
+                "media_dispatch_status": dataset_config.get(
+                    "file_media_dispatch_status"
+                ),
+                "media_dispatch_attempts": dataset_config.get(
+                    "file_media_dispatch_attempts", 0
+                ),
+                "media_dispatch_last_error_class": dataset_config.get(
+                    "file_media_dispatch_last_error_class"
+                ),
+                "media_processing_message": (
+                    MEDIA_FAILURE_MESSAGE
+                    if dataset_config.get("file_media_dispatch_status") == "failed"
+                    else None
+                ),
                 "original_filename": dataset_config.get("original_filename"),
                 "estimated_rows": dataset_config.get("estimated_rows"),
                 "estimated_columns": dataset_config.get("estimated_columns"),

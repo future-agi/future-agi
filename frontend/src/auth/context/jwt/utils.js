@@ -1,7 +1,6 @@
 import { intervalToDuration } from "date-fns";
 
 import axios, { endpoints } from "src/utils/axios";
-import { getRecaptchaToken } from "src/utils/recaptchaService";
 
 import {
   adoptRefreshCookie,
@@ -99,13 +98,11 @@ export const clearTokens = () => {
 export const refreshTokenRequest = async () => {
   if (!hasRefreshCredential()) throw new Error("No refresh token");
   const legacyRefreshToken = getLegacyRefreshToken();
-  const recaptchaToken = await getRecaptchaToken("refresh");
 
   const response = await axios.post(
     endpoints.auth.refreshToken,
     {
       ...(legacyRefreshToken ? { refresh: legacyRefreshToken } : {}),
-      recaptcha_response: recaptchaToken,
     },
     {
       withCredentials: true,

@@ -287,18 +287,21 @@ class TestTokenRefreshAPI:
         auth_token.refresh_from_db()
         assert auth_token.is_active is True
 
-    def test_refresh_recaptcha_rejected(self, api_client, user):
-        """Refresh fails when reCAPTCHA verification returns False."""
+    def test_refresh_does_not_require_recaptcha(self, api_client, user):
+        """Refresh succeeds without invoking reCAPTCHA verification."""
         from unittest.mock import patch
 
         _, encrypted = self._make_refresh_token(user)
-        with patch("accounts.views.user.verify_recaptcha", return_value=False):
+        with patch(
+            "accounts.views.user.verify_recaptcha", return_value=False
+        ) as mock_verify:
             response = api_client.post(
                 "/accounts/token/refresh/",
                 {"refresh": encrypted},
                 format="json",
             )
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.status_code == status.HTTP_200_OK
+        mock_verify.assert_not_called()
 
 
 REFRESH_URL = "/accounts/token/refresh/"

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import json
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -1390,8 +1391,8 @@ def test_author_additions_captures_spend_journal_on_success_and_failure(
     sandbox.fs.download_file.side_effect = download_file
     monkeypatch.setattr(
         writer,
-        "read_archive_bytes",
-        lambda _sb, _path, **_kw: archives.pack_archive(files),
+        "read_archive_to_spool",
+        lambda _sb, _path, **_kw: io.BytesIO(archives.pack_archive(files)),
     )
     monkeypatch.setattr(
         writer.gateway, "HostedHarnessGateway", lambda: SimpleNamespace(client=provider)

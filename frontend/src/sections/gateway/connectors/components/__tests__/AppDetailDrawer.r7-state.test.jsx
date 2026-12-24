@@ -381,7 +381,9 @@ describe("the app-wide disconnect", () => {
       ),
     ).toBeVisible();
     expect(
-      within(confirm).getByText(/Future AGI removes the stored key\./),
+      within(confirm).getByText(
+        /Future AGI removes the stored key but doesn.t revoke it\./,
+      ),
     ).toBeVisible();
     expect(
       within(confirm).getByText(
@@ -389,7 +391,7 @@ describe("the app-wide disconnect", () => {
       ),
     ).toBeVisible();
     expect(confirm).toHaveTextContent(
-      "Future AGI removes the stored key. This does not revoke it at Slate Labs. To revoke it, use your Slate Labs account settings.",
+      "Future AGI removes the stored key but doesn't revoke it. Revoke it in your Slate Labs account settings.",
     );
     await user.click(
       within(confirm).getByRole("button", { name: "Disconnect for everyone" }),
@@ -1184,88 +1186,93 @@ describe("drawer overview", () => {
     "typed blocker",
     "stored grant",
     "unresolved attempt",
-  ])("admits only an explicit eligible shared attempt: %s", async (variant, { skip }) => {
-    // Product gap: dev checks the shared start route with uncontractedApiPath,
-    // so a route missing from the contracts still offers the attempt.
-    skip(variant === "missing route", "product gap: start route not checked");
-    const app = signInApp("added");
-    const card = app.providers[0];
-    card.credential.mode = "shared";
-    card.account_modes = ["agent"];
-    const server = app.servers[0];
-    Object.assign(server, { enabled: true, credential_mode: "shared" });
-    delete server.start_url;
-    api.oauth = { ...api.oauth, mode: "shared" };
-    if (variant === "wrong server") server.server_id = "different";
-    if (variant === "missing route") api.startPathUnavailable = true;
-    if (variant === "switch off") gateway.enabled = false;
-    if (variant === "switch unread") gateway.enabled = undefined;
-    if (variant === "sync pending") api.oauth.gateway_synced = false;
-    if (variant === "cleanup pending")
-      server.accounts = [{ scope: "shared", cleanup_pending: true }];
-    if (variant === "typed blocker")
-      server.start = { state: "unavailable", reason: "gateway_unavailable" };
-    if (variant === "stored grant")
-      server.accounts = [{ scope: "shared", status: "active" }];
-    const admissionRefusal = new Error("synthetic admission refusal");
-    api.post.mockRejectedValue(admissionRefusal);
-    let refuseStart;
-    if (variant === "unresolved attempt") {
-      api.post.mockImplementationOnce(
-        () =>
-          new Promise((_resolve, reject) => {
-            refuseStart = reject;
-          }),
-      );
-    }
-    const originalUrl = window.location.href;
-    render(
-      tree(
-        app,
-        variant !== "not admin",
-        undefined,
-        variant !== "release withheld",
-      ),
-    );
-    await screen.findByText(
-      variant === "wrong server"
-        ? "Sign-in server saved"
-        : "OAuth app configured",
-    );
-    const trySignIn = () =>
-      screen.queryByRole("button", {
-        name: "Try signing in to the organization's account",
-      });
-    expect(api.post).not.toHaveBeenCalled();
-    if (["eligible", "unresolved attempt"].includes(variant)) {
-      expect(trySignIn()).toBeEnabled();
-      await userEvent.click(trySignIn());
-      await waitFor(() => expect(api.post).toHaveBeenCalledTimes(1));
-      expect(api.post).toHaveBeenCalledWith(
-        "https://api.example.test/agentcc/mcp/connect/slate/start/",
-        { mode: "shared" },
-        // SPEC.md:1120,1856: One explicit start; do not replay it after auth refresh.
-        { withCredentials: true, timeout: 30000, _retry: true },
-      );
+  ])(
+    "admits only an explicit eligible shared attempt: %s",
+    async (variant, { skip }) => {
+      // Product gap: dev checks the shared start route with uncontractedApiPath,
+      // so a route missing from the contracts still offers the attempt.
+      skip(variant === "missing route", "product gap: start route not checked");
+      const app = signInApp("added");
+      const card = app.providers[0];
+      card.credential.mode = "shared";
+      card.account_modes = ["agent"];
+      const server = app.servers[0];
+      Object.assign(server, { enabled: true, credential_mode: "shared" });
+      delete server.start_url;
+      api.oauth = { ...api.oauth, mode: "shared" };
+      if (variant === "wrong server") server.server_id = "different";
+      if (variant === "missing route") api.startPathUnavailable = true;
+      if (variant === "switch off") gateway.enabled = false;
+      if (variant === "switch unread") gateway.enabled = undefined;
+      if (variant === "sync pending") api.oauth.gateway_synced = false;
+      if (variant === "cleanup pending")
+        server.accounts = [{ scope: "shared", cleanup_pending: true }];
+      if (variant === "typed blocker")
+        server.start = { state: "unavailable", reason: "gateway_unavailable" };
+      if (variant === "stored grant")
+        server.accounts = [{ scope: "shared", status: "active" }];
+      const admissionRefusal = new Error("synthetic admission refusal");
+      api.post.mockRejectedValue(admissionRefusal);
+      let refuseStart;
       if (variant === "unresolved attempt") {
-        expect(trySignIn()).toBeNull();
-        const busy = screen.getByRole("button", { name: "Starting sign-in…" });
-        expect(busy).toBeDisabled();
-        expect(busy).toHaveAttribute("aria-busy", "true");
-        fireEvent.click(busy);
-        expect(api.post).toHaveBeenCalledTimes(1);
-        refuseStart(admissionRefusal);
-        expect(
-          await screen.findByText("Sign-in couldn't start. Try again."),
-        ).toBeVisible();
-        expect(screen.queryByText(admissionRefusal.message)).toBeNull();
-        expect(trySignIn()).toBeEnabled();
-        expect(api.post).toHaveBeenCalledTimes(1);
+        api.post.mockImplementationOnce(
+          () =>
+            new Promise((_resolve, reject) => {
+              refuseStart = reject;
+            }),
+        );
       }
-    } else expect(trySignIn()).toBeNull();
-    expect(screen.queryByRole("button", { name: /^Sign in to/ })).toBeNull();
-    expect(window.location.href).toBe(originalUrl);
-  });
+      const originalUrl = window.location.href;
+      render(
+        tree(
+          app,
+          variant !== "not admin",
+          undefined,
+          variant !== "release withheld",
+        ),
+      );
+      await screen.findByText(
+        variant === "wrong server"
+          ? "Sign-in server saved"
+          : "OAuth app configured",
+      );
+      const trySignIn = () =>
+        screen.queryByRole("button", {
+          name: "Try signing in to the organization's account",
+        });
+      expect(api.post).not.toHaveBeenCalled();
+      if (["eligible", "unresolved attempt"].includes(variant)) {
+        expect(trySignIn()).toBeEnabled();
+        await userEvent.click(trySignIn());
+        await waitFor(() => expect(api.post).toHaveBeenCalledTimes(1));
+        expect(api.post).toHaveBeenCalledWith(
+          "https://api.example.test/agentcc/mcp/connect/slate/start/",
+          { mode: "shared" },
+          // SPEC.md:1120,1856: One explicit start; do not replay it after auth refresh.
+          { withCredentials: true, timeout: 30000, _retry: true },
+        );
+        if (variant === "unresolved attempt") {
+          expect(trySignIn()).toBeNull();
+          const busy = screen.getByRole("button", {
+            name: "Starting sign-in…",
+          });
+          expect(busy).toBeDisabled();
+          expect(busy).toHaveAttribute("aria-busy", "true");
+          fireEvent.click(busy);
+          expect(api.post).toHaveBeenCalledTimes(1);
+          refuseStart(admissionRefusal);
+          expect(
+            await screen.findByText("Sign-in couldn't start. Try again."),
+          ).toBeVisible();
+          expect(screen.queryByText(admissionRefusal.message)).toBeNull();
+          expect(trySignIn()).toBeEnabled();
+          expect(api.post).toHaveBeenCalledTimes(1);
+        }
+      } else expect(trySignIn()).toBeNull();
+      expect(screen.queryByRole("button", { name: /^Sign in to/ })).toBeNull();
+      expect(window.location.href).toBe(originalUrl);
+    },
+  );
 });
 
 describe("overview read boundaries", () => {
@@ -1391,7 +1398,7 @@ describe("overview read boundaries", () => {
       ).toBeVisible();
       expect(screen.getByText("Sign-in server saved")).toBeVisible();
       expect(screen.queryByText("OAuth app configured")).toBeNull();
-      await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+      await userEvent.click(screen.getByRole("button", { name: "Try again" }));
       expect(setup).toHaveBeenCalledTimes(2);
       expect(screen.getByText("Checking sign-in setup…")).toBeVisible();
       expect(screen.queryByText("OAuth app configured")).toBeNull();

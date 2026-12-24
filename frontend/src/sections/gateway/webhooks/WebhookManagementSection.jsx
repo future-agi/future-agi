@@ -56,6 +56,7 @@ import EventTime from "../components/EventTime";
 import { EVENT_TIME_CELL_STYLE } from "../utils/eventTime";
 import CreateEditWebhookDialog from "./CreateEditWebhookDialog";
 import WebhookEventLog from "./WebhookEventLog";
+import LogStorageOffNotice from "./LogStorageOffNotice";
 import SendTestDialog from "./SendTestDialog";
 import { webhookFieldRefusals } from "./webhookErrors";
 import {
@@ -514,10 +515,7 @@ function CardActions({ data, context }) {
         <MenuItem disabled={!allowed} onClick={pick(allowed, context.onEdit)}>
           Edit
         </MenuItem>
-        <MenuItem
-          disabled={!allowed}
-          onClick={pick(allowed, context.onDelete)}
-        >
+        <MenuItem disabled={!allowed} onClick={pick(allowed, context.onDelete)}>
           Delete
         </MenuItem>
       </Menu>
@@ -1348,6 +1346,7 @@ export default function WebhookManagementSection() {
           : createButton
       }
     >
+      <LogStorageOffNotice />
       <CustomTabs
         value={onDeliveries ? 1 : 0}
         onChange={(_, next) => {
@@ -1440,7 +1439,7 @@ export default function WebhookManagementSection() {
               View deliveries
             </Button>
             <Button
-              variant="text"
+              variant="outlined"
               onClick={dismissTestAttempt}
               sx={{ flexShrink: 0 }}
             >

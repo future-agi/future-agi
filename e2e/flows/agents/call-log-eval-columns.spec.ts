@@ -143,7 +143,7 @@ test('AGENT-E2E-001: Observe voice Call Logs show and filter the newest evaluati
     const readSources = () => probe.ch<Source>(`SELECT id,org_id,project_id,trace_id,parent_span_id,observation_type,
       toString(toUnixTimestamp64Micro(start_time)) AS start_us,
       toString(toUnixTimestamp64Micro(end_time)) AS end_us,attrs_string
-      FROM spans FINAL WHERE trace_id={t:String} ORDER BY id`, { t: seed.traceId });
+      FROM spans FINAL WHERE project_id={p:UUID} AND trace_id={t:String} ORDER BY id`, { p: projectId, t: seed.traceId });
     let firstSources: Source[] = [];
     const [, configRows] = await Promise.all([
       expect.poll(async () => {

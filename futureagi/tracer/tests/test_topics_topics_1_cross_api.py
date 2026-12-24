@@ -597,6 +597,49 @@ def test_the_ask_is_empty_when_the_text_cannot_be_read(
     assert example["summary"] == "Asked where a refund is"
 
 
+def test_a_unit_whose_full_content_cannot_be_read_gives_no_ask(
+    auth_client, observe_project, monkeypatch
+):
+    from ee.agenthub.insights.units import UnitText
+
+    p = observe_project
+    live(p)
+    refund = topic(p, "Refund status")
+    said_done = topic(p, "Said done but tool failed", lens="short")
+    [gone] = seed(p, 1, want=refund, short=said_done, outcome="unresolved")
+    [kept] = seed(p, 1, want=refund, short=said_done, days_ago=2)
+
+    def load_sessions(project_id, session_ids, **kwargs):
+        # As the Insights loader marks a deduplicated root whose items are
+        # lost: no text at all, never its preview.
+        return {
+            gone.unit_id: UnitText(unit_id=gone.unit_id, content_unavailable=True),
+            kept.unit_id: UnitText(unit_id=kept.unit_id, excerpt="Refund please"),
+        }
+
+    monkeypatch.setattr(LOAD_SESSIONS, load_sessions)
+
+    from tracer.services.topics import cross as cross_service
+
+    asks = cross_service._asks(p, "sessions", [gone.unit_id, kept.unit_id])
+    assert asks == {kept.unit_id: "Refund please"}
+
+    response = post(
+        auth_client,
+        CELL,
+        p,
+        row_topic_id=str(refund.id),
+        col_topic_id=str(said_done.id),
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    examples = {e["unit_id"]: e for e in response.json()["result"]["examples"]}
+    # No ask read: the card falls back to its reading's summary.
+    assert examples[gone.unit_id]["ask"] == ""
+    assert examples[gone.unit_id]["summary"] == "Asked where a refund is"
+    assert examples[kept.unit_id]["ask"] == "Refund please"
+
+
 def test_the_cell_needs_two_known_topics_of_two_lenses(
     auth_client, observe_project, no_text
 ):

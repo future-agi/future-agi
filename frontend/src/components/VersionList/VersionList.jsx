@@ -109,6 +109,7 @@ const VersionList = ({
   isLoading = false,
   isFetchingNextVersions = false,
   scrollContainerRef,
+  renderVersionExtra,
   sx,
 }) => {
   const theme = useTheme();
@@ -228,6 +229,7 @@ const VersionList = ({
                     >
                       {v.commit_message}
                     </Typography>
+                    {renderVersionExtra?.(v)}
                   </Box>
                 }
                 sx={{ alignItems: "flex-start", m: 0, width: "100%" }}
@@ -259,6 +261,8 @@ VersionList.propTypes = {
     PropTypes.func,
     PropTypes.shape({ current: PropTypes.any }),
   ]),
+  /** Optional extra content under a version's commit message. */
+  renderVersionExtra: PropTypes.func,
   sx: PropTypes.object,
 };
 

@@ -9,7 +9,7 @@ import WebhookManagementSection from "../WebhookManagementSection";
 import WebhookEventLog from "../WebhookEventLog";
 
 const WARNING =
-  "This URL uses HTTP, so deliveries are not encrypted. Webhook payloads can include event data from your organization. Use an HTTPS URL to protect payloads in transit.";
+  "This URL uses HTTP, so payloads with your organization's event data travel unencrypted. Use an HTTPS URL.";
 const BADGE = "Unencrypted (HTTP)";
 const state = vi.hoisted(() => ({
   grid: vi.fn(() => null),

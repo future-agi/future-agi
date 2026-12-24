@@ -5,6 +5,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { palette } from "src/theme/palette";
+import { enqueueSnackbar } from "notistack";
+import { SYNTHETIC_REQUEST_CANCELED_MESSAGE } from "./CreateSyntheticData/common";
 import CreateSyntheticDataView from "./CreateSyntheticDataView";
 import { resetEditSyntheticStates } from "./EditSyntheticData/state";
 
@@ -59,7 +61,7 @@ vi.mock("./CreateSyntheticData/DetailForm", async () => {
 function mount(numRows = 20) {
   const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
   clients.push(client);
-  render(
+  return render(
     <QueryClientProvider client={client}>
       <ThemeProvider theme={createTheme({ palette: palette("light") })}>
         <MemoryRouter initialEntries={[`/dashboard/develop/${DATASET}`]}>
@@ -116,10 +118,14 @@ describe("Edit Synthetic Data append choice", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add", exact: true }));
     await waitFor(() => expect(h.put).toHaveBeenCalledTimes(1));
     const sentPayload = h.put.mock.calls[0][1];
-    expect(h.put).toHaveBeenCalledWith(UPDATE, expect.objectContaining({
-      num_rows: 10,
-      columns: [{ name: "question", data_type: "text", description: "A question", property: {} }],
-    }));
+    expect(h.put).toHaveBeenCalledWith(
+      UPDATE,
+      expect.objectContaining({
+        num_rows: 10,
+        columns: [{ name: "question", data_type: "text", description: "A question", property: {} }],
+      }),
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
     expect(sentPayload).not.toHaveProperty("generation_mode");
     expect(sentPayload).not.toHaveProperty("regenerate");
     expect(
@@ -134,7 +140,11 @@ describe("Edit Synthetic Data append choice", () => {
     fireEvent.click(screen.getByRole("radio", { name: /Replace the current dataset/ }));
     fireEvent.click(screen.getByRole("button", { name: "Add", exact: true }));
     await waitFor(() => expect(h.put).toHaveBeenCalledTimes(1));
-    expect(h.put).toHaveBeenCalledWith(UPDATE, expect.objectContaining({ regenerate: true, num_rows: 10 }));
+    expect(h.put).toHaveBeenCalledWith(
+      UPDATE,
+      expect.objectContaining({ regenerate: true, num_rows: 10 }),
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
     expect(h.put.mock.calls[0][1]).not.toHaveProperty("generation_mode");
     expect(h.post).not.toHaveBeenCalled();
   });
@@ -146,11 +156,109 @@ describe("Edit Synthetic Data append choice", () => {
     fireEvent.change(screen.getByRole("textbox", { name: /Dataset name/ }), { target: { value: "New dataset" } });
     fireEvent.click(screen.getByRole("button", { name: "Add", exact: true }));
     await waitFor(() => expect(h.post).toHaveBeenCalledTimes(1));
-    expect(h.post).toHaveBeenCalledWith(CREATE, expect.objectContaining({
-      dataset: expect.objectContaining({ name: "New dataset" }), num_rows: 10,
-    }));
+    expect(h.post).toHaveBeenCalledWith(
+      CREATE,
+      expect.objectContaining({
+        dataset: expect.objectContaining({ name: "New dataset" }), num_rows: 10,
+      }),
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
     expect(h.post.mock.calls[0][1]).not.toHaveProperty("generation_mode");
     expect(h.post.mock.calls[0][1]).not.toHaveProperty("regenerate");
     expect(h.put).not.toHaveBeenCalled();
+  });
+
+  it("aborts the pending request and shows the honest info toast when Cancel request is clicked", async () => {
+    let capturedSignal;
+    h.put.mockImplementation(
+      (_url, _payload, { signal }) =>
+        new Promise((_resolve, reject) => {
+          capturedSignal = signal;
+          signal.addEventListener("abort", () => {
+            reject(Object.assign(new Error("canceled"), { code: "ERR_CANCELED" }));
+          });
+        }),
+    );
+
+    mount();
+    await openOptions();
+    fireEvent.click(screen.getByRole("radio", { name: /Add it to existing dataset/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Add", exact: true }));
+    await waitFor(() => expect(h.put).toHaveBeenCalledTimes(1));
+    expect(capturedSignal.aborted).toBe(false);
+
+    // The modal stays mounted while closing and renders the enabled Cancel request button while pending.
+    const cancelBtn = await screen.findByRole("button", { name: "Cancel request" });
+    fireEvent.click(cancelBtn);
+
+    expect(capturedSignal.aborted).toBe(true);
+    await waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        SYNTHETIC_REQUEST_CANCELED_MESSAGE,
+        { variant: "info" },
+      ),
+    );
+    expect(enqueueSnackbar).not.toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ variant: "error" }),
+    );
+  });
+
+  it("shows the info toast when the axios interceptor rejects with transportCode ERR_CANCELED", async () => {
+    let capturedSignal;
+    h.put.mockImplementation(
+      (_url, _payload, { signal }) =>
+        new Promise((_resolve, reject) => {
+          capturedSignal = signal;
+          signal.addEventListener("abort", () => {
+            reject({ message: "canceled", transportCode: "ERR_CANCELED" });
+          });
+        }),
+    );
+
+    mount();
+    await openOptions();
+    fireEvent.click(screen.getByRole("radio", { name: /Add it to existing dataset/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Add", exact: true }));
+    await waitFor(() => expect(h.put).toHaveBeenCalledTimes(1));
+
+    const cancelBtn = await screen.findByRole("button", { name: "Cancel request" });
+    fireEvent.click(cancelBtn);
+
+    expect(capturedSignal.aborted).toBe(true);
+    await waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        SYNTHETIC_REQUEST_CANCELED_MESSAGE,
+        { variant: "info" },
+      ),
+    );
+    expect(enqueueSnackbar).not.toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ variant: "error" }),
+    );
+  });
+
+  it("aborts silently on unmount without showing a toast", async () => {
+    let capturedSignal;
+    h.put.mockImplementation(
+      (_url, _payload, { signal }) =>
+        new Promise((_resolve, reject) => {
+          capturedSignal = signal;
+          signal.addEventListener("abort", () => {
+            reject(Object.assign(new Error("canceled"), { code: "ERR_CANCELED" }));
+          });
+        }),
+    );
+
+    const { unmount } = mount();
+    await openOptions();
+    fireEvent.click(screen.getByRole("radio", { name: /Add it to existing dataset/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Add", exact: true }));
+    await waitFor(() => expect(h.put).toHaveBeenCalledTimes(1));
+
+    unmount();
+    expect(capturedSignal.aborted).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
   });
 });

@@ -28,6 +28,7 @@ from simulate.services.run_results_v3 import (
     eval_rows,
     row_level_columns,
 )
+from simulate.services.run_results_v3_queries import GRADED_FAILURE, run_calls_queryset
 from tfc.utils.api_errors import ApiErrorCode
 from tracer.ee_boundary import (
     TraceInvestigationUsagePricing,
@@ -47,6 +48,9 @@ from tracer.models.trace_investigation import (
 from tracer.services.simulation_diagnosis import build_diagnosis
 
 logger = logging.getLogger(__name__)
+
+_DEFAULT_CONNECTED_CALL_COUNT = connected_call_count
+_DEFAULT_FAILING_CALL_COUNT = failing_call_count
 
 # Typical raw LLM cost (USD) of one Omega simulation-call investigation
 # (2-5 reader turns). Multiplied by readable_call_count and converted via
@@ -265,6 +269,8 @@ def _simulation_jobs(execution):
 
 def ensure_simulation_investigation(
     execution: TestExecution,
+    *,
+    force: bool = False,
 ) -> list[TraceInvestigationJob]:
     """Create one durable job per readable call of a finished execution; re-arm
     failed ones.
@@ -287,70 +293,102 @@ def ensure_simulation_investigation(
         from tfc.routers import force_primary
 
         with force_primary():
-            refusal = debug_failures_refusal(execution)
-        # The rule stops new spend, not a diagnosis already made: that one stays
-        # readable as it is, with no call read again. One with no call read or
-        # in flight has nothing to show, so it is refused like a new one.
-        if refusal is not None:
-            if not any(job.replaced for job in earlier) and any(
-                not _unread(job) for job in earlier
-            ):
-                return earlier
-            raise refusal
-        project = _project_for_execution(execution)
-        existing = {
-            job.call_execution_id: job
-            for job in earlier
-            if job.project_id == project.id
-        }
-        if project.deleted:
-            # Reads written into a deleted project never group, so it gets none:
-            # a diagnosis it already holds stays readable as it is.
-            if not any(job.replaced for job in existing.values()) and any(
-                not _unread(job) for job in existing.values()
+            live_call_ids = list(
+                CallExecution.objects.filter(
+                    test_execution_id=execution.id, deleted=False
+                )
+                .order_by("created_at", "id")
+                .values_list("id", flat=True)
+            )
+            refusal = debug_failures_refusal(execution, call_ids=live_call_ids)
+            # The rule stops new spend, not a diagnosis already made: that one stays
+            # readable as it is, with no call read again. One with no call read or
+            # in flight has nothing to show, so it is refused like a new one.
+            if refusal is not None:
+                if not any(job.replaced for job in earlier) and any(
+                    not _unread(job) for job in earlier
+                ):
+                    return earlier
+                raise refusal
+            project = _project_for_execution(execution)
+            existing = {
+                job.call_execution_id: job
+                for job in earlier
+                if job.project_id == project.id
+            }
+            if project.deleted:
+                # Reads written into a deleted project never group, so it gets none:
+                # a diagnosis it already holds stays readable as it is.
+                if not any(job.replaced for job in existing.values()) and any(
+                    not _unread(job) for job in existing.values()
+                ):
+                    return list(existing.values())
+                raise SimulationInvestigationConflict(PROJECT_DELETED)
+            if force and any(
+                job.state
+                in (
+                    TraceInvestigationJobState.WAITING,
+                    TraceInvestigationJobState.RUNNING,
+                )
+                for job in existing.values()
             ):
                 return list(existing.values())
-            raise SimulationInvestigationConflict(PROJECT_DELETED)
-        readable = _readable_calls_queryset(execution)
-        call_ids = list(
-            readable.order_by("created_at", "id").values_list("id", flat=True)
-        )
-        pending_count = sum(
-            1
-            for call_id in call_ids
-            if call_id not in existing
-            or existing[call_id].replaced
-            or _unread(existing[call_id])
-        )
-        if pending_count > 0:
-            _check_simulation_investigation_usage(
-                execution.run_test.organization_id, pending_count
+            readable = _readable_calls_queryset(execution).filter(id__in=live_call_ids)
+            call_ids = list(
+                readable.order_by("created_at", "id").values_list("id", flat=True)
             )
-        now = timezone.now()
-        jobs = []
-        for call_id in call_ids:
-            job = existing.get(call_id)
-            if job is None:
-                job = TraceInvestigationJob.objects.create(
-                    project=project,
-                    test_execution=execution,
-                    call_execution_id=call_id,
-                    organization_id=execution.run_test.organization_id,
-                    workspace_id=execution.run_test.workspace_id,
-                    workload_type=InvestigationWorkload.SIMULATION_TEST_EXECUTION,
-                    not_before=now,
+            pending_count = sum(
+                1
+                for call_id in call_ids
+                if force
+                or call_id not in existing
+                or existing[call_id].replaced
+                or _unread(existing[call_id])
+            )
+            if pending_count > 0:
+                _check_simulation_investigation_usage(
+                    execution.run_test.organization_id, pending_count
                 )
-            elif job.replaced or _unread(job):
-                if job.replaced and job.current_report_id:
-                    _retire_reports([job.current_report_id])
-                    job.current_report = None
-                _rearm(job, now)
-            jobs.append(job)
-        return jobs
+            now = timezone.now()
+            jobs = []
+            for call_id in call_ids:
+                job = existing.get(call_id)
+                if job is None:
+                    job = TraceInvestigationJob.objects.create(
+                        project=project,
+                        test_execution=execution,
+                        call_execution_id=call_id,
+                        organization_id=execution.run_test.organization_id,
+                        workspace_id=execution.run_test.workspace_id,
+                        workload_type=InvestigationWorkload.SIMULATION_TEST_EXECUTION,
+                        not_before=now,
+                    )
+                elif force or job.replaced or _unread(job):
+                    preserve_report = (
+                        force
+                        and not job.replaced
+                        and job.current_report is not None
+                        and job.current_report.execution_status != "failed"
+                    )
+                    if job.replaced and job.current_report_id:
+                        _retire_reports([job.current_report_id])
+                        job.current_report = None
+                    _rearm(job, now, preserve_current_report=preserve_report)
+                jobs.append(job)
+            return jobs
+
+
+def _has_failing_call(execution: TestExecution, call_ids: list | None = None) -> bool:
+    qs = run_calls_queryset(execution)
+    if call_ids is not None:
+        qs = qs.filter(id__in=call_ids)
+    return qs.filter(GRADED_FAILURE).exists()
 
 
 def debug_failures_refusal(
     execution: TestExecution,
+    *,
+    call_ids: list | None = None,
 ) -> SimulationInvestigationConflict | None:
     """Why a new diagnosis of this run would find nothing, or None. Run
     Simulation's optimiser analysis refuses the same runs.
@@ -363,19 +401,28 @@ def debug_failures_refusal(
         return SimulationInvestigationConflict(
             RUN_IN_PROGRESS, code="execution_not_completed"
         )
-    if (
-        CallExecution.objects.filter(test_execution_id=execution.id, deleted=False)
-        .exclude(status__in=_TERMINAL_CALL_STATUSES)
-        .exists()
-    ):
+    live_qs = CallExecution.objects.filter(
+        test_execution_id=execution.id, deleted=False
+    )
+    if call_ids is not None:
+        live_qs = live_qs.filter(id__in=call_ids)
+    if live_qs.exclude(status__in=_TERMINAL_CALL_STATUSES).exists():
         return SimulationInvestigationConflict(
             CALLS_UNFINISHED, code="execution_calls_unfinished"
         )
-    if connected_call_count(execution) < MIN_CONNECTED_CALLS:
+    if call_ids is not None and connected_call_count is _DEFAULT_CONNECTED_CALL_COUNT:
+        connected = live_qs.filter(CONNECTED).count()
+    else:
+        connected = connected_call_count(execution)
+    if connected < MIN_CONNECTED_CALLS:
         return SimulationInvestigationConflict(
             TOO_FEW_CALLS, code="investigation_too_few_calls"
         )
-    if not failing_call_count(execution):
+    if failing_call_count is _DEFAULT_FAILING_CALL_COUNT:
+        has_failure = _has_failing_call(execution, call_ids=call_ids)
+    else:
+        has_failure = bool(failing_call_count(execution))
+    if not has_failure:
         return SimulationInvestigationConflict(
             NOTHING_FAILED, code="investigation_nothing_failed"
         )
@@ -391,24 +438,23 @@ def _unread(job: TraceInvestigationJob) -> bool:
     )
 
 
-def _rearm(job: TraceInvestigationJob, now) -> None:
+def _rearm(
+    job: TraceInvestigationJob,
+    now,
+    *,
+    preserve_current_report: bool = False,
+) -> None:
     """Queue a call's investigation again as a fresh generation."""
-    if job.current_report is not None:
+    update_fields = ["generation", "state", "not_before", "updated_at"]
+    if not preserve_current_report and job.current_report is not None:
         job.current_report.is_current = False
         job.current_report.save(update_fields=["is_current", "updated_at"])
         job.current_report = None
+        update_fields.append("current_report")
     job.generation += 1
     job.state = TraceInvestigationJobState.WAITING
     job.not_before = now
-    job.save(
-        update_fields=[
-            "generation",
-            "state",
-            "not_before",
-            "current_report",
-            "updated_at",
-        ]
-    )
+    job.save(update_fields=update_fields)
 
 
 def retry_unread_call_once(job: TraceInvestigationJob, now) -> None:

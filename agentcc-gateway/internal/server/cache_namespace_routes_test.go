@@ -21,7 +21,7 @@ import (
 func semanticCacheServer(t *testing.T, up *httptest.Server) *Server {
 	t.Helper()
 	plugin := cacheplugin.New(cache.NewMemoryBackend(cache.NewStore(100)), time.Minute)
-	plugin.SetSemanticStoreFromConcrete(cache.NewSemanticStore(0.8, 256, 1000))
+	plugin.SetSemanticStoreFromConcrete(cache.NewSemanticStore(1000))
 	return cacheTestServer(t, up, plugin, 0)
 }
 
@@ -44,8 +44,8 @@ func cacheTestServer(t *testing.T, up *httptest.Server, plugin *cacheplugin.Plug
 
 // The x-agentcc-cache-namespace header separates cache entries on every route
 // that caches, including /v1/messages and GenAI generateContent when they are
-// translated for an OpenAI-format provider. A paraphrase in the same namespace
-// still hits.
+// translated for an OpenAI-format provider. The same words in the same namespace
+// still hit.
 func TestCacheNamespaceHeaderOnTranslatedRoutes(t *testing.T) {
 	routes := []struct {
 		name, path, body string // body takes the prompt
@@ -78,12 +78,12 @@ func TestCacheNamespaceHeaderOnTranslatedRoutes(t *testing.T) {
 			if body := send("team-a", "what is the capital of France", "answer-a"); !strings.Contains(body, "answer-a") || up.served() != 1 {
 				t.Fatalf("first request: upstream calls %d; want 1 and answer-a: %s", up.served(), body)
 			}
-			if body := send("team-b", "What is the capital of France?", "answer-b"); !strings.Contains(body, "answer-b") || up.served() != 2 {
+			if body := send("team-b", "What is the capital of France.", "answer-b"); !strings.Contains(body, "answer-b") || up.served() != 2 {
 				t.Errorf("other namespace: upstream calls %d; want 2 and answer-b, not the team-a entry: %s", up.served(), body)
 			}
 			calls := up.served()
-			if body := send("team-a", "what is the capital of france?", "answer-c"); !strings.Contains(body, "answer-a") || up.served() != calls {
-				t.Errorf("same namespace paraphrase: upstream calls %d (was %d); want a cache hit with answer-a: %s", up.served(), calls, body)
+			if body := send("team-a", "what is the capital of france.", "answer-c"); !strings.Contains(body, "answer-a") || up.served() != calls {
+				t.Errorf("same question in the same namespace: upstream calls %d (was %d); want a cache hit with answer-a: %s", up.served(), calls, body)
 			}
 		})
 	}

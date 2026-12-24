@@ -43,7 +43,15 @@ vi.mock("../hooks/useMCPConfig", () => ({
     useTools(...args);
     return query;
   },
-  useTestMCPTool: () => ({ mutate: testMutate, isPending: false }),
+  useTestMCPTool: (options) => {
+    useTestTool(options);
+    return { mutate: testMutate, isPending: open.run };
+  },
+}));
+// Whether a run waits for its answer.
+const { open, useTestTool } = vi.hoisted(() => ({
+  open: { run: false },
+  useTestTool: vi.fn(),
 }));
 
 // Running a tool is Owner or Admin only (useGatewayAdmin); these cases act
@@ -58,6 +66,7 @@ vi.mock("src/contexts/OrganizationContext", () => ({
 
 // A block body: a function returned from beforeEach runs as its teardown.
 beforeEach(() => {
+  open.run = false;
   testMutate.mockReset();
   refetch.mockReset();
   useTools.mockClear();
@@ -84,13 +93,13 @@ describe("PlaygroundTab recovery", () => {
     Object.assign(query, { data: undefined, isError: true });
     const view = renderMcp(<PlaygroundTab gatewayId="gw-1" />);
     expect(screen.queryByText("No tools to run")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Retry tools" }));
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(refetch).toHaveBeenCalledOnce();
     expect(testMutate).not.toHaveBeenCalled();
     Object.assign(query, { data: TOOLS, isError: false });
     view.rerender(<PlaygroundTab gatewayId="gw-1" />);
     expect(screen.getByRole("combobox", { name: "Tool" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Retry tools" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   });
 
   it("labels a retained list stale and keeps arguments while retrying", () => {
@@ -106,7 +115,7 @@ describe("PlaygroundTab recovery", () => {
     expect(screen.getByRole("combobox", { name: "Tool" })).toHaveValue(
       "crm-tools__find_account",
     );
-    fireEvent.click(screen.getByRole("button", { name: "Retry tools" }));
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(screen.getByLabelText("Arguments (JSON)")).toHaveValue(
       '{"query":"keep me"}',
     );
@@ -116,7 +125,7 @@ describe("PlaygroundTab recovery", () => {
   it("does not mistake a stale empty list for a successful empty response", () => {
     Object.assign(query, { data: [], isError: true });
     renderMcp(<PlaygroundTab gatewayId="gw-1" />);
-    expect(screen.getByRole("button", { name: "Retry tools" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
     expect(screen.queryByText("No tools to run")).toBeNull();
   });
 
@@ -124,7 +133,7 @@ describe("PlaygroundTab recovery", () => {
     query.data = [];
     renderMcp(<PlaygroundTab gatewayId="gw-1" />);
     expect(screen.getByText("No tools to run")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Retry tools" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   });
 
   it("keeps runtime-off distinct and issues no retry or tool call", () => {
@@ -133,7 +142,7 @@ describe("PlaygroundTab recovery", () => {
     expect(
       screen.getByText(/Live MCP operations are unavailable/),
     ).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Retry tools" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
     expect(screen.queryByText("No tools to run")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Run" }));
     expect(testMutate).not.toHaveBeenCalled();
@@ -246,7 +255,12 @@ describe("PlaygroundTab", () => {
           callbacks.onSuccess({
             content: [{ type: "text", text: "Original answer" }],
           });
-        else callbacks.onError(new Error("Original failure"));
+        else
+          callbacks.onError({
+            message: "Original failure",
+            code: "mcp_run_refused",
+            statusCode: 409,
+          });
       });
       expect(screen.getByRole("combobox", { name: "Tool" })).toHaveValue(
         "support-tools__search_docs",
@@ -267,22 +281,33 @@ describe("PlaygroundTab", () => {
     },
   );
 
-  it("ignores a callback superseded by another explicit run", () => {
+  it("sends no second run while one waits for its answer", () => {
+    testMutate.mockImplementation(() => {
+      open.run = true;
+    });
     renderMcp(<PlaygroundTab gatewayId="gw-1" />, {
       route: "/?tool=crm-tools__find_account",
     });
     fireEvent.click(screen.getByRole("button", { name: "Run" }));
-    const previous = testMutate.mock.calls[0][1];
-    fireEvent.click(screen.getByRole("button", { name: "Run" }));
-    const current = testMutate.mock.calls[1][1];
-    act(() =>
-      current.onSuccess({
-        content: [{ type: "text", text: "Current answer" }],
-      }),
-    );
-    act(() => previous.onError(new Error("Superseded failure")));
-    expect(screen.getByText("Current answer")).toBeInTheDocument();
-    expect(screen.queryByText("Superseded failure")).toBeNull();
+    const busy = screen.getByRole("button", { name: /^Run/ });
+    expect(busy).toBeDisabled();
+    fireEvent.click(busy);
+    expect(testMutate).toHaveBeenCalledOnce();
+  });
+
+  it("sends one run for two clicks before the page shows that it is open", () => {
+    renderMcp(<PlaygroundTab gatewayId="gw-1" />, {
+      route: "/?tool=crm-tools__find_account",
+    });
+    const button = screen.getByRole("button", { name: "Run" });
+    act(() => {
+      button.click();
+      button.click();
+    });
+    expect(testMutate).toHaveBeenCalledOnce();
+    act(() => testMutate.mock.calls[0][1].onSuccess({ content: [] }));
+    fireEvent.click(button);
+    expect(testMutate).toHaveBeenCalledTimes(2);
   });
 
   // The API answers a reported failure with an error object
@@ -339,15 +364,9 @@ describe("PlaygroundTab", () => {
   it("shows a failed request's error object as its text", () => {
     testMutate.mockImplementation((_vars, { onError }) =>
       onError({
-        message: "Request failed with status code 404",
-        response: {
-          data: {
-            result: {
-              message: "That tool is not on this organization's servers.",
-              code: "mcp_tool_not_found",
-            },
-          },
-        },
+        message: "That tool is not on this organization's servers.",
+        code: "mcp_tool_not_found",
+        statusCode: 404,
       }),
     );
     renderMcp(<PlaygroundTab gatewayId="gw-1" />, {
@@ -360,6 +379,63 @@ describe("PlaygroundTab", () => {
     expect(document.body.textContent).not.toContain("[object Object]");
   });
 
+  it.each([
+    [
+      "a lost connection",
+      ({ onError }) =>
+        onError({ message: "Network Error", transportCode: "ERR_NETWORK" }),
+    ],
+    [
+      "an outcome the API could not confirm",
+      ({ onSuccess }) =>
+        onSuccess({
+          is_error: true,
+          code: "mcp_run_unconfirmed",
+          error: "The tool may still have run. Check before you try again.",
+        }),
+    ],
+  ])("says that the tool may still have run after %s", (_, answer) => {
+    testMutate.mockImplementation((_vars, callbacks) => answer(callbacks));
+    renderMcp(<PlaygroundTab gatewayId="gw-1" />, {
+      route: "/?tool=crm-tools__find_account",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Run" }));
+    expect(screen.getByText("Run not confirmed")).toBeInTheDocument();
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent(
+      "The tool may still have run. Check before you try again.",
+    );
+    expect(alert.className).toMatch(/warning/i);
+    // The app's own toast for a failed request stays away.
+    expect(useTestTool).toHaveBeenCalledWith({ meta: { errorHandled: true } });
+    expect(screen.queryByText("Error")).toBeNull();
+    expect(document.body.textContent).not.toContain("Network Error");
+  });
+
+  it.each([
+    ["no link", "an older gateway", 400, "gateway_not_org_scoped", 0],
+    ["no link", "a gateway that is away", 503, "gateway_unreachable", 0],
+    ["no link", "an unknown tool", 404, "mcp_tool_not_found", 0],
+    ["a link", "an access rule", 403, "mcp_access_denied", 1],
+    ["a link", "a guardrail", 403, "mcp_call_blocked", 1],
+    ["a link", "another gateway refusal", 409, "mcp_run_refused", 1],
+  ])(
+    "shows %s to Tool calls after a refusal by %s",
+    (_link, _by, statusCode, code, links) => {
+      testMutate.mockImplementation((_vars, { onError }) =>
+        onError({ statusCode, code, message: "The tool did not run." }),
+      );
+      renderMcp(<PlaygroundTab gatewayId="gw-1" />, {
+        route: "/?tool=crm-tools__find_account",
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Run" }));
+      expect(screen.getByText("The tool did not run.")).toBeInTheDocument();
+      expect(
+        screen.queryAllByRole("link", { name: "View in Tool calls" }),
+      ).toHaveLength(links);
+    },
+  );
+
   it("does not promise arguments from a schema the tools API does not send", () => {
     renderMcp(<PlaygroundTab gatewayId="gw-1" />);
     expect(document.body.textContent).not.toMatch(/pre-filled|input schema/i);
@@ -367,7 +443,9 @@ describe("PlaygroundTab", () => {
       screen.getByText(
         /Running a tool requires MCP to be on and an organization Owner or Admin/i,
       ),
-    ).toBeInTheDocument();
+    ).toHaveTextContent(
+      "This runs as an organization admin, not as one of your keys.",
+    );
   });
 
   it("opens on the tool a link names", () => {
@@ -401,7 +479,7 @@ describe("PlaygroundTab", () => {
     );
   });
 
-  it("names the operator guard on the result and says the org's MCP guardrails are not applied", async () => {
+  it("names the operator guard on the result and does not deny the org's MCP guardrails", async () => {
     testMutate.mockImplementation((_vars, { onSuccess }) =>
       onSuccess({
         content: [{ type: "text", text: "2 articles" }],
@@ -415,15 +493,14 @@ describe("PlaygroundTab", () => {
         "/dashboard/gateway/mcp?tab=playground&tool=support-tools__search_docs",
     });
     fireEvent.click(screen.getByRole("button", { name: "Run" }));
-    expect(
-      await screen.findByText("Operator guard, pre: pass"),
-    ).toBeInTheDocument();
-    expect(screen.getByText("Operator guard, post: pass")).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        /organization's MCP guardrails are not applied on this gateway/i,
-      ),
-    ).toBeInTheDocument();
+    // The guard results are label / value rows, not status chips.
+    const pre = await screen.findByText("Operator guard, pre");
+    expect(pre.nextSibling).toHaveTextContent("pass");
+    const post = screen.getByText("Operator guard, post");
+    expect(post.nextSibling).toHaveTextContent("pass");
+    expect(document.body.textContent).not.toMatch(
+      /guardrails are not applied/i,
+    );
     expect(document.body.textContent).not.toMatch(/Pre-check|Post-check/);
   });
 

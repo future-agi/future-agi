@@ -53,6 +53,12 @@ listener (rendered only while dedup is on). */}}
 {{- $_ := set $out "FI_TRAJECTORY_DEDUP_MODE" $mode -}}
 {{- with (dig "canaryProjects" "" $collector | toString | trim) }}{{ $_ := set $out "FI_TRAJECTORY_DEDUP_PROJECTS" . }}{{ end -}}
 {{- with (dig "maxReuseAge" "" $collector | toString | trim) }}{{ $_ := set $out "FI_TRAJECTORY_MAX_REUSE_AGE" . }}{{ end -}}
+{{- /* The seen store's own Redis. Its password is secret-backed only, in
+futureagi.env.collector; it is never a plain value here. */ -}}
+{{- with (dig "seenRedis" "address" "" $collector | toString | trim) -}}
+{{- $_ := set $out "FI_TRAJECTORY_SEEN_REDIS_ADDR" . -}}
+{{- if dig "seenRedis" "tls" false $collector }}{{ $_ := set $out "FI_TRAJECTORY_SEEN_REDIS_TLS" "true" }}{{ end -}}
+{{- end -}}
 {{- end -}}
 {{- /* false is the billing kill switch: render it whenever it is set. */ -}}
 {{- $bill := dig "billDedupedBytes" "" $collector | toString | lower | trim -}}
@@ -129,6 +135,16 @@ dig needs a plain map: .Values itself is chartutil.Values, so start from .Values
 {{- $secretEnv = append $secretEnv (dict "name" "OMEGA_EE_INTERNAL_TOKEN" "secret" (dig "internalToken" "existingSecret" "" $omegaValues) "key" (dig "internalToken" "secretKey" "token" $omegaValues)) -}}
 {{- else if $v.secrets.omegaEeInternalToken -}}
 {{- $secretEnv = append $secretEnv (dict "name" "OMEGA_EE_INTERNAL_TOKEN" "secret" $chartSecret "key" "OMEGA_EE_INTERNAL_TOKEN") -}}
+{{- end -}}
+{{- if and (include "futureagi.omega.enabled" $root) (dig "osApiKey" "existingSecret" "" $omegaValues) -}}
+{{- $secretEnv = append $secretEnv (dict "name" "OMEGA_OS_API_KEY" "secret" (dig "osApiKey" "existingSecret" "" $omegaValues) "key" (dig "osApiKey" "secretKey" "key" $omegaValues)) -}}
+{{- else if $v.secrets.omegaOsApiKey -}}
+{{- $secretEnv = append $secretEnv (dict "name" "OMEGA_OS_API_KEY" "secret" $chartSecret "key" "OMEGA_OS_API_KEY") -}}
+{{- end -}}
+{{- if and (include "futureagi.omega.enabled" $root) (dig "triggerAssertion" "existingSecret" "" $omegaValues) -}}
+{{- $secretEnv = append $secretEnv (dict "name" "OMEGA_TRIGGER_ASSERTION_SECRET" "secret" (dig "triggerAssertion" "existingSecret" "" $omegaValues) "key" (dig "triggerAssertion" "secretKey" "secret" $omegaValues)) -}}
+{{- else if $v.secrets.omegaTriggerAssertionSecret -}}
+{{- $secretEnv = append $secretEnv (dict "name" "OMEGA_TRIGGER_ASSERTION_SECRET" "secret" $chartSecret "key" "OMEGA_TRIGGER_ASSERTION_SECRET") -}}
 {{- end -}}
 {{- /* license, email and SSO clients: _enterprise.tpl */ -}}
 {{- $secretEnv = concat $secretEnv (include "futureagi.env.enterpriseSecrets" (dict "root" $root) | fromJsonArray) -}}
@@ -337,6 +353,7 @@ variables (_enterprise.tpl); every extraEnv wins over them. */ -}}
 - name: {{ $name }}
   value: {{ get $plain $name | toString | quote }}
 {{- end }}
+{{- include "futureagi.env.platformSecrets" (dict "root" $root "kind" "python") }}
 {{- end -}}
 
 {{/* LLM provider keys: dict "root" $ "overrides" <map> ["gateway" true].
@@ -433,6 +450,12 @@ Redis stays unconfigured, as before. */ -}}
 {{- if and $collectorRedis (eq (include "futureagi.redis.auth" $root) "true") (not (hasKey $overrides "FI_AUTH_REDIS_PASSWORD")) }}
 {{ include "futureagi.redis.passwordEnv" (dict "root" $root "name" "FI_AUTH_REDIS_PASSWORD") }}
 {{- end }}
+{{- /* The seen store's own Redis password, only from its Secret and only with
+dedup on and an address (futureagi.env.trajectoryCollector renders both). */ -}}
+{{- $seenRedis := dig "trajectory" "seenRedis" dict ($v.fiCollector | default dict) -}}
+{{- if and $trajectoryOn (dig "address" "" $seenRedis | toString | trim) (dig "existingSecret" "" $seenRedis) (not (hasKey $overrides "FI_TRAJECTORY_SEEN_REDIS_PASSWORD")) }}
+{{ include "futureagi.secretEnv" (dict "name" "FI_TRAJECTORY_SEEN_REDIS_PASSWORD" "secret" (dig "existingSecret" "" $seenRedis) "key" (dig "passwordKey" "password" $seenRedis | default "password")) }}
+{{- end }}
 {{- if and (eq $observedMode "direct") (not (hasKey $overrides "FI_OBSERVED_CATALOG_CH_PASSWORD")) }}
 {{ include "futureagi.secretEnv" (dict "name" "FI_OBSERVED_CATALOG_CH_PASSWORD" "secret" (include "futureagi.appSecretName" $root) "key" "PROPERTY_CATALOG_CONSUMER_PASSWORD") }}
 {{- end }}
@@ -520,6 +543,7 @@ backend serves their recordings. fiCollector.extraEnv still wins. */ -}}
 - name: {{ $name }}
   value: {{ get $plain $name | toString | quote }}
 {{- end }}
+{{- include "futureagi.env.platformSecrets" (dict "root" $root "kind" "collector") }}
 {{- end -}}
 
 {{/* =====================================================================
@@ -586,7 +610,11 @@ envFrom:
 {{- $secretEnv = append $secretEnv (dict "name" "AGENTCC_WEBHOOK_SECRET" "secret" (include "futureagi.webhookSecretName" $root) "key" "AGENTCC_WEBHOOK_SECRET") -}}
 {{- $mcpSecretOptional := ne (toString $v.secrets.existingSecret) "" -}}
 {{- $secretEnv = append $secretEnv (dict "name" "AGENTCC_MCP_DJANGO_SECRET" "secret" $appSecret "key" "AGENTCC_MCP_DJANGO_SECRET" "optional" $mcpSecretOptional) -}}
-{{- $secretEnv = append $secretEnv (dict "name" "GATEWAY_POOL_MASTER_KEY" "secret" (include "futureagi.gatewayPoolSecretName" $root) "key" "GATEWAY_POOL_MASTER_KEY") -}}
+{{- /* Self-hosted existingSecret installs made before the eighth key keep
+starting without it (ephemeral vault key, NOTES warns); cloud requires it. */ -}}
+{{- $gwCloud := trim (toString (dig "CLOUD_DEPLOYMENT" (dig "CLOUD_DEPLOYMENT" "" ($v.config.extraEnv | default dict)) $overrides)) -}}
+{{- $poolKeyOptional := and (not $gwCloud) (ne (toString $v.secrets.existingSecret) "") (eq (toString $v.secrets.gatewayPoolMasterKey) "") -}}
+{{- $secretEnv = append $secretEnv (dict "name" "GATEWAY_POOL_MASTER_KEY" "secret" (include "futureagi.gatewayPoolSecretName" $root) "key" "GATEWAY_POOL_MASTER_KEY" "optional" $poolKeyOptional) -}}
 {{- range $secretEnv }}
 {{- if not (hasKey $overrides .name) }}
 {{ include "futureagi.secretEnv" . }}
@@ -620,6 +648,10 @@ envFrom:
 {{- $_ := set $plain "AGENTCC_PLATFORM_EVAL_ORIGINS" ((include "futureagi.url.api" $root) | default "http://localhost:8000") -}}
 {{- if $g.controlPlaneSync -}}
 {{- $_ := set $plain "AGENTCC_CONTROL_PLANE_URL" (printf "http://%s:%v" $backend $v.backend.service.port) -}}
+{{- if dig "logsWebhook" "enabled" false $v.backend -}}
+{{- $logsWebhook := include "futureagi.component" (dict "root" $root "component" "backend-logs-webhook") -}}
+{{- $_ := set $plain "AGENTCC_LOGS_WEBHOOK_URL" (printf "http://%s:%v/agentcc/webhook/logs/" $logsWebhook (dig "logsWebhook" "service" "port" 8000 $v.backend)) -}}
+{{- end -}}
 {{- $_ := set $plain "AGENTCC_SYNC_ON_STARTUP" "true" -}}
 {{- end -}}
 {{- if $redis -}}
@@ -653,4 +685,5 @@ envFrom:
 - name: {{ $name }}
   value: {{ get $plain $name | toString | quote }}
 {{- end }}
+{{- include "futureagi.env.platformSecrets" (dict "root" $root "kind" "gateway") }}
 {{- end -}}

@@ -351,7 +351,7 @@ describe("API keys page", () => {
       level: 1,
       name: "Gateway keys",
     });
-    expect(window.getComputedStyle(title).fontSize).toBe("0.9375rem");
+    expect(window.getComputedStyle(title).fontSize).toBe("14px");
     expect(window.getComputedStyle(title).fontWeight).toBe("600");
     expect(screen.getAllByTestId("ag-row")).toHaveLength(3);
     const checkout = rowFor("checkout-service");
@@ -831,11 +831,11 @@ describe("API keys page", () => {
   });
 });
 
-describe.each(["Member", "Viewer"])("%s personal-key lifecycle", (role) => {
+describe("Member personal-key lifecycle", () => {
   it.each(["row", "drawer"])(
     "revokes its own key from the %s without edit/sync authority",
     async (entry) => {
-      state.role = role;
+      state.role = "Member";
       state.keys[0].user = state.userId;
       // Editable contact labels are deliberately unrelated to ownership.
       state.keys[0].owner = "Someone else's contact label";
@@ -861,7 +861,9 @@ describe.each(["Member", "Viewer"])("%s personal-key lifecycle", (role) => {
           screen.getByRole("button", { name: "View details for support-bot" }),
         );
         expect(screen.getByRole("button", { name: "Edit" })).toBeDisabled();
-        expect(screen.getByRole("button", { name: "Rotate" })).toBeDisabled();
+        expect(
+          screen.getByRole("button", { name: "Rotate key" }),
+        ).toBeDisabled();
         expect(screen.getByRole("button", { name: "Revoke" })).toBeEnabled();
         await user.click(screen.getByRole("button", { name: "Revoke" }));
       }
@@ -876,6 +878,33 @@ describe.each(["Member", "Viewer"])("%s personal-key lifecycle", (role) => {
       expect(state.rotate).not.toHaveBeenCalled();
     },
   );
+});
+
+describe("Viewer personal-key lifecycle", () => {
+  it("keeps own key read-only in both the row and drawer", async () => {
+    state.role = "Viewer";
+    state.keys[0].user = state.userId;
+    state.keys[0].owner = "Someone else's contact label";
+    const user = userEvent.setup();
+    renderPage();
+    expectAdminOnly(screen.getByRole("button", { name: /Sync/ }));
+    expect(
+      within(rowFor("support-bot")).getByRole("button", {
+        name: /Actions for/,
+      }),
+    ).toBeDisabled();
+    await user.click(
+      screen.getByRole("button", { name: "View details for support-bot" }),
+    );
+    expect(screen.getByRole("button", { name: "Edit" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Rotate key" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Rotate secret" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Revoke" })).toBeDisabled();
+    expect(state.revoke).not.toHaveBeenCalled();
+  });
+});
+
+describe.each(["Member", "Viewer"])("%s personal-key lifecycle", (role) => {
 
   it.each(["peer", "unknown", "foreign-org"])(
     "refuses %s ownership even when the contact label matches",

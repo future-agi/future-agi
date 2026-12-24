@@ -8,7 +8,7 @@ export const HEALTH_CHECK_TIMEOUT_MS = 30000;
 // No response within the client timeout is not proof that the gateway is down:
 // the server may still be working. Say what we know and nothing more.
 export const HEALTH_CHECK_TIMEOUT_MESSAGE =
-  "Health check timed out after 30 seconds without a response, so the gateway status was not confirmed. Try again in a moment.";
+  "Health check got no response in 30 seconds, so gateway status is unconfirmed. Try again in a moment.";
 
 // Why a health check failed, from src/utils/axios's flat rejection, or ""
 // when the server's text is not safe to show.

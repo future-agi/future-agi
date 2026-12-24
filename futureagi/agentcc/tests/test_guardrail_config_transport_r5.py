@@ -428,7 +428,9 @@ def _build_test_payload(policy, config=None):
             "pipeline_mode": "parallel",
             "fail_open": False,
         }
-    key = SimpleNamespace(id=uuid.UUID(KEY_ID), gateway_key_id="synthetic-key")
+    keys = SimpleNamespace(
+        values_list=lambda *columns: [(uuid.UUID(KEY_ID), "synthetic-key")]
+    )
     with (
         patch(
             "agentcc.services.config_push._load_guardrail_policies",
@@ -441,7 +443,7 @@ def _build_test_payload(policy, config=None):
         patch("agentcc.services.config_push._assemble_providers", return_value={}),
         patch(
             "agentcc.models.AgentccAPIKey.no_workspace_objects.filter",
-            return_value=[key],
+            return_value=keys,
         ),
     ):
         return _build_payload(ORG_ID, config)

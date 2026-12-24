@@ -1,7 +1,11 @@
 import React, { useEffect, useState } from "react";
 import PropTypes from "prop-types";
 import { Alert, Button, Stack, Typography } from "@mui/material";
-import { GatewayDetailDrawer, GatewayStatusChip } from "../../components/frame";
+import {
+  DetailRow,
+  GatewayDetailDrawer,
+  GatewayStatusChip,
+} from "../../components/frame";
 import GatewayAdminOnly from "../../components/GatewayAdminOnly";
 import ConfirmDialog from "../../components/ConfirmDialog";
 import CopyReferenceButton from "../../components/CopyReferenceButton";
@@ -14,7 +18,6 @@ import {
   storedToolSettings,
   NEVER_TRIGGERS_WARNING,
 } from "../catalog/storedCheckSummary";
-import { GUARDRAILS_OFF_BANNER } from "../../utils/guardrailPipeline";
 import { thresholdText } from "./rule-columns";
 import { actionName } from "../catalog/actions";
 
@@ -72,25 +75,24 @@ export default function StoredRuleDrawer({
         open={open && !pending}
         onClose={busy ? () => {} : onClose}
         title={label}
-        subtitle="Read-only saved check"
+        subtitle="Saved check, settings read-only"
         width={480}
       >
         <Stack spacing={2} data-stored-only-check={row?.id}>
           <Typography color="text.secondary">
             {STORED_ONLY_OVERVIEW_HELP}
           </Typography>
-          {!enforced && (
-            <Alert severity="warning">{GUARDRAILS_OFF_BANNER}</Alert>
-          )}
           <GatewayStatusChip
-            label={!enforced ? "Not enforced" : row?.enabled ? "On" : "Off"}
+            label={row?.enabled ? "On" : "Off"}
             tone={enforced && row?.enabled ? "healthy" : "neutral"}
             showIcon={false}
           />
-          <Typography>Action: {actionName(row?.action)}</Typography>
-          <Typography>
-            Threshold: {thresholdText(row?.threshold ?? 0)}
-          </Typography>
+          <div>
+            <DetailRow label="Action">{actionName(row?.action)}</DetailRow>
+            <DetailRow label="Threshold">
+              {thresholdText(row?.threshold ?? 0)}
+            </DetailRow>
+          </div>
           {details.map((text) => (
             <Typography
               key={text}
@@ -124,7 +126,7 @@ export default function StoredRuleDrawer({
             <GatewayAdminOnly allowed={canEdit}>
               <Button
                 variant="outlined"
-                color="error"
+                color="inherit"
                 disabled={!canEdit || busy}
                 onClick={() => canEdit && setPending("remove")}
               >
@@ -132,9 +134,6 @@ export default function StoredRuleDrawer({
               </Button>
             </GatewayAdminOnly>
             {row?.ruleName && <CopyReferenceButton value={row.ruleName} />}
-            <Button disabled={busy} onClick={onClose}>
-              Close
-            </Button>
           </Stack>
         </Stack>
       </GatewayDetailDrawer>
@@ -147,6 +146,7 @@ export default function StoredRuleDrawer({
             : "Requests through this gateway will no longer run this check."
         }
         confirmLabel={pending === "off" ? "Turn off check" : "Remove check"}
+        confirmColor="error"
         showClose
         isLoading={busy}
         onClose={() => !busy && setPending(null)}

@@ -7,6 +7,7 @@ import {
 } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import axios, { endpoints, readQuery } from "src/utils/axios";
+import { apiPath } from "src/api/contracts/api-surface";
 import { getFilterValueReadState } from "src/utils/queryReadState";
 import { accumulateUniqueListContinuations } from "src/sections/projects/LLMTracing/listCursorPagination";
 import { truncateUtf8String } from "src/api/contracts/filter-contract";
@@ -462,6 +463,24 @@ export function useDeleteDashboard() {
     mutationFn: (id) => axios.delete(endpoints.dashboard.delete(id)),
     onSuccess: (_, id) => {
       queryClient.removeQueries({ queryKey: DASHBOARD_KEYS.detail(id) });
+      queryClient.invalidateQueries({ queryKey: DASHBOARD_KEYS.list() });
+    },
+  });
+}
+
+export function useExportDashboard() {
+  return useMutation({
+    mutationFn: (id) =>
+      axios.get(apiPath("/tracer/dashboard/{id}/export/", { id })),
+  });
+}
+
+export function useImportDashboard() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (payload) =>
+      axios.post(apiPath("/tracer/dashboard/import/"), payload),
+    onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: DASHBOARD_KEYS.list() });
     },
   });
@@ -1002,6 +1021,20 @@ export function buildFilterValueRetryScope({
   });
 }
 
+const DASHBOARD_FILTER_VALUE_SOURCES = new Set([
+  "traces",
+  "spans",
+  "sessions",
+  "users",
+  "voice_calls",
+  "prompts",
+  "datasets",
+  "dataset_column",
+  "simulation",
+  "both",
+  "all",
+]);
+
 export function useDashboardFilterValues({
   propertyId,
   metricName,
@@ -1179,7 +1212,10 @@ export function useDashboardFilterValues({
         ? undefined
         : nextCursor;
     },
-    enabled: enabled && Boolean(metricName),
+    enabled:
+      enabled &&
+      Boolean(metricName) &&
+      DASHBOARD_FILTER_VALUE_SOURCES.has(source),
     retry: false,
     staleTime: FILTER_VALUE_STALE_TIME_MS,
     gcTime: FILTER_VALUE_CACHE_TIME_MS,

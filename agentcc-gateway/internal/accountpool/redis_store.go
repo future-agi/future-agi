@@ -62,6 +62,37 @@ type RefreshCoordinator interface {
 	ListWorkspaces(ctx context.Context) ([]string, error)
 }
 
+// updatePendingIfExistsLua updates an existing pending OAuth state in place
+// while preserving its TTL, refusing to resurrect deleted or consumed keys.
+//
+// KEYS[1]: pending key
+// ARGV[1]: serialized JSON StoredPendingOAuth
+var updatePendingIfExistsLua = redis.NewScript(`
+if redis.call("EXISTS", KEYS[1]) == 0 then
+  return 0
+end
+redis.call("SET", KEYS[1], ARGV[1], "KEEPTTL")
+return 1
+`)
+
+// peekPendingLua verifies ownership of a pending OAuth state key without
+// deleting it so RFC 8628 device-code polling can share state across replicas.
+var peekPendingLua = redis.NewScript(`
+local raw = redis.call('GET', KEYS[1])
+if not raw then
+  redis.call('ZREM', KEYS[2], ARGV[3])
+  return {'missing', ''}
+end
+local obj = cjson.decode(raw)
+if obj['workspace_id'] ~= ARGV[1] then
+  return {'forbidden', ''}
+end
+if obj['owner_user_id'] ~= nil and obj['owner_user_id'] ~= '' and obj['owner_user_id'] ~= ARGV[2] then
+  return {'forbidden', ''}
+end
+return {'ok', raw}
+`)
+
 // consumePendingLua atomically verifies ownership of a pending OAuth state key
 // before deleting it single-use so start-on-Pod-A / exchange-on-Pod-B succeeds
 // across replicas while cross-user hijack attempts fail closed without deleting
@@ -1193,6 +1224,69 @@ func (s *RedisStore) PutPending(entry StoredPendingOAuth) error {
 		return fmt.Errorf("storing pending oauth state in redis: %w", err)
 	}
 	return nil
+}
+
+// UpdatePendingIfExists atomically updates an existing pending OAuth state in
+// Redis while preserving its TTL. Returns (false, nil) if the key no longer
+// exists so deleted or consumed states are never resurrected.
+func (s *RedisStore) UpdatePendingIfExists(entry StoredPendingOAuth) (bool, error) {
+	if entry.State == "" {
+		return false, ErrInvalidInput
+	}
+	raw, err := json.Marshal(entry)
+	if err != nil {
+		return false, fmt.Errorf("encoding pending oauth state: %w", err)
+	}
+	ctx, cancel := s.ctx()
+	defer cancel()
+	res, err := updatePendingIfExistsLua.Run(
+		ctx,
+		s.rdb,
+		[]string{s.pendingKey(entry.State)},
+		string(raw),
+	).Int64()
+	if err != nil {
+		return false, fmt.Errorf("updating pending oauth state in redis: %w", err)
+	}
+	return res == 1, nil
+}
+
+// PeekPendingOwned verifies workspace & owner ownership and returns the pending
+// OAuth state from Redis without deleting it (used for RFC 8628 device-code polling).
+func (s *RedisStore) PeekPendingOwned(state, workspaceID, ownerUserID string, _ time.Time) (StoredPendingOAuth, bool, error) {
+	if state == "" {
+		return StoredPendingOAuth{}, false, nil
+	}
+	ctx, cancel := s.ctx()
+	defer cancel()
+	res, err := peekPendingLua.Run(
+		ctx,
+		s.rdb,
+		[]string{s.pendingKey(state), s.pendingIndexKey()},
+		workspaceID,
+		ownerUserID,
+		state,
+	).StringSlice()
+	if err != nil {
+		return StoredPendingOAuth{}, false, fmt.Errorf("reading pending oauth state in redis: %w", err)
+	}
+	if len(res) < 2 {
+		return StoredPendingOAuth{}, false, nil
+	}
+	switch res[0] {
+	case "missing":
+		return StoredPendingOAuth{}, false, nil
+	case "forbidden":
+		return StoredPendingOAuth{}, false, ErrForbidden
+	case "ok":
+		var entry StoredPendingOAuth
+		if err := json.Unmarshal([]byte(res[1]), &entry); err != nil {
+			return StoredPendingOAuth{}, false, ErrInvalidOAuthState
+		}
+		return entry, true, nil
+	default:
+		return StoredPendingOAuth{}, false, nil
+	}
 }
 
 // ConsumePendingOwned atomically verifies workspace & owner ownership, deletes

@@ -410,6 +410,133 @@ def test_e12_a_unit_with_no_text_is_not_found(
 
 
 @pytest.mark.django_db
+def test_e12_a_reading_whose_text_is_gone_shows_what_it_recorded(
+    topics_on, auth_client, observe_project, monkeypatch
+):
+    live(observe_project)
+    fact = _reading(observe_project, SID)
+    fact.lens_readings = {
+        "want": {"answer": "Wanted to know where a refund is", "label": "Refunds"},
+        "did": {"answer": "it said the refund was done", "label": "Said done"},
+    }
+    fact.quotes = [{"quote": "Where is my refund?", "turn": 1}, {"turn": 2}]
+    fact.save(update_fields=["lens_readings", "quotes"])
+    _loaded(monkeypatch, {})
+
+    response = read(auth_client, observe_project, SID)
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    result = response.json()["result"]
+    assert result["text_missing"] is True
+    assert result["turns"] == [] and result["timeline"] == []
+    assert result["summary"] == "Asked where a refund is"
+    assert result["outcome"] == "unresolved"
+    assert result["chips"][0]["value"] == "v2.4"
+    assert result["reading"] == {
+        "asked": "Wanted to know where a refund is",
+        "did": "it said the refund was done",
+        "quotes": ["Where is my refund?"],
+    }
+
+
+@pytest.mark.django_db
+def test_e12_a_readable_conversation_has_no_reading(
+    topics_on, auth_client, observe_project, monkeypatch
+):
+    live(observe_project)
+    _reading(observe_project, SID)
+    _loaded(monkeypatch, {SID: SESSION_TEXT})
+
+    result = read(auth_client, observe_project, SID).json()["result"]
+
+    assert result["text_missing"] is False
+    assert result["reading"] is None
+
+
+def test_load_turns_keeps_a_unit_whose_full_content_cannot_be_read(monkeypatch):
+    from ee.agenthub.insights import units
+    from ee.agenthub.insights.units import UnitText
+
+    gone, empty, readable = SID, SID[:-1] + "2", SID[:-1] + "3"
+
+    def load_sessions(project_id, session_ids, **kwargs):
+        return {
+            # A deduplicated root whose items are lost: no text at all.
+            gone: UnitText(unit_id=gone, content_unavailable=True),
+            empty: UnitText(unit_id=empty, content="  "),
+            readable: UnitText(
+                unit_id=readable,
+                content=SESSION_TEXT,
+                metrics={"source_trace_ids": ["t-1"]},
+            ),
+        }
+
+    monkeypatch.setattr(units, "load_sessions", load_sessions)
+
+    loaded = transcript.load_turns("p1", "sessions", [gone, empty, readable])
+
+    assert loaded[gone] == {
+        "content": "",
+        "trace_ids": [],
+        "time": None,
+        "content_unavailable": True,
+    }
+    # A unit with no readable text at all is still left out.
+    assert empty not in loaded
+    assert loaded[readable]["content"] == SESSION_TEXT
+    assert loaded[readable]["trace_ids"] == ["t-1"]
+    assert loaded[readable]["content_unavailable"] is False
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("with_reading", [True, False])
+def test_e12_a_unit_whose_full_content_cannot_be_read_says_so(
+    topics_on, auth_client, observe_project, monkeypatch, with_reading
+):
+    live(observe_project)
+    if with_reading:
+        fact = _reading(observe_project, SID)
+        fact.quotes = [{"quote": "Where is my refund?", "turn": 1}]
+        fact.save(update_fields=["quotes"])
+
+    marked = {"content": "", "trace_ids": [], "time": None, "content_unavailable": True}
+
+    def load_turns(project_id, unit, unit_ids):
+        return {SID: marked}
+
+    monkeypatch.setattr(transcript, "load_turns", load_turns)
+
+    response = read(auth_client, observe_project, SID)
+
+    # Stored but unreadable is not "no longer available": never a 404.
+    assert response.status_code == status.HTTP_200_OK, response.content
+    result = response.json()["result"]
+    assert result["content_unavailable"] is True
+    assert result["text_missing"] is True
+    assert result["turns"] == [] and result["timeline"] == []
+    if with_reading:
+        assert result["outcome"] == "unresolved"
+        assert result["reading"]["quotes"] == ["Where is my refund?"]
+    else:
+        assert result["outcome"] == "unclear"
+        assert result["reading"] is None
+        assert result["summary"] == ""
+
+
+@pytest.mark.django_db
+def test_e12_a_readable_conversation_is_not_marked_unavailable(
+    topics_on, auth_client, observe_project, monkeypatch
+):
+    live(observe_project)
+    _loaded(monkeypatch, {SID: SESSION_TEXT})
+
+    result = read(auth_client, observe_project, SID).json()["result"]
+
+    assert result["content_unavailable"] is False
+    assert result["text_missing"] is False
+
+
+@pytest.mark.django_db
 def test_e12_a_failed_read_is_a_retryable_error(
     topics_on, auth_client, observe_project, monkeypatch
 ):

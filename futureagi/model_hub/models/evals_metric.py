@@ -511,20 +511,32 @@ def tombstone_feedback_vectors(feedback_id):
     Best-effort — a CH outage must not block the Postgres delete.
     """
     try:
-        from agentic_eval.core.database.ch_vector import ClickHouseVectorDB
-
-        db_client = ClickHouseVectorDB()
-        try:
-            db_client.mark_deleted_by_metadata(
-                "feedbacks",
-                {"feedback_id": str(feedback_id)},
-            )
-        finally:
-            db_client.close()
+        revoke_feedback_vectors([feedback_id])
     except Exception:
         logger.exception(
             "feedback_vector_tombstone_failed", feedback_id=str(feedback_id)
         )
+
+
+def revoke_feedback_vectors(feedback_ids):
+    """Tombstone the vectors of these Feedback records over one connection."""
+    from clickhouse_driver.errors import ErrorCodes, ServerException
+
+    from agentic_eval.core.database.ch_vector import ClickHouseVectorDB
+
+    db_client = ClickHouseVectorDB()
+    try:
+        for feedback_id in feedback_ids:
+            db_client.mark_deleted_by_metadata(
+                "feedbacks",
+                {"feedback_id": str(feedback_id)},
+            )
+    except ServerException as exc:
+        # The first stored vector creates the table: without it there are none.
+        if exc.code != ErrorCodes.UNKNOWN_TABLE:
+            raise
+    finally:
+        db_client.close()
 
 
 class EvalSettings(ModelBaseModel):
@@ -719,24 +731,30 @@ class EvalTemplateVersionManager(models.Manager):
 
             return version
 
-    def get_default(self, eval_template):
+    def visible_to(self, eval_template, organization):
+        """Live versions of the template that are shared or owned by organization."""
+        return self.filter(eval_template=eval_template, deleted=False).filter(
+            Q(organization__isnull=True) | Q(organization=organization)
+        )
+
+    def get_default(self, eval_template, *, organization=_UNSET):
         """Get the default (active) version for a template.
 
         Falls back to the highest version_number when no version is flagged
         default (or the flagged one is deleted). version_number
         auto-increments on save, so the highest number is always the
         most-recently created version; ordering by it hits the existing
-        (eval_template, version_number) integer index.
+        (eval_template, version_number) integer index. When organization is
+        passed, only versions visible to it count.
         """
-        version = self.filter(
-            eval_template=eval_template, is_default=True, deleted=False
-        ).first()
+        versions = (
+            self.filter(eval_template=eval_template, deleted=False)
+            if organization is self._UNSET
+            else self.visible_to(eval_template, organization)
+        )
+        version = versions.filter(is_default=True).first()
         if version is None:
-            version = (
-                self.filter(eval_template=eval_template, deleted=False)
-                .order_by("-version_number")
-                .first()
-            )
+            version = versions.order_by("-version_number").first()
         return version
 
     def current_test_mapping(self, eval_template):

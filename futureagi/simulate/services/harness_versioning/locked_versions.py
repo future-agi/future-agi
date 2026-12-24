@@ -653,6 +653,21 @@ def locked_version_splits(locked_version_id: UUID) -> LockedVersionSplits:
     return _splits(HarnessLockedVersion.no_workspace_objects.get(id=locked_version_id))
 
 
+def pair_locked_version_id(
+    environment_version_id: UUID, suite_version_id: UUID
+) -> UUID | None:
+    """The pair's live locked version ID, or None when the pair isn't locked."""
+    return (
+        HarnessLockedVersion.no_workspace_objects.filter(
+            environment_version_id=environment_version_id,
+            suite_version_id=suite_version_id,
+            unlocked_at__isnull=True,
+        )
+        .values_list("id", flat=True)
+        .first()
+    )
+
+
 def pair_locked_version(
     environment_version_id: UUID, suite_version_id: UUID
 ) -> LockedVersionSplits | None:
@@ -1133,8 +1148,10 @@ class ReadyReleaseRef(TypedDict):
     test: int | None
 
 
-def _ready_names(release_ids: Collection[UUID]) -> dict[UUID, str]:
+def ready_names(release_ids: Collection[UUID]) -> dict[UUID, str]:
     """Each ready release's name: its catalogue title, else its suite's name."""
+    if not release_ids:
+        return {}
     rows = HarnessSuiteRelease._base_manager.filter(id__in=release_ids).values_list(
         "id", "name", "environment__manifest"
     )
@@ -1201,6 +1218,24 @@ def locked_version_items(job: HostedHarnessJob) -> list[LockedVersionItem]:
     rows = _with_pair_numbers(
         HarnessLockedVersion.no_workspace_objects.filter(environment=job)
         .select_related("locked_by", "unlocked_by")
+        .only(
+            "id",
+            "label",
+            "environment_version_id",
+            "suite_version_id",
+            "locked_at",
+            "locked_by_id",
+            "locked_by__id",
+            "locked_by__name",
+            "unlocked_at",
+            "unlocked_by_id",
+            "unlocked_by__id",
+            "unlocked_by__name",
+            "train_count",
+            "test_count",
+            "ready_release_id",
+            "comparable_with_ready",
+        )
         .order_by("-locked_at")
     )
     locked_versions: list[WithAnnotations[HarnessLockedVersion, _PairNumbers]] = sorted(
@@ -1211,7 +1246,7 @@ def locked_version_items(job: HostedHarnessJob) -> list[LockedVersionItem]:
         key=lambda locked_version: locked_version.locked_at,
         reverse=True,
     )
-    names = _ready_names(
+    names = ready_names(
         {one.ready_release_id for one in locked_versions if one.ready_release_id}
     )
     return [
@@ -1289,7 +1324,7 @@ def lock_preview(job: HostedHarnessJob) -> LockPreview:
     line = ready_line(job) if pair is not None else None
     if line is not None:
         preview["ready_release"] = _ready_ref(
-            line.release.id, _ready_names([line.release.id])
+            line.release.id, ready_names([line.release.id])
         )
         preview["test_target"] = sum(
             split == TaskSplit.TEST for split in line.splits.values()
@@ -1308,7 +1343,7 @@ def lock_preview(job: HostedHarnessJob) -> LockPreview:
     preview["test_target"] = plan.test_target
     if line is not None:
         preview["ready_release"] = _ready_ref(
-            line.release.id, _ready_names([line.release.id])
+            line.release.id, ready_names([line.release.id])
         )
         preview["comparable_with_ready"] = line.comparable
     return preview

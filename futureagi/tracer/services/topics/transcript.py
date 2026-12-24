@@ -59,6 +59,9 @@ _RETURNED = re.compile(r"^\s*-> ?(.*)$")
 _OMITTED = re.compile(r"^\[… (\d+) (?:turns|steps) omitted …\]$")
 _EARLIER = re.compile(r"^\[(\d+) earlier sessions not shown\]$")
 _ERROR = re.compile(r"(?:^|\s)-> ?ERROR(?:\s|$)")
+# The words a tool reply says the step did not happen with, as the topic
+# page reads them (topicPageModel.brokeReason).
+_TOOL_SAID_NO = re.compile(r"error|pending|declined|timeout|undefined|failed", re.I)
 
 # Chip order: the system dimensions people split by first, then the rest by
 # key. user_id is shown elsewhere, never as a chip.
@@ -292,10 +295,31 @@ def ask_and_reply(turns: list[dict]) -> tuple[str, str, int | None]:
     return ask, (agents[-1]["text"] if agents else ""), None
 
 
+def tool_failed(turns: list[dict]) -> bool:
+    """Whether a tool reply in the conversation says the step did not
+    happen (an error, or a pending, declined or failed result). An example
+    card then gives the reason the transcript gives for where it broke."""
+    return any(
+        m["role"] == "tool"
+        and (
+            (m.get("tool") or {}).get("status") == "error"
+            or _TOOL_SAID_NO.search(m.get("text") or "") is not None
+        )
+        for m in turns
+    )
+
+
 def load_turns(project_id, unit: str, unit_ids) -> dict[str, dict]:
-    """Each readable unit's text: ``{unit_id: {content, trace_ids, time}}``,
-    keyed by the canonical unit id. ``{}`` when this edition has no unit
-    loaders. A failed read raises; callers decide what to show."""
+    """Each readable unit's text: ``{unit_id: {content, trace_ids, time,
+    content_unavailable}}``, keyed by the canonical unit id. ``{}`` when this
+    edition has no unit loaders. A failed read raises; callers decide what
+    to show.
+
+    A unit whose stored text exists but whose full content could not be
+    read (lost or corrupt trajectory items, the kill switch) is kept, with
+    no content and ``content_unavailable`` set, so a caller can say its text
+    can't be shown rather than that it is gone; it never carries a preview.
+    A unit with no readable text at all is left out."""
     ids = [str(unit_id) for unit_id in unit_ids or [] if unit_id]
     if not ids:
         return {}
@@ -307,14 +331,16 @@ def load_turns(project_id, unit: str, unit_ids) -> dict[str, dict]:
     loaded = loader(str(project_id), ids) or {}
     out: dict[str, dict] = {}
     for unit_id, text in loaded.items():
-        content = getattr(text, "content", "") or ""
-        if not content.strip():
+        unavailable = bool(getattr(text, "content_unavailable", False))
+        content = "" if unavailable else getattr(text, "content", "") or ""
+        if not (unavailable or content.strip()):
             continue
         metrics = getattr(text, "metrics", None) or {}
         out[canonical_unit_id(unit, unit_id)] = {
             "content": content,
             "trace_ids": [str(t) for t in metrics.get("source_trace_ids") or [] if t],
             "time": getattr(text, "time", None),
+            "content_unavailable": unavailable,
         }
     return out
 

@@ -15,19 +15,78 @@ export function fCurrency(number) {
   });
 }
 
-export function fUsage(value, unit) {
-  const suffix = unit ? ` ${unit}` : "";
-  if (value == null || value === 0) return `0${suffix}`;
-  if (value >= 1e9) return `${(value / 1e9).toFixed(1)}B${suffix}`;
-  if (value >= 1e6) return `${(value / 1e6).toFixed(1)}M${suffix}`;
-  if (value >= 1e3) return `${(value / 1e3).toFixed(1)}K${suffix}`;
-  if (Number.isInteger(value)) return `${value.toLocaleString()}${suffix}`;
-  if (value < 1) {
-    const order = Math.floor(Math.log10(Math.abs(value)));
-    const decimals = Math.min(6, Math.max(2, -order + 1));
-    return `${Number(value.toFixed(decimals))}${suffix}`;
+const USAGE_UNIT_LABELS = {
+  "vcpu-hour": ["vCPU-hr", "vCPU-hr"],
+  "vcpu-hours": ["vCPU-hr", "vCPU-hr"],
+  "vcpu_hours": ["vCPU-hr", "vCPU-hr"],
+  "vcpu-hr": ["vCPU-hr", "vCPU-hr"],
+  "gib-hour": ["GiB-hr", "GiB-hr"],
+  "gib-hours": ["GiB-hr", "GiB-hr"],
+  "gib_hours": ["GiB-hr", "GiB-hr"],
+  "gib-hr": ["GiB-hr", "GiB-hr"],
+  "gb-month": ["GB-month", "GB-months"],
+  "gb-months": ["GB-month", "GB-months"],
+  "gb_month": ["GB-month", "GB-months"],
+  "gb_months": ["GB-month", "GB-months"],
+  gb: ["GB", "GB"],
+  mb: ["MB", "MB"],
+  kb: ["KB", "KB"],
+  usd: ["USD", "USD"],
+  call: ["call", "calls"],
+  calls: ["call", "calls"],
+  run: ["run", "runs"],
+  runs: ["run", "runs"],
+  event: ["event", "events"],
+  events: ["event", "events"],
+  request: ["request", "requests"],
+  requests: ["request", "requests"],
+  hit: ["hit", "hits"],
+  hits: ["hit", "hits"],
+  token: ["token", "tokens"],
+  tokens: ["token", "tokens"],
+  minute: ["minute", "minutes"],
+  minutes: ["minute", "minutes"],
+  check: ["check", "checks"],
+  checks: ["check", "checks"],
+  trace: ["trace", "traces"],
+  traces: ["trace", "traces"],
+  credit: ["credit", "credits"],
+  credits: ["credit", "credits"],
+  unit: ["unit", "units"],
+  units: ["unit", "units"],
+};
+
+export function formatUsageUnit(unit, count = 0) {
+  if (!unit) return "";
+  const trimmed = String(unit).trim();
+  const normalized = trimmed.toLowerCase();
+  const entry = USAGE_UNIT_LABELS[normalized];
+  const isSingular = Math.abs(Number(count)) === 1;
+  if (entry) {
+    return isSingular ? entry[0] : entry[1];
   }
-  return `${value.toFixed(1)}${suffix}`;
+  return trimmed;
+}
+
+export function fUsage(value, unit) {
+  const numericValue = Number(value);
+  if (value == null || !Number.isFinite(numericValue) || numericValue === 0) {
+    const zeroUnit = formatUsageUnit(unit, 0);
+    return zeroUnit ? `0 ${zeroUnit}` : "0";
+  }
+  const label = formatUsageUnit(unit, numericValue);
+  const suffix = label ? ` ${label}` : "";
+  if (numericValue >= 1e9) return `${(numericValue / 1e9).toFixed(1)}B${suffix}`;
+  if (numericValue >= 1e6) return `${(numericValue / 1e6).toFixed(1)}M${suffix}`;
+  if (numericValue >= 1e3) return `${(numericValue / 1e3).toFixed(1)}K${suffix}`;
+  if (Number.isInteger(numericValue))
+    return `${numericValue.toLocaleString()}${suffix}`;
+  if (Math.abs(numericValue) < 1) {
+    const order = Math.floor(Math.log10(Math.abs(numericValue)));
+    const decimals = Math.min(6, Math.max(2, -order + 1));
+    return `${Number(numericValue.toFixed(decimals))}${suffix}`;
+  }
+  return `${numericValue.toFixed(1)}${suffix}`;
 }
 
 export function fPercent(number) {

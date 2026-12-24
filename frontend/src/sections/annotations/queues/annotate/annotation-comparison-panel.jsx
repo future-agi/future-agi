@@ -96,10 +96,30 @@ const CHIP_TRUNCATE_SX = {
   },
 };
 
+function normalizeForComparison(value) {
+  if (value === null || value === undefined || typeof value !== "object") {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.map(normalizeForComparison).sort((a, b) => {
+      const sa = JSON.stringify(a);
+      const sb = JSON.stringify(b);
+      if (sa < sb) return -1;
+      if (sa > sb) return 1;
+      return 0;
+    });
+  }
+  const sorted = {};
+  for (const key of Object.keys(value).sort()) {
+    sorted[key] = normalizeForComparison(value[key]);
+  }
+  return sorted;
+}
+
 function stableStringify(value) {
   if (value === null || value === undefined) return "";
   if (typeof value !== "object") return String(value);
-  return JSON.stringify(value, Object.keys(value).sort());
+  return JSON.stringify(normalizeForComparison(value));
 }
 
 function formatAnnotationValue(value, labelType, labelSettings) {

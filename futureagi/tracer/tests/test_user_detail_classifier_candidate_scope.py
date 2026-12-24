@@ -37,6 +37,9 @@ import pytest
 
 from tracer.services.clickhouse.query_builders.filters import ClickHouseFilterBuilder
 from tracer.services.clickhouse.query_builders.trace_list import TraceListQueryBuilder
+from tracer.services.clickhouse.v2.query_builders.filters import (
+    ClickHouseFilterBuilderV2,
+)
 from tracer.services.clickhouse.v2.query_builders.trace_list import (
     TraceListQueryBuilderV2,
 )
@@ -231,18 +234,95 @@ def test_candidate_filter_unwraps_only_the_spans_trace_id():
     assert unscoped._candidate_filter("trace_id") == ""
 
 
-def test_span_mode_candidate_scoping_is_unchanged():
+SPAN_CANDIDATE_TRACES = (
+    "(SELECT trace_id FROM spans WHERE project_id = %(project_id)s "
+    "AND is_deleted = 0 AND id IN %(candidate_span_ids)s GROUP BY trace_id)"
+)
+
+
+def _span_mode_compiler(builder_cls=ClickHouseFilterBuilder, **kwargs):
+    return builder_cls(
+        table="spans",
+        query_mode=builder_cls.QUERY_MODE_SPAN,
+        project_id=PROJECT_ID,
+        candidate_ids_param="candidate_span_ids",
+        **kwargs,
+    )
+
+
+def test_span_mode_candidate_trace_filter_binds_trace_id_and_id_bare():
+    compiler = _span_mode_compiler()
+
+    # Span candidates resolve to their traces through a spans subquery keyed
+    # on the span id. Both String columns are compared bare, so ``idx_id``,
+    # ``idx_trace_id`` and the sorting key can prune the read.
+    assert compiler._candidate_trace_filter() == (
+        f" AND trace_id IN {SPAN_CANDIDATE_TRACES}"
+    )
+    assert "toString(" not in compiler._candidate_trace_filter()
+
+
+@pytest.mark.parametrize("column", ["id", "entity_id"])
+def test_span_mode_candidate_trace_filter_keeps_the_cast_off_trace_id(column):
+    compiler = _span_mode_compiler()
+
+    # The trace-tags ``id`` and the saved-tags ``entity_id`` are not the
+    # spans table's ``trace_id``; the outer side and the selected value keep
+    # the cast. The span-id bound inside is the spans table's own ``id``.
+    assert compiler._candidate_trace_filter(column) == (
+        f" AND toString({column}) IN (SELECT toString(trace_id) FROM spans "
+        "WHERE project_id = %(project_id)s AND is_deleted = 0 "
+        "AND id IN %(candidate_span_ids)s GROUP BY trace_id)"
+    )
+
+
+def test_span_mode_candidate_trace_filter_keeps_the_org_project_scope():
+    compiler = ClickHouseFilterBuilder(
+        table="spans",
+        query_mode=ClickHouseFilterBuilder.QUERY_MODE_SPAN,
+        project_ids=[PROJECT_ID],
+        candidate_ids_param="candidate_span_ids",
+    )
+
+    assert compiler._candidate_trace_filter() == (
+        " AND trace_id IN (SELECT trace_id FROM spans "
+        "WHERE project_id IN %(project_ids)s AND is_deleted = 0 "
+        "AND id IN %(candidate_span_ids)s GROUP BY trace_id)"
+    )
+
+
+def test_span_mode_candidate_trace_filter_needs_a_candidate_param():
     compiler = ClickHouseFilterBuilder(
         table="spans",
         query_mode=ClickHouseFilterBuilder.QUERY_MODE_SPAN,
         project_id=PROJECT_ID,
-        candidate_ids_param="candidate_span_ids",
+        resolved_candidate_spans_table="resolved_annotation_candidates",
     )
 
-    # Span candidates resolve to their traces through a subquery keyed on the
-    # span id; that shape is another surface's and is not touched here.
-    fragment = compiler._candidate_trace_filter()
-    assert fragment.startswith(
-        " AND toString(trace_id) IN (SELECT toString(trace_id) FROM spans"
+    assert compiler._candidate_trace_filter() == ""
+    assert compiler._candidate_trace_filter("id") == ""
+
+
+def test_annotation_candidate_residual_compiler_shares_the_bare_form():
+    # The configuration SpanListQueryBuilder gives the residual compiler of
+    # its ``WITH resolved_annotation_candidates`` statement, on CH25.
+    compiler = _span_mode_compiler(
+        ClickHouseFilterBuilderV2,
+        resolved_candidate_spans_table="resolved_annotation_candidates",
     )
-    assert "toString(id) IN %(candidate_span_ids)s" in fragment
+
+    assert compiler._candidate_trace_filter() == (
+        f" AND trace_id IN {SPAN_CANDIDATE_TRACES}"
+    )
+
+
+def test_span_mode_trace_tags_leaf_binds_the_span_id_bare():
+    compiler = _span_mode_compiler()
+    flat = _flat(compiler._native_trace_tags_latest_sql())
+
+    assert (
+        "toString(id) IN (SELECT toString(trace_id) FROM spans "
+        "WHERE project_id = %(project_id)s AND is_deleted = 0 "
+        "AND id IN %(candidate_span_ids)s GROUP BY trace_id)"
+    ) in flat
+    assert "toString(id) IN %(candidate_span_ids)s" not in flat

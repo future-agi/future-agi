@@ -95,6 +95,8 @@ func KeyAuthScoped(keyStore *auth.KeyStore, enabled bool, ipACL *ipacl.Plugin, s
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// The inspection dispatch and the pipeline check the same key again.
+			r = r.WithContext(auth.WithRequestRevocation(r.Context()))
 			// A service principal is created only by the dedicated listener gate.
 			// Keep the same global and org address checks as ordinary keys.
 			if IsInternalService(r.Context()) {
@@ -299,7 +301,7 @@ func refuseScope(w http.ResponseWriter, r *http.Request, scopes KeyScopes, keyID
 	scopes.Refusals.Report(keyscope.Refusal{KeyID: keyID, Code: keyscope.CodeScopeDenied,
 		Method: r.Method, Path: httppath.Canonical(r.URL.Path)})
 	apiErr := keyscope.ErrScopeDenied(sc, r.Method, httppath.Canonical(r.URL.Path))
-	models.WriteError(w, apiErr)
+	writeKeyError(w, r, apiErr)
 	notifyGateRefusal(w, r, apiErr)
 }
 
@@ -482,7 +484,24 @@ func AuthenticateRequestAPIKey(keyStore *auth.KeyStore, r *http.Request) (*auth.
 	return nil, "", storeErr
 }
 
-// AuthorizationAPIKey parses the schemes accepted by KeyAuth.
+// CanonicalBearerScheme rewrites an Authorization header whose scheme is
+// "Bearer" in another letter case to the exact "Bearer ". Scheme names are
+// case-insensitive (RFC 7235), but the gate, the handlers, the auth plugin and
+// LicenseAuth each read a key from "Bearer " exactly. It runs once in front of
+// all of them, so they always agree on whether a request carries a key.
+func CanonicalBearerScheme(next http.Handler) http.Handler {
+	const scheme = "Bearer "
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if v := r.Header.Get("Authorization"); len(v) > len(scheme) && !strings.HasPrefix(v, scheme) &&
+			strings.EqualFold(v[:len(scheme)], scheme) {
+			r.Header["Authorization"][0] = scheme + v[len(scheme):]
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// AuthorizationAPIKey parses the "Bearer" and "Token" schemes in any letter
+// case. KeyAuth itself reads the key with RequestAPIKey.
 func AuthorizationAPIKey(header string) (string, bool) {
 	for _, scheme := range []string{"Bearer ", "Token "} {
 		if len(header) >= len(scheme) && strings.EqualFold(header[:len(scheme)], scheme) {

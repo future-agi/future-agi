@@ -30,6 +30,11 @@ import {
   useUpdateGuardrailPolicy,
   useDeleteGuardrailPolicy,
 } from "./hooks/useGuardrailPolicies";
+import {
+  GUARDRAILS_OFF_REASON,
+  NOT_ENFORCED_STATUS,
+} from "../utils/guardrailPipeline";
+import { useGuardrailsOff } from "./hooks/useGuardrailsOff";
 import PolicyDialog from "./PolicyDialog";
 import { DORMANT_POLICY_LABEL, isDormantPolicy } from "./policyStatus";
 
@@ -40,6 +45,7 @@ export default function PoliciesTab({ gatewayId }) {
     isError,
     refetch,
   } = useGuardrailPolicies();
+  const guardrailsOff = useGuardrailsOff(gatewayId);
   const update = useUpdateGuardrailPolicy();
   const remove = useDeleteGuardrailPolicy();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -61,10 +67,12 @@ export default function PoliciesTab({ gatewayId }) {
   useEffect(() => {
     const id = searchParams.get("policy");
     if (id && !isLoading && policies.length) {
-      const selected = visible.find((policy) => String(policy.id) === id);
+      const selected = policies.find(
+        (policy) => String(policy.id) === id && !policy.name?.startsWith("__"),
+      );
       if (selected) setEditing(selected);
     }
-  }, [searchParams, isLoading, policies, visible]);
+  }, [searchParams, isLoading, policies]);
 
   const close = () => {
     setEditing(null);
@@ -82,7 +90,11 @@ export default function PoliciesTab({ gatewayId }) {
         is_active: !policy.is_active,
       });
       enqueueSnackbar(
-        policy.is_active ? "Policy deactivated" : "Policy activated",
+        policy.is_active
+          ? "Policy deactivated"
+          : guardrailsOff
+            ? "Policy saved active (not enforced while guardrails are off)"
+            : "Policy activated",
         { variant: "success" },
       );
       if (result?.gateway_synced === false)
@@ -109,14 +121,8 @@ export default function PoliciesTab({ gatewayId }) {
 
   return (
     <Box>
-      <Stack
-        direction="row"
-        justifyContent="space-between"
-        alignItems="center"
-        sx={{ mb: 2 }}
-      >
-        <Typography variant="m3">Policies</Typography>
-        {visible.length > 0 && (
+      {visible.length > 0 && (
+        <Stack direction="row" justifyContent="flex-end" sx={{ mb: 2 }}>
           <Button
             variant="contained"
             color="primary"
@@ -126,8 +132,8 @@ export default function PoliciesTab({ gatewayId }) {
           >
             New policy
           </Button>
-        )}
-      </Stack>
+        </Stack>
+      )}
       {isError ? (
         <ErrorState title="Could not load policies" onRetry={refetch} />
       ) : isLoading ? (
@@ -137,7 +143,7 @@ export default function PoliciesTab({ gatewayId }) {
           variant="first-run"
           icon="solar:shield-check-linear"
           title="No policies yet"
-          description="Create a policy to monitor or enforce guardrails for chosen API keys. Org-wide checks are set on the Overview and Rules tabs."
+          description="Apply guardrails to chosen API keys. Org-wide checks are set on the Rules tab."
           action={
             <Button
               variant="contained"
@@ -156,7 +162,7 @@ export default function PoliciesTab({ gatewayId }) {
               <TableCell>Name</TableCell>
               <TableCell>Keys</TableCell>
               <TableCell>Mode</TableCell>
-              <TableCell>Active</TableCell>
+              <TableCell>{guardrailsOff ? "Status" : "Active"}</TableCell>
               <TableCell>Updated</TableCell>
               <TableCell align="right">Actions</TableCell>
             </TableRow>
@@ -174,39 +180,49 @@ export default function PoliciesTab({ gatewayId }) {
                 </TableCell>
                 <TableCell>{policy.applied_keys?.length || 0}</TableCell>
                 <TableCell>
-                  <Stack direction="row" alignItems="center" spacing={1}>
-                    <StatusBadge
-                      status={policy.mode}
-                      label={policy.mode === "monitor" ? "Monitor" : "Enforce"}
-                      role={policy.mode === "monitor" ? "info" : "warning"}
-                    />
-                    {policy.mode === "enforce" && (
-                      <Typography
-                        variant="caption"
-                        color="text.secondary"
-                        data-testid={`guardrail-policy-route-scope-${policy.id}`}
-                      >
-                        Not enforceable on pass-through routes
-                      </Typography>
-                    )}
-                  </Stack>
+                  <StatusBadge
+                    status={policy.mode}
+                    label={policy.mode === "monitor" ? "Monitor" : "Enforce"}
+                    role={policy.mode === "monitor" ? "info" : "warning"}
+                  />
                 </TableCell>
                 <TableCell>
                   <Stack direction="row" alignItems="center" spacing={1}>
                     <Switch
                       size="small"
-                      aria-label={`Active ${policy.name}`}
+                      inputProps={{
+                        "aria-label": guardrailsOff
+                          ? `Saved active ${policy.name}`
+                          : `Active ${policy.name}`,
+                      }}
                       checked={policy.is_active}
                       disabled={update.isPending}
                       onChange={() => toggle(policy)}
                     />
-                    {isDormantPolicy(policy) && (
-                      <StatusBadge
-                        status="not_running"
-                        label={DORMANT_POLICY_LABEL}
-                        role="neutral"
-                        data-testid={`guardrail-policy-dormant-${policy.id}`}
-                      />
+                    {guardrailsOff ? (
+                      policy.is_active && (
+                        <Box
+                          component="span"
+                          title={GUARDRAILS_OFF_REASON}
+                          sx={{ display: "inline-flex" }}
+                        >
+                          <StatusBadge
+                            status="not_enforced"
+                            label={NOT_ENFORCED_STATUS}
+                            role="neutral"
+                            data-testid={`guardrail-policy-not-enforced-${policy.id}`}
+                          />
+                        </Box>
+                      )
+                    ) : (
+                      isDormantPolicy(policy) && (
+                        <StatusBadge
+                          status="not_running"
+                          label={DORMANT_POLICY_LABEL}
+                          role="neutral"
+                          data-testid={`guardrail-policy-dormant-${policy.id}`}
+                        />
+                      )
                     )}
                   </Stack>
                 </TableCell>

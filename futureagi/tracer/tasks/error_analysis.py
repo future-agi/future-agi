@@ -17,6 +17,9 @@ from django.db import close_old_connections
 from django.db.models import F
 from django.utils import timezone
 
+from agentic_eval.core_evals.fi_utils.token_count_helper import (
+    PRICING_SOURCE_NOT_COLLECTED,
+)
 from tfc.temporal import temporal_activity
 from tracer.models.trace_error_analysis import TraceErrorAnalysis
 from tracer.services.falcon_background_analysis import (
@@ -236,6 +239,9 @@ def analyze_single_trace(
                             "source_id": str(trace_id),
                             "errors_found": error_count,
                             "raw_cost_usd": str(actual_cost),
+                            # The agent's model calls are not read back, so the
+                            # amount above is a cost nobody collected.
+                            "pricing_source": PRICING_SOURCE_NOT_COLLECTED,
                             **llm_usage_properties(agent),
                         },
                     )

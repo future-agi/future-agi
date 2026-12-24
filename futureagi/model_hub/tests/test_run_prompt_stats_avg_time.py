@@ -166,13 +166,14 @@ def test_get_prompt_stats_handles_unpriced_model_returning_none_total_cost():
         "cells_count": 2,
     }
     qs = MagicMock()
-    # The stats, then the cost's own sums: one stretch, as the model has no
-    # scheduled price.
-    qs.aggregate.side_effect = [agg_result, {"prompt_0": 100, "completion_0": 50}]
+    # One query: a model with no scheduled price is priced from the stats'
+    # own token sums, with no per-stretch sums.
+    qs.aggregate.return_value = agg_result
 
     with patch("tfc.utils.functions.Cell.objects.filter", return_value=qs):
         stats = get_prompt_stats([rp], "dataset-1")
 
+    assert qs.aggregate.call_count == 1
     assert stats["avg_cost"] == 0.0
     assert stats["avg_tokens"] == 75.0
     assert stats["avg_time"] == 1.5

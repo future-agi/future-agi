@@ -70,13 +70,15 @@ func TestProviderRateLimit_OperatorFailoverSkipsSaturatedProviderAndReturns429Wh
 	cfg := config.DefaultConfig()
 	cfg.Auth.Enabled = true
 	cfg.RateLimiting.Enabled = true
-	cfg.Routing.DefaultStrategy = "weighted"
+	// Without prices this is the order of the priorities, so every request tries
+	// primary first. By weight, one in fifty runs had no fallback to count.
+	cfg.Routing.DefaultStrategy = "cost-optimized"
 	cfg.Routing.Failover.Enabled = true
 	cfg.Routing.Failover.MaxAttempts = 2
 	cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{
 		"gpt-4o": {
-			{Provider: "primary", Weight: 100},
-			{Provider: "backup", Weight: 1},
+			{Provider: "primary", Priority: 1},
+			{Provider: "backup", Priority: 2},
 		},
 	}
 	cfg.Providers["primary"] = config.ProviderConfig{
@@ -124,12 +126,12 @@ func TestProviderRateLimit_OperatorFailoverSkipsSaturatedProviderAndReturns429Wh
 		return w
 	}
 
-	// Request 1 succeeds on one provider; Request 2 fails over to the other
-	// provider when the first hits RPM=1; Request 3 gets HTTP 429 (not 503!)
+	// Request 1 succeeds on primary; Request 2 fails over to backup because
+	// primary is at RPM=1; Request 3 gets HTTP 429 (not 503!)
 	// because every candidate provider is at capacity.
 	w1 := send()
-	if w1.Code != http.StatusOK {
-		t.Fatalf("req #1: %d %s, want 200", w1.Code, w1.Body.String())
+	if w1.Code != http.StatusOK || primaryHits.Load() != 1 {
+		t.Fatalf("req #1: %d %s, want 200 from primary", w1.Code, w1.Body.String())
 	}
 	w2 := send()
 	if w2.Code != http.StatusOK {
@@ -155,12 +157,10 @@ func TestProviderRateLimit_OperatorFailoverSkipsSaturatedProviderAndReturns429Wh
 	}
 
 	rendered := reg.Render()
-	if !strings.Contains(rendered, `agentcc_ratelimit_provider_fallback_total{dimension="rpm",provider="primary"} 1`) &&
-		!strings.Contains(rendered, `agentcc_ratelimit_provider_fallback_total{dimension="rpm",provider="backup"} 1`) {
+	if !strings.Contains(rendered, `agentcc_ratelimit_provider_fallback_total{dimension="rpm",provider="primary"} 1`) {
 		t.Errorf("prometheus metrics missing single actual provider fallback:\n%s", rendered)
 	}
-	if strings.Contains(rendered, `agentcc_ratelimit_provider_fallback_total{dimension="rpm",provider="primary"} 2`) ||
-		strings.Contains(rendered, `agentcc_ratelimit_provider_fallback_total{dimension="rpm",provider="backup"} 2`) {
+	if strings.Contains(rendered, `agentcc_ratelimit_provider_fallback_total{dimension="rpm",provider="backup"}`) {
 		t.Errorf("total-exhaustion 429 must not increment provider_fallback_total:\n%s", rendered)
 	}
 	if !strings.Contains(rendered, `agentcc_ratelimit_rejections_total{dimension="rpm",scope="provider"} 1`) {
@@ -912,6 +912,7 @@ func TestProviderRateLimit_Gateway429NeverPoisonsAccountPoolAndPoolHopEnforcesLi
 		t.Cleanup(rlPlugin.Stop)
 		engine := pipeline.NewEngine(authplugin.New(keyStore, true), rlPlugin)
 		srv := New(cfg, "", registry, engine, keyStore, nil, nil, nil, testModelDBPtr(), tenants, nil)
+		srv.handlers.allowConfigBaseURLForOAuth = true
 		srv.ready.Store(true)
 		t.Cleanup(func() { srv.Shutdown(context.Background()) })
 
@@ -1036,6 +1037,7 @@ func TestProviderRateLimit_PoolToManagedModelFallbackEnforcesOperatorLimit(t *te
 	t.Cleanup(rlPlugin.Stop)
 	engine := pipeline.NewEngine(authplugin.New(keyStore, true), rlPlugin)
 	srv := New(cfg, "", registry, engine, keyStore, nil, nil, nil, testModelDBPtr(), tenants, nil)
+	srv.handlers.allowConfigBaseURLForOAuth = true
 	srv.ready.Store(true)
 	t.Cleanup(func() { srv.Shutdown(context.Background()) })
 

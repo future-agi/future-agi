@@ -20,6 +20,7 @@ import OrgConfigEditor from "./OrgConfigEditor";
 import OrgConfigSection from "./OrgConfigSection";
 import { GUARDRAILS_OFF_BANNER } from "../utils/guardrailPipeline";
 import { GATEWAY_CONFIG_QUERY_KEY } from "../providers/hooks/useGatewayConfig";
+import { useOrgConfig } from "../providers/hooks/useOrgConfig";
 
 // Saving is Owner or Admin only (useGatewayAdmin); these cases act as an
 // Admin. RelfupAdminGatingOwned.test.jsx covers the other levels.
@@ -173,8 +174,27 @@ vi.mock("./ModelDatabaseConfigTab", () => ({
   default: () => <div>Model database tab</div>,
 }));
 
+// Stands in for the model map form: each click adds one alias.
+const MockModelMapTab = ({ modelMap, onChange }) => (
+  <button
+    type="button"
+    onClick={() =>
+      onChange({
+        ...modelMap,
+        [`alias-${Object.keys(modelMap || {}).length}`]: "gpt-4o",
+      })
+    }
+  >
+    Model map tab
+  </button>
+);
+MockModelMapTab.propTypes = {
+  modelMap: PropTypes.object,
+  onChange: PropTypes.func.isRequired,
+};
+
 vi.mock("./ModelMapConfigTab", () => ({
-  default: () => <div>Model map tab</div>,
+  default: (props) => <MockModelMapTab {...props} />,
 }));
 
 const ACTIVE_CONFIG = {
@@ -288,7 +308,7 @@ describe("OrgConfigEditor", () => {
     expect(post).toHaveBeenCalledTimes(1);
     expect(post).toHaveBeenCalledWith(
       "/agentcc/gateways/gw-1/update-config/",
-      { rate_limiting: { global_rpm: 120 } },
+      { rate_limiting: { global_rpm: 120 }, expected_version: 5 },
       expect.any(Object),
     );
     post.mock.calls.forEach(([url]) => expect(url).not.toMatch(/org-configs/));
@@ -329,7 +349,7 @@ describe("OrgConfigEditor", () => {
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(post).toHaveBeenCalledTimes(1);
     const [, body] = post.mock.calls[0];
-    expect(Object.keys(body)).toEqual(["guardrails"]);
+    expect(Object.keys(body)).toEqual(["guardrails", "expected_version"]);
     expect(body.guardrails.rules).toEqual([
       expect.objectContaining({
         name: "openai-moderation",
@@ -380,6 +400,7 @@ describe("OrgConfigEditor", () => {
     // section, and the check keeps its policy and everything else as stored.
     expect(body).toEqual({
       guardrails: { checks: { "openai-moderation": { enabled: false } } },
+      expected_version: 5,
     });
   });
 
@@ -428,7 +449,7 @@ describe("OrgConfigEditor", () => {
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(post).toHaveBeenCalledTimes(1);
     const [, body] = post.mock.calls[0];
-    expect(Object.keys(body)).toEqual(["rate_limiting"]);
+    expect(Object.keys(body)).toEqual(["rate_limiting", "expected_version"]);
   });
 
   it.each([
@@ -661,7 +682,7 @@ describe("stored and applied config receipts", () => {
     const onSaved = vi.fn();
     const { rerender } = render(editor({ onClose, onSaved }));
     await saveEdit();
-    expect(await screen.findByText(/Saved · Not applied/)).toBeInTheDocument();
+    expect(await screen.findByText(/Saved, not applied/)).toBeInTheDocument();
     expect(screen.getByText("All edits stored.")).toBeInTheDocument();
     expect(onClose).not.toHaveBeenCalled();
     expect(onSaved).toHaveBeenCalledWith({
@@ -675,7 +696,7 @@ describe("stored and applied config receipts", () => {
       await act(async () => {
         vi.advanceTimersByTime(60000);
       });
-      expect(screen.getByText(/Saved · Not applied/)).toBeInTheDocument();
+      expect(screen.getByText(/Saved, not applied/)).toBeInTheDocument();
     } finally {
       vi.useRealTimers();
     }
@@ -683,7 +704,7 @@ describe("stored and applied config receipts", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
     rerender(editor({ open: false, onClose, onSaved }));
     rerender(editor({ onClose, onSaved }));
-    expect(screen.getByText(/Saved · Not applied/)).toBeInTheDocument();
+    expect(screen.getByText(/Saved, not applied/)).toBeInTheDocument();
     expect(screen.getByRole("spinbutton", { name: "Global RPM" })).toHaveValue(
       120,
     );
@@ -703,7 +724,7 @@ describe("stored and applied config receipts", () => {
       await screen.findByText("Saved, application not confirmed"),
     ).toBeInTheDocument();
     expect(
-      screen.queryByText("Saved · Applied to gateway"),
+      screen.queryByText("Saved and applied to the gateway"),
     ).not.toBeInTheDocument();
     expect(onClose).not.toHaveBeenCalled();
   });
@@ -715,15 +736,15 @@ describe("stored and applied config receipts", () => {
     const onSaved = vi.fn();
     render(editor({ onSaved }));
     await saveEdit();
-    await screen.findByText(/Saved · Not applied/);
+    await screen.findByText(/Saved, not applied/);
     post.mockResolvedValueOnce({
       data: { result: { status: "ok", gateway_synced: true } },
     });
     await userEvent.click(screen.getByRole("button", { name: "Apply again" }));
     expect(
-      await screen.findByText("Saved · Applied to gateway"),
+      await screen.findByText("Saved and applied to the gateway"),
     ).toBeInTheDocument();
-    expect(screen.queryByText(/Saved · Not applied/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Saved, not applied/)).not.toBeInTheDocument();
     expect(
       post.mock.calls.filter(([url]) => url.endsWith("/update-config/")),
     ).toHaveLength(1);
@@ -748,7 +769,7 @@ describe("stored and applied config receipts", () => {
       });
       render(editor());
       await saveEdit();
-      await screen.findByText(/Saved · Not applied/);
+      await screen.findByText(/Saved, not applied/);
       if (outcome === "failed") post.mockRejectedValueOnce({ statusCode: 500 });
       else
         post.mockResolvedValueOnce({
@@ -765,9 +786,9 @@ describe("stored and applied config receipts", () => {
       expect(
         await screen.findByText(/Applying again did not confirm application/),
       ).toBeInTheDocument();
-      expect(screen.getByText(/Saved · Not applied/)).toBeInTheDocument();
+      expect(screen.getByText(/Saved, not applied/)).toBeInTheDocument();
       expect(
-        screen.queryByText("Saved · Applied to gateway"),
+        screen.queryByText("Saved and applied to the gateway"),
       ).not.toBeInTheDocument();
       expect(
         post.mock.calls.filter(([url]) => url.endsWith("/update-config/")),
@@ -791,7 +812,7 @@ describe("stored and applied config receipts", () => {
     await act(async () => {
       finishSave({ data: { result: { version: 6, gateway_synced: false } } });
     });
-    await screen.findByText(/Saved · Not applied/);
+    await screen.findByText(/Saved, not applied/);
     expect(rpm).toHaveValue(180);
     expect(
       screen.getByText(/Unsaved changes are not applied/),
@@ -811,7 +832,7 @@ describe("stored and applied config receipts", () => {
     });
     render(editor());
     await saveEdit();
-    await screen.findByText(/Saved · Not applied/);
+    await screen.findByText(/Saved, not applied/);
     let finishReload;
     post.mockReturnValueOnce(
       new Promise((resolve) => {
@@ -825,7 +846,7 @@ describe("stored and applied config receipts", () => {
     await act(async () => {
       finishReload({ data: { result: { gateway_synced: true } } });
     });
-    await screen.findByText("Saved · Applied to gateway");
+    await screen.findByText("Saved and applied to the gateway");
     expect(
       screen.getByText(/Unsaved changes are not applied/),
     ).toBeInTheDocument();
@@ -844,11 +865,11 @@ describe("stored and applied config receipts", () => {
       const onSaved = vi.fn();
       const { rerender } = render(editor({ onSaved }));
       await saveEdit();
-      await screen.findByText(/Saved · Not applied/);
+      await screen.findByText(/Saved, not applied/);
       if (scope === "organization") mockOrganizationId = "org-2";
       else mockGatewayId = "gw-2";
       rerender(editor({ onSaved }));
-      expect(screen.queryByText(/Saved · Not applied/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/Saved, not applied/)).not.toBeInTheDocument();
       expect(
         screen.getByRole("spinbutton", { name: "Global RPM" }),
       ).toHaveValue(60);
@@ -867,7 +888,7 @@ describe("stored and applied config receipts", () => {
           data: { result: { version: 7, gateway_synced: false } },
         });
       });
-      expect(screen.queryByText(/Saved · Not applied/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/Saved, not applied/)).not.toBeInTheDocument();
       expect(onSaved).toHaveBeenCalledTimes(1);
     },
   );
@@ -880,7 +901,9 @@ describe("stored and applied config receipts", () => {
     render(editor({ onClose }));
     await saveEdit();
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
-    expect(screen.getByText("Saved · Applied to gateway")).toBeInTheDocument();
+    expect(
+      screen.getByText("Saved and applied to the gateway"),
+    ).toBeInTheDocument();
     expect(
       screen.getByText("Last save: version not reported."),
     ).toBeInTheDocument();
@@ -911,7 +934,7 @@ describe("stored and applied config receipts", () => {
       editor({ onSaved, initialConfigUpdatedAt: 100 }),
     );
     await saveEdit();
-    await screen.findByText(/Saved · Not applied/);
+    await screen.findByText(/Saved, not applied/);
     rerender(editor({ open: false, onSaved, initialConfigUpdatedAt: 100 }));
     // React Query can structurally share the same v5 object. Its successful
     // read timestamp, not numeric version ordering, distinguishes this read.
@@ -925,7 +948,7 @@ describe("stored and applied config receipts", () => {
     fireEvent.click(retry);
     expect(post).toHaveBeenCalledTimes(1);
     expect(onSaved).toHaveBeenCalledTimes(1);
-    expect(screen.queryByText("Saved · Applied to gateway")).toBeNull();
+    expect(screen.queryByText("Saved and applied to the gateway")).toBeNull();
   });
 
   it.each([
@@ -1006,9 +1029,7 @@ describe("stored and applied config receipts", () => {
       );
       await userEvent.click(screen.getByRole("tab", { name: "Rate limiting" }));
       await saveEdit();
-      await within(screen.getByRole("dialog")).findByText(
-        "Saved · Not applied",
-      );
+      await within(screen.getByRole("dialog")).findByText("Saved, not applied");
       await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
@@ -1048,12 +1069,12 @@ describe("stored and applied config receipts", () => {
       ).toHaveValue(60);
       const dialog = within(screen.getByRole("dialog"));
       expect(dialog.getByText("Last save: version 6.")).toBeInTheDocument();
-      expect(dialog.getByText("Saved · Not applied")).toBeInTheDocument();
+      expect(dialog.getByText("Saved, not applied")).toBeInTheDocument();
       const retry = dialog.getByRole("button", { name: "Apply again" });
       expect(retry).toBeDisabled();
       // A disabled button takes no pointer events; a click on it does nothing.
       fireEvent.click(retry);
-      expect(screen.queryByText("Saved · Applied to gateway")).toBeNull();
+      expect(screen.queryByText("Saved and applied to the gateway")).toBeNull();
       expect(post.mock.calls.map(([url]) => url)).toEqual([
         "/agentcc/gateways/gw-1/update-config/",
         "/agentcc/org-configs/cfg-5/activate/",
@@ -1070,7 +1091,7 @@ describe("stored and applied config receipts", () => {
       const onSaved = vi.fn();
       render(editor({ onSaved }));
       await saveEdit();
-      await screen.findByText(/Saved · Not applied/);
+      await screen.findByText(/Saved, not applied/);
       await waitFor(() =>
         expect(client.getQueryState(["agentcc-org-config"])?.fetchStatus).toBe(
           "idle",
@@ -1090,7 +1111,7 @@ describe("stored and applied config receipts", () => {
       await screen.findByText(/Applying again did not confirm application/);
       expect(post).toHaveBeenCalledTimes(1);
       expect(onSaved).toHaveBeenCalledTimes(1);
-      expect(screen.queryByText("Saved · Applied to gateway")).toBeNull();
+      expect(screen.queryByText("Saved and applied to the gateway")).toBeNull();
     },
   );
 
@@ -1103,7 +1124,7 @@ describe("stored and applied config receipts", () => {
       const onSaved = vi.fn();
       render(editor({ onSaved }));
       await saveEdit();
-      await screen.findByText(/Saved · Not applied/);
+      await screen.findByText(/Saved, not applied/);
       let finishReload;
       post.mockReturnValueOnce(
         new Promise((resolve) => {
@@ -1126,9 +1147,9 @@ describe("stored and applied config receipts", () => {
         finishReload({ data: { result: { gateway_synced: true } } });
       });
       await screen.findByText(/Applying again did not confirm application/);
-      expect(screen.getByText("Saved · Not applied")).toBeInTheDocument();
+      expect(screen.getByText("Saved, not applied")).toBeInTheDocument();
       expect(onSaved).toHaveBeenCalledTimes(1);
-      expect(screen.queryByText("Saved · Applied to gateway")).toBeNull();
+      expect(screen.queryByText("Saved and applied to the gateway")).toBeNull();
       expect(post.mock.calls.map(([url]) => url)).toEqual([
         "/agentcc/gateways/gw-1/update-config/",
         "/agentcc/gateways/gw-1/reload/",
@@ -1142,7 +1163,7 @@ describe("stored and applied config receipts", () => {
     });
     const { rerender } = render(editor());
     await saveEdit();
-    await screen.findByText(/Saved · Not applied/);
+    await screen.findByText(/Saved, not applied/);
     rerender(editor({ initialConfig: { ...ACTIVE_CONFIG, version: 7 } }));
     expect(screen.getByRole("button", { name: "Apply again" })).toBeDisabled();
     expect(
@@ -1171,7 +1192,7 @@ describe("stored and applied config receipts", () => {
         },
       });
     });
-    await screen.findByText("Saved · Applied to gateway");
+    await screen.findByText("Saved and applied to the gateway");
     expect(rpm).toHaveValue(180);
     expect(onClose).not.toHaveBeenCalled();
     expect(
@@ -1183,6 +1204,174 @@ describe("stored and applied config receipts", () => {
     await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
     expect(post.mock.calls[1][1]).toEqual({
       rate_limiting: { global_rpm: 180 },
+      expected_version: 6,
+    });
+  });
+
+  it.each([
+    ["is refused when someone else changed it", { fail_open: true }, 5],
+    ["is based on that save when nobody did", {}, 6],
+  ])(
+    "after a save of one section, a save of another %s",
+    async (_, guardrails, expected_version) => {
+      post.mockResolvedValueOnce({
+        data: { result: { version: 6, gateway_synced: false } },
+      });
+      client.setQueryData(["agentcc-org-config"], {
+        ...STORED_CONFIG,
+        guardrails,
+      });
+      render(editor());
+      await saveEdit();
+      await screen.findByText(/Saved, not applied/);
+
+      await userEvent.click(screen.getByRole("tab", { name: "Guardrails" }));
+      await userEvent.click(
+        screen.getByRole("button", { name: "Disable moderation" }),
+      );
+      await userEvent.click(
+        screen.getByRole("button", { name: "Save and activate" }),
+      );
+      await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+      expect(post.mock.calls[0][1].expected_version).toBe(5);
+      expect(Object.keys(post.mock.calls[1][1])).toEqual([
+        "guardrails",
+        "expected_version",
+      ]);
+      expect(post.mock.calls[1][1].expected_version).toBe(expected_version);
+    },
+  );
+
+  it("sends the oldest version when the sections of one save have different ones", async () => {
+    // Someone else changed the rate limits in version 6, so they stay based on
+    // 5. The guardrails did not change, so they are based on 6.
+    const save = () =>
+      userEvent.click(
+        screen.getByRole("button", { name: "Save and activate" }),
+      );
+    client.setQueryData(["agentcc-org-config"], STORED_CONFIG);
+    render(editor({ defaultTab: "model_map" }));
+    for (const version of [6, 7]) {
+      post.mockResolvedValueOnce({
+        data: { result: { version, gateway_synced: false } },
+      });
+      await userEvent.click(
+        screen.getByRole("button", { name: "Model map tab" }),
+      );
+      await save();
+      await screen.findByText(`Last save: version ${version}.`);
+    }
+
+    await userEvent.click(screen.getByRole("tab", { name: "Guardrails" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Disable moderation" }),
+    );
+    await userEvent.click(screen.getByRole("tab", { name: "Rate limiting" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Raise global RPM" }),
+    );
+    await save();
+
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(3));
+    expect(post.mock.calls.map(([, body]) => body.expected_version)).toEqual([
+      5, 6, 5,
+    ]);
+    expect(post.mock.calls[2][1]).toMatchObject({
+      guardrails: expect.anything(),
+      rate_limiting: { global_rpm: 120 },
+    });
+  });
+
+  describe("after a save is refused because a section changed", () => {
+    const refusal = { statusCode: 409, result: "These settings changed." };
+
+    // The page's own read of the active config, as in OrgConfigSection.
+    const Page = () => {
+      const { data, dataUpdatedAt } = useOrgConfig();
+      return data ? (
+        <OrgConfigEditor
+          open
+          onClose={vi.fn()}
+          initialConfig={data}
+          initialConfigUpdatedAt={dataUpdatedAt}
+          defaultTab="model_map"
+        />
+      ) : null;
+    };
+
+    async function saveRefusedEdits(newest) {
+      let read = () => Promise.resolve({ data: { result: ACTIVE_CONFIG } });
+      get.mockImplementation((url) =>
+        url.endsWith("/org-configs/active/")
+          ? read()
+          : Promise.resolve({ data: { result: {} } }),
+      );
+      post.mockImplementationOnce(() => {
+        read = () => Promise.resolve({ data: { result: newest } });
+        return Promise.reject(refusal);
+      });
+      render(withQueryClient(<Page />));
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Model map tab" }),
+      );
+      await userEvent.click(screen.getByRole("tab", { name: "Rate limiting" }));
+      await saveEdit();
+      await waitFor(() =>
+        expect(enqueueSnackbar).toHaveBeenCalledWith(
+          refusal.result,
+          expect.objectContaining({ variant: "error" }),
+        ),
+      );
+    }
+
+    it("shows that section's newest values, and saves the other edits", async () => {
+      await saveRefusedEdits({
+        ...STORED_CONFIG,
+        rate_limiting: { global_rpm: 90 },
+      });
+      await waitFor(() =>
+        expect(screen.getByLabelText("Global RPM")).toHaveValue(90),
+      );
+
+      await userEvent.click(
+        screen.getByRole("button", { name: "Save and activate" }),
+      );
+      await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+      expect(post.mock.calls[1][1]).toEqual({
+        model_map: { "alias-0": "gpt-4o" },
+        expected_version: 6,
+      });
+    });
+
+    it("keeps the values here when the newest ones cannot be read", async () => {
+      const offline = () => Promise.reject(new Error("offline"));
+      post.mockImplementationOnce(() => {
+        get.mockImplementation(offline);
+        return Promise.resolve({
+          data: { result: { version: 6, gateway_synced: false } },
+        });
+      });
+      get.mockResolvedValue({ data: { result: ACTIVE_CONFIG } });
+      render(withQueryClient(<Page />));
+      await userEvent.click(
+        await screen.findByRole("tab", { name: "Rate limiting" }),
+      );
+      await saveEdit();
+      await screen.findByText(/Saved, not applied/);
+
+      post.mockRejectedValueOnce(refusal);
+      const rpm = screen.getByLabelText("Global RPM");
+      fireEvent.change(rpm, { target: { value: "180" } });
+      await userEvent.click(
+        screen.getByRole("button", { name: "Save and activate" }),
+      );
+      await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+      await waitFor(() =>
+        expect(
+          screen.getByRole("button", { name: "Save and activate" }),
+        ).toBeEnabled(),
+      );
+      expect(rpm).toHaveValue(180);
     });
   });
 
@@ -1192,7 +1381,7 @@ describe("stored and applied config receipts", () => {
     });
     const { rerender } = render(editor());
     await saveEdit();
-    await screen.findByText(/Saved · Not applied/);
+    await screen.findByText(/Saved, not applied/);
     mockOrgLevel = 3;
     rerender(editor());
     expect(screen.getByRole("button", { name: "Apply again" })).toBeDisabled();

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import sys
+import time
 import types
 from datetime import UTC, datetime, timedelta
 
@@ -309,7 +310,7 @@ def test_the_short_lens_defaults_to_ended_badly(
     assert moved.calls[0]["measure_id"] == "ended_badly"
     assert moved.calls[0]["params"]["rows_lens"] == "short"
     scope_tag = response.json()["result"]["scope_tag"]
-    assert scope_tag == "Where it falls short · Ended badly"
+    assert scope_tag == "Where AI falls short · Ended badly"
 
 
 def test_the_config_unit_reaches_the_view(auth_client, observe_project, monkeypatch):
@@ -498,4 +499,211 @@ def test_the_bridge_hides_hurt_and_cannot_draw_moved(
         "A report sample has no earlier week to compare."
     )
     assert hurt.calls == []
+    assert moved.calls == []
+
+
+# ─── Kept answers and the sweep's reads ahead ────────────────────────────────
+def test_a_reopen_is_served_from_the_kept_answer(
+    auth_client, observe_project, monkeypatch
+):
+    """A live answer is kept per request and data stamp: the same read again
+    is served before the hub filters are resolved; an edit to the topics
+    gives a new stamp, so it is read again."""
+    live(observe_project)
+    fixfirst = fake_view(monkeypatch, "fixfirst")
+    scope = fake_scope(monkeypatch, found=["u1", "u2"])
+    query = {
+        "filters": json.dumps([ERRORED]),
+        "start": "2026-12-13T05:00:00Z",
+        "end": "2026-12-20T05:00:00Z",
+    }
+
+    first = read(auth_client, observe_project, "fixfirst", **query)
+    again = read(auth_client, observe_project, "fixfirst", **query)
+
+    assert first.status_code == again.status_code == status.HTTP_200_OK
+    assert again.json()["result"] == first.json()["result"]
+    assert len(fixfirst.calls) == 1
+    assert len(scope.calls) == 1
+    # Another window is another read.
+    other = {**query, "end": "2026-12-20T06:00:00Z"}
+    assert read(auth_client, observe_project, "fixfirst", **other).status_code == 200
+    assert len(fixfirst.calls) == 2
+    # A new topic changes the stamp.
+    topic(observe_project, "Refund status")
+    read(auth_client, observe_project, "fixfirst", **query)
+    assert len(fixfirst.calls) == 3
+
+
+def test_an_undrawn_answer_is_never_kept(auth_client, observe_project, monkeypatch):
+    live(observe_project)
+    evals = fake_view(monkeypatch, "evals", {"state": "cannot_draw", "items": []})
+    read(auth_client, observe_project, "evals")
+    read(auth_client, observe_project, "evals")
+    assert len(evals.calls) == 2
+
+
+def test_the_sweeps_reads_ahead_serve_the_landings_first_open(
+    auth_client, observe_project, monkeypatch
+):
+    """The sweep reads each view as the landing opens it, over the window
+    that ends on the next whole hour; the landing's first open of the hour
+    is then served without reading the rows."""
+    from tracer.services.topics.explore import ahead, hurt_snapshot
+
+    config = live(observe_project)
+    views = {
+        name: fake_view(monkeypatch, name)
+        for name in ("moved", "fixfirst", "silent", "evals", "spend", "hurt")
+    }
+    now = timezone.now()
+    kept = ahead.warm(observe_project, config, now, deadline=time.monotonic() + 600)
+    assert kept >= len(ahead.VIEWS)
+    start, end = hurt_snapshot.windows_ahead(now, 7)[0]
+    landing = {
+        "lens": "want",
+        "start": start.isoformat(),
+        "end": end.isoformat(),
+        "compare": "prev7",
+    }
+    reads_before = {name: len(view.calls) for name, view in views.items()}
+    measure = views["moved"].calls[0]["measure_id"]
+    for name, extra in (
+        ("moved", {"measure": measure}),
+        ("fixfirst", {}),
+        ("silent", {"signal": "reasked"}),
+        ("evals", {}),
+        ("spend", {}),
+        ("hurt", {"measure": measure, "grid": "1"}),
+    ):
+        response = read(auth_client, observe_project, name, **landing, **extra)
+        assert response.status_code == status.HTTP_200_OK, response.content
+        assert response.json()["result"]["items"] == [{"topic_id": "t1", "sessions": 4}]
+    assert {name: len(view.calls) for name, view in views.items()} == reads_before
+    # A second warm reads nothing again.
+    again = ahead.warm(observe_project, config, now, deadline=time.monotonic() + 600)
+    assert again == 0
+
+
+def test_the_reads_ahead_read_each_groupings_rows_and_cards(
+    observe_project, monkeypatch
+):
+    """The landing's rows and change cards for the hour's window, per
+    grouping and its default measure, What users want first."""
+    from tracer.services.topics import analytics, changes
+    from tracer.services.topics.explore import ahead, hurt_snapshot
+
+    config = live(observe_project)
+    for name in ("moved", "fixfirst", "silent", "evals", "spend", "hurt"):
+        fake_view(monkeypatch, name)
+    asked = []
+
+    def overview(project, lens, **kwargs):
+        asked.append(("overview", lens, kwargs))
+        return {}
+
+    def cards(project, lens, **kwargs):
+        asked.append(("changes", lens, kwargs))
+        raise analytics.CompareError("unknown_compare")
+
+    monkeypatch.setattr(analytics, "overview", overview)
+    monkeypatch.setattr(changes, "cards", cards)
+    now = timezone.now()
+    ahead.warm(observe_project, config, now, deadline=time.monotonic() + 600)
+    window = hurt_snapshot.windows_ahead(now, 7)[0]
+    first = [(kind, lens) for kind, lens, _ in asked[:2]]
+    assert first == [("overview", "want"), ("changes", "want")]
+    _, _, kwargs = asked[0]
+    assert kwargs["window"] == window
+    assert kwargs["compare"] == "prev7"
+    assert kwargs["unit_ids"] is None
+    assert kwargs["filters"] == []
+    # A failed read never stops the others.
+    assert {lens for _, lens, _ in asked} >= {"want", "short"}
+
+
+def test_the_reads_ahead_read_the_feel_pictures_requests(observe_project, monkeypatch):
+    """How users feel draws the requests by frustrated share; its first open
+    read them on request (4 s on the demo), so the sweep reads them too,
+    even when that grouping's cards fail."""
+    from tracer.services.topics import analytics, changes
+    from tracer.services.topics.explore import ahead
+
+    config = live(observe_project)
+    for name in ("moved", "fixfirst", "silent", "evals", "spend", "hurt"):
+        fake_view(monkeypatch, name)
+    asked = []
+
+    def overview(project, lens, **kwargs):
+        asked.append((lens, kwargs["measure_id"], kwargs["sort"]))
+        return {}
+
+    def cards(project, lens, **kwargs):
+        raise analytics.CompareError("unknown_compare")
+
+    monkeypatch.setattr(analytics, "overview", overview)
+    monkeypatch.setattr(changes, "cards", cards)
+    monkeypatch.setattr(ahead, "lenses", lambda config: ["want", "feel"])
+    ahead.warm(observe_project, config, timezone.now(), deadline=time.monotonic() + 600)
+    assert ("want", "frustrated_share", "measure") in asked
+    # Only beside How users feel.
+    assert asked.count(("want", "frustrated_share", "measure")) == len(
+        [entry for entry in asked if entry[0] == "feel"]
+    )
+
+
+def test_the_reads_ahead_read_the_rows_by_the_slow_measures(
+    observe_project, monkeypatch
+):
+    """A first pick of Cost per session in a new hour read the rows for
+    12.6 s on the quiet demo stack: the sweep reads a grouping's rows by
+    each slow measure its Measure menu offers, after its own rows."""
+    from tracer.services.topics import analytics, changes, measures
+    from tracer.services.topics.explore import ahead
+
+    config = live(observe_project)
+    for name in ("moved", "fixfirst", "silent", "evals", "spend", "hurt"):
+        fake_view(monkeypatch, name)
+    asked = []
+
+    def overview(project, lens, **kwargs):
+        asked.append((lens, kwargs["measure_id"], kwargs["window"]))
+        return {}
+
+    monkeypatch.setattr(analytics, "overview", overview)
+    monkeypatch.setattr(changes, "cards", lambda project, lens, **kwargs: {})
+    monkeypatch.setattr(ahead, "lenses", lambda config: ["want", "feel"])
+    offered = {
+        "default": "resolution_rate",
+        "groups": [
+            {
+                "id": "builtin",
+                "items": [{"id": "resolution_rate"}, {"id": "cost_per_session"}],
+            }
+        ],
+    }
+    monkeypatch.setattr(measures, "catalog", lambda project, lens: offered)
+    ahead.warm(observe_project, config, timezone.now(), deadline=time.monotonic() + 600)
+    read = [(lens, measure) for lens, measure, _ in asked]
+    assert ("want", "cost_per_session") in read
+    assert read.index(("want", "resolution_rate")) < read.index(
+        ("want", "cost_per_session")
+    )
+    # Latency p95 is not on this menu, and the rows by the default measure
+    # are read once per window.
+    assert ("want", "latency_p95") not in read
+    assert read.count(("want", "resolution_rate")) == len(
+        {window for _, _, window in asked}
+    )
+    # How users feel's picture offers only the feelings' shares.
+    assert ("feel", "cost_per_session") not in read
+
+
+def test_the_reads_ahead_stop_short_of_the_deadline(observe_project, monkeypatch):
+    from tracer.services.topics.explore import ahead
+
+    config = live(observe_project)
+    moved = fake_view(monkeypatch, "moved")
+    soon = time.monotonic() + ahead.MIN_LEFT_S - 1
+    assert ahead.warm(observe_project, config, timezone.now(), deadline=soon) == 0
     assert moved.calls == []

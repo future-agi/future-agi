@@ -1,6 +1,12 @@
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 
 import { renderMcp, DEMO_MCP } from "../testing/renderMcp";
 import VirtualServersTab from "./VirtualServersTab";
@@ -135,34 +141,58 @@ beforeEach(() => {
 describe("VirtualServersTab", () => {
   it("keeps candidate counts unknown while inventory loads, then shows a confirmed zero", async () => {
     let resolveTools;
-    api.tools = new Promise((resolve) => { resolveTools = resolve; });
+    api.tools = new Promise((resolve) => {
+      resolveTools = resolve;
+    });
     renderMcp(<VirtualServersTab gatewayId="gw-1" />);
     const row = await screen.findByRole("row");
-    expect(row.querySelector('[data-col="tools"]')).toHaveTextContent("Not loaded");
+    expect(row.querySelector('[data-col="tools"]')).toHaveTextContent(
+      "Not loaded",
+    );
     fireEvent.click(row);
     const drawer = await screen.findByRole("dialog");
-    expect(within(drawer).getByText("Tool candidates not loaded")).toBeInTheDocument();
+    expect(
+      within(drawer).getByText("Tool candidates not loaded"),
+    ).toBeInTheDocument();
     expect(within(drawer).queryByText("0 tool candidates")).toBeNull();
     expect(within(drawer).queryByText("No candidate matches yet.")).toBeNull();
     await act(async () => resolveTools([]));
-    expect(await within(drawer).findByText("0 tool candidates")).toBeInTheDocument();
-    expect(within(drawer).getByText("No candidate matches yet.")).toBeInTheDocument();
+    expect(
+      await within(drawer).findByText("0 tool candidates"),
+    ).toBeInTheDocument();
+    expect(
+      within(drawer).getByText("No candidate matches yet."),
+    ).toBeInTheDocument();
     expect(api.post).not.toHaveBeenCalled();
   });
 
   it("retries failed inventory alone without erasing the virtual-server draft", async () => {
     api.tools = new Error("inventory unavailable");
     renderMcp(<VirtualServersTab gatewayId="gw-1" />);
-    await waitFor(() => expect(screen.getByRole("row").querySelector('[data-col="tools"]')).toHaveTextContent("Unavailable"));
+    await waitFor(() =>
+      expect(
+        screen.getByRole("row").querySelector('[data-col="tools"]'),
+      ).toHaveTextContent("Unavailable"),
+    );
     fireEvent.click(screen.getByRole("row"));
     const drawer = await screen.findByRole("dialog");
-    expect(within(drawer).getByText("Tool candidates unavailable")).toBeInTheDocument();
+    expect(
+      within(drawer).getByText("Tool candidates unavailable"),
+    ).toBeInTheDocument();
     expect(within(drawer).queryByText("No candidate matches yet.")).toBeNull();
-    fireEvent.change(within(drawer).getByLabelText("Title"), { target: { value: "Unsaved title" } });
+    fireEvent.change(within(drawer).getByLabelText("Title"), {
+      target: { value: "Unsaved title" },
+    });
     api.tools = TOOLS;
     const beforeRetry = api.get.mock.calls.length;
-    fireEvent.click(within(drawer).getByRole("button", { name: "Try loading tool inventory again" }));
-    expect(await within(drawer).findByText("2 tool candidates")).toBeInTheDocument();
+    fireEvent.click(
+      within(drawer).getByRole("button", {
+        name: "Try loading tool inventory again",
+      }),
+    );
+    expect(
+      await within(drawer).findByText("2 tool candidates"),
+    ).toBeInTheDocument();
     expect(within(drawer).getByLabelText("Title")).toHaveValue("Unsaved title");
     expect(api.get.mock.calls.slice(beforeRetry).map(([url]) => url)).toEqual([
       "/agentcc/gateways/gw-1/mcp-tools/",
@@ -176,10 +206,18 @@ describe("VirtualServersTab", () => {
     fireEvent.click(screen.getByRole("row"));
     const drawer = await screen.findByRole("dialog");
     api.tools = new Error("refresh failed");
-    await act(async () => view.client.refetchQueries({ queryKey: ["agentcc-mcp-tools", "gw-1"] }));
-    expect(await within(drawer).findByText("2 tool candidates (stale)")).toBeInTheDocument();
-    expect(within(drawer).getByText(/Tool inventory is stale/)).toBeInTheDocument();
-    expect(document.querySelector('[data-col="tools"]')).toHaveTextContent("2 (stale)");
+    await act(async () =>
+      view.client.refetchQueries({ queryKey: ["agentcc-mcp-tools", "gw-1"] }),
+    );
+    expect(
+      await within(drawer).findByText("2 tool candidates (stale)"),
+    ).toBeInTheDocument();
+    expect(
+      within(drawer).getByText(/Tool inventory is stale/),
+    ).toBeInTheDocument();
+    expect(document.querySelector('[data-col="tools"]')).toHaveTextContent(
+      "2 (stale)",
+    );
     expect(api.post).not.toHaveBeenCalled();
   });
 
@@ -481,7 +519,8 @@ describe("virtual server audit regressions", () => {
     fireEvent.click(button);
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(api.post).not.toHaveBeenCalled();
-    expect(screen.getByText("Owner or Admin only")).toBeInTheDocument();
+    // The page frame's admin notice says why; the tab does not repeat it.
+    expect(screen.queryByText("Owner or Admin only")).toBeNull();
   });
 
   it("shows colliding flat tools as upstream candidates, not two exposed tools", async () => {
@@ -501,7 +540,7 @@ describe("virtual server audit regressions", () => {
       within(drawer).getByText("support-tools/search"),
     ).toBeInTheDocument();
     expect(
-      within(drawer).getByText(/not the served tool set/i),
+      within(drawer).getByText(/before the gateway normalizes names/i),
     ).toBeInTheDocument();
     expect(within(drawer).queryByText(/Exposes/)).toBeNull();
   });

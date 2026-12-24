@@ -272,8 +272,32 @@ class _UsersView:
 
     def statement(self) -> tuple[str, dict]:
         """Every candidate user of the view, as the Users list reads them."""
+        self._bind_seeded_remap()
         sql, params = self.candidates.build_candidate_page_query()
         return sql, dict(params)
+
+    def _bind_seeded_remap(self) -> None:
+        """Resolve the candidate statement's survivor map once per view.
+
+        Bound, the statement carries the map's pairs instead of a seed that
+        ClickHouse would scan at every reference. A read that runs out of time
+        or memory binds nothing: the statement keeps its seeded map, as exact,
+        and the reads that wrap it handle its budget as before.
+        """
+        if getattr(self, "_seeded_remap_resolved", False):
+            return
+        self._seeded_remap_resolved = True
+        sql, params = self.candidates.build_seeded_remap_pairs_query()
+        if not sql:
+            return
+        try:
+            rows = _read(sql, params, _deadline(estimate_budget_s()))
+        except Exception as exc:
+            if not is_read_budget_error(exc):
+                raise
+            logger.warning("instant_eval_users_seeded_remap_budget", exc_info=True)
+            return
+        self.candidates.bind_seeded_remap_pairs(rows)
 
     def page_statement(self, after: int | None) -> tuple[str, dict]:
         """The next candidate users after ``after``, in hash order."""

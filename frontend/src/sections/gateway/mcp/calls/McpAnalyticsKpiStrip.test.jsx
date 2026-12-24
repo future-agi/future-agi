@@ -43,6 +43,9 @@ describe("McpAnalyticsKpiStrip", () => {
       "200 ms",
     );
     expect(screen.getByTestId("mcp-kpi-guardrails")).toHaveTextContent("3");
+    expect(screen.getByTestId("mcp-kpi-guardrails")).toHaveTextContent(
+      "Calls that a guardrail blocked",
+    );
     expect(screen.getByTestId("mcp-kpi-actors")).toHaveTextContent(
       "7 users · 4 keys",
     );
@@ -65,7 +68,7 @@ describe("McpAnalyticsKpiStrip", () => {
     );
   });
 
-  it("restores the 1/2/3/6 responsive grid without truncating labels, values, or hints", () => {
+  it("uses the default MetricStrip grid without truncating labels, values, or hints", () => {
     const theme = createTheme();
     render(
       <ThemeProvider theme={theme}>
@@ -88,17 +91,13 @@ describe("McpAnalyticsKpiStrip", () => {
     const strip = screen.getByTestId("mcp-analytics-kpi-strip");
     const dl = strip.querySelector("dl");
     expect(dl).not.toBeNull();
-    const dlClass = Array.from(dl.classList).find((c) => c.startsWith("css-"));
     const cssText = Array.from(document.querySelectorAll("style"))
       .map((node) => node.textContent)
       .join("\n");
-    expect(cssText).toMatch(new RegExp(`\\.${dlClass}[^}]*grid-template-columns:\\s*1fr`));
-    expect(cssText).toContain("repeat(2, minmax(0, 1fr))");
-    expect(cssText).toContain("repeat(3, minmax(0, 1fr))");
     expect(cssText).toContain("repeat(6, minmax(0, 1fr))");
 
     for (const text of [
-      "Unique Users & API Keys",
+      "Unique users and API keys",
       "12 users · 3 keys",
       "Median tool execution latency",
       "Attributed callers in window",

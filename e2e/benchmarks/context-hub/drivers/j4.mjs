@@ -1,6 +1,7 @@
 import { openRequestButton } from '../../../lib/skills-r3/release-inbox.mjs';
 import { randomUUID } from 'node:crypto';
-import { chromium, expect } from '@playwright/test';
+import { chromium, expect as baseExpect } from '@playwright/test';
+const expect = baseExpect.configure({ timeout: 30_000 });
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import pg from 'pg';

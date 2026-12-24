@@ -28,6 +28,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.authentication import viewer_denied
+from model_hub.utils.workspace_scope import request_organization
 from simulate.models.test_execution import TestExecution
 from simulate.selectors.run_asks import (
     ask_rows,
@@ -130,7 +131,7 @@ def _refused(refusal: SelectionRefused) -> Response:
 
 
 def _organization(request):
-    return getattr(request, "organization", None) or request.user.organization
+    return request_organization(request)
 
 
 def _workspace_id(request, execution: TestExecution) -> Any:
@@ -142,10 +143,11 @@ def _workspace_id(request, execution: TestExecution) -> Any:
 
 
 def _freeze(request, execution: TestExecution, selection: dict):
+    organization = _organization(request)
     return freeze_run_selection(
         execution,
         selection,
-        organization_id=_organization(request).id,
+        organization_id=organization.id if organization is not None else None,
         workspace_id=_workspace_id(request, execution),
         asked_by_id=request.user.id,
     )
