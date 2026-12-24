@@ -16,6 +16,7 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/../../.." && pwd)"
 PROJECT="futureagi-scale"
 LICENSE_ENV=""
 TOKENS_FILE=""
+USER_TOKENS_FILE=0
 DEFAULT_TOKENS_DIR=""
 INIT_TOKENS_ONLY=0
 
@@ -46,10 +47,12 @@ while [[ $# -gt 0 ]]; do
     --tokens-file)
       [[ $# -ge 2 ]] || { echo "error: --tokens-file requires a file path" >&2; exit 2; }
       TOKENS_FILE="$2"
+      USER_TOKENS_FILE=1
       shift 2
       ;;
     --tokens-file=*)
       TOKENS_FILE="${1#*=}"
+      USER_TOKENS_FILE=1
       shift
       ;;
     --init-tokens-only)
@@ -66,8 +69,8 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-if [[ ! "${PROJECT}" =~ ^[a-z0-9][a-z0-9_-]*$ || "${PROJECT}" == "futureagi" ]]; then
-  echo "error: refusing compose project '${PROJECT}' (must match [a-z0-9][a-z0-9_-]* and not target 'futureagi')" >&2
+if [[ ! "${PROJECT}" =~ ^futureagi-scale([_-][a-z0-9][a-z0-9_-]*)?$ ]]; then
+  echo "error: refusing compose project '${PROJECT}' (must be 'futureagi-scale' or start with 'futureagi-scale-'/'futureagi-scale_')" >&2
   exit 2
 fi
 
@@ -155,7 +158,31 @@ if [[ -n "${LICENSE_ENV}" ]]; then
   done < "${LICENSE_ENV}"
 fi
 
-if [[ -z "${TOKENS_FILE}" ]]; then
+if [[ "${USER_TOKENS_FILE}" -eq 1 ]]; then
+  if [[ -z "${TOKENS_FILE}" ]]; then
+    echo "error: --tokens-file requires a non-empty file path" >&2
+    exit 2
+  fi
+  if [[ -e "${TOKENS_FILE}" && ! -f "${TOKENS_FILE}" ]]; then
+    echo "error: --tokens-file must point to a regular file: ${TOKENS_FILE}" >&2
+    exit 2
+  fi
+  if [[ -f "${TOKENS_FILE}" ]]; then
+    while IFS= read -r raw_line || [[ -n "${raw_line}" ]]; do
+      line="${raw_line%$'\r'}"
+      line="${line#"${line%%[![:space:]]*}"}"
+      [[ -z "${line}" || "${line}" == \#* ]] && continue
+      case "${line}" in
+        AGENTCC_ADMIN_TOKEN=*|AGENTCC_CONTROL_PLANE_TOKEN=*|FI_API_SECRET_PEPPER=*|FI_COLLECTOR_ADMIN_TOKEN=*)
+          ;;
+        *)
+          echo "error: --tokens-file may only define AGENTCC_ADMIN_TOKEN, AGENTCC_CONTROL_PLANE_TOKEN, FI_API_SECRET_PEPPER, and FI_COLLECTOR_ADMIN_TOKEN" >&2
+          exit 2
+          ;;
+      esac
+    done < "${TOKENS_FILE}"
+  fi
+else
   BASE_TMP="${TMPDIR:-/tmp}"
   DEFAULT_TOKENS_DIR="${BASE_TMP%/}/futureagi-scale-${PROJECT}"
   TOKENS_FILE="${DEFAULT_TOKENS_DIR}/tokens.env"
@@ -215,6 +242,93 @@ if [[ -n "${DOCKER_HOST:-}" && "${DOCKER_HOST}" == unix://* ]]; then
   CLEAN_ENV+=("DOCKER_HOST=${DOCKER_HOST}")
 fi
 
+inspect_docker_context_local() {
+  local ctx_name="${1:-}"
+  local endpoint
+  if [[ -n "${ctx_name}" ]]; then
+    if ! endpoint="$(env -i "${CLEAN_ENV[@]}" docker context inspect --format '{{.Endpoints.docker.Host}}' "${ctx_name}" 2>&1)"; then
+      echo "error: could not inspect Docker context '${ctx_name}': ${endpoint}" >&2
+      exit 2
+    fi
+  else
+    if ! endpoint="$(env -i "${CLEAN_ENV[@]}" docker context inspect --format '{{.Endpoints.docker.Host}}' 2>&1)"; then
+      echo "error: could not inspect active Docker context: ${endpoint}" >&2
+      exit 2
+    fi
+  fi
+  endpoint="${endpoint#"${endpoint%%[![:space:]]*}"}"
+  endpoint="${endpoint%"${endpoint##*[![:space:]]}"}"
+  if [[ -n "${endpoint}" && "${endpoint}" != unix://* ]]; then
+    echo "error: refusing non-local Docker context endpoint '${endpoint}'; scale stack must run on a local daemon" >&2
+    exit 2
+  fi
+}
+
+check_local_docker_context() {
+  if [[ -n "${DOCKER_CONTEXT:-}" ]]; then
+    inspect_docker_context_local "${DOCKER_CONTEXT}"
+  fi
+  if [[ -z "${DOCKER_HOST:-}" ]]; then
+    inspect_docker_context_local ""
+  fi
+}
+
+detect_host_cpus() {
+  if command -v nproc >/dev/null 2>&1; then
+    nproc 2>/dev/null || true
+  elif command -v getconf >/dev/null 2>&1; then
+    getconf _NPROCESSORS_ONLN 2>/dev/null || true
+  elif command -v sysctl >/dev/null 2>&1; then
+    sysctl -n hw.ncpu 2>/dev/null || true
+  fi
+}
+
+check_host_cpus_for_up() {
+  local cpus
+  cpus="$(detect_host_cpus)"
+  cpus="${cpus#"${cpus%%[![:space:]]*}"}"
+  cpus="${cpus%"${cpus##*[![:space:]]}"}"
+  if [[ "${cpus}" =~ ^[0-9]+$ && "${cpus}" -lt 6 ]]; then
+    echo "error: scale stack requires at least 6 CPUs (cpuset 0-5), found ${cpus}" >&2
+    exit 2
+  fi
+}
+
+apparmor_profile_loaded() {
+  local dir="$1"
+  local profile="$2"
+  local entry
+  for entry in "${dir}"/*/name; do
+    if [[ -r "${entry}" && "$(cat -- "${entry}" 2>/dev/null)" == "${profile}" ]]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+ensure_code_executor_apparmor() {
+  [[ "$(uname -s 2>/dev/null || true)" == Linux ]] || return 0
+  local apparmor_dir="${SANDBOX_APPARMOR_POLICY:-/sys/kernel/security/apparmor/policy/profiles}"
+  [[ -d "${apparmor_dir}" && -r "${apparmor_dir}" && -x "${apparmor_dir}" ]] || return 0
+  if apparmor_profile_loaded "${apparmor_dir}" "fa-code-executor"; then
+    return 0
+  fi
+  if sudo -n true >/dev/null 2>&1; then
+    (cd "${REPO_ROOT}" && sudo -n bash "${REPO_ROOT}/bin/lib/sandbox-profile.sh" -y >/dev/null 2>&1) || true
+  fi
+  if ! apparmor_profile_loaded "${apparmor_dir}" "fa-code-executor"; then
+    echo "error: AppArmor profile 'fa-code-executor' is not loaded on this host; run 'sudo bash bin/lib/sandbox-profile.sh -y' before starting the scale stack" >&2
+    exit 2
+  fi
+}
+
+check_local_docker_context
+
+if [[ "${SUBCMD}" == "up" ]]; then
+  check_host_cpus_for_up
+  ensure_code_executor_apparmor
+fi
+
 COMPOSE_ARGS=(
   -p "${PROJECT}"
   --env-file "${REPO_ROOT}/e2e/stack/scale.env"
@@ -229,18 +343,25 @@ COMPOSE_ARGS+=(
   -f "${REPO_ROOT}/e2e/stack/docker-compose.scale.yml"
 )
 
-IS_DOWN=0
-for arg in "$@"; do
-  case "${arg}" in
-    -*) continue ;;
-    down) IS_DOWN=1; break ;;
-    *) break ;;
-  esac
-done
+DOWN_REMOVES_VOLUMES=0
+if [[ "${SUBCMD}" == "down" ]]; then
+  SEEN_DOWN=0
+  for arg in "$@"; do
+    if [[ "${SEEN_DOWN}" -eq 0 ]]; then
+      [[ "${arg}" == "down" ]] && SEEN_DOWN=1
+      continue
+    fi
+    case "${arg}" in
+      --) break ;;
+      -v|--volumes) DOWN_REMOVES_VOLUMES=1 ;;
+      -[!-]*v*) DOWN_REMOVES_VOLUMES=1 ;;
+    esac
+  done
+fi
 
 env -i "${CLEAN_ENV[@]}" docker compose "${COMPOSE_ARGS[@]}" "$@"
 
-if [[ "${IS_DOWN}" -eq 1 ]]; then
+if [[ "${USER_TOKENS_FILE}" -eq 0 && "${DOWN_REMOVES_VOLUMES}" -eq 1 ]]; then
   rm -f "${TOKENS_FILE}"
   if [[ -n "${DEFAULT_TOKENS_DIR}" ]]; then
     rmdir "${DEFAULT_TOKENS_DIR}" 2>/dev/null || true

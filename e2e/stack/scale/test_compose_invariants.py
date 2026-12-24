@@ -270,12 +270,17 @@ def test_project_name_and_launcher_isolate_from_base_install(tmp_path: Path) -> 
         assert "e2e/stack/scale/compose.sh" in header_text
         assert "-p futureagi-scale" in header_text
 
-    # Launcher must refuse default `futureagi` project, invalid names, pass-through
+    # Launcher must refuse non-scale projects, invalid names, pass-through
     # override flags, and remote DOCKER_HOST.
     for bad_args in (
         ["-p", "futureagi", "config"],
         ["--project-name=futureagi", "config"],
         ["-pfutureagi", "config"],
+        ["-p", "futureagi-e2e", "down", "-v"],
+        ["--project-name=futureagi-e2e", "config"],
+        ["-p", "futureagi-scaled", "config"],
+        ["-p", "other-project", "config"],
+        ["-p", "futureagi-scale-", "config"],
         ["-p", "../bad", "config"],
         ["--", "-p", "futureagi", "config"],
         ["-f", "/tmp/other.yml", "config"],
@@ -366,6 +371,246 @@ def test_project_name_and_launcher_isolate_from_base_install(tmp_path: Path) -> 
         check=False,
     )
     assert bad_lic_run.returncode != 0
+
+
+def _write_executable(path: Path, content: str) -> None:
+    path.write_text(content, encoding="utf-8")
+    path.chmod(0o755)
+
+
+def test_compose_sh_token_lifecycle_tokens_file_guard_context_and_host_checks(
+    tmp_path: Path,
+) -> None:
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    docker_log = tmp_path / "docker.log"
+    context_endpoint_file = tmp_path / "context-endpoint.txt"
+    context_endpoint_file.write_text("unix:///var/run/docker.sock\n", encoding="utf-8")
+
+    _write_executable(
+        fake_bin / "docker",
+        "#!/usr/bin/env bash\n"
+        "set -euo pipefail\n"
+        f'printf "%s\\n" "$*" >> "{docker_log}"\n'
+        'if [[ "${1:-}" == "context" && "${2:-}" == "inspect" ]]; then\n'
+        f'  endpoint="$(cat "{context_endpoint_file}")"\n'
+        '  if [[ "${endpoint}" == "__FAIL__" ]]; then\n'
+        '    echo "context not found" >&2\n'
+        "    exit 1\n"
+        "  fi\n"
+        '  printf "%s\\n" "${endpoint}"\n'
+        "  exit 0\n"
+        "fi\n"
+        "exit 0\n",
+    )
+
+    cpu_file = tmp_path / "cpus.txt"
+    cpu_file.write_text("8\n", encoding="utf-8")
+    _write_executable(
+        fake_bin / "nproc",
+        f'#!/usr/bin/env bash\ncat "{cpu_file}"\n',
+    )
+    uname_file = tmp_path / "uname.txt"
+    uname_file.write_text("Linux\n", encoding="utf-8")
+    _write_executable(
+        fake_bin / "uname",
+        f'#!/usr/bin/env bash\ncat "{uname_file}"\n',
+    )
+    sudo_file = tmp_path / "sudo-rc.txt"
+    sudo_file.write_text("1\n", encoding="utf-8")
+    _write_executable(
+        fake_bin / "sudo",
+        f'#!/usr/bin/env bash\nexit "$(cat "{sudo_file}")"\n',
+    )
+
+    apparmor_dir = tmp_path / "apparmor-profiles"
+    (apparmor_dir / "fa-code-executor.1").mkdir(parents=True)
+    (apparmor_dir / "fa-code-executor.1" / "name").write_text(
+        "fa-code-executor\n", encoding="utf-8"
+    )
+
+    default_tmp = tmp_path / "scale-tmp"
+    default_tmp.mkdir()
+    base_env = {
+        "PATH": f"{fake_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}",
+        "HOME": str(tmp_path),
+        "TMPDIR": str(default_tmp),
+        "SANDBOX_APPARMOR_POLICY": str(apparmor_dir),
+    }
+
+    # Plain `down` keeps auto-generated tokens so preserved Postgres volumes match on next `up`.
+    subprocess.run(
+        [str(COMPOSE_SH_PATH), "-p", "futureagi-scale-smoke", "--init-tokens-only"],
+        cwd=REPO_ROOT,
+        env=base_env,
+        check=True,
+    )
+    default_tokens = (
+        default_tmp / "futureagi-scale-futureagi-scale-smoke" / "tokens.env"
+    )
+    assert default_tokens.is_file()
+    original_tokens = default_tokens.read_text(encoding="utf-8")
+
+    plain_down = subprocess.run(
+        [str(COMPOSE_SH_PATH), "-p", "futureagi-scale-smoke", "down"],
+        cwd=REPO_ROOT,
+        env=base_env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert plain_down.returncode == 0, plain_down.stderr
+    assert default_tokens.is_file()
+    assert default_tokens.read_text(encoding="utf-8") == original_tokens
+
+    # `down -v` and `down --volumes` remove the auto-generated tokens file and dir.
+    down_v = subprocess.run(
+        [str(COMPOSE_SH_PATH), "-p", "futureagi-scale-smoke", "down", "-v"],
+        cwd=REPO_ROOT,
+        env=base_env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert down_v.returncode == 0, down_v.stderr
+    assert not default_tokens.exists()
+    assert not default_tokens.parent.exists()
+
+    subprocess.run(
+        [str(COMPOSE_SH_PATH), "-p", "futureagi-scale-smoke", "--init-tokens-only"],
+        cwd=REPO_ROOT,
+        env=base_env,
+        check=True,
+    )
+    assert default_tokens.is_file()
+    down_volumes = subprocess.run(
+        [str(COMPOSE_SH_PATH), "-p", "futureagi-scale-smoke", "down", "--volumes"],
+        cwd=REPO_ROOT,
+        env=base_env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert down_volumes.returncode == 0, down_volumes.stderr
+    assert not default_tokens.exists()
+
+    # --tokens-file rejects arbitrary env files and never deletes a user-supplied file.
+    bad_tokens = tmp_path / "real.env"
+    bad_tokens.write_text("OPENAI_API_KEY=sk-proj-not-allowed\n", encoding="utf-8")
+    bad_tokens_run = subprocess.run(
+        [str(COMPOSE_SH_PATH), "--tokens-file", str(bad_tokens), "down", "-v"],
+        cwd=REPO_ROOT,
+        env=base_env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert bad_tokens_run.returncode != 0
+    assert bad_tokens.is_file()
+
+    user_tokens = tmp_path / "user-tokens.env"
+    user_tokens.write_text(
+        "# valid token file\n"
+        "AGENTCC_ADMIN_TOKEN=scale-gw-0123456789abcdef0123456789abcdef\n"
+        "AGENTCC_CONTROL_PLANE_TOKEN=scale-gw-0123456789abcdef0123456789abcdef\n"
+        "FI_API_SECRET_PEPPER=scale-pep-0123456789abcdef0123456789abcdef\n"
+        "FI_COLLECTOR_ADMIN_TOKEN=scale-col-0123456789abcdef0123456789abcdef\n",
+        encoding="utf-8",
+    )
+    user_down_v = subprocess.run(
+        [str(COMPOSE_SH_PATH), "--tokens-file", str(user_tokens), "down", "-v"],
+        cwd=REPO_ROOT,
+        env=base_env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert user_down_v.returncode == 0, user_down_v.stderr
+    assert user_tokens.is_file()
+
+    # Non-local Docker context endpoint or failed context inspect must be refused before compose runs.
+    docker_log.write_text("", encoding="utf-8")
+    context_endpoint_file.write_text("ssh://remote-docker-host\n", encoding="utf-8")
+    remote_ctx = subprocess.run(
+        [str(COMPOSE_SH_PATH), "config"],
+        cwd=REPO_ROOT,
+        env=base_env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert remote_ctx.returncode != 0
+    assert "compose " not in docker_log.read_text(encoding="utf-8")
+
+    docker_log.write_text("", encoding="utf-8")
+    context_endpoint_file.write_text("__FAIL__\n", encoding="utf-8")
+    missing_ctx = subprocess.run(
+        [str(COMPOSE_SH_PATH), "config"],
+        cwd=REPO_ROOT,
+        env={**base_env, "DOCKER_CONTEXT": "remote-prod"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert missing_ctx.returncode != 0
+    assert "compose " not in docker_log.read_text(encoding="utf-8")
+
+    context_endpoint_file.write_text("unix:///var/run/docker.sock\n", encoding="utf-8")
+
+    # `up` requires >= 6 CPUs (cpuset 0-5); non-`up` commands stay allowed on smaller hosts.
+    docker_log.write_text("", encoding="utf-8")
+    cpu_file.write_text("4\n", encoding="utf-8")
+    low_cpu_up = subprocess.run(
+        [str(COMPOSE_SH_PATH), "up", "-d"],
+        cwd=REPO_ROOT,
+        env=base_env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert low_cpu_up.returncode != 0
+    assert "6 CPU" in low_cpu_up.stderr
+    assert "compose " not in docker_log.read_text(encoding="utf-8")
+
+    low_cpu_cfg = subprocess.run(
+        [str(COMPOSE_SH_PATH), "config"],
+        cwd=REPO_ROOT,
+        env=base_env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert low_cpu_cfg.returncode == 0, low_cpu_cfg.stderr
+
+    # On Linux with AppArmor, `up` fails loudly when fa-code-executor is missing and sudo -n fails.
+    cpu_file.write_text("8\n", encoding="utf-8")
+    empty_apparmor = tmp_path / "apparmor-empty"
+    empty_apparmor.mkdir()
+    docker_log.write_text("", encoding="utf-8")
+    no_aa_up = subprocess.run(
+        [str(COMPOSE_SH_PATH), "up", "-d"],
+        cwd=REPO_ROOT,
+        env={**base_env, "SANDBOX_APPARMOR_POLICY": str(empty_apparmor)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert no_aa_up.returncode != 0
+    assert "fa-code-executor" in no_aa_up.stderr
+    assert "compose " not in docker_log.read_text(encoding="utf-8")
+
+    # With >= 6 CPUs and loaded AppArmor profile, `up` reaches docker compose.
+    docker_log.write_text("", encoding="utf-8")
+    ok_up = subprocess.run(
+        [str(COMPOSE_SH_PATH), "up", "-d", "--wait"],
+        cwd=REPO_ROOT,
+        env=base_env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert ok_up.returncode == 0, ok_up.stderr
+    assert "compose -p futureagi-scale" in docker_log.read_text(encoding="utf-8")
 
 
 def test_no_committed_high_entropy_tokens_and_generated_tokens_pass_service_rules(
