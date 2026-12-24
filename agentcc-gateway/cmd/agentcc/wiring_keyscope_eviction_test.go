@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"log/slog"
 	"os"
@@ -59,7 +58,7 @@ func TestKeyScopeWarnsWhenRedisCanEvictGrantCounters(t *testing.T) {
 		if err := rdb.ConfigSet(ctx, "maxmemory-policy", policy).Err(); err != nil {
 			t.Skipf("skipping: CONFIG SET is not allowed on the test Redis: %v", err)
 		}
-		var logs bytes.Buffer
+		var logs seedLateLogBuffer
 		prev := slog.Default()
 		slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 		err := initKeyScope(&wiringDeps{cfg: cfg, keyStore: store, redis: client})
