@@ -1359,7 +1359,7 @@ output too, and its requests without `max_tokens` are refused every time
 when the prompt plus that number is above its token limit.
 Embeddings traffic now counts against the organization's limits.
 
-### A rate limit per model holds however the model is named
+### A rate limit per model holds with and without the provider in the name
 
 - `gpt-4o` and `openai/gpt-4o`, sent to the provider `openai`, are one model for
   `rate_limiting`: they share the count of `per_model_rpm` and of
@@ -1367,16 +1367,22 @@ Embeddings traffic now counts against the organization's limits.
 - Two providers that requests name, `openai/gpt-4o` and `azure/gpt-4o`, keep a
   count each, as before. Requests that send the plain name `gpt-4o` also count
   together, whichever provider serves them, as before.
-- A limit in `rate_limiting.models` for one of the two names now also holds for the
-  other when that has none: one for `openai/gpt-4o` for the requests to `openai` that
-  send `gpt-4o`, and one for `gpt-4o` for each full name. Where both names have a
-  limit, each holds for the requests that send its name, as before. This goes for
-  each kind of limit by itself.
+- What is saved for a name in `rate_limiting.models` stays valid for the requests
+  that send this name. With 20 for `gpt-4o` and 2 for `openai/gpt-4o`, each keeps its
+  own limit and its own count, as before.
+- A name without a limit of its own now has the one of the other name. A limit for
+  `openai/gpt-4o` also holds for the requests to `openai` that send `gpt-4o`, and one
+  for `gpt-4o` for each full name. The general limit holds where neither has one.
+- Requests per minute, tokens per minute, requests per second and requests at the
+  same time are looked up one by one. An entry that sets only tokens leaves the
+  limit of requests to the other name.
+- The letter case of the provider does not matter, in a request or in a saved name.
+  Where two spellings have a limit, the larger holds.
 - `openai/gpt-4o` can also be a model that another provider lists, such as
   OpenRouter. It has a count of its own there, as before, and a limit for that name
-  then does not hold for `gpt-4o` at `openai`.
+  then holds for the requests that send it, not for `gpt-4o` at `openai`.
 - The usage of a limit (`GET /-/orgs/{org_id}/ratelimits/usage`) is that of the
-  fullest count it holds for.
+  fullest count it holds for, so a limit that refuses does not look unused.
 - `gpt-4o:nitro` and `gpt-4o:floor` count as `gpt-4o`, the model they are served
   with, unless a provider lists that name itself.
 - Only the provider that the request goes to counts as the part in front.
@@ -1388,7 +1394,10 @@ Proof: `TestModelLimitCountsBothNamesOfAModelTogether`,
 `TestModelLimitSetForEitherName`, `TestModelLimitSetForOneNameAndTheOther`,
 `TestModelLimitOfEachKindIsLookedUpByItself`,
 `TestModelLimitKeepsAModelOfAnotherProviderApart`,
+`TestModelLimitOfANameAnotherProviderListsIsForThatName`,
+`TestModelLimitSavedInAnotherLetterCase`,
 `TestModelLimitUsageShowsTheCountThatRefuses`,
+`TestModelLimitUsageShowsALimitOfTheOtherName`,
 `TestModelLimitCountsAnEndingRoutingCuts`,
 `TestR7PerModelRPMThroughGatewayWithProviderInTheName`,
 `TestR7PerModelRPMThroughGatewayOfTwoNamedProviders`,
@@ -1396,11 +1405,11 @@ Proof: `TestModelLimitCountsBothNamesOfAModelTogether`,
 `TestR7PerModelRPMThroughGatewayWithAnEnding`.
 
 **Who notices:** an organization with a limit per model whose clients use both
-names of one provider's model, or set a limit for one of the names only: they reach
-the limit sooner. A full name without a limit of its own now has the one of the
-plain name instead of the default, be it lower or higher. A higher limit for the
-full name does not raise the one of the plain name. **What to do:** set a limit for
-each name where they should differ.
+names of one provider's model: they share it now and reach it sooner. An
+organization that saved a limit for one of the names only: it now holds for the
+other name too, instead of the general limit, be it lower or higher. While old and
+new gateways run side by side in an update, they count the full names apart. **What
+to do:** save a limit for each name where they should differ.
 
 ### A budget switched on in the middle of a period counts the earlier spend on large installs
 

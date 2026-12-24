@@ -3,6 +3,7 @@ package ratelimit
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -169,7 +170,8 @@ func TestModelLimitSetForEitherName(t *testing.T) {
 }
 
 // Each of the two names can have a limit of its own. Then each holds for the
-// requests that send its name. The one of a name alone holds for the other too.
+// requests that send its name, with a count apart. The one of a name alone holds
+// for the other too.
 func TestModelLimitSetForOneNameAndTheOther(t *testing.T) {
 	bucket := func(rpm int) *tenant.RateLimitBucket { return &tenant.RateLimitBucket{RPM: rpm} }
 	for _, tc := range []struct {
@@ -181,7 +183,7 @@ func TestModelLimitSetForOneNameAndTheOther(t *testing.T) {
 		{"plain smaller", map[string]*tenant.RateLimitBucket{"gpt-4o": bucket(1), "openai/gpt-4o": bucket(4)}, 1, 4, 5},
 		{"full smaller", map[string]*tenant.RateLimitBucket{"gpt-4o": bucket(5), "openai/gpt-4o": bucket(2)}, 5, 2, 7},
 		{"only the plain one, larger than the default", map[string]*tenant.RateLimitBucket{"gpt-4o": bucket(5)}, 5, 5, 5},
-		{"only the full one, larger than the default", map[string]*tenant.RateLimitBucket{"openai/gpt-4o": bucket(5)}, 3, 5, 5},
+		{"only the full one, larger than the default", map[string]*tenant.RateLimitBucket{"openai/gpt-4o": bucket(5)}, 5, 5, 5},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			served := func(names ...string) (n int) {
@@ -245,17 +247,92 @@ func TestModelLimitKeepsAModelOfAnotherProviderApart(t *testing.T) {
 	}
 }
 
-// Each kind of limit is looked up by itself: a full name with a token limit only
-// has the request limit of the plain name.
+// Each kind of limit is looked up by itself: an entry that sets something else, or
+// nothing, does not hide a limit saved for the other name, nor a larger one.
 func TestModelLimitOfEachKindIsLookedUpByItself(t *testing.T) {
+	type limits = map[string]*tenant.RateLimitBucket
+	rpm, at := tenant.RateLimitBucket{RPM: 5}, tenant.RateLimitBucket{MaxConcurrent: 5}
+	for _, tc := range []struct {
+		name string
+		rl   tenant.RateLimitConfig
+	}{
+		{"an empty entry", tenant.RateLimitConfig{PerModelRPM: 2, Models: limits{"gpt-4o": &rpm, "openai/gpt-4o": {}}}},
+		{"a negative number", tenant.RateLimitConfig{PerModelRPM: 2, Models: limits{"gpt-4o": &rpm, "openai/gpt-4o": {RPM: -5}}}},
+		{"tokens only", tenant.RateLimitConfig{PerModelRPM: 2, Models: limits{"gpt-4o": &rpm, "openai/gpt-4o": {TPM: 100000}}}},
+		{"tokens only, for the plain name", tenant.RateLimitConfig{PerModelRPM: 2, Models: limits{"openai/gpt-4o": &rpm, "gpt-4o": {TPM: 100000}}}},
+		{"tokens only, for a name with an ending", tenant.RateLimitConfig{PerModelRPM: 2, Models: limits{"gpt-4o": &rpm, "gpt-4o:floor": {TPM: 100000}}}},
+		{"at the same time", tenant.RateLimitConfig{Defaults: &tenant.RateLimitDefaults{Model: &tenant.RateLimitBucket{MaxConcurrent: 2}}, Models: limits{"gpt-4o": &at, "openai/gpt-4o": {TPM: 100000}}}},
+	} {
+		for _, names := range [][]string{{"gpt-4o"}, {"openai/gpt-4o"}, {"gpt-4o", "openai/gpt-4o", "gpt-4o:floor"}} {
+			t.Run(tc.name+"/"+strings.Join(names, ", "), func(t *testing.T) {
+				p, served := modelNamePlugin(t, &tc.rl), 0
+				for i := range 12 {
+					rc := modelNameRC(names[i%len(names)], "openai", "")
+					if strings.HasSuffix(rc.Model, ":floor") {
+						rc.Metadata["routing_variant"] = "floor"
+					}
+					if p.ProcessRequest(context.Background(), rc).Error == nil {
+						served++
+					}
+				}
+				if served != 5 {
+					t.Errorf("served %d, want the 5 that are saved", served)
+				}
+			})
+		}
+	}
+}
+
+// The letter case of the provider matters neither in a request nor in the name a
+// limit is saved for: one count has one limit. The use is shown under that name.
+func TestModelLimitSavedInAnotherLetterCase(t *testing.T) {
+	bucket := func(rpm int) *tenant.RateLimitBucket { return &tenant.RateLimitBucket{RPM: rpm} }
+	names := []string{"OpenAI/gpt-4o", "gpt-4o", "openai/gpt-4o"}
+	for _, provider := range []string{"openai", "OpenAI"} {
+		for _, set := range []map[string]*tenant.RateLimitBucket{
+			{"OpenAI/gpt-4o": bucket(6)}, {"openai/gpt-4o": bucket(6)}, {"OpenAI/gpt-4o": bucket(6), "openai/gpt-4o": bucket(4)},
+		} {
+			t.Run(fmt.Sprintf("%s, %d saved", provider, len(set)), func(t *testing.T) {
+				p := modelNamePlugin(t, &tenant.RateLimitConfig{PerModelRPM: 2, Models: set})
+				for i := range 12 {
+					res := p.ProcessRequest(context.Background(), modelNameRC(names[i%3], provider, ""))
+					if (res.Error == nil) != (i < 6) {
+						t.Fatalf("request %d, %s: %v, want 6 served", i+1, names[i%3], res.Error)
+					}
+				}
+				snap, err := p.UsageSnapshot(context.Background(), modelNameOrg)
+				if err != nil || len(snap.Models) != len(set) {
+					t.Fatalf("usage = %+v (%v)", snap.Models, err)
+				}
+				for name, u := range snap.Models {
+					if u.Usage.RPM != 6 || u.Limits.RPM != 6 {
+						t.Errorf("%s: %d of %d used, want 6 of 6", name, u.Usage.RPM, u.Limits.RPM)
+					}
+				}
+			})
+		}
+	}
+}
+
+// A limit saved for a name that another provider lists holds for the requests that
+// send it, also for one that goes to the provider in front: they have one count.
+func TestModelLimitOfANameAnotherProviderListsIsForThatName(t *testing.T) {
 	ctx := context.Background()
-	for name, full := range map[string]*tenant.RateLimitBucket{"empty": {}, "negative": {RPM: -5}, "tokens only": {TPM: 100000}} {
-		t.Run(name, func(t *testing.T) {
-			p := modelNamePlugin(t, &tenant.RateLimitConfig{Models: map[string]*tenant.RateLimitBucket{"gpt-4o": {RPM: 1}, "openai/gpt-4o": full}})
-			r7Allowed(t, "openai/gpt-4o", p.ProcessRequest(ctx, modelNameRC("openai/gpt-4o", "openai", "")))
-			r7Refused(t, "openai/gpt-4o again", p.ProcessRequest(ctx, modelNameRC("openai/gpt-4o", "openai", "")), "per_model_rpm")
-			r7Refused(t, "gpt-4o", p.ProcessRequest(ctx, modelNameRC("gpt-4o", "openai", "")), "per_model_rpm")
-		})
+	p := modelNamePlugin(t, &tenant.RateLimitConfig{PerModelRPM: 9, Models: map[string]*tenant.RateLimitBucket{"openai/gpt-4o": {RPM: 2}}})
+	p.SetModelProviders(func(_, model string) []string {
+		return map[string][]string{"openai/gpt-4o": {"openrouter"}, "gpt-4o": {"openai"}}[model]
+	})
+	for range 5 {
+		r7Allowed(t, "gpt-4o", p.ProcessRequest(ctx, modelNameRC("gpt-4o", "openai", "")))
+	}
+	r7Allowed(t, "at openrouter", p.ProcessRequest(ctx, modelNameRC("openai/gpt-4o", "openrouter", "")))
+	r7Allowed(t, "at openai", p.ProcessRequest(ctx, modelNameRC("openai/gpt-4o", "openai", "")))
+	for _, provider := range []string{"openrouter", "openai"} {
+		r7Refused(t, "at "+provider+" again", p.ProcessRequest(ctx, modelNameRC("openai/gpt-4o", provider, "")), "per_model_rpm")
+	}
+	snap, err := p.UsageSnapshot(ctx, modelNameOrg)
+	if u := snap.Models["openai/gpt-4o"]; err != nil || u.Usage.RPM != 2 || u.Limits.RPM != 2 {
+		t.Fatalf("usage = %+v (%v), want 2 of 2", snap.Models, err)
 	}
 }
 
@@ -279,5 +356,25 @@ func TestModelLimitUsageShowsTheCountThatRefuses(t *testing.T) {
 				t.Fatalf("usage = %+v (%v), want 2 requests under %s", snap.Models, err, tc.limited)
 			}
 		})
+	}
+}
+
+// A limit that a name has from the other one is shown with it.
+func TestModelLimitUsageShowsALimitOfTheOtherName(t *testing.T) {
+	ctx := context.Background()
+	p := modelNamePlugin(t, &tenant.RateLimitConfig{Models: map[string]*tenant.RateLimitBucket{"gpt-4o": {RPM: 2}, "openai/gpt-4o": {TPM: 100000}}})
+	p.SetModelProviders(func(_, model string) []string { return map[string][]string{"gpt-4o": {"openai"}}[model] })
+	for range 2 {
+		r7Allowed(t, "openai/gpt-4o", p.ProcessRequest(ctx, modelNameRC("openai/gpt-4o", "openai", "")))
+	}
+	r7Refused(t, "openai/gpt-4o", p.ProcessRequest(ctx, modelNameRC("openai/gpt-4o", "openai", "")), "per_model_rpm")
+	snap, err := p.UsageSnapshot(ctx, modelNameOrg)
+	if err != nil || len(snap.Models) != 2 {
+		t.Fatalf("usage = %+v (%v)", snap.Models, err)
+	}
+	for name, u := range snap.Models {
+		if u.Usage.RPM != 2 || u.Limits.RPM != 2 {
+			t.Errorf("%s: %d of %d used, want 2 of 2", name, u.Usage.RPM, u.Limits.RPM)
+		}
 	}
 }

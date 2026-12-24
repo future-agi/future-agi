@@ -448,6 +448,10 @@ func (p *Plugin) UsageSnapshot(ctx context.Context, orgID string) (*OrgRateLimit
 		sort.Strings(names)
 		for _, name := range names {
 			resolved := rl.ResolveBucket(scope, name)
+			var shared []sharedCount
+			if scope == tenant.RateLimitScopeModel {
+				resolved, shared = p.modelLimitCounts(rl, orgID, name)
+			}
 			if resolved.IsZero() {
 				continue
 			}
@@ -464,18 +468,15 @@ func (p *Plugin) UsageSnapshot(ctx context.Context, orgID string) (*OrgRateLimit
 				redisstate.OrgEntityKey(orgID, scope, name, "rps"),
 				redisstate.OrgEntityKey(orgID, scope, name, "conc"),
 			)
-			if scope != tenant.RateLimitScopeModel {
-				continue
-			}
-			for _, counted := range p.providerModelsUnder(rl, orgID, name) {
+			for _, c := range shared {
 				o := &otherCount{usage: &DimensionUsage{}, of: &ep.bu.Usage}
 				otherCounts = append(otherCounts, o)
 				enqueue(
-					resolved, o.usage,
-					redisstate.OrgEntityKey(orgID, scopeProviderModel, counted, "rpm"),
-					redisstate.OrgEntityKey(orgID, scopeProviderModel, counted, "tpm"),
-					redisstate.OrgEntityKey(orgID, scopeProviderModel, counted, "rps"),
-					redisstate.OrgEntityKey(orgID, scopeProviderModel, counted, "conc"),
+					c.limits, o.usage,
+					redisstate.OrgEntityKey(orgID, scopeProviderModel, c.name, "rpm"),
+					redisstate.OrgEntityKey(orgID, scopeProviderModel, c.name, "tpm"),
+					redisstate.OrgEntityKey(orgID, scopeProviderModel, c.name, "rps"),
+					redisstate.OrgEntityKey(orgID, scopeProviderModel, c.name, "conc"),
 				)
 			}
 		}
@@ -526,19 +527,38 @@ func (p *Plugin) UsageSnapshot(ctx context.Context, orgID string) (*OrgRateLimit
 	return snap, nil
 }
 
-// providerModelsUnder are the counts of a provider and a model together that the
-// limit set for name holds for: its own when it is a full name, else those of the
-// providers that list it, where the full name has no entry of its own.
-func (p *Plugin) providerModelsUnder(rl *tenant.RateLimitConfig, orgID, name string) []string {
-	var out []string
+// sharedCount is a count of a provider and a model together, and those of the
+// limits set for a name that hold for it.
+type sharedCount struct {
+	name   string
+	limits tenant.RateLimitBucket
+}
+
+// modelLimitCounts are the limits that hold for name, one of rl.Models, and the
+// counts of a provider and a model together that they hold for (countsOfName): its
+// own when it is a full name, else those of the providers that list it.
+func (p *Plugin) modelLimitCounts(rl *tenant.RateLimitConfig, orgID, name string) (tenant.RateLimitBucket, []sharedCount) {
+	defaults := rl.EffectiveDefaultBucket(tenant.RateLimitScopeModel)
+	resolved := bucketOr(rl.Models[name], defaults)
 	listing := p.providersListing(orgID, name)
+	if id, plain, ok := strings.Cut(name, "/"); ok && !listedElsewhere(listing, id) {
+		ofFull := fullNameLimits(rl.Models, id, plain)
+		resolved = bucketOr(&ofFull, bucketOr(rl.Models[plain], defaults))
+		return resolved, []sharedCount{{providerModelName(id, plain), resolved}}
+	}
+	var out []sharedCount
 	for _, id := range listing {
-		if full := id + "/" + name; rl.Models[full] == nil && !slices.Contains(out, full) {
-			out = append(out, full)
+		c := sharedCount{providerModelName(id, name), resolved}
+		if slices.ContainsFunc(out, func(o sharedCount) bool { return o.name == c.name }) {
+			continue
 		}
+		ofFull := fullNameLimits(rl.Models, id, name)
+		for _, kind := range limitKinds {
+			if *kind(&ofFull) > 0 {
+				*kind(&c.limits) = 0
+			}
+		}
+		out = append(out, c)
 	}
-	if id, _, ok := strings.Cut(name, "/"); ok && !slices.ContainsFunc(listing, func(l string) bool { return l != id }) {
-		out = append(out, name)
-	}
-	return out
+	return resolved, out
 }

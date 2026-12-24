@@ -501,62 +501,119 @@ type modelCount struct {
 	limits      tenant.RateLimitBucket
 }
 
-// modelCounts are the counts of a request for the model sent. The provider and
-// the model together have one, however the request names the model: gpt-4o and
+// limitKinds are the limits of a bucket. Each is looked up by itself: an entry that
+// sets one of them does not hide the others from the next entry.
+var limitKinds = []func(*tenant.RateLimitBucket) *int{
+	func(b *tenant.RateLimitBucket) *int { return &b.RPM },
+	func(b *tenant.RateLimitBucket) *int { return &b.TPM },
+	func(b *tenant.RateLimitBucket) *int { return &b.RPS },
+	func(b *tenant.RateLimitBucket) *int { return &b.MaxConcurrent },
+}
+
+// modelCounts are the counts of a request for the model sent. variant is the
+// ending that routing cut off the name (gpt-4o:floor), "" for a name it kept
+// whole. The name without it counts, but a limit that is set for the name with
+// the ending holds instead, with a count of its own. listed gives the providers
+// that list a model under the very name given.
+func modelCounts(rl *tenant.RateLimitConfig, sent, providerID, variant string, listed func(model string) []string) []modelCount {
+	defaults := rl.EffectiveDefaultBucket(tenant.RateLimitScopeModel)
+	whole, cut := strings.CutSuffix(sent, ":"+variant)
+	if variant == "" || !cut {
+		return countsOfName(rl, sent, providerID, defaults, listed)
+	}
+	out := countsOfName(rl, sent, providerID, tenant.RateLimitBucket{}, listed)
+	withEnding := len(out)
+	for _, c := range countsOfName(rl, whole, providerID, defaults, listed) {
+		for _, kind := range limitKinds {
+			if slices.ContainsFunc(out[:withEnding], func(o modelCount) bool { return *kind(&o.limits) > 0 }) {
+				*kind(&c.limits) = 0
+			}
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+// countsOfName are the counts of a request that names its model sent. The provider
+// and the model together have one, however the request names the model: gpt-4o and
 // openai/gpt-4o, sent to providerID "openai", share it, and azure/gpt-4o has its
 // own. A name sent without the provider also has the count of that name, whichever
 // provider serves it. Only providerID, the provider the request is routed to, is
 // read as a prefix: deepseek/deepseek-r1 on OpenRouter is a name without its
 // provider.
 //
-// A limit set for the full name holds for the shared count, and one set for the
-// plain name when the full name has none. When both have one, each holds for the
-// requests that send its name. That is so for each kind of limit by itself.
-//
-// variant is the ending that routing cut off the name (gpt-4o:floor), "" for a
-// name it kept whole; it stays on a name that has a limit of its own. listed gives
-// the providers that list a model under the very name given.
-func modelCounts(rl *tenant.RateLimitConfig, sent, providerID, variant string, listed func(model string) []string) []modelCount {
-	plain, prefix := sent, ""
-	if providerID != "" {
-		prefix = providerID + "/"
-		if len(sent) > len(prefix) && strings.EqualFold(sent[:len(prefix)], prefix) {
-			plain = sent[len(prefix):]
-		}
+// The limit of the shared count is the one set for the full name, else the one of
+// the plain name, else the default. A name that has a limit of its own keeps it:
+// where both have one, requests with the plain name have theirs and a count apart.
+func countsOfName(rl *tenant.RateLimitConfig, sent, providerID string, defaults tenant.RateLimitBucket, listed func(model string) []string) []modelCount {
+	plain := sent
+	if id, rest, ok := strings.Cut(sent, "/"); ok && rest != "" && strings.EqualFold(id, providerID) {
+		plain = rest
 	}
 	bare := plain == sent
-	if variant != "" && rl.Models[sent] == nil && rl.Models[prefix+plain] == nil && rl.Models[plain] == nil {
-		plain = strings.TrimSuffix(plain, ":"+variant)
-		sent = strings.TrimSuffix(sent, ":"+variant)
-	}
-	full, defaults := prefix+plain, rl.EffectiveDefaultBucket(tenant.RateLimitScopeModel)
 	ofPlain := bucketOr(rl.Models[plain], tenant.RateLimitBucket{})
-	byName := modelCount{tenant.RateLimitScopeModel, plain, bucketOr(&ofPlain, defaults)}
-	if prefix == "" {
-		return []modelCount{byName}
+	if providerID == "" {
+		return []modelCount{{tenant.RateLimitScopeModel, plain, bucketOr(&ofPlain, defaults)}}
 	}
-	ofFull := bucketOr(rl.Models[full], tenant.RateLimitBucket{})
+	full := providerID + "/" + plain
+	ofFull := fullNameLimits(rl.Models, providerID, plain)
+	shared := modelCount{scopeProviderModel, providerModelName(providerID, plain), ofFull}
+	byName := modelCount{scope: tenant.RateLimitScopeModel, name: plain, limits: ofPlain}
 	if !bare {
-		ofFull = bucketOr(&ofFull, bucketOr(rl.Models[sent], tenant.RateLimitBucket{}))
-	} else if !ofFull.IsZero() && slices.ContainsFunc(listed(full), func(id string) bool { return id != providerID }) {
-		ofFull = tenant.RateLimitBucket{} // set for that provider's model
+		byName = modelCount{scope: tenant.RateLimitScopeModel, name: full}
 	}
-	shared := modelCount{scopeProviderModel, full, bucketOr(&ofFull, bucketOr(&ofPlain, defaults))}
-	if !bare {
-		return []modelCount{shared}
+	if !ofFull.IsZero() && listedElsewhere(listed(full), providerID) {
+		// The limit is that of the other provider's model. It holds for the
+		// requests that send this very name.
+		shared.limits = tenant.RateLimitBucket{}
+		if !bare {
+			byName.limits = ofFull
+		}
 	}
-	// Where both names have a limit, the shared count holds the full name only.
-	for _, kind := range []func(*tenant.RateLimitBucket) *int{
-		func(b *tenant.RateLimitBucket) *int { return &b.RPM },
-		func(b *tenant.RateLimitBucket) *int { return &b.TPM },
-		func(b *tenant.RateLimitBucket) *int { return &b.RPS },
-		func(b *tenant.RateLimitBucket) *int { return &b.MaxConcurrent },
-	} {
-		if *kind(&ofFull) > 0 && *kind(&ofPlain) > 0 {
-			*kind(&shared.limits) = 0
+	for _, kind := range limitKinds {
+		s, n, general := kind(&shared.limits), kind(&byName.limits), *kind(&defaults)
+		switch {
+		case *n > 0 && (*s > 0 || !bare): // the name has its own limit
+			*s = 0
+		case *s > 0: // the full name's holds for both
+		case *kind(&ofPlain) > 0:
+			*s = *kind(&ofPlain)
+		default:
+			*s = general
+			if bare {
+				*n = general
+			}
 		}
 	}
 	return []modelCount{shared, byName}
+}
+
+// providerModelName is the name that a provider and a model count under together.
+// The letter case of the provider does not matter in a request, nor here.
+func providerModelName(providerID, model string) string {
+	return strings.ToLower(providerID) + "/" + model
+}
+
+// fullNameLimits are the limits set for a model of providerID by its full name, in
+// any letter case of the provider: one count has one limit. Where several
+// spellings have a limit, the largest of each kind holds.
+func fullNameLimits(set map[string]*tenant.RateLimitBucket, providerID, model string) tenant.RateLimitBucket {
+	var out tenant.RateLimitBucket
+	for name, b := range set {
+		if id, ok := strings.CutSuffix(name, "/"+model); b == nil || !ok || !strings.EqualFold(id, providerID) {
+			continue
+		}
+		for _, kind := range limitKinds {
+			*kind(&out) = max(*kind(&out), *kind(b))
+		}
+	}
+	return out
+}
+
+// listedElsewhere reports whether a provider other than providerID is among those
+// that list a name.
+func listedElsewhere(listing []string, providerID string) bool {
+	return slices.ContainsFunc(listing, func(id string) bool { return !strings.EqualFold(id, providerID) })
 }
 
 // bucketOr is b with each limit that it does not set taken from other.
