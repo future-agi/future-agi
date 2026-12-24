@@ -33,7 +33,7 @@ RESULT = {
 }
 
 
-def _write(monkeypatch, reply):
+def _write(monkeypatch, reply, *, result=RESULT, units_by_category=None):
     asked = []
 
     def fixed(system, user, **kwargs):
@@ -45,8 +45,8 @@ def _write(monkeypatch, reply):
         question="Where is the agent failing?",
         unit="sessions",
         agent_description="",
-        result=RESULT,
-        units_by_category={},
+        result=result,
+        units_by_category=units_by_category or {},
         spend=llm.Spend(),
     )
     return out, asked
@@ -121,3 +121,101 @@ def test_a_half_is_rounded_up_in_the_words_as_it_is_on_the_page(monkeypatch):
         {},
     )
     assert [f["headline"] for f in out["findings"]] == ["3 of 24 (13%) · gave up"]
+
+
+# The two findings a report left out were of its largest group and its fourth:
+# one named "ChatGPT 3.5", the other a "300-400 characters" limit, each in the
+# sentence that cited the conversation saying so.
+def test_a_number_of_the_example_a_sentence_cites_is_no_statistic(monkeypatch):
+    unit = {
+        "key": "7",
+        "unit_id": "sess-7",
+        "summary": "Asked for 300-400 characters and got 620, called 'under 400'.",
+        "facets": {
+            "sentiment": 2,
+            "evidence": [{"quote": "It is 1,200 letters!", "supports": "failure"}],
+        },
+    }
+    finding = {
+        "headline": "13 of 24 (54%) · missed the length asked for",
+        "action": "Count before replying.",
+        "severity": "high",
+        "category_ids": ["refund"],
+    }
+
+    def kept(**changed):
+        return _write(
+            monkeypatch,
+            {"findings": [{**finding, **changed}]},
+            units_by_category={"refund": [unit]},
+        )[0]
+
+    told = "The limit is not checked. In #1 it was 300-400 characters, not 1,200."
+    out = kept(detail=told)
+    assert (out["dropped_points"], len(out["findings"])) == (0, 1)
+    assert out["findings"][0]["detail"] == told
+    assert out["findings"][0]["refs"] == [{"ref": 1, "unit_id": "sess-7"}]
+    # Not where the sentence cites no example, nor in the headline or the fix,
+    # which speak for the category.
+    for changed in (
+        {"detail": "It missed 300-400 characters. #1 shows it."},
+        {"detail": "", "headline": "620 of 24 · missed the length (#1)"},
+        {"detail": "As in #1.", "action": "Keep to 400 characters (#1)."},
+        # A number the example does not hold.
+        {"detail": "In #1 it was 350 characters."},
+    ):
+        assert kept(**changed)["dropped_points"] == 1, changed
+
+
+def test_a_category_whose_finding_is_left_out_keeps_its_count(monkeypatch):
+    late = {
+        **RESULT["categories"][0],
+        "id": "late",
+        "name": "Late Parcels",
+        "description": "Parcels that came after 99 days.",
+        "stats": {**RESULT["categories"][0]["stats"], "count": 35, "share": 0.5},
+    }
+    result = {**RESULT, "categories": [*RESULT["categories"], late]}
+    refused = {"detail": "It took 99 days.", "action": "Ask the carrier."}
+    out, _ = _write(
+        monkeypatch,
+        {
+            "findings": [
+                {
+                    **refused,
+                    "headline": "35 of 70 (50%) · parcel came late",
+                    "severity": "high",
+                    "category_ids": ["late"],
+                },
+                {
+                    "headline": "13 of 24 (54%) · refund left unresolved",
+                    "detail": "",
+                    "category_ids": ["refund"],
+                },
+                # Another finding tells of this category already.
+                {
+                    **refused,
+                    "headline": "9 of 24 (38%) · asked twice",
+                    "category_ids": ["refund"],
+                },
+                {**refused, "headline": "5 of 70 · no category"},
+            ]
+        },
+        result=result,
+    )
+    assert out["dropped_points"] == 3
+    assert [f["headline"] for f in out["findings"]] == [
+        "35 of 70 (50%) · Late Parcels",
+        "13 of 24 (54%) · refund left unresolved",
+    ]
+    counted = out["findings"][0]
+    # Its description holds a number that is no statistic, so it is left out.
+    assert (counted["detail"], counted["action"], counted["severity"]) == (
+        "",
+        "",
+        "high",
+    )
+    assert (counted["category_ids"], counted["refs"]) == (["late"], [])
+    assert [p["text"] for p in out["key_points"]] == [
+        f["headline"] for f in out["findings"]
+    ]

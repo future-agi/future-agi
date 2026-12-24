@@ -4,10 +4,12 @@ The thinking model sees only computed statistics and numbered example units
 (each with a quote from its conversation), writes a few findings with
 citations, and picks highlighted examples. Every number in a finding
 (headline, detail and action, citations aside) is then checked against the
-statistics; a finding with a number that isn't there is dropped rather than
-shown. A finding and a highlight carry the quotes of the examples they cite,
-each found verbatim in its example's text when the example was read; nothing
-here checks a finding's own words against them.
+statistics, or, in a sentence of the detail that cites an example, against
+that example's words. A finding with a number in neither is dropped rather
+than shown; what its category counts takes its place when no other finding
+tells of it. A finding and a highlight carry the quotes of the examples they
+cite, each found verbatim in its example's text when the example was read;
+nothing here checks a finding's own words against them.
 """
 
 from __future__ import annotations
@@ -216,6 +218,46 @@ def verified(text: str, numbers: set[str]) -> bool:
     return True
 
 
+_SENTENCE = re.compile(r"(?<=[.!?])\s+")
+
+
+def _verified_detail(detail: str, numbers: set[str], example_lines: list[str]) -> bool:
+    """Whether every number in a finding's detail is in the statistics, or in
+    the example its sentence cites, as the model was given it: "In #3 it
+    promised 300 words" tells what a conversation says, not a count."""
+    for sentence in _SENTENCE.split(detail):
+        said = [
+            example_lines[int(ref) - 1]
+            for ref in re.findall(r"#(\d+)", sentence)
+            if 0 < int(ref) <= len(example_lines)
+        ]
+        in_them = {
+            found.replace(",", "")
+            for line in said
+            for found in _NUMBER.findall(without_citations(line))
+        }
+        if not verified(without_citations(sentence), numbers | in_them):
+            return False
+    return True
+
+
+def _counted_finding(category: dict, total: int, numbers: set[str], severity) -> dict:
+    """What a category's statistics say, in place of a finding about it whose
+    numbers did not hold: how many units are in it, and what belongs there."""
+    count = category["stats"]["count"]
+    share = f" ({_pct(count / total)})" if total else ""
+    description = " ".join(str(category.get("description") or "").split())
+    return {
+        "headline": f"{count} of {total}{share} · {category['name']}",
+        "detail": description if verified(description, numbers) else "",
+        "action": "",
+        "severity": severity,
+        "category_ids": [category["id"]],
+        "refs": [],
+        "evidence": [],
+    }
+
+
 def unit_quote(unit: dict) -> dict | None:
     """The quote that best stands for a unit: the first that shows its
     failure, else its first."""
@@ -346,8 +388,11 @@ def write_summary(
         _SYSTEM, prompt, tier=THINKING, max_tokens=2200, temperature=0.3, spend=spend
     )
     numbers = allowed_numbers(result)
-    ids = {c["id"] for c in categories}
-    points, findings, dropped = [], [], 0
+    by_id = {c["id"]: c for c in categories}
+    # Each finding written, or, for one left out, the one its category's
+    # numbers make: (its text, the finding, whether it was written).
+    points: list[tuple[str, dict, bool]] = []
+    dropped = 0
     raw_points = (
         model_list(raw.get("findings") or raw.get("key_points"))
         if isinstance(raw, dict)
@@ -365,8 +410,25 @@ def write_summary(
         text = " ".join(p for p in (headline, detail) if p)
         if not text:
             continue
-        if not verified(without_citations(f"{text} {action}"), numbers):
+        severity = (
+            point.get("severity")
+            if point.get("severity") in ("high", "medium", "low")
+            else "medium"
+        )
+        category_ids = [
+            str(c) for c in model_list(point.get("category_ids")) if str(c) in by_id
+        ]
+        if not (
+            verified(without_citations(f"{headline} {action}"), numbers)
+            and _verified_detail(detail, numbers, example_lines)
+        ):
             dropped += 1
+            if category_ids:
+                largest = max(
+                    (by_id[c] for c in category_ids), key=lambda c: c["stats"]["count"]
+                )
+                counted = _counted_finding(largest, totals["count"], numbers, severity)
+                points.append((counted["headline"], counted, False))
             continue
         refs = sorted(
             {
@@ -378,27 +440,28 @@ def write_summary(
         ref_items = [
             {"ref": r, "unit_id": examples[r - 1]["unit"]["unit_id"]} for r in refs
         ]
-        category_ids = [
-            str(c) for c in model_list(point.get("category_ids")) if str(c) in ids
-        ]
-        points.append({"text": text, "category_ids": category_ids, "refs": ref_items})
-        findings.append(
-            {
-                "headline": re.sub(r"\s*\(?#\d+(?:,\s*#\d+)*\)?", "", headline).strip(),
-                "detail": detail,
-                "action": action,
-                "severity": (
-                    point.get("severity")
-                    if point.get("severity") in ("high", "medium", "low")
-                    else "medium"
-                ),
-                "category_ids": category_ids,
-                "refs": ref_items,
-                "evidence": _cited_quotes(examples, refs),
-            }
-        )
-        if len(points) >= MAX_POINTS:
+        finding = {
+            "headline": re.sub(r"\s*\(?#\d+(?:,\s*#\d+)*\)?", "", headline).strip(),
+            "detail": detail,
+            "action": action,
+            "severity": severity,
+            "category_ids": category_ids,
+            "refs": ref_items,
+            "evidence": _cited_quotes(examples, refs),
+        }
+        points.append((text, finding, True))
+        if sum(written for _, _, written in points) >= MAX_POINTS:
             break
+    # A category another finding tells of needs no count of its own.
+    told = {c for _, f, written in points if written for c in f["category_ids"]}
+    kept = []
+    for text, finding, written in points:
+        if not written:
+            if told & set(finding["category_ids"]):
+                continue
+            told.update(finding["category_ids"])
+        kept.append((text, finding))
+    findings = [finding for _, finding in kept]
     highlights = []
     for entry in model_list(raw.get("highlights")) if isinstance(raw, dict) else []:
         try:
@@ -431,7 +494,10 @@ def write_summary(
             if isinstance(raw, dict)
             else ""
         ),
-        "key_points": points,
+        "key_points": [
+            {"text": text, "category_ids": f["category_ids"], "refs": f["refs"]}
+            for text, f in kept
+        ],
         "findings": findings,
         "highlights": highlights,
         "examples": [
