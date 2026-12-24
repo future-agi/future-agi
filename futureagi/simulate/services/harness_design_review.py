@@ -16,11 +16,13 @@ from django.utils.dateparse import parse_datetime
 
 from simulate.models import HarnessAgentVersionRuntime, HostedHarnessJob
 from simulate.services.harness_design_contract import (
+    MAX_RULE_CHARS,
     apply_edits_to_contract,
     build_proposal,
     detect_untestable_rules,
     merge_untestable_rules,
     normalize_untestable_rule,
+    require_use_case_kept,
 )
 from simulate.services.hosted_harness import BUILD_PIN_KEY, HostedHarnessError
 
@@ -38,7 +40,6 @@ AWAITING_STAGE = "awaiting_approval"
 DISCARD_REASON = "design_discarded"
 
 OPS = ("remove", "edit", "add")
-MAX_RULE_CHARS = 2000
 COLLECTIONS = {
     "table": "tables",
     "tool": "tools",
@@ -1203,12 +1204,7 @@ def _validate(view: dict[str, Any], edit: dict[str, Any]) -> None:
         )
     if op == "remove" and kind == "use_case":
         kept = [case for case in view.get("use_cases") or [] if not case["removed"]]
-        if len(kept) <= 1:
-            raise HostedHarnessError(
-                "design_keep_one_use_case",
-                "Keep at least one use case, or there is nothing to test",
-                status_code=422,
-            )
+        require_use_case_kept(len(kept) - 1)
 
 
 def _same_rewording(one: dict[str, Any], other: dict[str, Any]) -> bool:

@@ -284,6 +284,24 @@ export const AlertConfigValidationSchema = z
     }
   });
 
+// The same blank-or-number rule the schema's threshold preprocessors apply on
+// Save, for callers that read raw form values (Historical Preview): a blank
+// level is not sent, a typed level is sent as a number.
+const toThresholdNumber = (value) =>
+  value === "" || value === null || value === undefined
+    ? undefined
+    : Number(value);
+
+export function previewThresholdValues(values = {}) {
+  return {
+    ...values,
+    critical_threshold_value: toThresholdNumber(
+      values.critical_threshold_value,
+    ),
+    warning_threshold_value: toThresholdNumber(values.warning_threshold_value),
+  };
+}
+
 export function transformFilterResponse(rawFilter) {
   if (!rawFilter) return [];
 
