@@ -608,15 +608,19 @@ function GithubAndPreviewsCard({ deployment, canManage, onUpdated }) {
             </Button>
             {source?.connected ? (
               <>
-                <Button
-                  size="small"
-                  variant="outlined"
-                  color="inherit"
-                  disabled={!canManage || saving}
-                  onClick={handleRotateWebhook}
-                >
-                  Rotate webhook secret
-                </Button>
+                {/* The GitHub App has no such secret. */}
+                {source.mode === "public-webhook" ? (
+                  <DangerButton
+                    title={`Make a new webhook secret for ${source.repo || "this repository"}?`}
+                    description="The current secret stops at once. A push deploys nothing until you enter the new one in the webhook settings on GitHub."
+                    color="inherit"
+                    disabled={!canManage || saving}
+                    onConfirm={handleRotateWebhook}
+                    testId="github-webhook-secret-rotate"
+                  >
+                    Rotate webhook secret
+                  </DangerButton>
+                ) : null}
                 <DangerButton
                   title={`Disconnect ${source.repo || "this repository"}?`}
                   description={

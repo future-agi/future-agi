@@ -1799,6 +1799,28 @@ most 7 more.
 The figures, the machine and the command that reproduces them are in
 [`agentcc-gateway/README.md`](../../agentcc-gateway/README.md#-benchmarks).
 
+### MCP: tool pins and shared credential removals run every minute
+
+Two background jobs of the backend now run every minute.
+
+- **Tool pins.** On installs with MCP servers without pins, such as self-hosted
+  ones, the first run pins the tools that they list now. Later changes wait for
+  an Owner or Admin. The pins are saved as a new version of the organization's
+  gateway config. To review the tools that are listed now too, set
+  `mcp.pinning.auto_baseline` to `false` before you upgrade. See
+  [What the first listing trusts](./mcp.md#what-the-first-listing-trusts).
+- **Shared credentials.** When you remove or replace an MCP server's shared
+  credential and the gateway does not confirm it, the backend sends the request
+  again until the gateway confirms. Then tool calls with the old credential are
+  refused, on open and new sessions.
+
+The bootstrap step of the Helm chart and of the Compose files registers both
+jobs, as U18 says for the alert and webhook schedules.
+
+With Redis, the gateway serves the tools of MCP servers whose shared token or
+API key is kept in the credential vault. Without Redis, a removal holds on the
+gateway that got it.
+
 ### Provider type defaults before validation
 
 **PROVIDER-PRESET-ORDER-1.** A config.yaml provider's `type` now fills preset
@@ -1859,7 +1881,8 @@ unreachable. It calls the view with a stubbed gateway probe.
 
 **Who notices:** anyone who opens Settings > General.
 **What to do:** nothing. On an install with the switch on, note that no schedule
-sends the queue: run `python manage.py agentcc_siem_deliver` regularly.
+sends the queue: run `python manage.py agentcc_siem_deliver` regularly
+([how](siem-export.md)).
 
 ### Decision routes and checks on the request
 
@@ -1984,12 +2007,10 @@ EE-linked contract checking remain release gates.
 
 Shared bearer/API-key grants now carry a push-only `revision`. **Deploy the
 matching gateway and Django/backend-worker versions as one coordinated change,
-not independent rolling upgrades.** Complete the reviewed `prism` migration
-`0063_mcp_credential_grant_revision` (after `0062_mcp_cleanup_receipts`) before
-new Django writers run, after old shared-credential writers have drained.
-Do not overlap the backfill with old-version credential creation or rotation:
-those writers do not assign revisions. It numbers existing shared grants;
-zero is not a valid distributed grant revision. Verify no active shared-static
+not independent rolling upgrades.** Complete the `prism` migration
+`0042_agentcc_mcp_credential` before new Django writers run. It creates the
+credential table with the revision column, so there is no backfill; zero is not
+a valid distributed grant revision. Verify no active shared-static
 row still has revision zero before refreshing configs. This does not enable
 MCP or managed tools.
 
@@ -2471,6 +2492,9 @@ left to migrate, or exits 1 naming each organization, config version, and path
 (never a value). Run `python manage.py agentcc_mcp_migrate_secrets --apply`
 to move remaining inline MCP server secrets into the MCP credential vault (and
 `--remove-kept --apply` when cleaning up any unaccepted/revoked kept values).
+The check runs in a running backend container. With `--apply` the command
+writes, so there it needs the operator settings `SERVICE_TYPE=bootstrap`,
+`STARTUP_DB_MUTATION_MODE=operator` and `NO_STARTUP_DB_MUTATIONS=false`.
 
 **U26. Give the platform the gateway's public URL.** Omega EE's
 scoped agent-key provisioning API hands out each virtual server's address as
@@ -5228,8 +5252,8 @@ for a secret field is a secret too: `secretAccessKey`, `connectionString`,
 `managed_tools`. Provider keys and guardrail-check credentials were already
 encrypted and were not affected. Rotate and re-save any infrastructure secrets
 stored in clear before this release (U13), and run
-`python manage.py agentcc_mcp_migrate_secrets` to move inline MCP secrets into
-the vault (U25).
+`python manage.py agentcc_mcp_migrate_secrets --apply` to move inline MCP
+secrets into the vault (U25).
 
 **F13. An MCP server secret is never written into an org config.** A config
 write (`POST /agentcc/org-configs/`, update-config, the MCP tools page's

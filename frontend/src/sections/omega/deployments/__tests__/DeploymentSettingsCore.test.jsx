@@ -4,7 +4,13 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DeploymentEnvSecretsPane } from "../detail/DeploymentLiveWorkspace";
-import { ID, detailView, fakeApi, renderDeployments } from "./helpers";
+import {
+  ID,
+  detailView,
+  fakeApi,
+  questionIsRead,
+  renderDeployments,
+} from "./helpers";
 import { session, workspace } from "./session-mock";
 
 const auth = vi.hoisted(() => ({ role: "Owner" }));
@@ -133,6 +139,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.clearAllMocks();
+  vi.useRealTimers();
 });
 
 describe("Deployment settings core sections (General, Environment & Groups, Domains & Network, Access & API)", () => {
@@ -284,9 +291,11 @@ describe("Deployment settings core sections (General, Environment & Groups, Doma
     );
 
     await userEvent.click(screen.getByTestId("access-key-revoke-0123456789abcdef"));
-    await userEvent.click(
-      await screen.findByTestId("access-key-revoke-0123456789abcdef-dialog-submit"),
+    const revoke = await screen.findByTestId(
+      "access-key-revoke-0123456789abcdef-dialog-submit",
     );
+    questionIsRead();
+    await userEvent.click(revoke);
     await waitFor(() =>
       expect(api.revokeAccessKey).toHaveBeenCalledWith(
         ID,
@@ -297,9 +306,11 @@ describe("Deployment settings core sections (General, Environment & Groups, Doma
 
     await userEvent.click(screen.getByTestId("earlier-token-stop"));
     expect(api.stopPreviousToken).not.toHaveBeenCalled();
-    await userEvent.click(
-      await screen.findByTestId("earlier-token-stop-dialog-submit"),
+    const stop = await screen.findByTestId(
+      "earlier-token-stop-dialog-submit",
     );
+    questionIsRead();
+    await userEvent.click(stop);
     await waitFor(() => expect(api.stopPreviousToken).toHaveBeenCalledWith(ID));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 

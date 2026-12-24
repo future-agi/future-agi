@@ -204,16 +204,20 @@ function AccessKeysCard({ deployment, canManage, onUpdated }) {
                   </Box>
                   {canManage ? (
                     <Box sx={{ display: "flex", gap: 1 }}>
-                      <Button
-                        size="small"
-                        variant="outlined"
+                      <DangerButton
+                        title={`Make a new secret for ${k.name}?`}
+                        description={`Programs that use the current secret can call ${deployment.name} for 24 more hours. Give them the new one before then.${
+                          Date.parse(k.previousSecretExpiresAt) > Date.now()
+                            ? " The secret from before, which still works now, stops at once."
+                            : ""
+                        }`}
                         color="inherit"
                         disabled={pending}
-                        onClick={() => handleRotate(k)}
-                        data-testid={`access-key-rotate-${k.id}`}
+                        onConfirm={() => handleRotate(k)}
+                        testId={`access-key-rotate-${k.id}`}
                       >
                         Rotate
-                      </Button>
+                      </DangerButton>
                       <DangerButton
                         title={`Revoke the access key ${k.name}?`}
                         description={`Programs that use it can no longer call ${deployment.name}. A revoked key cannot be used again.`}
