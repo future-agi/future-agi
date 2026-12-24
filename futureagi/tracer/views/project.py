@@ -832,7 +832,7 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         try:
             serializer = ProjectNameUpdateSerializer(data=request.data)
             if serializer.is_valid():
-                validated_data = serializer.data
+                validated_data = serializer.validated_data
                 project_id = validated_data["project_id"]
                 new_name = validated_data["name"]
                 sampling_rate = validated_data.get("sampling_rate")
@@ -854,6 +854,19 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                         "sampling_contact_attribute"
                     ]
                     update_fields.append("sampling_contact_attribute")
+                pii_keys = (
+                    "pii_redaction_enabled",
+                    "pii_redaction_mode",
+                    "pii_custom_rules",
+                )
+                pii_updates = {
+                    key: validated_data[key]
+                    for key in pii_keys
+                    if key in validated_data
+                }
+                if pii_updates:
+                    project.metadata = {**(project.metadata or {}), **pii_updates}
+                    update_fields.append("metadata")
                 project.save(update_fields=update_fields)
                 self._invalidate_pii_cache(project, [old_name, new_name])
                 if old_name != new_name and project.trace_type == "experiment":

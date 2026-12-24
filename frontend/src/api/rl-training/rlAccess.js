@@ -1,5 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
-import { getRlAccess } from "src/api/simulate-environments/rlAccess";
+import {
+  getReadyRlAccess,
+  getRlAccess,
+} from "src/api/simulate-environments/rlAccess";
 import { rlTrainingKeys } from "./keys";
 
 /**
@@ -85,8 +88,34 @@ export const accessFromApi = (data = {}) => ({
   sessions: (data.sessions ?? []).map(sessionFromApi),
 });
 
+/** @returns {RlAccess} */
+export const readyAccessFromApi = (data = {}) => ({
+  suiteReleaseId: data.suite_release_id,
+  ready: Boolean(data.ready),
+  environmentId: "",
+  locked: true,
+  lock: {
+    id: data.suite_release_id ?? null,
+    label: data.env_name ?? data.release?.suite?.name ?? "",
+    lockedAt: null,
+    stale: false,
+    changedAt: null,
+    trainTasks: data.train_tasks ?? 0,
+    testTasks: data.test_tasks ?? 0,
+    servedToTrainers: true,
+    envName: data.env_name ?? null,
+    modelEnvName: data.env_name ?? null,
+    baseUrl: data.base_url,
+    rewardVersion: data.reward_version ?? "",
+  },
+  rlAvailable: (data.train_tasks ?? 0) > 0,
+  unavailableReason: null,
+  trainerKey: null,
+  sessions: (data.sessions ?? []).map(sessionFromApi),
+});
+
 // One reader for the route, shared with the Run from code drawer.
-export { getRlAccess };
+export { getReadyRlAccess, getRlAccess };
 
 export const useRlAccess = (
   envId,
@@ -98,5 +127,15 @@ export const useRlAccess = (
     select: accessFromApi,
     enabled: Boolean(envId) && enabled,
     refetchInterval,
+    meta: { errorHandled: true },
+  });
+
+export const useReadyRlAccess = (suiteReleaseId, { enabled = true } = {}) =>
+  useQuery({
+    queryKey: rlTrainingKeys.readyAccess(suiteReleaseId),
+    queryFn: () => getReadyRlAccess(suiteReleaseId),
+    select: readyAccessFromApi,
+    enabled: Boolean(suiteReleaseId) && enabled,
+    retry: false,
     meta: { errorHandled: true },
   });

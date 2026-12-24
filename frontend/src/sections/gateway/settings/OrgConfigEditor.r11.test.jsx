@@ -22,6 +22,7 @@ vi.mock("src/utils/axios", () => ({
   default: { get },
   endpoints: {
     gateway: {
+      updateConfig: (id) => `/agentcc/gateways/${id}/update-config/`,
       orgConfig: { active: "/agentcc/org-configs/active/" },
       apiKeys: "/agentcc/api-keys/",
     },
@@ -46,7 +47,11 @@ vi.mock("./RoutingConfigTab", stub);
 vi.mock("./CacheConfigTab", stub);
 vi.mock("./RateLimitingConfigTab", stub);
 vi.mock("./BudgetsConfigTab", stub);
-vi.mock("./SecurityConfigTab", stub);
+vi.mock("./SecurityConfigTab", () => ({
+  default: ({ logStorageRef }) => (
+    <div ref={logStorageRef} data-testid="gateway-log-storage-section" />
+  ),
+}));
 vi.mock("./AlertingConfigTab", stub);
 vi.mock("./ModelDatabaseConfigTab", stub);
 vi.mock("./ModelMapConfigTab", stub);
@@ -113,6 +118,14 @@ describe("Admission shortcut", () => {
     expect(heading).toHaveAttribute("tabindex", "-1");
     expect(scrollIntoView).toHaveBeenCalledTimes(1);
     expect(scrollIntoView.mock.contexts[0]).toBe(panel);
+  });
+
+  it("scrolls Security to log storage from its link", async () => {
+    renderEditor({ defaultTab: "security", focusLogStorage: true });
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(1));
+    expect(scrollIntoView.mock.contexts[0]).toBe(
+      screen.getByTestId("gateway-log-storage-section"),
+    );
   });
 
   it("does not scroll or move focus on ordinary editor entry", async () => {
@@ -186,7 +199,7 @@ describe("Admission draft navigation", () => {
     const client = makeClient();
     const panel = (blocked) => (
       <QueryClientProvider client={client}>
-        <AdmissionCapEditor blocked={blocked} />
+        <AdmissionCapEditor gatewayId="gw-1" blocked={blocked} />
       </QueryClientProvider>
     );
     const { rerender } = render(panel(false));

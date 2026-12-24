@@ -3,12 +3,14 @@ import { describe, it, expect } from "vitest";
 import {
   OMEGA_SANDBOX_RATES,
   HOSTED_SANDBOX_RATES as SANDBOX_SURFACE_RATES,
+  SANDBOX_GPU_TIERS as SANDBOX_SURFACE_GPU_TIERS,
 } from "src/sections/omega/sandboxes/lib/pricing";
 
 import { getV2FeatureGroups } from "../constants";
 import {
   DEPLOYMENT_AND_STATE_RATES,
   HOSTED_SANDBOX_RATES,
+  SANDBOX_GPU_TIERS,
   UNIFIED_PLANS,
   UNIFIED_PLAN_LIST,
 } from "../hostedSandboxPricing";
@@ -68,5 +70,7 @@ describe("Pricing V2 plan-ladder, Enterprise GPU sentinel, and sandbox rate pari
     });
     expect(OMEGA_SANDBOX_RATES.storageUsdPerGbMonth).toBe(HOSTED_SANDBOX_RATES.storageUsdPerGbMonth);
     expect(OMEGA_SANDBOX_RATES.storageFreeGb).toBe(HOSTED_SANDBOX_RATES.storageFreeGb);
+    expect(SANDBOX_SURFACE_GPU_TIERS).toEqual(SANDBOX_GPU_TIERS);
+    expect(SANDBOX_SURFACE_GPU_TIERS).toHaveLength(9);
   });
 });

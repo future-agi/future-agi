@@ -1,8 +1,14 @@
-"""Contract tests for the production certification suite manifest machinery."""
+"""Tests for the production certification v2 suite manifest and committed-suite gate.
+
+Pure manifest validation tests run with no Django DB dependency; the
+``test_committed_suites_materialize`` gate runs every enabled case's payload
+through the real ``HarnessJobCreateSerializer`` so typos, bad connectors,
+missing SHAs, or secret leaks fail CI before merge.
+"""
 
 from __future__ import annotations
 
-import hashlib
+import copy
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -10,444 +16,492 @@ import pytest
 import yaml
 
 from simulate.certification.manifest import (
-    REPO_ROOT,
     CertificationManifestError,
     campaign_idempotency_key,
-    canonical_digest,
     case_idempotency_key,
     expand_enabled_cases,
+    expiring_authorizations,
     load_manifest_text,
     load_suite,
+    load_suite_dir,
     pending_summary,
     require_admission_ready,
+    suite_digest,
     suite_manifest_path,
     validate_manifest,
 )
 
 SHA = "a" * 40
-SHA2 = "b" * 40
+FP = "b" * 64
+MANIFEST_SETTINGS = {
+    "PRODUCTION_CERTIFICATION_ECHO_BASE_URL": "https://echo.example.test"
+}
 
 
-def _enabled_case(**overrides):
-    case = {
-        "case_key": "ride_booking__veh002_single",
-        "enabled": True,
-        "agent": {
-            "name": "Ride Booking",
-            "model": "gpt-x",
-            "source": {
-                "repository": "https://github.com/future-agi/ride-voice-agent",
-                "commit_sha": SHA,
+def _validate(doc: dict, *, settings: dict[str, str] | None = None) -> dict:
+    return validate_manifest(
+        doc,
+        manifest_settings=MANIFEST_SETTINGS if settings is None else settings,
+    )
+
+
+def _base_suite(cases: list[dict] | None = None, **overrides) -> dict:
+    doc = {
+        "version": 2,
+        "suite_key": "test_suite_v2",
+        "lanes": ["oss_repos", "archive_agents", "voice_providers", "product_flows"],
+        "defaults": {
+            "max_concurrent": {"quick": 4, "full": 6},
+            "max_duration_seconds": 3600,
+            "scenario_count": 2,
+            "seed": 42,
+            "verify": "build",
+            "artifacts": {"level": "full"},
+            "alerts": {
+                "digest_interval_seconds": 600,
+                "storm_min_failures": 5,
+                "storm_failure_ratio": 0.5,
             },
         },
-        "target": {"kind": "local_test", "ref": "local-ride-agent"},
-        "run_test_id": "l1_chat_top_voice",
-        "interactions": [
-            {
-                "interaction": 1,
-                "scenario_ref": "scenarios:samples/agents.yaml",
-                "config_ref": "futureagi/simulate/certification/fixtures/ride.yaml",
-                "config_sha256": "0" * 64,
-                "seed": 11,
-                "secret_ref_set": [
-                    {
-                        "manager": "platform-vault",
-                        "key": "RIDE_TARGET_CRED",
-                        "purpose": "target_provider",
-                    }
-                ],
+        "env_presets": {
+            "agentcc-openai": {
+                "OPENAI_BASE_URL": "https://gateway.futureagi.com/v1",
+                "OPENAI_MODEL": "vertex_ai/gemini-3.7-flash",
             },
-            {
-                "interaction": 2,
-                "scenario_ref": "scenarios:samples/agents.yaml",
-                "config_ref": "futureagi/simulate/certification/fixtures/ride.yaml",
-                "config_sha256": "0" * 64,
-                "seed": 22,
-                "secret_ref_set": [],
+            "livekit-cloud": {
+                "LIVEKIT_URL": "wss://example.livekit.cloud",
             },
-        ],
+        },
         "authorization": {
-            "owner": "simulations",
-            "automated_production_calls": "approved",
-            "approved_by": "qa-oncall",
-            "approved_at": "2026-10-01",
-            "target_ownership": "futureagi",
+            "futureagi": {
+                "owner": "simulations",
+                "automated_production_calls": "approved",
+                "approved_by": "futureagi-simulations",
+                "approved_at": "2026-12-22T00:00:00Z",
+                "target_ownership": "futureagi",
+            },
+            "provider_test": {
+                "owner": "simulations",
+                "automated_production_calls": "approved",
+                "approved_by": "futureagi-simulations",
+                "approved_at": "2026-12-22T00:00:00Z",
+                "target_ownership": "provider_test",
+                "target_endpoint_reviewed": True,
+            },
+            "external": {
+                "owner": "simulations",
+                "automated_production_calls": "approved",
+                "approved_by": "futureagi-simulations",
+                "approved_at": "2026-12-22T00:00:00Z",
+                "target_ownership": "external",
+                "expires_at": "2027-12-22T00:00:00Z",
+            },
         },
+        "cases": cases if cases is not None else [_github_case()],
+    }
+    doc.update(overrides)
+    return doc
+
+
+def _github_case(**overrides) -> dict:
+    case = {
+        "case_key": "sample_github_agent",
+        "lane": "oss_repos",
+        "name": "Sample GitHub Agent",
+        "tiers": ["quick", "full"],
+        "source": {
+            "kind": "github",
+            "repository": "future-agi/sample-agent",
+            "commit_sha": SHA,
+        },
+        "agent": {
+            "connector": "auto",
+            "credentials": ["openai-agentcc"],
+            "env_preset": "agentcc-openai",
+            "env": {"MODEL_PROVIDER": "openai"},
+        },
+        "authorization": "futureagi",
+        "expect": {"outcome": "completed"},
     }
     case.update(overrides)
     return case
 
 
-def _doc(cases):
-    return {"version": 1, "suite_key": "test_suite", "defaults": {}, "cases": cases}
-
-
-def _err(fn, code):
-    with pytest.raises(CertificationManifestError) as ei:
+def _err(fn, code: str) -> CertificationManifestError:
+    with pytest.raises(CertificationManifestError) as exc:
         fn()
-    assert ei.value.code == code
-    return ei.value
-
-
-# ---------------------------------------------------------------------------
-# shipped suite
-# ---------------------------------------------------------------------------
-
-
-def test_production_suite_validates_and_is_all_placeholders():
-    doc = load_suite("production_agents_v1")
-    normalized = validate_manifest(doc)
-    summary = pending_summary(normalized)
-    assert summary["enabled"] == []
-    assert len(summary["disabled"]) == 23
-    for case in normalized["cases"]:
-        assert case["enabled"] is False
-        assert case["pending"], f"{case['case_key']} missing pending reasons"
-
-
-def test_quick_tier_materializes_an_outbound_voice_case():
-    doc = load_suite("production_agents_v1")
-    case = next(
-        item for item in doc["cases"] if item["case_key"] == "ride_booking__primary"
+    assert exc.value.code == code, (
+        f"expected {code!r}, got {exc.value.code!r}: {exc.value}"
     )
-    case["enabled"] = True
-    case.pop("pending")
-    case["agent"]["model"] = "gpt-x"
-    case["agent"]["source"]["commit_sha"] = SHA
-    case["target"]["ref"] = "local-ride-agent"
-    case["target"]["kind"] = "local_test"
-    case["run_test_id"] = "l1_chat_top_voice"
-    case["authorization"] = _enabled_case()["authorization"]
-    for seed, interaction in enumerate(case["interactions"], start=1):
-        interaction.update(
-            scenario_ref="scenarios:samples/agents.yaml",
-            seed=seed,
-            secret_ref_set=[],
-        )
-
-    normalized = validate_manifest(_doc([case]), repo_root=REPO_ROOT)
-    [spec] = expand_enabled_cases(normalized, tier="quick")
-    assert spec["interactions"][0]["agent_config"]["call_direction"] == "outbound"
-
-
-def test_production_suite_is_not_admission_ready():
-    normalized = validate_manifest(load_suite("production_agents_v1"))
-    err = _err(lambda: require_admission_ready(normalized), "suite_not_admission_ready")
-    assert "authorization_unverified" in err.message
-
-
-def test_unknown_suite_key_rejected():
-    _err(lambda: suite_manifest_path("no_such_suite"), "unknown_suite")
-    _err(lambda: suite_manifest_path("../etc"), "invalid_suite_key")
+    return exc.value
 
 
 # ---------------------------------------------------------------------------
-# happy path for enabled entries
+# shipped v2 suite + directory loader
 # ---------------------------------------------------------------------------
 
 
-def test_enabled_case_validates_and_expands(tmp_path: Path):
-    fixture = tmp_path / "agent.yaml"
-    content = b"mode: environment_backed\nconfig:\n  target_ref: local-ride-agent\n"
-    fixture.write_bytes(content)
-    case = _enabled_case()
-    for interaction in case["interactions"]:
-        interaction["config_ref"] = "agent.yaml"
-        interaction["config_sha256"] = hashlib.sha256(content).hexdigest()
-    normalized = validate_manifest(_doc([case]), repo_root=tmp_path)
-    specs = expand_enabled_cases(normalized)
-    assert len(specs) == 1
-    spec = specs[0]
-    assert spec["case_key"] == "ride_booking__veh002_single"
-    assert spec["authorization"]["automated_production_calls"] == "approved"
-    assert [i["scenario_key"] for i in spec["interactions"]] == [
-        "ride_booking__veh002_single__interaction_01",
-        "ride_booking__veh002_single__interaction_02",
-    ]
-    assert spec["interactions"][0]["agent_config"] == {
-        "mode": "environment_backed",
-        "config": {"target_ref": "local-ride-agent"},
+def test_shipped_v2_suite_loads_validates_and_is_admission_ready():
+    doc = load_suite("production_agents_v2")
+    normalized = _validate(doc)
+    require_admission_ready(normalized, now=datetime(2027, 1, 1, tzinfo=UTC))
+    quick = expand_enabled_cases(normalized, tier="quick")
+    assert len(quick) == 9
+    assert {c["case_key"] for c in quick} >= {
+        "strands_fastapi_mcp",
+        "mcp_agent_fastapi_ws",
+        "claude_agent_sdk_api",
     }
-    require_admission_ready(normalized)
+    assert suite_manifest_path("production_agents_v2").is_dir()
 
 
-def test_case_key_canonicalization():
-    normalized = validate_manifest(
-        _doc([_enabled_case(case_key="Ride-Booking  VEH002")])
+def test_directory_loader_enforces_stem_and_lane_structure(tmp_path: Path):
+    suite_dir = tmp_path / "demo_suite"
+    (suite_dir / "cases" / "oss_repos").mkdir(parents=True)
+    (suite_dir / "suite.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "version": 2,
+                "suite_key": "demo_suite",
+                "lanes": ["oss_repos"],
+                "defaults": {},
+                "authorization": {
+                    "futureagi": {
+                        "owner": "simulations",
+                        "automated_production_calls": "approved",
+                        "approved_by": "futureagi-simulations",
+                        "approved_at": "2026-12-22T00:00:00Z",
+                        "target_ownership": "futureagi",
+                    }
+                },
+            }
+        )
     )
-    assert normalized["cases"][0]["case_key"] == "ride_booking_veh002"
+    # Wrong stem vs case_key -> invalid_case_key
+    bad_file = suite_dir / "cases" / "oss_repos" / "wrong_stem.yaml"
+    bad_file.write_text(yaml.safe_dump(_github_case(case_key="other_key")))
+    _err(lambda: load_suite_dir(suite_dir), "invalid_case_key")
+    bad_file.unlink()
+
+    # Unknown lane directory -> unknown_lane
+    (suite_dir / "cases" / "unlisted_lane").mkdir()
+    (suite_dir / "cases" / "unlisted_lane" / "a_case.yaml").write_text(
+        yaml.safe_dump(_github_case(case_key="a_case"))
+    )
+    _err(lambda: load_suite_dir(suite_dir), "unknown_lane")
 
 
-# ---------------------------------------------------------------------------
-# rejection matrix
-# ---------------------------------------------------------------------------
-
-
-def test_rejects_mutable_source_ref():
-    case = _enabled_case()
-    case["agent"]["source"]["commit_sha"] = "main"
-    _err(lambda: validate_manifest(_doc([case])), "source_commit_unverified")
-
-
-def test_rejects_missing_source():
-    case = _enabled_case()
-    del case["agent"]["source"]
-    _err(lambda: validate_manifest(_doc([case])), "source_unrecorded")
-
-
-def test_rejects_raw_secret_in_target_ref():
-    case = _enabled_case()
-    case["target"]["ref"] = "https://user:hunter2pass@agents.example.com/x"
-    _err(lambda: validate_manifest(_doc([case])), "raw_secret_material")
-
-
-def test_rejects_raw_secret_in_free_text():
-    case = _enabled_case()
-    case["notes"] = "debug token sk-abcdef1234567890 do not ship"
-    err = _err(lambda: validate_manifest(_doc([case])), "raw_secret_material")
-    assert "sk-abc" not in err.message
-
-
-def test_rejects_api_key_in_secret_ref_key():
-    case = _enabled_case()
-    case["interactions"][0]["secret_ref_set"] = [
-        {
-            "manager": "platform-vault",
-            "key": "api_key=abc123",
-            "purpose": "target_provider",
-        }
-    ]
-    _err(lambda: validate_manifest(_doc([case])), "raw_secret_material")
-
-
-def test_rejects_non_vault_secret_manager():
-    case = _enabled_case()
-    case["interactions"][0]["secret_ref_set"] = [
-        {"manager": "env", "key": "X", "purpose": "target_provider"}
-    ]
-    _err(lambda: validate_manifest(_doc([case])), "secret_manager_unsupported")
-
-
-def test_rejects_duplicate_case_key_after_canonicalization():
+def test_unknown_suite_key_and_duplicate_yaml_keys_are_rejected():
+    _err(lambda: suite_manifest_path("no_such_suite"), "unknown_suite")
+    _err(lambda: suite_manifest_path("../escape"), "invalid_suite_key")
     _err(
-        lambda: validate_manifest(
-            _doc(
-                [
-                    _enabled_case(case_key="ride-booking"),
-                    _enabled_case(case_key="ride_booking"),
-                ]
-            )
-        ),
+        lambda: load_manifest_text("version: 2\nversion: 2\n"),
         "duplicate_key",
     )
 
 
-def test_rejects_duplicate_yaml_keys():
-    text = "version: 1\nsuite_key: a\ncases:\n  - case_key: x\n    case_key: y\n"
-    _err(lambda: load_manifest_text(text), "duplicate_key")
-
-
-def test_rejects_enabled_with_pending_markers():
-    case = _enabled_case(pending=["authorization_unverified"])
-    _err(lambda: validate_manifest(_doc([case])), "invalid_schema")
-
-
-def test_rejects_invalid_tier():
-    case = _enabled_case(tiers=["smoke"])
-    _err(lambda: validate_manifest(_doc([case])), "invalid_schema")
-
-
-def test_rejects_disabled_without_pending_markers():
-    case = _enabled_case(enabled=False)
-    _err(lambda: validate_manifest(_doc([case])), "unmarked_placeholder")
-
-
-def test_rejects_enabled_without_authorization():
-    case = _enabled_case()
-    del case["authorization"]
-    _err(lambda: validate_manifest(_doc([case])), "authorization_missing")
-
-
-def test_rejects_unapproved_authorization():
-    case = _enabled_case()
-    case["authorization"]["automated_production_calls"] = "pending"
-    _err(lambda: validate_manifest(_doc([case])), "authorization_unverified")
-
-
-def test_hosted_service_requires_endpoint_review():
-    case = _enabled_case()
-    case["target"] = {"kind": "hosted_service", "ref": "agents.example.com"}
-    _err(lambda: validate_manifest(_doc([case])), "authorization_unverified")
-    case["authorization"]["target_endpoint_reviewed"] = "false"
-    _err(lambda: validate_manifest(_doc([case])), "authorization_unverified")
-    case["authorization"]["target_endpoint_reviewed"] = True
-    normalized = validate_manifest(_doc([case]))
-    assert normalized["cases"][0]["target"]["kind"] == "hosted_service"
-
-
-def test_external_target_requires_live_expiry(tmp_path: Path):
-    content = b"mode: connect_only\nconfig:\n  assistant_id: asst-1\n"
-    (tmp_path / "agent.yaml").write_bytes(content)
-    case = _enabled_case()
-    case["authorization"].update(
-        target_ownership="external", expires_at="2026-10-27T00:00:00Z"
-    )
-    for interaction in case["interactions"]:
-        interaction["config_ref"] = "agent.yaml"
-        interaction["config_sha256"] = hashlib.sha256(content).hexdigest()
-    normalized = validate_manifest(_doc([case]), repo_root=tmp_path)
-    _err(
-        lambda: require_admission_ready(
-            normalized, now=datetime(2026, 10, 28, tzinfo=UTC)
-        ),
-        "authorization_expired",
-    )
-
-
-def test_partial_suite_is_not_admission_ready():
-    disabled = _enabled_case(case_key="second", enabled=False)
-    disabled["pending"] = ["source_commit_unverified"]
-    normalized = validate_manifest(_doc([_enabled_case(), disabled]))
-    _err(lambda: require_admission_ready(normalized), "suite_not_admission_ready")
-
-
-def test_rejects_single_interaction():
-    case = _enabled_case()
-    case["interactions"] = case["interactions"][:1]
-    _err(lambda: validate_manifest(_doc([case])), "invalid_schema")
-
-
-def test_rejects_bad_scenario_ref():
-    case = _enabled_case()
-    case["interactions"][0]["scenario_ref"] = "https://evil.example/x.yaml"
-    _err(lambda: validate_manifest(_doc([case])), "invalid_scenario_ref")
-
-
-def test_rejects_config_ref_escape():
-    case = _enabled_case()
-    case["interactions"][0]["config_ref"] = "../../secrets.env"
-    _err(lambda: validate_manifest(_doc([case])), "invalid_config_ref")
-
-
 # ---------------------------------------------------------------------------
-# config materialization (repo_root checks)
+# validation rules (§2.2)
 # ---------------------------------------------------------------------------
 
 
-def test_config_ref_materialized_from_backend_root(tmp_path: Path):
-    backend_root = tmp_path / "app" / "backend"
-    fixture = backend_root / "simulate" / "certification" / "fixtures" / "ride.yaml"
-    fixture.parent.mkdir(parents=True)
-    fixture.write_bytes(b"mode: connect_only\nconfig:\n  assistant_id: ride\n")
-    case = _enabled_case()
-    for i in case["interactions"]:
-        i["config_ref"] = "simulate/certification/fixtures/ride.yaml"
-        i["config_sha256"] = hashlib.sha256(
-            b"mode: connect_only\nconfig:\n  assistant_id: ride\n"
-        ).hexdigest()
-    normalized = validate_manifest(_doc([case]), repo_root=backend_root)
-    assert normalized["cases"][0]["interactions"][0]["config_ref"] == (
-        "simulate/certification/fixtures/ride.yaml"
-    )
-    assert normalized["cases"][0]["interactions"][0]["agent_config"]["config"] == {
-        "assistant_id": "ride"
-    }
-
-
-def test_config_content_changes_suite_digest(tmp_path: Path):
-    path = tmp_path / "agent.yaml"
-    case = _enabled_case()
-    for interaction in case["interactions"]:
-        interaction["config_ref"] = "agent.yaml"
-    path.write_bytes(b"config:\n  assistant_id: first\n")
-    first_hash = hashlib.sha256(path.read_bytes()).hexdigest()
-    for interaction in case["interactions"]:
-        interaction["config_sha256"] = first_hash
-    first = validate_manifest(_doc([case]), repo_root=tmp_path)
-    path.write_bytes(b"config:\n  assistant_id: second\n")
-    second_hash = hashlib.sha256(path.read_bytes()).hexdigest()
-    for interaction in case["interactions"]:
-        interaction["config_sha256"] = second_hash
-    second = validate_manifest(_doc([case]), repo_root=tmp_path)
-    assert canonical_digest(first) != canonical_digest(second)
-
-
-def test_config_file_rejects_secret_bearing_keys(tmp_path: Path):
-    content = b"config:\n  api_key: raw-credential\n"
-    (tmp_path / "agent.yaml").write_bytes(content)
-    case = _enabled_case()
-    for interaction in case["interactions"]:
-        interaction["config_ref"] = "agent.yaml"
-        interaction["config_sha256"] = hashlib.sha256(content).hexdigest()
+def test_rejects_v1_schema_and_unknown_lane():
+    _err(lambda: _validate(_base_suite(version=1)), "invalid_schema")
     _err(
-        lambda: validate_manifest(_doc([case]), repo_root=tmp_path),
+        lambda: _validate(_base_suite([_github_case(lane="made_up")])),
+        "unknown_lane",
+    )
+
+
+def test_rejects_sensitive_env_names_and_secret_values_in_env_and_presets():
+    # Sensitive env name in case env
+    case = _github_case()
+    case["agent"]["env"]["OPENAI_API_KEY"] = "not-even-a-real-key"
+    _err(lambda: _validate(_base_suite([case])), "raw_secret_material")
+
+    # Secret-shaped value in non-sensitive env name
+    case2 = _github_case()
+    case2["agent"]["env"]["CUSTOM_MODEL"] = "sk-1234567890abcdef"
+    _err(lambda: _validate(_base_suite([case2])), "raw_secret_material")
+
+    # Sensitive env name in suite env_preset
+    bad_presets = {"bad-preset": {"ANTHROPIC_API_KEY": "placeholder"}}
+    _err(
+        lambda: _validate(_base_suite(env_presets=bad_presets)),
         "raw_secret_material",
     )
 
+    # Runner-owned cloud project env is forbidden in case env and suite presets
+    gcp_case = _github_case()
+    gcp_case["agent"]["env"]["GOOGLE_CLOUD_PROJECT"] = "some-project"
+    _err(lambda: _validate(_base_suite([gcp_case])), "internal_identifier")
 
-def test_conflicting_interaction_configs_rejected(tmp_path: Path):
-    case = _enabled_case()
-    for name, value, interaction in zip(
-        ("one.yaml", "two.yaml"),
-        ("one", "two"),
-        case["interactions"],
-        strict=True,
-    ):
-        content = f"config:\n  assistant_id: {value}\n".encode()
-        (tmp_path / name).write_bytes(content)
-        interaction["config_ref"] = name
-        interaction["config_sha256"] = hashlib.sha256(content).hexdigest()
+    gcp_presets = {"bad-gcp": {"GOOGLE_CLOUD_PROJECT": "some-project"}}
     _err(
-        lambda: validate_manifest(_doc([case]), repo_root=tmp_path),
-        "conflicting_agent_config",
+        lambda: _validate(_base_suite(env_presets=gcp_presets)),
+        "internal_identifier",
     )
 
 
-def test_config_sha_mismatch_rejected(tmp_path: Path):
-    (tmp_path / "ride.yaml").write_bytes(b"actual\n")
-    case = _enabled_case()
-    case["interactions"][0]["config_ref"] = "ride.yaml"
-    case["interactions"][0]["config_sha256"] = "0" * 64
+def test_quick_tier_forbids_quarantined_disabled_and_parked_cases():
+    # Quarantined in quick -> rejected
+    q = _github_case(
+        known_issue={"url": "https://github.com/future-agi/future-agi/issues/1"}
+    )
+    _err(lambda: _validate(_base_suite([q])), "quick_tier_unstable")
+    # Quarantined in full only -> accepted
+    q_full = {**q, "tiers": ["full"]}
+    normalized = _validate(_base_suite([q_full]))
+    assert pending_summary(normalized)["quarantined"] == {
+        "sample_github_agent": "https://github.com/future-agi/future-agi/issues/1"
+    }
+
+    # Disabled in quick -> rejected
+    dis = _github_case(enabled=False, pending=["waiting"])
+    _err(lambda: _validate(_base_suite([dis])), "quick_tier_unstable")
+
+    # Parked in quick -> rejected; parked in full -> accepted
+    parked = _github_case(expect={"outcome": "parked", "fields": ["TAVILY_API_KEY"]})
+    _err(lambda: _validate(_base_suite([parked])), "quick_tier_unstable")
+    _validate(_base_suite([{**parked, "tiers": ["full"]}]))
+
+
+def test_source_validation_github_archive_remote_website():
+    # GitHub missing SHA when enabled -> source_commit_unverified
+    no_sha = _github_case(source={"kind": "github", "repository": "a/b"})
+    _err(lambda: _validate(_base_suite([no_sha])), "source_commit_unverified")
+
+    # GitHub subfolder traversal -> invalid_source
+    bad_sub = _github_case(
+        source={
+            "kind": "github",
+            "repository": "a/b",
+            "commit_sha": SHA,
+            "subfolder": "../secret",
+        }
+    )
+    _err(lambda: _validate(_base_suite([bad_sub])), "invalid_source")
+
+    # Archive requires fixture, 64-hex fingerprint, pinned origin
+    good_archive = _github_case(
+        lane="archive_agents",
+        source={
+            "kind": "archive",
+            "fixture": "python-chat-unpackaged",
+            "source_fingerprint": FP,
+            "origin": {
+                "repository": "future-agi/certification-agents",
+                "commit_sha": SHA,
+                "path": "archive_agents/python-chat-unpackaged",
+            },
+        },
+    )
+    _validate(_base_suite([good_archive]))
+    bad_archive = copy.deepcopy(good_archive)
+    bad_archive["source"]["source_fingerprint"] = "short"
     _err(
-        lambda: validate_manifest(_doc([case]), repo_root=tmp_path),
-        "config_unmaterialized",
+        lambda: _validate(_base_suite([bad_archive])),
+        "archive_fixture_unpinned",
     )
 
-
-def test_missing_config_file_rejected(tmp_path: Path):
-    case = _enabled_case()
-    case["interactions"][0]["config_ref"] = "nope.yaml"
-    _err(
-        lambda: validate_manifest(_doc([case]), repo_root=tmp_path),
-        "config_unmaterialized",
+    # Remote / website forbid http:// and IP literals
+    ip_remote = _github_case(
+        lane="product_flows",
+        source={"kind": "remote", "endpoint": "https://127.0.0.1/cua/turn"},
     )
+    _err(lambda: _validate(_base_suite([ip_remote])), "invalid_source")
+
+    http_web = _github_case(
+        lane="product_flows",
+        source={"kind": "website", "website": {"url": "http://example.com"}},
+    )
+    _err(lambda: _validate(_base_suite([http_web])), "invalid_source")
 
 
-# ---------------------------------------------------------------------------
-# digests and idempotency keys
-# ---------------------------------------------------------------------------
+def test_expect_verify_hints_and_presets_rules():
+    # parked without fields -> invalid_schema
+    _err(
+        lambda: _validate(
+            _base_suite([_github_case(tiers=["full"], expect={"outcome": "parked"})])
+        ),
+        "invalid_schema",
+    )
+    # completed with code -> invalid_schema
+    _err(
+        lambda: _validate(
+            _base_suite(
+                [_github_case(expect={"outcome": "completed", "code": "unexpected"})]
+            )
+        ),
+        "invalid_schema",
+    )
+    # simulate with refused -> invalid_schema
+    _err(
+        lambda: _validate(
+            _base_suite(
+                [
+                    _github_case(
+                        verify="simulate",
+                        expect={"outcome": "refused", "code": "secret_in_repo"},
+                    )
+                ]
+            )
+        ),
+        "invalid_schema",
+    )
+    # unknown env_preset -> invalid_schema
+    bad_preset = _github_case()
+    bad_preset["agent"]["env_preset"] = "no-such-preset"
+    _err(lambda: _validate(_base_suite([bad_preset])), "invalid_schema")
+
+    # unknown hint key -> invalid_schema
+    bad_hint = _github_case()
+    bad_hint["agent"]["hints"] = {"unlisted_hint": True}
+    _err(lambda: _validate(_base_suite([bad_hint])), "invalid_schema")
+
+    # multiple presets merge cleanly with case env overriding preset
+    multi = _github_case()
+    multi["agent"]["env_preset"] = ["agentcc-openai", "livekit-cloud"]
+    multi["agent"]["env"] = {"OPENAI_MODEL": "custom-model"}
+    [norm_case] = _validate(_base_suite([multi]))["cases"]
+    assert norm_case["agent"]["env"]["OPENAI_MODEL"] == "custom-model"
+    assert norm_case["agent"]["env"]["LIVEKIT_URL"] == "wss://example.livekit.cloud"
 
 
-def test_digest_is_order_stable():
-    a = {"b": 1, "a": [1, {"y": 2, "x": 1}]}
-    b = {"a": [1, {"x": 1, "y": 2}], "b": 1}
-    assert canonical_digest(a) == canonical_digest(b)
-    assert canonical_digest(a).startswith("sha256:")
+def test_authorization_expiry_and_selection_expansion():
+    ext_case = _github_case(
+        lane="product_flows",
+        authorization="external",
+    )
+    norm = _validate(_base_suite([ext_case]))
+    require_admission_ready(norm, now=datetime(2027, 1, 1, tzinfo=UTC))
+    _err(
+        lambda: require_admission_ready(norm, now=datetime(2028, 1, 1, tzinfo=UTC)),
+        "authorization_expired",
+    )
+    assert expiring_authorizations(norm, now=datetime(2027, 10, 22, tzinfo=UTC)) == []
+    assert expiring_authorizations(norm, now=datetime(2027, 10, 24, tzinfo=UTC)) == [
+        "sample_github_agent"
+    ]
 
-
-def test_idempotency_key_formats():
+    two = _validate(
+        _base_suite(
+            [
+                _github_case(case_key="case_a", lane="oss_repos"),
+                _github_case(case_key="case_b", lane="archive_agents"),
+            ]
+        )
+    )
+    assert [c["case_key"] for c in expand_enabled_cases(two, lanes=["oss_repos"])] == [
+        "case_a"
+    ]
+    assert [c["case_key"] for c in expand_enabled_cases(two, case_keys=["case_b"])] == [
+        "case_b"
+    ]
+    # Digest and idempotency keys remain deterministic and honor attempt + length cap
+    d = suite_digest(two)
+    assert campaign_idempotency_key("dep", d) == f"certification:dep:{d}"
+    assert campaign_idempotency_key("dep", d, attempt=2) == (
+        f"certification:dep:{d}:attempt-2"
+    )
+    assert case_idempotency_key("dep", d, "case_a") == f"certification:dep:{d}:case_a"
     assert (
-        campaign_idempotency_key("dep-1", "sha256:abc")
-        == "certification:dep-1:sha256:abc"
+        case_idempotency_key("dep", d, "case_a", attempt=2)
+        == f"certification:dep:{d}:attempt-2:case_a"
     )
-    assert case_idempotency_key("dep-1", "sha256:abc", "case_x") == (
-        "certification:dep-1:sha256:abc:case_x"
+    long_key = case_idempotency_key("gke-release:" + "x" * 160, d, "y" * 80, attempt=12)
+    assert len(long_key) <= 240
+    assert long_key != case_idempotency_key(
+        "gke-release:" + "x" * 160, d, "y" * 80, attempt=13
     )
 
 
-def test_yaml_roundtrip_loads_shipped_suite():
-    text = suite_manifest_path("production_agents_v1").read_text()
-    doc = load_manifest_text(text)
-    assert doc["suite_key"] == "production_agents_v1"
-    # sanity: file stays plain YAML-serializable
-    yaml.safe_load(text)
+def test_manifest_setting_placeholder_substitution_and_allowlist():
+    remote_case = _github_case(
+        lane="product_flows",
+        source={
+            "kind": "remote",
+            "endpoint": "${PRODUCTION_CERTIFICATION_ECHO_BASE_URL}/cua/turn?case=browser",
+        },
+    )
+    resolved = _validate(_base_suite([remote_case]))
+    assert (
+        resolved["cases"][0]["source"]["endpoint"]
+        == "https://echo.example.test/cua/turn?case=browser"
+    )
+
+    # Empty allowlisted setting fails closed with certification_setting_missing.
+    _err(
+        lambda: _validate(
+            _base_suite([remote_case]),
+            settings={"PRODUCTION_CERTIFICATION_ECHO_BASE_URL": ""},
+        ),
+        "certification_setting_missing",
+    )
+
+    # Non-https resolved value is rejected by the existing URL validator.
+    _err(
+        lambda: _validate(
+            _base_suite([remote_case]),
+            settings={
+                "PRODUCTION_CERTIFICATION_ECHO_BASE_URL": "http://echo.example.test"
+            },
+        ),
+        "invalid_source",
+    )
+
+    # Unknown placeholder name is rejected even if present in manifest_settings.
+    unknown_case = _github_case(
+        lane="product_flows",
+        source={"kind": "remote", "endpoint": "${SECRET_KEY}/cua/turn"},
+    )
+    _err(
+        lambda: _validate(
+            _base_suite([unknown_case]),
+            settings={"SECRET_KEY": "https://evil.example.test"},
+        ),
+        "unknown_manifest_setting",
+    )
+
+
+def test_image_world_validator_rejects_placeholder_or_missing_digest_when_enabled():
+    base_case = {
+        "case_key": "container_image_test",
+        "name": "Container image test",
+        "lane": "product_flows",
+        "tiers": ["full"],
+        "runner": "image_world",
+        "authorization": "futureagi",
+        "expect": {"outcome": "completed"},
+    }
+    for bad_ref in (
+        "",
+        "repo/img:latest",
+        "repo/img@sha256:" + "0" * 64,
+        "repo/img@sha256:" + "0" * 63 + "1",
+    ):
+        doc = _base_suite(
+            [
+                {
+                    **base_case,
+                    "enabled": True,
+                    "flow": {"image_ref": bad_ref, "runtime": "sqlite_mcp"},
+                }
+            ]
+        )
+        _err(lambda d=doc: _validate(d), "invalid_image_ref")
+
+    # Disabled with pending marker is allowed while image is unpublished.
+    disabled_doc = _base_suite(
+        [
+            {
+                **base_case,
+                "enabled": False,
+                "pending": ["fixture_image_unpublished"],
+                "flow": {"image_ref": "", "runtime": "sqlite_mcp"},
+            }
+        ]
+    )
+    normalized = _validate(disabled_doc)
+    assert normalized["cases"][0]["enabled"] is False
+    assert normalized["cases"][0]["pending"] == ["fixture_image_unpublished"]

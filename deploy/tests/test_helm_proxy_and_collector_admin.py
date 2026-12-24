@@ -17,12 +17,12 @@ RENDER_ONLY_PEPPER = [
 ]
 
 
-def _helm_template(*extra_args: str) -> str:
+def _helm_template(*extra_args: str, command: tuple[str, ...] = ("template",)) -> str:
     assert shutil.which("helm"), "helm required for chart render tests"
     result = subprocess.run(
         [
             "helm",
-            "template",
+            *command,
             "futureagi",
             str(CHART),
             "--namespace",
@@ -88,12 +88,12 @@ def test_proxy_existing_secret_uses_secret_key_ref_on_outbound_pods_only():
 
 
 def test_plaintext_proxy_with_credentials_warns_in_notes():
+    # `helm template` leaves the notes out; this one needs no cluster either.
     notes = _helm_template(
-        "--show-only",
-        "templates/NOTES.txt",
         "--set-string",
         "global.proxy.httpsProxy=http://user:pass@proxy.corp.example:3128",
-    )
+        command=("install", "--dry-run=client"),
+    ).partition("\nNOTES:\n")[2]
     assert "global.proxy.existingSecret" in notes
 
 

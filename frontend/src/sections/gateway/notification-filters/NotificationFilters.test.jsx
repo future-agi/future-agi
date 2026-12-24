@@ -113,9 +113,15 @@ describe("NotificationFilters", () => {
     const onChange = vi.fn();
     render(<Harness onChange={onChange} />);
     await user.click(screen.getByRole("button", { name: "Add filters" }));
-    await user.type(screen.getByLabelText("API keys"), "checkout-prod{Enter}");
+    await user.type(
+      screen.getByRole("combobox", { name: "API keys" }),
+      "checkout-prod{Enter}",
+    );
     expect(onChange).toHaveBeenLastCalledWith({ api_keys: ["gk-checkout"] });
-    await user.type(screen.getByLabelText("API keys"), "gk-config-7{Enter}");
+    await user.type(
+      screen.getByRole("combobox", { name: "API keys" }),
+      "gk-config-7{Enter}",
+    );
     expect(onChange).toHaveBeenLastCalledWith({
       api_keys: ["gk-checkout", "gk-config-7"],
     });

@@ -11,6 +11,7 @@ import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import "src/styles/clean-data-table.css";
 import useUsersStore from "./Store/usersStore";
+import { isUnsupportedUsersAttributeKey } from "./userAttributeFilter";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import {
   getUsersColumnConfig,
@@ -352,7 +353,7 @@ const UsersGrid = React.forwardRef(
         attributeKeys: visible
           .filter((column) => column?.groupBy === "Custom Columns")
           .map((column) => column.id)
-          .filter(Boolean),
+          .filter((key) => Boolean(key) && !isUnsupportedUsersAttributeKey(key)),
       };
     }, [columns, includeProject]);
 

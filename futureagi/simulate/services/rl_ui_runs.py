@@ -10,6 +10,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
+from django.conf import settings
 from django.db.models import Prefetch
 from django.utils import timezone
 
@@ -28,13 +29,17 @@ from simulate.models.hosted_harness import (
 from simulate.selectors import rl_ready
 from simulate.selectors.agent_environments import LISTED
 from simulate.services import (
+    rl_corpora,
     rl_credits,
     rl_evaluations,
     rl_runs,
     rl_sessions,
 )
 from simulate.services.harness_environment import environment_name
-from simulate.services.harness_versioning.locked_versions import lock_drift
+from simulate.services.harness_versioning.locked_versions import (
+    lock_drift,
+    ready_names,
+)
 from simulate.services.harness_versioning.versions import default_pair
 from simulate.services.hosted_harness import HostedHarnessError
 from tfc.middleware.workspace_context import get_current_workspace
@@ -166,11 +171,7 @@ def resolve_ui_target(
         suite, ready_sessions = found
         playable = rl_sessions.Playable.of_release(suite)
         org = rl_sessions.request_organization(request)
-        ws = (
-            getattr(request, "workspace", None)
-            or get_current_workspace()
-            or getattr(getattr(request, "org_api_key", None), "workspace", None)
-        )
+        ws = _request_workspace(request)
         return UiTarget(
             organization=org,
             workspace=ws,
@@ -934,6 +935,13 @@ def list_runs(
     entries.sort(key=lambda e: e["kind"] != "untagged")
     paged = paginate_items(entries, page, page_size)
     paged["named_count"] = sum(1 for e in entries if e["kind"] != "untagged")
+    if target.suite_release is not None:
+        paged["environment_name"] = (
+            ready_names([target.suite_release.id]).get(target.suite_release.id)
+            or target.suite_release.name
+        )
+    elif target.environment is not None:
+        paged["environment_name"] = target.env_name
     paged["results"] = [_run_row(e) for e in paged["results"]]
     return paged
 
@@ -956,12 +964,127 @@ def list_locks(request, environment_id: uuid.UUID) -> dict[str, Any]:
     }
 
 
+def _request_workspace(request):
+    return (
+        rl_sessions.request_workspace(request)
+        or get_current_workspace()
+        or getattr(getattr(request, "org_api_key", None), "workspace", None)
+    )
+
+
+def _ready_workspace_rows(
+    request, org: Any, workspace: Any
+) -> list[tuple[datetime, dict[str, Any], dict[str, Any] | None]]:
+    """Workspace-scoped runs and untagged train sessions for active ready releases."""
+    if org is None or workspace is None or rl_sessions.bound_environment_id(request):
+        return []
+    scope = {"organization": org, "workspace": workspace}
+    runs_by_suite: dict[uuid.UUID, list[RlTrainingRun]] = defaultdict(list)
+    for tr in RlTrainingRun.no_workspace_objects.filter(
+        **scope, environment__isnull=True, target_key__startswith="release:"
+    ).order_by("-created_at"):
+        sid = tr.suite_release_id
+        if sid is None:
+            try:
+                sid = uuid.UUID(tr.target_key.removeprefix("release:"))
+            except ValueError:
+                continue
+        runs_by_suite[sid].append(tr)
+    sessions_by_suite: dict[uuid.UUID, list[RlSession]] = defaultdict(list)
+    s_qs = RlSession.no_workspace_objects.filter(
+        **scope,
+        locked_version__isnull=True,
+        suite_release__isnull=False,
+        test_evaluation__isnull=True,
+        split=TaskSplit.TRAIN,
+    )
+    for s in (
+        s_qs.exclude(task="")
+        .defer("moves", "first_message")
+        .select_related("training_run")
+        .order_by("created_at")
+    ):
+        if s.suite_release_id is not None:
+            sessions_by_suite[s.suite_release_id].append(s)
+    cands = runs_by_suite.keys() | sessions_by_suite.keys()
+    if not cands:
+        return []
+    visible: dict[uuid.UUID, Any] = {}
+    withheld: dict[uuid.UUID, Any] = {}
+    for s in rl_sessions.ready_suites(include_withheld=True):
+        if s.id in cands:
+            (withheld if rl_sessions.is_ready_withheld(s) else visible)[s.id] = s
+    # Match rl_ready.ready_access_release: withheld stays visible with any live session.
+    if withheld:
+        live_qs = RlSession.no_workspace_objects.filter(
+            suite_release_id__in=withheld,
+            locked_version__isnull=True,
+            test_evaluation__isnull=True,
+            state__in=rl_sessions.LIVE_STATES,
+        )
+        live = rl_sessions.rl_scope(
+            request, live_qs, "locked_version__environment_id"
+        ).values_list("suite_release_id", flat=True)
+        visible.update({sid: withheld[sid] for sid in set(live)})
+    rem = cands - visible.keys()
+    if rem and getattr(settings, "RL_BYO_CORPORA", False):
+        visible.update(
+            {s.id: s for s in rl_corpora.byo_corpus_suites(org) if s.id in rem}
+        )
+    if not visible:
+        return []
+    eval_keys = {f"release:{sid}": sid for sid in visible}
+    evals_by_suite: dict[uuid.UUID, list[RlEvaluation]] = defaultdict(list)
+    for ev in RlEvaluation.no_workspace_objects.filter(
+        **scope, target_key__in=eval_keys
+    ).order_by("-created_at"):
+        evals_by_suite[eval_keys[ev.target_key]].append(ev)
+    names = ready_names(visible)
+    credits = rl_credits.session_credits(
+        [s for sid in visible for s in sessions_by_suite[sid]]
+    )
+    rows: list[tuple[datetime, dict[str, Any], dict[str, Any] | None]] = []
+    for sid, suite in visible.items():
+        name, key = names.get(sid) or suite.name, f"release:{sid}"
+        target = UiTarget(
+            organization=org,
+            workspace=workspace,
+            environment=None,
+            lock=None,
+            suite_release=suite,
+            env_name=name,
+            target_key=key,
+            run_target_key=key,
+            roster={},
+        )
+        shown = {
+            "environment_id": None,
+            "suite_release_id": str(sid),
+            "environment_name": name,
+            "active_lock": None,
+        }
+        ready_inputs = _RunInputs(
+            sessions=sessions_by_suite[sid],
+            jobs=[],
+            training_runs=runs_by_suite[sid],
+            evals=evals_by_suite[sid],
+            session_credits=credits,
+            execution_credits={},
+        )
+        rows.extend(
+            (e["started_at"], shown, e)
+            for e in _entries_from(target, ready_inputs, None)
+        )
+    return rows
+
+
 def list_workspace_runs(
     request, *, page: int = 1, page_size: int = 50
 ) -> dict[str, Any]:
-    """The runs of every built environment of the caller's workspace, newest first. An
-    environment with no run yet is one row with ``run`` null, dated by its latest lock, or by
-    its creation when it was never locked (``active_lock`` null too).
+    """The runs of every built environment and active ready release of the caller's
+    workspace, newest first. An environment with no run yet is one row with ``run`` null,
+    dated by its latest lock, or by its creation when it was never locked (``active_lock``
+    null too); unused ready releases are omitted.
 
     Cost: a fixed number of queries however many environments the workspace has, plus the
     held-out summary of each shown run that has one (two queries for a finished policy-only
@@ -969,6 +1092,12 @@ def list_workspace_runs(
     read together, one query per kind, then grouped, sorted and paged in memory; a
     never-locked one has no run, since a run needs a lock. Only the page's runs become rows,
     so only they summarise a held-out result."""
+    org, workspace = (
+        rl_sessions.request_organization(request),
+        _request_workspace(request),
+    )
+    if org is None:
+        return paginate_items([], page, page_size)
     locks_by_environment: dict[uuid.UUID, list[HarnessLockedVersion]] = defaultdict(
         list
     )
@@ -995,6 +1124,7 @@ def list_workspace_runs(
         target = _environment_target(environment, active)
         shown = {
             "environment_id": str(environment.id),
+            "suite_release_id": None,
             "environment_name": target.env_name,
             "active_lock": lock_ref(active),
         }
@@ -1017,6 +1147,7 @@ def list_workspace_runs(
                 environment.created_at,
                 {
                     "environment_id": str(environment.id),
+                    "suite_release_id": None,
                     "environment_name": environment_name(environment),
                     "active_lock": None,
                 },
@@ -1024,6 +1155,7 @@ def list_workspace_runs(
             )
         )
 
+    dated_rows.extend(_ready_workspace_rows(request, org, workspace))
     dated_rows.sort(key=lambda dated: dated[0], reverse=True)
     paged = paginate_items(
         [(shown, entry) for _, shown, entry in dated_rows], page, page_size
