@@ -928,7 +928,7 @@ function BuildAndExecCard({ deployment, canManage, onUpdated }) {
             </Typography>
             <Typography typography="s3" color="text.secondary">
               Packages kept from earlier builds. Without them the next deploy
-              installs everything again and takes longer. What runs now stays.
+              fetches everything again and takes longer. What runs now stays.
             </Typography>
           </Box>
           <Button
