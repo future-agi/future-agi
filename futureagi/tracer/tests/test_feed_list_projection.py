@@ -4,9 +4,11 @@ import importlib.util
 import sys
 import types
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
+
+import pytest
 
 
 def _load_feed_module():
@@ -442,3 +444,56 @@ def test_get_stats_skips_member_lookup_when_no_clusters():
     assert stats.total_errors == 0
     assert stats.affected_users == 0
     member_keys.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_get_stats_window_matches_list_for_same_time_range(project):
+    """Status-tab counts and the list total must agree for one time window."""
+    from django.utils import timezone
+
+    from tracer.models.trace_error_analysis import (
+        ClusterSource,
+        FeedIssueStatus,
+        TraceErrorGroup,
+    )
+    from tracer.queries import feed
+
+    now = timezone.now()
+    seeds = [
+        ("K-WIN-1", FeedIssueStatus.ESCALATING, now - timedelta(days=1)),
+        ("K-WIN-2", FeedIssueStatus.FOR_REVIEW, now - timedelta(days=2)),
+        ("K-WIN-3", FeedIssueStatus.FOR_REVIEW, now - timedelta(days=3)),
+        ("K-WIN-4", FeedIssueStatus.RESOLVED, now - timedelta(days=5)),
+        ("K-OLD-1", FeedIssueStatus.FOR_REVIEW, now - timedelta(days=30)),
+        ("K-OLD-2", FeedIssueStatus.ACKNOWLEDGED, now - timedelta(days=30)),
+    ]
+    for cluster_id, status, last_seen in seeds:
+        TraceErrorGroup.objects.create(
+            project=project,
+            cluster_id=cluster_id,
+            error_type="window-error",
+            source=ClusterSource.SCANNER,
+            issue_group="Tool Failures",
+            title=cluster_id,
+            status=status,
+            first_seen=last_seen,
+            last_seen=last_seen,
+        )
+    pids = [str(project.id)]
+    days = 7
+
+    stats = feed.get_stats(pids, time_range_days=days)
+    listed = feed.list_clusters(pids, time_range_days=days, limit=100)
+
+    assert stats.total_errors == listed.total == 4
+    assert {row.cluster_id for row in listed.data} == {
+        "K-WIN-1",
+        "K-WIN-2",
+        "K-WIN-3",
+        "K-WIN-4",
+    }
+    for status in FeedIssueStatus:
+        by_status = feed.list_clusters(pids, status=status, time_range_days=days)
+        assert getattr(stats, status.value) == by_status.total, status
+    assert stats.acknowledged == 0
+    assert feed.get_stats(pids).total_errors == 6

@@ -1,7 +1,7 @@
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "src/utils/test-utils";
+import { act, fireEvent, render, screen, waitFor } from "src/utils/test-utils";
 import { enqueueSnackbar } from "notistack";
 import { focusManager } from "@tanstack/react-query";
 
@@ -9,10 +9,17 @@ import { focusManager } from "@tanstack/react-query";
 // real hooks; only the transport (axios + the Observe catalog loader) is
 // replaced. The page must tell "no Observe projects" apart from "no errors"
 // and from a failed read.
-const { axiosGet, fetchAllObserveProjects } = vi.hoisted(() => ({
-  axiosGet: vi.fn(),
-  fetchAllObserveProjects: vi.fn(),
-}));
+const { axiosGet, fetchAllObserveProjects, useErrorFeedStats } = vi.hoisted(
+  () => ({
+    axiosGet: vi.fn(),
+    fetchAllObserveProjects: vi.fn(),
+    useErrorFeedStats: vi.fn(() => ({
+      data: null,
+      isError: false,
+      isLoading: false,
+    })),
+  }),
+);
 
 vi.mock("src/utils/axios", () => ({
   default: { get: axiosGet },
@@ -56,7 +63,7 @@ vi.mock("src/api/integrations", () => ({
 }));
 vi.mock("src/api/errorFeed/error-feed", async (importOriginal) => ({
   ...(await importOriginal()),
-  useErrorFeedStats: () => ({ data: null, isError: false, isLoading: false }),
+  useErrorFeedStats,
 }));
 
 import ErrorFeedView from "../ErrorFeedView";
@@ -338,5 +345,29 @@ describe("ErrorFeedView empty and failure states", () => {
     );
     expect(await screen.findByText(NO_PROJECTS_TITLE)).toBeInTheDocument();
     expect(enqueueSnackbar).not.toHaveBeenCalled();
+  });
+
+  it("asks the status-tab counts for the same time window as the list", async () => {
+    fetchAllObserveProjects.mockResolvedValue([]);
+    axiosGet.mockResolvedValue(rowPage);
+    const listParams = () => {
+      const calls = axiosGet.mock.calls.filter(
+        ([url]) => url === "/tracer/feed/issues/",
+      );
+      return calls.at(-1)[1].params;
+    };
+    const statsParams = () => useErrorFeedStats.mock.calls.at(-1)[0];
+
+    renderPage();
+    expect(await screen.findByText("Tool call failed")).toBeInTheDocument();
+    expect(statsParams()).toEqual({ time_range_days: 30 });
+    expect(listParams().time_range_days).toBe(30);
+
+    act(() => {
+      useErrorFeedStore.getState().setTimeRange("7");
+    });
+
+    await waitFor(() => expect(listParams().time_range_days).toBe(7));
+    expect(statsParams()).toEqual({ time_range_days: 7 });
   });
 });

@@ -30,6 +30,7 @@ import { deriveScanEmptyState } from "src/api/errorFeed/scanStatus";
 import {
   selectHasAttributeFilters,
   useErrorFeedApiParams,
+  useErrorFeedStatsParams,
   useErrorFeedStore,
 } from "./store";
 import { useErrorFeedListTimer } from "./errorFeedActionTimers";
@@ -67,10 +68,8 @@ export default function ErrorFeedView() {
   const hasAttributeFilters = useErrorFeedStore(selectHasAttributeFilters);
   const feed = useErrorFeedList(apiParams, REVALIDATE_ON_ENTRY);
   useErrorFeedListTimer(apiParams, feed.isFetching, feed.isError);
-  const stats = useErrorFeedStats(
-    selectedProject ? { project_id: selectedProject } : {},
-    REVALIDATE_ON_ENTRY,
-  );
+  const statsParams = useErrorFeedStatsParams();
+  const stats = useErrorFeedStats(statsParams, REVALIDATE_ON_ENTRY);
   const catalog = useObserveProjectList(REVALIDATE_ON_ENTRY);
   const alertsQuery = useErrorFeedAlerts();
   const connectionsQuery = useIntegrationConnections();
