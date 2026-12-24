@@ -175,7 +175,7 @@ describe("UsersView saved-view compare persistence", () => {
     act(() => lastCompareGraph().onCompareDateFilterChange(COMPARE_DATE));
     act(() => lastCompareGraph().onCompareFilterToggle());
     await waitFor(() => expect(lastToolbar().isCompareActive).toBe(true));
-    act(() => lastToolbar().onApplyExtraFilters([USER_FILTER]));
+    act(() => lastToolbar().onApplyCompareExtraFilters([USER_FILTER]));
 
     await waitFor(() =>
       expect(lastCompareGraph().compareExtraFilters).toEqual([USER_FILTER]),
