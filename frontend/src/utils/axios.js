@@ -750,6 +750,52 @@ export const endpoints = {
       }),
     workspaceRuns: apiPath("/simulate/api/rl-ui/workspace/runs/"),
   },
+  rlTrainingReady: {
+    support: (suite_release_id) =>
+      apiPath("/simulate/api/rl-ui/ready/{suite_release_id}/support/", {
+        suite_release_id,
+      }),
+    runs: (suite_release_id) =>
+      apiPath("/simulate/api/rl-ui/ready/{suite_release_id}/runs/", {
+        suite_release_id,
+      }),
+    run: (suite_release_id, run_ref) =>
+      apiPath("/simulate/api/rl-ui/ready/{suite_release_id}/runs/{run_ref}/", {
+        suite_release_id,
+        run_ref,
+      }),
+    runLogs: (suite_release_id, run_ref) =>
+      apiPath(
+        "/simulate/api/rl-ui/ready/{suite_release_id}/runs/{run_ref}/logs/",
+        { suite_release_id, run_ref },
+      ),
+    scenarios: (suite_release_id) =>
+      apiPath("/simulate/api/rl-ui/ready/{suite_release_id}/scenarios/", {
+        suite_release_id,
+      }),
+    passRules: (suite_release_id) =>
+      apiPath("/simulate/api/rl-ui/ready/{suite_release_id}/pass-rules/", {
+        suite_release_id,
+      }),
+    attempts: (suite_release_id) =>
+      apiPath("/simulate/api/rl-ui/ready/{suite_release_id}/attempts/", {
+        suite_release_id,
+      }),
+    attempt: (suite_release_id, attempt_ref) =>
+      apiPath(
+        "/simulate/api/rl-ui/ready/{suite_release_id}/attempts/{attempt_ref}/",
+        { suite_release_id, attempt_ref },
+      ),
+    attemptLog: (suite_release_id, attempt_ref) =>
+      apiPath(
+        "/simulate/api/rl-ui/ready/{suite_release_id}/attempts/{attempt_ref}/log/",
+        { suite_release_id, attempt_ref },
+      ),
+    compare: (suite_release_id) =>
+      apiPath("/simulate/api/rl-ui/ready/{suite_release_id}/compare/", {
+        suite_release_id,
+      }),
+  },
   accounts: {
     clients: apiPath("/accounts/clients/"),
   },
@@ -3314,6 +3360,8 @@ export const endpoints = {
       }),
     requestLogExport: apiPath("/agentcc/request-logs/export/"),
     requestLogVolume: apiPath("/agentcc/request-logs/volume/"),
+    agentRuns: apiPath("/agentcc/agent-runs/"),
+    agentRunSummary: apiPath("/agentcc/agent-runs/summary/"),
     analyticsOverview: apiPath("/agentcc/analytics/overview/"),
     analyticsUsage: apiPath("/agentcc/analytics/usage-timeseries/"),
     analyticsCost: apiPath("/agentcc/analytics/cost-breakdown/"),

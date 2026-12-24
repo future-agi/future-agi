@@ -110,7 +110,7 @@ func (h *Handlers) CreateEmbedding(w http.ResponseWriter, r *http.Request) {
 	req.Model = rc.Model
 
 	// Resolve provider.
-	provider, upstreamModel, err := h.resolveProvider(ctx, rc, req.Model)
+	provider, upstreamModel, err := h.resolveProvider(ctx, rc, orgCfg, req.Model)
 	if err != nil {
 		if orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
 			if orgP, providerID, upstream := h.resolveOrgProvider(rc, orgID, orgCfg, req.Model); orgP != nil {
@@ -236,6 +236,10 @@ func (h *Handlers) embedOnce(ctx context.Context, rc *models.RequestContext, ep 
 		if attempts := rc.AttemptsSnapshot(); len(attempts) > 0 {
 			rc.UpdateAttempt(attempts[len(attempts)-1].AttemptID, func(a *models.Attempt) { a.UsageEstimated = true })
 		}
+	}
+	rc.EmbeddingServedModel = providers.EmbeddingModelName(ep, req.Model)
+	if n, ok := ep.(interface{ EmbeddingPriceTableName() string }); ok {
+		rc.EmbeddingPriceTable = n.EmbeddingPriceTableName()
 	}
 	rc.EmbeddingResponse = resp
 	return nil

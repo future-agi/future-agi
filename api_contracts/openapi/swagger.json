@@ -10888,6 +10888,148 @@
                 }
             ]
         },
+        "/agentcc/agent-runs/": {
+            "get": {
+                "operationId": "agentcc_agent-runs_list",
+                "description": "Runs with a request in the period, added up over that period.",
+                "parameters": [
+                    {
+                        "name": "page",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "minimum": 1
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "description": "Runs per page.",
+                        "required": false,
+                        "type": "integer",
+                        "minimum": 1
+                    },
+                    {
+                        "name": "started_after",
+                        "in": "query",
+                        "description": "Start of the period; 7 days before its end by default.",
+                        "required": false,
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    {
+                        "name": "started_before",
+                        "in": "query",
+                        "description": "End of the period; now by default.",
+                        "required": false,
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    {
+                        "name": "search",
+                        "in": "query",
+                        "description": "Text in a run's id, agent, workflow, steps or models.",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "ordering",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "-last_request_at",
+                            "last_request_at",
+                            "-request_count",
+                            "request_count",
+                            "-error_count",
+                            "error_count",
+                            "-total_cost",
+                            "total_cost",
+                            "-total_tokens",
+                            "total_tokens",
+                            "-duration",
+                            "duration",
+                            "-agent_id",
+                            "agent_id"
+                        ],
+                        "default": "-last_request_at"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentRunPage"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/agentcc/agent-runs/summary/": {
+            "get": {
+                "operationId": "agentcc_agent-runs_summary",
+                "description": "One run over all of its stored requests, by step and by model.",
+                "parameters": [
+                    {
+                        "name": "run_id",
+                        "in": "query",
+                        "required": true,
+                        "type": "string",
+                        "minLength": 1
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentRunSummaryResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
         "/agentcc/analytics/attribution/": {
             "get": {
                 "operationId": "agentcc_analytics_attribution",
@@ -15594,7 +15736,8 @@
         "/agentcc/gateways/{id}/test-mcp-tool/": {
             "post": {
                 "operationId": "agentcc_gateways_test_mcp_tool",
-                "description": "Org-saved servers have no runtime connection for tool testing yet.",
+                "summary": "Run one of the organization's MCP tools, once.",
+                "description": "A run is a real call. A 4xx or 503 answer with a ``code`` means that\nthe tool did not run; a 200 means that it ran, or may have (see the\nresult's ``code``).",
                 "parameters": [
                     {
                         "name": "data",
@@ -15613,6 +15756,30 @@
                         }
                     },
                     "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "503": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/AgentccErrorResponse"
@@ -21561,53 +21728,38 @@
         "/agentcc/org-configs/": {
             "get": {
                 "operationId": "agentcc_org-configs_list",
-                "description": "Per-org gateway configuration management. Configs are versioned and immutable.",
+                "summary": "List the organization's config versions, newest first.",
+                "description": "With ``limit`` the versions come in pages. While older versions remain,\n``next_before_version`` is the ``before_version`` of the next page.",
                 "parameters": [
-                    {
-                        "name": "page",
-                        "in": "query",
-                        "description": "A page number within the paginated result set.",
-                        "required": false,
-                        "type": "integer"
-                    },
                     {
                         "name": "limit",
                         "in": "query",
-                        "description": "Number of results to return per page.",
+                        "description": "Most versions to return in one page, newest first. Without it, every version is returned in one answer.",
                         "required": false,
-                        "type": "integer"
+                        "type": "integer",
+                        "maximum": 100,
+                        "minimum": 1
+                    },
+                    {
+                        "name": "before_version",
+                        "in": "query",
+                        "description": "Return the versions older than this one: the next_before_version of the page before. Needs limit.",
+                        "required": false,
+                        "type": "integer",
+                        "minimum": 1
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "",
                         "schema": {
-                            "required": [
-                                "count",
-                                "results"
-                            ],
-                            "type": "object",
-                            "properties": {
-                                "count": {
-                                    "type": "integer"
-                                },
-                                "next": {
-                                    "type": "string",
-                                    "format": "uri",
-                                    "x-nullable": true
-                                },
-                                "previous": {
-                                    "type": "string",
-                                    "format": "uri",
-                                    "x-nullable": true
-                                },
-                                "results": {
-                                    "type": "array",
-                                    "items": {
-                                        "$ref": "#/definitions/AgentccOrgConfig"
-                                    }
-                                }
-                            }
+                            "$ref": "#/definitions/OrgConfigListResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
                         }
                     },
                     "default": {
@@ -21619,7 +21771,9 @@
                 },
                 "tags": [
                     "agentcc"
-                ]
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
             },
             "post": {
                 "operationId": "agentcc_org-configs_create",
@@ -87155,6 +87309,102 @@
                 }
             ]
         },
+        "/model-hub/skills/search/": {
+            "post": {
+                "operationId": "model-hub_skills_search_create",
+                "description": "Search the skills library. Takes the filters and paging of GET /model-hub/skills/ plus typed text (search, content_search) in the JSON body, so that text never enters a URL. Returns the same page.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/SkillsHubSkillLibrarySearchRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "410": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "413": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "428": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsConflictError"
+                        }
+                    },
+                    "422": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsChecksError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsSkillPageResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "Skills"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
         "/model-hub/skills/spend-policy/": {
             "get": {
                 "operationId": "model-hub_skills_spend-policy_list",
@@ -96494,6 +96744,13 @@
                                 },
                                 "remixOf": {
                                     "type": "string"
+                                },
+                                "fileHashes": {
+                                    "description": "The SHA-256 of each code file of the upload. codeHashes then names only the listed entries that hold one of them. It is empty for a new version of an entry, which is not compared.",
+                                    "type": "array",
+                                    "items": {
+                                        "type": "string"
+                                    }
                                 }
                             }
                         }
@@ -98341,7 +98598,7 @@
         "/omega-hub/v1/review/publishers": {
             "get": {
                 "operationId": "omega-hub_v1_review_publishers_list",
-                "description": "",
+                "description": "By handle. `q` finds publishers by handle or name; `limit` ends the list there.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -98473,6 +98730,10 @@
                             "properties": {
                                 "note": {
                                     "type": "string"
+                                },
+                                "restoreEntries": {
+                                    "description": "Bring back the entries that this suspension removed, as they were",
+                                    "type": "boolean"
                                 }
                             }
                         }
@@ -98909,7 +99170,7 @@
         "/omega-hub/v1/review/submissions/{submission_id}/files/{path}": {
             "get": {
                 "operationId": "omega-hub_v1_review_submissions_files_read",
-                "description": "A submission file as plain text; never rendered as HTML (SPEC §5.2).",
+                "description": "A submission file: a picture with its own type, anything else as plain text; never\nrendered as HTML (SPEC §5.2).",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -99055,6 +99316,64 @@
             "parameters": [
                 {
                     "name": "submission_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/omega-hub/v1/review/versions/{publisher}/{name}/{version}/unyank": {
+            "post": {
+                "operationId": "omega-hub_v1_review_versions_unyank_create",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "required": [
+                                "note"
+                            ],
+                            "type": "object",
+                            "properties": {
+                                "note": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": ""
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "omega-hub"
+                ]
+            },
+            "parameters": [
+                {
+                    "name": "publisher",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "name",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "version",
                     "in": "path",
                     "required": true,
                     "type": "string"
@@ -110892,6 +111211,158 @@
             "parameters": [
                 {
                     "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/harness-environments/{id}/drafts/hand-edits/": {
+            "post": {
+                "operationId": "simulate_api_harness-environments_hand_edit",
+                "description": "Change a rule, a use case, the objective or a tool's text by hand, in the environment's draft; returns the\ndrafts. Makes no model call and no usage.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/HarnessHandEditRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessDrafts"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessHandEditRefusal"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/harness-environments/{id}/drafts/hand-edits/{edit_id}/undo/": {
+            "post": {
+                "operationId": "simulate_api_harness-environments_undo_hand_edit",
+                "description": "Undo one hand edit: what it replaced comes back where it was; returns the drafts.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/HarnessHandEditUndo"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessDrafts"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessHandEditRefusal"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "edit_id",
                     "in": "path",
                     "required": true,
                     "type": "string"
@@ -133902,6 +134373,15 @@
                         "default": 30,
                         "maximum": 100,
                         "minimum": 1
+                    },
+                    {
+                        "name": "source_type",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "dataset"
+                        ]
                     }
                 ],
                 "responses": {
@@ -158840,6 +159320,53 @@
             },
             "parameters": []
         },
+        "/tracer/user-alerts/preview/": {
+            "post": {
+                "operationId": "tracer_user-alerts_preview",
+                "description": "Preview an unsaved definition over at most seven days / 168 intervals.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/UserAlertMonitor"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/UserAlertMonitorThresholdPreviewResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "tracer"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
         "/tracer/user-alerts/{id}/": {
             "get": {
                 "operationId": "tracer_user-alerts_read",
@@ -158998,6 +159525,66 @@
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/UserAlertMonitorGraphResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "tracer"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/tracer/user-alerts/{id}/preview/": {
+            "post": {
+                "operationId": "tracer_user-alerts_preview_edit",
+                "description": "Preview unsaved edits without changing the saved monitor.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/UserAlertMonitor"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/UserAlertMonitorThresholdPreviewResponse"
                         }
                     },
                     "400": {
@@ -169879,6 +170466,41 @@
             },
             "parameters": []
         },
+        "/usage/v2/addon/preview/": {
+            "post": {
+                "operationId": "usage_v2_addon_preview_create",
+                "description": "POST /usage/v2/addon/preview/ {addon}: the exact charge of adding the\nSecurity Pack now, for the person to agree to before it is added. Reads",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/AddonPreviewV2Request"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AddonPreviewV2Request"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "usage"
+                ],
+                "x-runtime-request-validation": true
+            },
+            "parameters": []
+        },
         "/usage/v2/auto-reload/": {
             "get": {
                 "operationId": "usage_v2_auto-reload_list",
@@ -170432,7 +171054,7 @@
         "/usage/v2/invoices/": {
             "get": {
                 "operationId": "usage_v2_invoices_list",
-                "description": "Get invoice history for the billing page (local month-close rows merged\nwith Stripe subscription/proration invoices).",
+                "description": "Get invoice history for the billing page (local month-close rows merged\nwith Stripe subscription/proration invoices, and card payments for credits).",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -170493,7 +171115,7 @@
         "/usage/v2/invoices/{invoice_id}/": {
             "get": {
                 "operationId": "usage_v2_invoices_read",
-                "description": "Get invoice detail with line items (local UUID or Stripe ``in_...`` id).",
+                "description": "Get invoice detail with line items (local UUID, Stripe ``in_...`` id, or\nthe id of a card payment for credits).",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -184499,6 +185121,444 @@
                 }
             }
         },
+        "AgentRun": {
+            "required": [
+                "request_count",
+                "error_count",
+                "unpriced_request_count",
+                "total_cost",
+                "total_tokens",
+                "total_latency_ms",
+                "first_request_at",
+                "last_request_at",
+                "duration_ms",
+                "run_id",
+                "agent_id",
+                "workflow",
+                "env",
+                "framework",
+                "parent_run_id",
+                "root_run_id",
+                "steps",
+                "models"
+            ],
+            "type": "object",
+            "properties": {
+                "request_count": {
+                    "title": "Request count",
+                    "type": "integer"
+                },
+                "error_count": {
+                    "title": "Error count",
+                    "description": "Failed requests. A request its caller stopped is not one.",
+                    "type": "integer"
+                },
+                "unpriced_request_count": {
+                    "title": "Unpriced request count",
+                    "description": "Requests without a known price; total_cost leaves them out.",
+                    "type": "integer"
+                },
+                "total_cost": {
+                    "title": "Total cost",
+                    "description": "Null when no request has a known price.",
+                    "type": "string",
+                    "format": "decimal",
+                    "x-nullable": true
+                },
+                "total_tokens": {
+                    "title": "Total tokens",
+                    "type": "integer"
+                },
+                "total_latency_ms": {
+                    "title": "Total latency ms",
+                    "type": "integer"
+                },
+                "first_request_at": {
+                    "title": "First request at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "last_request_at": {
+                    "title": "Last request at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "duration_ms": {
+                    "title": "Duration ms",
+                    "description": "From the first request's start to the last one's end.",
+                    "type": "integer"
+                },
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "agent_id": {
+                    "title": "Agent id",
+                    "type": "string"
+                },
+                "workflow": {
+                    "title": "Workflow",
+                    "type": "string"
+                },
+                "env": {
+                    "title": "Env",
+                    "type": "string"
+                },
+                "framework": {
+                    "title": "Framework",
+                    "type": "string"
+                },
+                "parent_run_id": {
+                    "title": "Parent run id",
+                    "type": "string"
+                },
+                "root_run_id": {
+                    "title": "Root run id",
+                    "type": "string"
+                },
+                "steps": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "models": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                }
+            }
+        },
+        "AgentRunPage": {
+            "required": [
+                "count",
+                "next",
+                "previous",
+                "results"
+            ],
+            "type": "object",
+            "properties": {
+                "count": {
+                    "title": "Count",
+                    "type": "integer"
+                },
+                "next": {
+                    "title": "Next",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "previous": {
+                    "title": "Previous",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "results": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AgentRun"
+                    }
+                },
+                "total_pages": {
+                    "title": "Total pages",
+                    "type": "integer"
+                },
+                "current_page": {
+                    "title": "Current page",
+                    "type": "integer"
+                }
+            }
+        },
+        "AgentccErrorResponse": {
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": false
+                },
+                "type": {
+                    "title": "Type",
+                    "type": "string",
+                    "enum": [
+                        "validation_error",
+                        "authentication_error",
+                        "payment_required",
+                        "entitlement_error",
+                        "permission_error",
+                        "not_found",
+                        "conflict",
+                        "client_error",
+                        "rate_limit",
+                        "server_error",
+                        "service_unavailable",
+                        "timeout",
+                        "api_error"
+                    ],
+                    "x-nullable": true
+                },
+                "code": {
+                    "title": "Code",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "detail": {
+                    "title": "Detail",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "result": {
+                    "title": "Result",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "error": {
+                    "title": "Error",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "attr": {
+                    "title": "Attr",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "details": {
+                    "title": "Details",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "minLength": 1
+                        }
+                    }
+                }
+            }
+        },
+        "AgentRunGroup": {
+            "required": [
+                "request_count",
+                "error_count",
+                "unpriced_request_count",
+                "total_cost",
+                "total_tokens",
+                "total_latency_ms",
+                "first_request_at",
+                "last_request_at",
+                "duration_ms",
+                "key"
+            ],
+            "type": "object",
+            "properties": {
+                "request_count": {
+                    "title": "Request count",
+                    "type": "integer"
+                },
+                "error_count": {
+                    "title": "Error count",
+                    "description": "Failed requests. A request its caller stopped is not one.",
+                    "type": "integer"
+                },
+                "unpriced_request_count": {
+                    "title": "Unpriced request count",
+                    "description": "Requests without a known price; total_cost leaves them out.",
+                    "type": "integer"
+                },
+                "total_cost": {
+                    "title": "Total cost",
+                    "description": "Null when no request has a known price.",
+                    "type": "string",
+                    "format": "decimal",
+                    "x-nullable": true
+                },
+                "total_tokens": {
+                    "title": "Total tokens",
+                    "type": "integer"
+                },
+                "total_latency_ms": {
+                    "title": "Total latency ms",
+                    "type": "integer"
+                },
+                "first_request_at": {
+                    "title": "First request at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "last_request_at": {
+                    "title": "Last request at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "duration_ms": {
+                    "title": "Duration ms",
+                    "description": "From the first request's start to the last one's end.",
+                    "type": "integer"
+                },
+                "key": {
+                    "title": "Key",
+                    "description": "The step or model; empty when not set.",
+                    "type": "string"
+                }
+            }
+        },
+        "AgentRunSummary": {
+            "required": [
+                "request_count",
+                "error_count",
+                "unpriced_request_count",
+                "total_cost",
+                "total_tokens",
+                "total_latency_ms",
+                "first_request_at",
+                "last_request_at",
+                "duration_ms",
+                "run_id",
+                "agent_id",
+                "workflow",
+                "env",
+                "framework",
+                "parent_run_id",
+                "root_run_id",
+                "steps",
+                "models",
+                "by_step",
+                "by_model"
+            ],
+            "type": "object",
+            "properties": {
+                "request_count": {
+                    "title": "Request count",
+                    "type": "integer"
+                },
+                "error_count": {
+                    "title": "Error count",
+                    "description": "Failed requests. A request its caller stopped is not one.",
+                    "type": "integer"
+                },
+                "unpriced_request_count": {
+                    "title": "Unpriced request count",
+                    "description": "Requests without a known price; total_cost leaves them out.",
+                    "type": "integer"
+                },
+                "total_cost": {
+                    "title": "Total cost",
+                    "description": "Null when no request has a known price.",
+                    "type": "string",
+                    "format": "decimal",
+                    "x-nullable": true
+                },
+                "total_tokens": {
+                    "title": "Total tokens",
+                    "type": "integer"
+                },
+                "total_latency_ms": {
+                    "title": "Total latency ms",
+                    "type": "integer"
+                },
+                "first_request_at": {
+                    "title": "First request at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "last_request_at": {
+                    "title": "Last request at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "duration_ms": {
+                    "title": "Duration ms",
+                    "description": "From the first request's start to the last one's end.",
+                    "type": "integer"
+                },
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "agent_id": {
+                    "title": "Agent id",
+                    "type": "string"
+                },
+                "workflow": {
+                    "title": "Workflow",
+                    "type": "string"
+                },
+                "env": {
+                    "title": "Env",
+                    "type": "string"
+                },
+                "framework": {
+                    "title": "Framework",
+                    "type": "string"
+                },
+                "parent_run_id": {
+                    "title": "Parent run id",
+                    "type": "string"
+                },
+                "root_run_id": {
+                    "title": "Root run id",
+                    "type": "string"
+                },
+                "steps": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "models": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "by_step": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AgentRunGroup"
+                    }
+                },
+                "by_model": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AgentRunGroup"
+                    }
+                }
+            }
+        },
+        "AgentRunSummaryResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/AgentRunSummary"
+                }
+            }
+        },
         "AgentccRequestLog": {
             "type": "object",
             "properties": {
@@ -185278,77 +186338,6 @@
                     "additionalProperties": {
                         "type": "integer",
                         "minimum": 1
-                    }
-                }
-            }
-        },
-        "AgentccErrorResponse": {
-            "type": "object",
-            "properties": {
-                "status": {
-                    "title": "Status",
-                    "type": "boolean",
-                    "default": false
-                },
-                "type": {
-                    "title": "Type",
-                    "type": "string",
-                    "enum": [
-                        "validation_error",
-                        "authentication_error",
-                        "payment_required",
-                        "entitlement_error",
-                        "permission_error",
-                        "not_found",
-                        "conflict",
-                        "client_error",
-                        "rate_limit",
-                        "server_error",
-                        "service_unavailable",
-                        "timeout",
-                        "api_error"
-                    ],
-                    "x-nullable": true
-                },
-                "code": {
-                    "title": "Code",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "detail": {
-                    "title": "Detail",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "result": {
-                    "title": "Result",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "message": {
-                    "title": "Message",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "error": {
-                    "title": "Error",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "attr": {
-                    "title": "Attr",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "details": {
-                    "title": "Details",
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "array",
-                        "items": {
-                            "type": "string",
-                            "minLength": 1
-                        }
                     }
                 }
             }
@@ -189590,6 +190579,10 @@
                 "client_oauth": {
                     "title": "Client oauth",
                     "type": "boolean"
+                },
+                "siem_export": {
+                    "title": "Siem export",
+                    "type": "boolean"
                 }
             }
         },
@@ -190141,6 +191134,15 @@
                 "error": {
                     "title": "Error",
                     "type": "string"
+                },
+                "code": {
+                    "title": "Code",
+                    "description": "Set when the tool's result is not here: the tool may have run (mcp_run_unconfirmed), or it ran and the gateway withheld the result (mcp_result_withheld).",
+                    "type": "string",
+                    "enum": [
+                        "mcp_run_unconfirmed",
+                        "mcp_result_withheld"
+                    ]
                 },
                 "server": {
                     "title": "Server",
@@ -191287,6 +192289,8 @@
                 "pending_settlement_usd",
                 "min_topup_usd",
                 "low_balance_threshold_usd",
+                "low_balance_alert_enabled",
+                "low_balance_default_usd",
                 "auto_reload",
                 "last_reconciled_at",
                 "billing_available",
@@ -191377,6 +192381,19 @@
                 },
                 "low_balance_threshold_usd": {
                     "title": "Low balance threshold usd",
+                    "description": "The organization's own alert level; null when it uses the default level or the alert is off.",
+                    "type": "number",
+                    "format": "decimal",
+                    "x-nullable": true
+                },
+                "low_balance_alert_enabled": {
+                    "title": "Low balance alert enabled",
+                    "description": "False when an admin turned the low-balance email off.",
+                    "type": "boolean"
+                },
+                "low_balance_default_usd": {
+                    "title": "Low balance default usd",
+                    "description": "The default alert level: 20% of the last top-up, or of the last credit grant when the organization never topped up. Null before the first credit. While automatic top-up is on, its email is sent only if the top-up does not come in time.",
                     "type": "number",
                     "format": "decimal",
                     "x-nullable": true
@@ -192063,6 +193080,8 @@
         "ManagedCreditSettings": {
             "required": [
                 "low_balance_threshold_usd",
+                "low_balance_alert_enabled",
+                "low_balance_default_usd",
                 "auto_reload",
                 "min_topup_usd"
             ],
@@ -192070,6 +193089,19 @@
             "properties": {
                 "low_balance_threshold_usd": {
                     "title": "Low balance threshold usd",
+                    "description": "The organization's own alert level; null when it uses the default level or the alert is off.",
+                    "type": "number",
+                    "format": "decimal",
+                    "x-nullable": true
+                },
+                "low_balance_alert_enabled": {
+                    "title": "Low balance alert enabled",
+                    "description": "False when an admin turned the low-balance email off.",
+                    "type": "boolean"
+                },
+                "low_balance_default_usd": {
+                    "title": "Low balance default usd",
+                    "description": "The default alert level: 20% of the last top-up, or of the last credit grant when the organization never topped up. Null before the first credit. While automatic top-up is on, its email is sent only if the top-up does not come in time.",
                     "type": "number",
                     "format": "decimal",
                     "x-nullable": true
@@ -192144,11 +193176,17 @@
             "properties": {
                 "low_balance_threshold_usd": {
                     "title": "Low balance threshold usd",
+                    "description": "The organization's own alert level. Null uses the default level.",
                     "type": "number",
                     "format": "decimal",
                     "maximum": 1000000000.0,
                     "minimum": 0.0,
                     "x-nullable": true
+                },
+                "low_balance_alert_enabled": {
+                    "title": "Low balance alert enabled",
+                    "description": "False turns the low-balance email off, and then takes no level. When omitted, a level turns the email on and null keeps the saved choice.",
+                    "type": "boolean"
                 },
                 "auto_reload": {
                     "$ref": "#/definitions/ManagedCreditAutoReloadRequest"
@@ -193694,7 +194732,6 @@
                 "org_id",
                 "virtual_server_id",
                 "tool",
-                "args_hash",
                 "principal",
                 "status",
                 "requested_at",
@@ -197518,6 +198555,30 @@
                     "type": "string",
                     "format": "date-time",
                     "readOnly": true
+                }
+            }
+        },
+        "OrgConfigListResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AgentccOrgConfig"
+                    }
+                },
+                "next_before_version": {
+                    "title": "Next before version",
+                    "description": "The before_version of the next page. Sent only with limit, while older versions remain.",
+                    "type": "integer"
                 }
             }
         },
@@ -281376,6 +282437,118 @@
                 }
             }
         },
+        "SkillsHubSkillLibrarySearchRequest": {
+            "type": "object",
+            "properties": {
+                "page": {
+                    "title": "Page",
+                    "type": "integer",
+                    "default": 1,
+                    "minimum": 1
+                },
+                "page_size": {
+                    "title": "Page size",
+                    "type": "integer",
+                    "default": 25,
+                    "maximum": 100,
+                    "minimum": 1
+                },
+                "search": {
+                    "title": "Search",
+                    "type": "string"
+                },
+                "tag": {
+                    "description": "One tag or several (repeated query key or a list); any matches.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "maxItems": 20
+                },
+                "label": {
+                    "description": "One label or several (repeated query key or a list); any matches.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "maxItems": 20
+                },
+                "sort": {
+                    "title": "Sort",
+                    "type": "string",
+                    "enum": [
+                        "updated",
+                        "name",
+                        "created"
+                    ],
+                    "default": "updated"
+                },
+                "order": {
+                    "title": "Order",
+                    "type": "string",
+                    "enum": [
+                        "asc",
+                        "desc"
+                    ],
+                    "default": "desc"
+                },
+                "content_search": {
+                    "title": "Content search",
+                    "description": "Literal text in eligible latest-version files. Narrow large searches with other filters.",
+                    "type": "string",
+                    "maxLength": 128,
+                    "minLength": 3
+                },
+                "latest_test_failed": {
+                    "title": "Latest test failed",
+                    "type": "boolean"
+                },
+                "no_runtime_load_days": {
+                    "title": "No runtime load days",
+                    "description": "Recording-capable published skills with no verified load in the preceding N days.",
+                    "type": "integer",
+                    "maximum": 30,
+                    "minimum": 1
+                },
+                "regressed_after_last_label_move": {
+                    "title": "Regressed after last label move",
+                    "type": "boolean"
+                },
+                "used_by_agent_id": {
+                    "title": "Used by agent id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "frontmatter_key": {
+                    "title": "Frontmatter key",
+                    "description": "SKILL.md frontmatter key in the latest version. Use dots for nested keys, such as metadata.owner: up to 4 segments of letters, digits, _ or -.",
+                    "type": "string",
+                    "pattern": "^(?!-?[0-9]+(?:_[0-9]+)*(?:\\.|$))[A-Za-z0-9_-]{1,64}(?:\\.(?!-?[0-9]+(?:_[0-9]+)*(?:\\.|$))[A-Za-z0-9_-]{1,64}){0,3}$",
+                    "maxLength": 128
+                },
+                "frontmatter_op": {
+                    "title": "Frontmatter op",
+                    "description": "How frontmatter_key is matched; defaults to equals. Contains, prefix and suffix matches ignore case. not_equals and not_contains also match skills whose latest frontmatter lacks the key. Skills without a published version never match.",
+                    "type": "string",
+                    "enum": [
+                        "equals",
+                        "contains",
+                        "starts_with",
+                        "ends_with",
+                        "is_set",
+                        "not_equals",
+                        "not_contains",
+                        "is_not_set"
+                    ]
+                },
+                "frontmatter_value": {
+                    "title": "Frontmatter value",
+                    "description": "Value for a text match; omit it for is_set and is_not_set. Non-text values compare by their JSON text.",
+                    "type": "string",
+                    "maxLength": 200
+                }
+            }
+        },
         "SkillsContextSpendSummary": {
             "required": [
                 "revision",
@@ -321944,6 +323117,60 @@
                 }
             }
         },
+        "HandEdit": {
+            "description": "The environment draft's hand edits, oldest first; always empty for the suite and a set-aside draft. An undo answers whether one still applies.",
+            "required": [
+                "id",
+                "kind",
+                "op",
+                "summary",
+                "at",
+                "by"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "description": "Send it to undo the edit.",
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{32}$",
+                    "minLength": 1
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "rule",
+                        "use_case",
+                        "objective",
+                        "tool"
+                    ]
+                },
+                "op": {
+                    "title": "Op",
+                    "type": "string",
+                    "enum": [
+                        "add",
+                        "edit",
+                        "remove"
+                    ]
+                },
+                "summary": {
+                    "title": "Summary",
+                    "description": "The edit in words.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "at": {
+                    "title": "At",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "by": {
+                    "$ref": "#/definitions/HarnessVersionPerson"
+                }
+            }
+        },
         "HarnessDraftItem": {
             "required": [
                 "id",
@@ -321978,7 +323205,8 @@
                 "updated_at",
                 "parent_label",
                 "default_label",
-                "changes"
+                "changes",
+                "hand_edits"
             ],
             "type": "object",
             "properties": {
@@ -322218,6 +323446,13 @@
                     "additionalProperties": {
                         "type": "integer"
                     }
+                },
+                "hand_edits": {
+                    "description": "The environment draft's hand edits, oldest first; always empty for the suite and a set-aside draft. An undo answers whether one still applies.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HandEdit"
+                    }
                 }
             },
             "x-nullable": true
@@ -322391,6 +323626,144 @@
                     "title": "Validation required",
                     "description": "A Save of these drafts must go through Validate first; a plain Save is refused. Always sent by this release; read as false when absent (a server from before it, during a rolling deploy).",
                     "type": "boolean"
+                }
+            }
+        },
+        "HarnessHandEditToolFields": {
+            "description": "A tool's text fields to change.",
+            "type": "object",
+            "properties": {
+                "description": {
+                    "title": "Description",
+                    "type": "string",
+                    "maxLength": 2000
+                },
+                "effects": {
+                    "title": "Effects",
+                    "type": "string",
+                    "maxLength": 2000
+                },
+                "refuses": {
+                    "title": "Refuses",
+                    "type": "string",
+                    "maxLength": 2000
+                }
+            }
+        },
+        "HarnessHandEditRequest": {
+            "required": [
+                "expected_revision",
+                "kind",
+                "op"
+            ],
+            "type": "object",
+            "properties": {
+                "expected_revision": {
+                    "title": "Expected revision",
+                    "description": "The environment draft's revision the edit was made on; 0 when no draft is open.",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "rule",
+                        "use_case",
+                        "objective",
+                        "tool"
+                    ]
+                },
+                "op": {
+                    "title": "Op",
+                    "type": "string",
+                    "enum": [
+                        "add",
+                        "edit",
+                        "remove"
+                    ]
+                },
+                "key": {
+                    "title": "Key",
+                    "description": "The target by its current text (a rule or a use case) or name (a tool); never a position.",
+                    "type": "string",
+                    "maxLength": 2000,
+                    "minLength": 1
+                },
+                "text": {
+                    "title": "Text",
+                    "description": "The new text of a rule, a use case or the objective.",
+                    "type": "string",
+                    "maxLength": 2000,
+                    "minLength": 1
+                },
+                "tool_fields": {
+                    "$ref": "#/definitions/HarnessHandEditToolFields"
+                }
+            }
+        },
+        "HarnessHandEditRefusal": {
+            "required": [
+                "error",
+                "message"
+            ],
+            "type": "object",
+            "properties": {
+                "error": {
+                    "title": "Error",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "retryable": {
+                    "title": "Retryable",
+                    "type": "boolean"
+                },
+                "scenario_names": {
+                    "description": "tool_in_use: the scenarios that call the tool.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "tools": {
+                    "description": "tool_in_use: the tools that need it; rule_names_missing_tool: the removed tools the rule names.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "actors": {
+                    "description": "tool_in_use: the ids of the actors that join on it.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "rules": {
+                    "description": "tool_in_use: the rules that name it; rule_names_missing_tool: the rule.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "HarnessHandEditUndo": {
+            "required": [
+                "expected_revision"
+            ],
+            "type": "object",
+            "properties": {
+                "expected_revision": {
+                    "title": "Expected revision",
+                    "description": "The environment draft's revision the edit was made on; 0 when no draft is open.",
+                    "type": "integer",
+                    "minimum": 0
                 }
             }
         },
@@ -340558,6 +341931,13 @@
                     "description": "The named runs only: ``count`` without the untagged bucket.",
                     "type": "integer"
                 },
+                "environment_name": {
+                    "title": "Environment name",
+                    "description": "Display name of the target environment or ready release.",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
                 "page": {
                     "title": "Page",
                     "type": "integer"
@@ -341225,7 +342605,14 @@
                 "environment_id": {
                     "title": "Environment id",
                     "type": "string",
-                    "format": "uuid"
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "suite_release_id": {
+                    "title": "Suite release id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
                 },
                 "environment_name": {
                     "title": "Environment name",
@@ -362445,6 +363832,36 @@
             },
             "additionalProperties": false
         },
+        "DashboardGroupBy": {
+            "required": [
+                "type",
+                "key"
+            ],
+            "type": "object",
+            "properties": {
+                "type": {
+                    "title": "Type",
+                    "type": "string",
+                    "enum": [
+                        "attribute",
+                        "tag"
+                    ]
+                },
+                "key": {
+                    "title": "Key",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "limit": {
+                    "title": "Limit",
+                    "type": "integer",
+                    "default": 5,
+                    "maximum": 10,
+                    "minimum": 1
+                }
+            },
+            "additionalProperties": false
+        },
         "DashboardQuery": {
             "required": [
                 "time_range",
@@ -362584,6 +364001,9 @@
                         "$ref": "#/definitions/DashboardBreakdown"
                     },
                     "default": []
+                },
+                "group_by": {
+                    "$ref": "#/definitions/DashboardGroupBy"
                 },
                 "allow_sampled": {
                     "title": "Allow sampled",
@@ -383607,6 +385027,28 @@
                     "type": "number",
                     "maximum": 1.0,
                     "minimum": 0.0
+                },
+                "pii_redaction_enabled": {
+                    "title": "Pii redaction enabled",
+                    "type": "boolean"
+                },
+                "pii_redaction_mode": {
+                    "title": "Pii redaction mode",
+                    "type": "string",
+                    "enum": [
+                        "mask_pii",
+                        "hide_io"
+                    ]
+                },
+                "pii_custom_rules": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "string",
+                            "x-nullable": true
+                        }
+                    }
                 }
             }
         },
@@ -389181,6 +390623,12 @@
                         "minLength": 1
                     },
                     "default": []
+                },
+                "project_id": {
+                    "title": "Project id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
                 }
             }
         },
@@ -406580,6 +408028,140 @@
                 }
             }
         },
+        "UserAlertMonitorThresholdPreviewPoint": {
+            "required": [
+                "timestamp",
+                "end_timestamp",
+                "value",
+                "critical_threshold",
+                "warning_threshold",
+                "status"
+            ],
+            "type": "object",
+            "properties": {
+                "timestamp": {
+                    "title": "Timestamp",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "end_timestamp": {
+                    "title": "End timestamp",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "value": {
+                    "title": "Value",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "critical_threshold": {
+                    "title": "Critical threshold",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "warning_threshold": {
+                    "title": "Warning threshold",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "healthy",
+                        "warning",
+                        "critical",
+                        "insufficient_data"
+                    ]
+                }
+            }
+        },
+        "UserAlertMonitorThresholdPreviewResult": {
+            "required": [
+                "series",
+                "fired_buckets",
+                "fire_count",
+                "bucket_count",
+                "evaluated_count",
+                "window_start",
+                "window_end",
+                "window_limited",
+                "interval_minutes"
+            ],
+            "type": "object",
+            "properties": {
+                "series": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/UserAlertMonitorThresholdPreviewPoint"
+                    }
+                },
+                "fired_buckets": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/UserAlertMonitorThresholdPreviewPoint"
+                    }
+                },
+                "fire_count": {
+                    "title": "Fire count",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "bucket_count": {
+                    "title": "Bucket count",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "evaluated_count": {
+                    "title": "Evaluated count",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "window_start": {
+                    "title": "Window start",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "window_end": {
+                    "title": "Window end",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "window_limited": {
+                    "title": "Window limited",
+                    "type": "boolean"
+                },
+                "interval_minutes": {
+                    "title": "Interval minutes",
+                    "type": "integer",
+                    "minimum": 5
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string",
+                    "enum": [
+                        "anomaly_not_supported",
+                        "interval_exceeds_window"
+                    ]
+                }
+            }
+        },
+        "UserAlertMonitorThresholdPreviewResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/UserAlertMonitorThresholdPreviewResult"
+                }
+            }
+        },
         "UsersTableRow": {
             "required": [
                 "total_cost"
@@ -415630,6 +417212,21 @@
                 },
                 "result": {
                     "$ref": "#/definitions/AddonPostResult"
+                }
+            }
+        },
+        "AddonPreviewV2Request": {
+            "required": [
+                "addon"
+            ],
+            "type": "object",
+            "properties": {
+                "addon": {
+                    "title": "Addon",
+                    "type": "string",
+                    "enum": [
+                        "security_pack"
+                    ]
                 }
             }
         },

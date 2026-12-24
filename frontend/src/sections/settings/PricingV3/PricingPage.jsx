@@ -9,8 +9,9 @@
  * - Live cost calculator
  */
 
+import LoadFailedState from "src/components/load-failed-state";
 import PageHeader from "src/components/page-header";
-import React, { useState, useCallback, useEffect } from "react";
+import React, { useState, useCallback, useEffect, useRef } from "react";
 import PropTypes from "prop-types";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -64,6 +65,14 @@ import {
   findCatalogPlan,
   isSalesOnlyPlan,
 } from "./salesPlan";
+import ExactChargeSummary from "./ExactChargeSummary";
+import {
+  OUTCOME_UNKNOWN,
+  agreedCharge,
+  isRefusal,
+  refusalReason,
+  useExactCharge,
+} from "./exactCharge";
 import {
   FEATURE_LABELS,
   ADDON_ICONS,
@@ -112,8 +121,16 @@ function storageBillingNote(storage) {
 
 // ── Pricing V2 catalog helpers ─────────────────────────────────────────────
 
+// For a window without an amount. A saved payment method is charged at once;
+// only without one does Stripe's page open first.
+const CHARGED_ON_CONFIRM =
+  "The exact amount cannot be shown here right now. Your saved payment method is charged as soon as you confirm.";
+const CHARGED_ON_CONFIRM_IF_SAVED =
+  "The exact amount cannot be shown here right now. If you have a saved payment method, it is charged as soon as you confirm. If not, Stripe shows the amount before you pay.";
+
 const V2_PLAN_KEYS = ["developer", "team", "business", "enterprise"];
 const V2_ADDON_KEYS = ["security_pack", "sandbox_burst"];
+const ADDON_CHARGE_ID = "addon-exact-charge";
 
 // The bank wants the customer to confirm the payment, so nothing has changed
 // yet. Sends them to the confirmation page, or passes on the server's message
@@ -1314,7 +1331,9 @@ export default function PricingPage() {
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const { data, isLoading } = usePlansAndAddons();
+  const { data, isLoading, refetch, isRefetching } = usePlansAndAddons(true, {
+    errorHandled: true,
+  });
 
   const needsSpendLimitFallback = Boolean(
     addonDialog.open &&
@@ -1338,6 +1357,21 @@ export default function PricingPage() {
     retry: false,
     staleTime: 30_000,
   });
+
+  // The Security Pack is charged to the saved payment method at once, so its
+  // window shows the amount first and cannot be confirmed without it.
+  const isAddingSecurityPack =
+    addonDialog.open &&
+    addonDialog.action === "add" &&
+    addonDialog.plan === "security_pack";
+  const securityPackCharge = useExactCharge({
+    url: getBillingV2Endpoint("addonPreview"),
+    request: { addon: "security_pack" },
+    enabled: isAddingSecurityPack,
+    accepts: agreedCharge,
+  });
+  const [chargeNotice, setChargeNotice] = useState(null);
+  const isAddonSent = useRef(false);
 
   const closeDialog = () => {
     setAddonDialog({ open: false, plan: null, action: null });
@@ -1399,8 +1433,40 @@ export default function PricingPage() {
   });
 
   const addonMutation = useMutation({
-    mutationFn: (plan) => axios.post(endpoints.settings.v2.addAddon, { plan }),
-    onSuccess: (res, plan) => {
+    // Without a connection it fails and does not wait for one: by then the
+    // person can have changed their mind.
+    networkMode: "always",
+    mutationFn: async ({ plan, agreed }) => {
+      try {
+        return await axios.post(endpoints.settings.v2.addAddon, {
+          plan,
+          ...agreed,
+        });
+      } catch (err) {
+        if (!isRefusal(err)) return { askAgainBecause: OUTCOME_UNKNOWN };
+        // The amount is not what was shown, or somebody else changes the plan
+        // right now: an answer, not a failure.
+        const reason = refusalReason(err);
+        if (agreed && reason && err?.statusCode === 409)
+          return { askAgainBecause: reason };
+        throw err;
+      }
+    },
+    onSuccess: (res, { plan, agreed }) => {
+      if (res.askAgainBecause) {
+        // The plan can have the add-on by now.
+        queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
+        queryClient.invalidateQueries({ queryKey: ["v2-billing-overview"] });
+        queryClient.invalidateQueries({ queryKey: ["v2-usage-overview"] });
+        if (agreed) {
+          setChargeNotice(res.askAgainBecause);
+          securityPackCharge.askAgain();
+        } else {
+          enqueueSnackbar(res.askAgainBecause, { variant: "warning" });
+          closeDialog();
+        }
+        return;
+      }
       const result = res.data?.result;
       if (handlePaymentConfirmation(result)) {
         closeDialog();
@@ -1424,6 +1490,9 @@ export default function PricingPage() {
     onError: () => {
       enqueueSnackbar("Failed to add add-on", { variant: "error" });
       closeDialog();
+    },
+    onSettled: () => {
+      isAddonSent.current = false;
     },
   });
 
@@ -1517,6 +1586,9 @@ export default function PricingPage() {
     !previewState.loading &&
     !previewState.error &&
     (Boolean(previewState.data) || previewState.unavailable);
+  const canConfirmAddon = isAddingSecurityPack
+    ? Boolean(securityPackCharge.charge)
+    : canConfirmPreview;
 
   const handleUpgradeConfirm = () => {
     if (!canConfirmPreview) return;
@@ -1536,11 +1608,12 @@ export default function PricingPage() {
     setDowngradeOpen(false);
   };
 
-  // Plan-preview only accepts subscription plans, not standalone V2 add-ons;
-  // show the static Stripe summary for V2 add-ons so Confirm stays enabled,
-  // and keep monthly preview for legacy tier add-ons.
+  // Plan-preview only accepts subscription plans, not standalone V2 add-ons.
+  // The Security Pack asks for its own amount (securityPackCharge); the other
+  // V2 add-ons have none, and legacy tier add-ons keep the monthly preview.
   const handleAddAddon = useCallback(
     (plan) => {
+      setChargeNotice(null);
       setAddonDialog({ open: true, plan, action: "add" });
       if (isV2AddonKey(plan, data?.pricing_v2)) {
         setPreviewState({
@@ -1565,14 +1638,29 @@ export default function PricingPage() {
   }, [reinstateMutation]);
 
   const handleDialogConfirm = useCallback(() => {
-    if (addonDialog.action === "add" && !canConfirmPreview) return;
+    if (addonDialog.action === "add" && !canConfirmAddon) return;
     const { plan, action } = addonDialog;
     if (action === "add") {
-      addonMutation.mutate(plan);
+      // A double click comes before the button is drawn as disabled.
+      if (isAddonSent.current) return;
+      isAddonSent.current = true;
+      setChargeNotice(null);
+      addonMutation.mutate({
+        plan,
+        agreed: isAddingSecurityPack
+          ? agreedCharge(securityPackCharge.charge)
+          : null,
+      });
     } else if (action === "remove") {
       removeMutation.mutate(plan);
     }
-  }, [addonDialog.plan, addonDialog.action, canConfirmPreview]); // eslint-disable-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    addonDialog.plan,
+    addonDialog.action,
+    canConfirmAddon,
+    securityPackCharge.charge,
+  ]);
 
   const { data: customBilling } = useCustomBillingSummary(
     Boolean(!isLoading && !data?.custom_contract && !data?.scoped_credits),
@@ -1586,6 +1674,20 @@ export default function PricingPage() {
           <Skeleton variant="rounded" height={250} sx={{ flex: 1 }} />
           <Skeleton variant="rounded" height={250} sx={{ flex: 1 }} />
         </Stack>
+      </Box>
+    );
+  }
+
+  // Without the plan in force, any plan named or offered here could be wrong.
+  if (!data || data.plan_unavailable === true) {
+    return (
+      <Box>
+        <PageHeader title="Plans & Pricing" sx={{ mb: 3 }} />
+        <LoadFailedState
+          title="Plans couldn't be loaded"
+          onRetry={refetch}
+          retrying={isRefetching}
+        />
       </Box>
     );
   }
@@ -2455,8 +2557,7 @@ export default function PricingPage() {
             </Stack>
           ) : (
             <Alert severity="info" sx={{ my: 1 }}>
-              {previewState.error ||
-                "The exact amount, including any proration, is shown by Stripe before you pay."}
+              {previewState.error || CHARGED_ON_CONFIRM_IF_SAVED}
             </Alert>
           )}
         </DialogContent>
@@ -2538,9 +2639,10 @@ export default function PricingPage() {
             ? `Add for ${fCurrency(dialogAddon?.platform_fee_monthly || 0)}/mo`
             : "Remove"
         }
+        actionDescribedBy={isAddingSecurityPack ? ADDON_CHARGE_ID : undefined}
         color={addonDialog.action === "remove" ? "error" : "primary"}
         onClickAction={handleDialogConfirm}
-        isData={addonDialog.action === "add" ? canConfirmPreview : true}
+        isData={addonDialog.action === "add" ? canConfirmAddon : true}
         loading={
           isDialogLoading ||
           (addonDialog.action === "add" && previewState.loading)
@@ -2578,17 +2680,32 @@ export default function PricingPage() {
                   );
                 }}
               />
-              <Box
-                sx={{
-                  borderRadius: 1,
-                  bgcolor: (theme) => alpha(theme.palette.info.main, 0.06),
-                  border: (theme) =>
-                    `1px solid ${alpha(theme.palette.info.main, 0.12)}`,
-                  p: 1.5,
-                  my: 2,
-                }}
-              >
-                {previewState.data ? (
+              {isAddingSecurityPack && (
+                <Box my={2}>
+                  <ExactChargeSummary
+                    id={ADDON_CHARGE_ID}
+                    charge={securityPackCharge.charge}
+                    isChanged={securityPackCharge.isChanged}
+                    isLoading={securityPackCharge.isLoading}
+                    problem={securityPackCharge.problem}
+                    notice={chargeNotice}
+                    onAskAgain={securityPackCharge.askAgain}
+                    onShowChanged={securityPackCharge.showChanged}
+                    every="month"
+                  />
+                </Box>
+              )}
+              {!isAddingSecurityPack && previewState.data && (
+                <Box
+                  sx={{
+                    borderRadius: 1,
+                    bgcolor: (theme) => alpha(theme.palette.info.main, 0.06),
+                    border: (theme) =>
+                      `1px solid ${alpha(theme.palette.info.main, 0.12)}`,
+                    p: 1.5,
+                    my: 2,
+                  }}
+                >
                   <Stack spacing={0.5} data-testid="addon-proration-preview">
                     <Typography variant="body2" fontWeight={600}>
                       Estimated charge today:{" "}
@@ -2603,13 +2720,17 @@ export default function PricingPage() {
                       </Typography>
                     )}
                   </Stack>
-                ) : (
-                  <Alert severity="info" data-testid="addon-preview-fallback">
-                    The exact amount, including any proration, is shown by
-                    Stripe before you pay.
-                  </Alert>
-                )}
-              </Box>
+                </Box>
+              )}
+              {!isAddingSecurityPack && !previewState.data && (
+                <Alert
+                  severity="info"
+                  data-testid="addon-preview-fallback"
+                  sx={{ my: 2 }}
+                >
+                  {previewState.error || CHARGED_ON_CONFIRM}
+                </Alert>
+              )}
             </>
           )}
           {addonDialog.action === "remove" && (
