@@ -2799,6 +2799,28 @@ calls at the same time hold more of the balance than before until they end.
 **What to do:** set `max_tokens` on calls that need a longer answer. Look at
 `default_max_tokens_estimate` if your organization set it to lower its holds.
 
+### Money stays held for as long as a call runs
+
+While a call runs, the gateway holds its estimated cost, so that other calls
+cannot spend the same money.
+
+- With Redis, the hold on a prepaid key's balance ended after 5 minutes, also when
+  the call was allowed to run longer. Until that call ended, others could spend its
+  money, and the balance could go below zero. The hold now ends 30 seconds after
+  the call's own time limit.
+- The same holds for the budgets in `config.yaml` where several gateways share
+  them (Redis, with video on). Their hold now ends 30 seconds after the longest
+  time a call may run: `server.max_request_timeout`, or `async.max_job_timeout`
+  when that is longer. The budgets of organizations did this already.
+- A call that ends gives its hold back at once, as before. A hold that a killed
+  gateway left behind now stays until that later end.
+
+**Who notices:** an operator who allows calls or async jobs of more than 5
+minutes. **What to do:** nothing.
+
+Proof: `TestAKeysHoldOutlivesItsCall`,
+`TestHoldsInRedisLiveAsLongAsACallMayRun`.
+
 ### A charge on a prepaid key counts once
 
 A prepaid key is a managed key with its own balance in Redis. When Redis booked

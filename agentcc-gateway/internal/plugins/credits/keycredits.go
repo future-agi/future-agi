@@ -16,7 +16,14 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 )
 
-const defaultKeyHoldTTL = 5 * time.Minute
+const (
+	// keyHoldGrace is how long a hold outlives its call's deadline: the time the
+	// call has to settle.
+	keyHoldGrace = 30 * time.Second
+	// defaultMaxCallTime bounds a call with no deadline when SetMaxCallTime was
+	// not called.
+	defaultMaxCallTime = 5 * time.Minute
+)
 
 // RedisCreditBackend is an optional interface for Redis-backed managed-key
 // credit balances.
@@ -100,12 +107,25 @@ func (p *Plugin) setKeyBalance(key *auth.APIKey, state *keyHoldState, bal int64)
 	return bal
 }
 
-func (p *Plugin) keyHoldTTLDuration() time.Duration {
+// keyHoldTTLFor is how long the Redis hold of the call under ctx lives when it is
+// neither settled nor released: past the end of the call, or a long call would run
+// without one.
+func (p *Plugin) keyHoldTTLFor(ctx context.Context) time.Duration {
 	if p.keyHoldTTL > 0 {
 		return p.keyHoldTTL
 	}
-	return defaultKeyHoldTTL
+	if deadline, ok := ctx.Deadline(); ok {
+		return max(time.Until(deadline), 0) + keyHoldGrace
+	}
+	if p.maxCallTime > 0 {
+		return p.maxCallTime + keyHoldGrace
+	}
+	return defaultMaxCallTime + keyHoldGrace
 }
+
+// SetMaxCallTime gives the plugin the longest that a call may run; set it before the
+// gateway serves.
+func (p *Plugin) SetMaxCallTime(d time.Duration) { p.maxCallTime = d }
 
 // SetKeyHoldTTL overrides the TTL applied to Redis managed-key holds.
 func (p *Plugin) SetKeyHoldTTL(ttl time.Duration) {
@@ -220,7 +240,7 @@ func (p *Plugin) estimateKeyHoldMicros(rc *models.RequestContext) int64 {
 // checkKeyBalance atomically checks a managed key's available balance and places
 // a pre-flight reservation before upstream dispatch so concurrent bursts cannot
 // overdraft the key. Redis is authoritative across replicas when reachable.
-func (p *Plugin) checkKeyBalance(rc *models.RequestContext) pipeline.PluginResult {
+func (p *Plugin) checkKeyBalance(ctx context.Context, rc *models.RequestContext) pipeline.PluginResult {
 	key, keyID := p.managedKey(rc)
 	if key == nil {
 		return pipeline.ResultContinue()
@@ -265,7 +285,9 @@ func (p *Plugin) checkKeyBalance(rc *models.RequestContext) pipeline.PluginResul
 		if ttlHolder, ok := p.redisCredit.(RedisTTLKeyHoldBackend); ok {
 			// Kept also when no answer comes: Redis may have taken the hold.
 			holdID = p.nextKeyHoldID(rc)
-			if newBal, ok := ttlHolder.ReserveKeyHold(keyID, holdID, holdMicros, p.keyHoldTTLDuration()); ok {
+			ttl := p.keyHoldTTLFor(ctx)
+			rc.Billing.KeyHoldUntil = time.Now().Add(ttl)
+			if newBal, ok := ttlHolder.ReserveKeyHold(keyID, holdID, holdMicros, ttl); ok {
 				if newBal < 0 {
 					return pipeline.ResultError(errKeyCreditsExhausted(auth.MicrosToUSD(availMicros)))
 				}
@@ -416,7 +438,7 @@ func (p *Plugin) chargeKey(rc *models.RequestContext) pipeline.PluginResult {
 			}
 			state.pendingTTLSettles = append(state.pendingTTLSettles, pendingKeySettle{
 				holdID: holdID, actualMicros: micros,
-				heldMicros: holdMicros, heldUntil: rc.StartTime.Add(p.keyHoldTTLDuration())})
+				heldMicros: holdMicros, heldUntil: rc.Billing.KeyHoldUntil})
 			if micros >= holdMicros {
 				remaining = key.DeductMicros(micros - holdMicros)
 			} else {
