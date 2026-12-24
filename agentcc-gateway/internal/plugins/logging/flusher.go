@@ -106,9 +106,9 @@ type LogFlusher struct {
 	drainKick chan struct{}
 	// accepted is when the webhook last took log records, in unix ns.
 	accepted atomic.Int64
-	// unanswered is set, under mu, when a send of buffered records got no
-	// answer, until all of them were sent again: the webhook may have some.
-	unanswered bool
+	// unanswered has, under mu, the request ids of the records here of which a
+	// send got no answer, until they leave (forget): the webhook may have them.
+	unanswered map[string]struct{}
 	// delivering is held by the one that delivers spooled batches, and with it
 	// refusals: those the webhook refused, by id.
 	delivering chan struct{}
@@ -1055,7 +1055,6 @@ func (f *LogFlusher) flushPaced(pace *encodePacer) {
 		if failed.Load() && attempt <= maxFlushRetries {
 			f.consecutiveFails = attempt
 		}
-		f.unanswered = f.unanswered && failed.Load()
 	}()
 	send := func(records []TraceRecord, events []json.RawMessage) {
 		if !f.flushBatch(records, events, attempt, pace) {
@@ -1128,12 +1127,13 @@ func (f *LogFlusher) flushBatch(records []TraceRecord, events []json.RawMessage,
 	status, code, err := f.post(postCtx, body)
 	if err != nil && f.sendCtx.Err() != nil {
 		// Close's deadline passed during the send; Close counts these.
+		f.noteSend(records, status, err)
 		f.reEnqueue(records)
 		f.requeueEvents(events)
 		return true
 	}
 	if retryable(status, err) {
-		f.noteSend(status, err)
+		f.noteSend(records, status, err)
 		cause := slog.Any("error", err)
 		if err == nil {
 			cause = slog.Int("status", status)
@@ -1372,7 +1372,7 @@ func (f *LogFlusher) deliverBatch(ctx context.Context, records []TraceRecord) (e
 			f.forget(records)
 			return nil
 		}
-		f.noteSend(status, postErr)
+		f.noteSend(records, status, postErr)
 		err = postErr
 		if err == nil {
 			err = statusError{status: status, code: code}
@@ -1431,13 +1431,29 @@ func mayHave(status int, err error) bool {
 	return status >= 500 && status != http.StatusServiceUnavailable
 }
 
-// noteSend notes how a send of buffered records failed.
-func (f *LogFlusher) noteSend(status int, err error) {
-	if mayHave(status, err) {
-		f.mu.Lock()
-		f.unanswered = true
-		f.mu.Unlock()
+// noteSend notes how a send of records failed.
+func (f *LogFlusher) noteSend(records []TraceRecord, status int, err error) {
+	if !mayHave(status, err) {
+		return
 	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.unanswered == nil {
+		f.unanswered = make(map[string]struct{}, len(records))
+	}
+	for _, rec := range records {
+		f.unanswered[rec.RequestID] = struct{}{}
+	}
+}
+
+// mayHaveAny reports whether the webhook may have some of records.
+func (f *LogFlusher) mayHaveAny(records []TraceRecord) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.ContainsFunc(records, func(rec TraceRecord) bool {
+		_, may := f.unanswered[rec.RequestID]
+		return may
+	})
 }
 
 // retryable reports whether a send that returned status and err may succeed
@@ -1538,6 +1554,7 @@ func (f *LogFlusher) forgetLocked(records []TraceRecord) {
 	ids := make([]string, len(records))
 	for i, rec := range records {
 		delete(f.states, rec.RequestID)
+		delete(f.unanswered, rec.RequestID)
 		ids[i] = rec.RequestID
 	}
 	f.journal.Done(ids)
@@ -1700,7 +1717,7 @@ func (f *LogFlusher) spoolRecords(records []TraceRecord, events []json.RawMessag
 		parts = [][]json.RawMessage{nil}
 	}
 	for _, part := range parts {
-		if err := f.spoolBatch(part, events); err != nil {
+		if err := f.spoolBatch(part, events, f.mayHaveAny(records[:len(part)])); err != nil {
 			f.countLostEvents(len(events))
 			return records, err
 		}
@@ -1720,14 +1737,13 @@ func (f *LogFlusher) keepForLater(records []TraceRecord, events []json.RawMessag
 	f.spillAgain(left, err)
 }
 
-func (f *LogFlusher) spoolBatch(entries, events []json.RawMessage) error {
+// spoolBatch writes one batch; unsure says that the webhook may have some of it.
+func (f *LogFlusher) spoolBatch(entries, events []json.RawMessage, unsure bool) error {
 	batch, skipped, err := logspool.NewBatch(f.spoolKey, time.Now(), entries, events)
 	if err != nil {
 		return err
 	}
-	f.mu.Lock()
-	batch.Unsure = f.unanswered
-	f.mu.Unlock()
+	batch.Unsure = unsure
 	ctx, cancel := context.WithTimeout(context.Background(), spoolWriteTimeout)
 	defer cancel()
 	evictedBatches, evictedRecords, err := f.spool.Put(ctx, batch)
