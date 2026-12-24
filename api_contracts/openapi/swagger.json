@@ -190097,7 +190097,9 @@
                 },
                 "avg_latency": {
                     "title": "Avg latency",
-                    "type": "number"
+                    "description": "In milliseconds; null when none of the requests reached the provider.",
+                    "type": "number",
+                    "x-nullable": true
                 },
                 "error_rate": {
                     "title": "Error rate",
