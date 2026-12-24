@@ -165,6 +165,22 @@ describe("Agents list page", () => {
     expect(row.getByText("2 h ago")).toBeInTheDocument();
   });
 
+  it("has no spend column while no agent in the list can report a spend", async () => {
+    renderAgents(<AgentsListPage />, {
+      hosted: fakeHosted({ list: vi.fn(async () => [invoiceReader]) }),
+      local: fakeLocal({ list: vi.fn(async () => []) }),
+    });
+    const row = await screen.findByTestId("agent-row");
+    const headers = screen
+      .getAllByRole("columnheader")
+      .map((header) => header.textContent);
+    expect(headers).toEqual(
+      HEADERS.filter((name) => name !== "Estimated spend (24 h)"),
+    );
+    expect(within(row).getAllByRole("cell")).toHaveLength(headers.length);
+    expect(within(row).queryByText("—")).not.toBeInTheDocument();
+  });
+
   it("shows the local source chip and environment for research-assistant", async () => {
     renderAgents(<AgentsListPage />);
     await screen.findAllByTestId("agent-row");
@@ -516,6 +532,16 @@ describe("Agents list page", () => {
       );
       expect(within(cards[0]).getByText("Runs (24 h)")).toBeInTheDocument();
       expect(within(cards[0]).getByText("1,240")).toBeInTheDocument();
+    });
+
+    it("has no spend line on the card of an agent that cannot report one", async () => {
+      renderAgents(<AgentsListPage />, {
+        hosted: fakeHosted({ list: vi.fn(async () => [invoiceReader]) }),
+        local: fakeLocal({ list: vi.fn(async () => []) }),
+      });
+      const card = await screen.findByTestId("agent-card");
+      expect(card).toHaveTextContent("Runs (24 h)");
+      expect(card).not.toHaveTextContent(/spend/i);
     });
   });
 });

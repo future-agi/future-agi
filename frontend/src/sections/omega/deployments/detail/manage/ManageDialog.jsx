@@ -3,10 +3,13 @@ import PropTypes from "prop-types";
 
 import ActionDialog from "../actions/ActionDialog";
 import DeleteDialog from "./DeleteDialog";
+import NewTokenDialog from "./NewTokenDialog";
 
 /** The one dialog of a manage action (manageActions.js), or nothing. */
 export default function ManageDialog({ kind, deployment, onClose, onDeleted }) {
   if (!kind) return null;
+  if (kind === "token")
+    return <NewTokenDialog deployment={deployment} onClose={onClose} />;
   if (kind === "delete")
     return (
       <DeleteDialog
