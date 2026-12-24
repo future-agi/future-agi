@@ -149,6 +149,7 @@ export function fakeApi(overrides = {}) {
   const detail = detailView();
   return {
     list: vi.fn(async () => [summaryOf(detail)]),
+    limits: vi.fn(async () => ({})),
     get: vi.fn(async () => detail),
     create: vi.fn(async () => detail),
     rollback: vi.fn(async () => detail),

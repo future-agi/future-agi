@@ -17,14 +17,12 @@ import LogViewer from "../components/LogViewer";
 import OpenInStudio from "../components/OpenInStudio";
 import { isHostOnly } from "../lib/reach";
 import { formatBytes, PROJECT_MANIFEST } from "../lib/bundle";
+import { TRACE_ENV_NAMES } from "../lib/envNames";
+import { envTooLargeCopy } from "../lib/envSize";
 import { isBusy, shortDigest } from "../lib/format";
 import { deploymentPath } from "../lib/links";
 import { redeployChanges } from "../lib/redeploy";
-import {
-  formatSampleRate,
-  normalizeScaling,
-  normalizeTracing,
-} from "../lib/scalingTracing";
+import { normalizeScaling, tracesProjectOf } from "../lib/scalingTracing";
 import { useLogStream } from "../lib/useLogStream";
 import DeployProgress from "./DeployProgress";
 import { ReviewChange, ReviewNames } from "./ReviewChanges";
@@ -60,6 +58,9 @@ const mono = { fontFamily: "monospace", fontSize: 12 };
 const unreported = (change) =>
   Boolean(change) && !change.known && !change.changed;
 
+const replicaRange = ({ minReplicas: min, maxReplicas: max }) =>
+  min === max ? `${min}` : `${min}–${max}`;
+
 const contentWords = ({ captureContent }) =>
   captureContent ? "with inputs and outputs" : "without inputs and outputs";
 
@@ -68,12 +69,10 @@ export function DeployReview({ bundle, settings, checks }) {
   const changes = redeployChanges(settings, checks);
   const before = changes?.scaling.before;
   const scaling = normalizeScaling(settings.scaling);
-  const tracing = normalizeTracing(settings.tracing);
+  const tracing = observeSettingOf(settings.tracing);
   const tracedBefore = changes?.tracing.known ? changes.tracing.before : null;
-  // A deployment's traces keep going to its own project, whatever is picked.
-  const project = changes
-    ? settings.base.observe?.projectName
-    : tracing.projectName || tracing.projectId;
+  const project =
+    settings.base?.observe?.projectName || tracesProjectOf(settings.name);
   return (
     <Box
       data-testid="deploy-review"
@@ -113,23 +112,20 @@ export function DeployReview({ bundle, settings, checks }) {
         <ReviewNames names={settings.secretRefs} changes={changes?.secrets} />
       </Row>
       <Row label="Scaling">
-        {unreported(changes?.scaling) ? (
+        {!settings.scaling ? (
+          "One replica that stays on"
+        ) : unreported(changes?.scaling) ? (
           "Stays as it is"
         ) : (
           <>
             <Box component="span" sx={{ fontVariantNumeric: "tabular-nums" }}>
-              {scaling.minReplicas}–{scaling.maxReplicas} replicas ·{" "}
-              {scaling.minReplicas === 0
-                ? "scale-to-zero ($0 idle)"
-                : `always warm (~$${scaling.minReplicas * 28}/mo)`}
+              {replicaRange(scaling)}{" "}
+              {scaling.maxReplicas === 1 ? "replica" : "replicas"} ·{" "}
+              {scaling.minReplicas === 0 ? "scales to zero" : "always on"}
             </Box>
             <ReviewChange
               change={changes?.scaling}
-              before={
-                changes?.scaling.known
-                  ? `${before.minReplicas}–${before.maxReplicas}`
-                  : undefined
-              }
+              before={changes?.scaling.known ? replicaRange(before) : undefined}
             />
           </>
         )}
@@ -138,21 +134,15 @@ export function DeployReview({ bundle, settings, checks }) {
         {unreported(changes?.tracing) ? (
           "Stays as it is"
         ) : tracing.enabled ? (
-          <Box component="span" sx={{ fontVariantNumeric: "tabular-nums" }}>
-            On
-            {project && (
-              <>
-                {" → "}
-                <Box component="span" sx={mono}>
-                  {project}
-                </Box>
-              </>
-            )}
-            {` · ${contentWords(observeSettingOf(settings.tracing))}`}
-            {!changes && ` · Sample ${formatSampleRate(tracing.sampleRate)}`}
-          </Box>
+          <>
+            {"On → "}
+            <Box component="span" sx={mono}>
+              {project}
+            </Box>
+            {` · ${contentWords(tracing)}`}
+          </>
         ) : (
-          "Off ($0 zero-retention)"
+          "Off"
         )}
         {!unreported(changes?.tracing) && (
           <ReviewChange
@@ -319,17 +309,49 @@ DeployTracker.propTypes = {
   onEdit: PropTypes.func.isRequired,
 };
 
-export function CreateError({ error }) {
+/** A variable to keep that the running version does not have any more. */
+const goneCopy = (error) => {
+  const names = error.detail?.names;
+  return error.code === "env_changed" && Array.isArray(names)
+    ? `The variables of this deployment changed meanwhile: ${names.join(", ")} can't be kept any more. Open this page again to see what it runs with now, then deploy.`
+    : null;
+};
+
+/** The likely reason when names are sent that some servers set themselves. */
+const traceNamesCopy = (error, names) => {
+  const taken = names.filter((name) => TRACE_ENV_NAMES.includes(name));
+  return error.code === "validation" && taken.length > 0
+    ? `This server probably sends traces to Observe itself and sets ${taken.join(", ")} for that, so a deployment can't. Remove ${taken.length === 1 ? "it" : "them"} and deploy again.`
+    : null;
+};
+
+/**
+ * For an answer that turns the request down without words a page may show:
+ * sending the same request again changes nothing, so it doesn't say "Try again".
+ */
+const unexplained = (error) =>
+  [400, 409, 413, 422].includes(error.status)
+    ? `The server refused this deployment and gave no reason that can be shown here (${error.code || error.status}). Sending it again won't change that. Check the settings, or contact Future AGI support with this code.`
+    : null;
+
+/** Why the deploy was not accepted. `names`: the variables and secrets it sent. */
+export function CreateError({ error, names = [] }) {
   const canManage = useCanManageDeployments();
   if (!error) return null;
   const copy = errorCopy(error, { canManage });
-  // EE's own words already say what failed; the general heading is only for
-  // a failure that came without them.
-  const heading = !copy.fallback || !ownWords(error);
+  // These words already say what failed; the general heading is only for a
+  // failure that came without them.
+  const reason = copy.fallback
+    ? envTooLargeCopy(error, names) ||
+      goneCopy(error) ||
+      ownWords(error) ||
+      traceNamesCopy(error, names) ||
+      unexplained(error)
+    : null;
   return (
     <Alert severity="error" variant="outlined" data-testid="deploy-error">
-      {heading && <strong>{copy.title}. </strong>}
-      {copy.description || error.message}
+      {!reason && <strong>{copy.title}. </strong>}
+      {reason || copy.description || error.message}
       {copy.hint && (
         <Box component="span" sx={{ display: "block", mt: 0.5 }}>
           {copy.hint}
@@ -339,7 +361,10 @@ export function CreateError({ error }) {
   );
 }
 
-CreateError.propTypes = { error: PropTypes.object };
+CreateError.propTypes = {
+  error: PropTypes.object,
+  names: PropTypes.arrayOf(PropTypes.string),
+};
 
 export function DeployButton({ onClick, pending, disabled }) {
   return (
