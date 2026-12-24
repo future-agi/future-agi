@@ -32,7 +32,7 @@ describe("denialReason", () => {
   it.each([
     [
       "agent_run_stopped",
-      "This agent run was stopped, so the call was refused. An Owner or Admin can resume this run in Gateway > MCP > Tool calls, or with POST /agentcc/mcp/runs/<run scope>/resume/. Resuming reopens the run with a fresh tool-call allowance; it doesn't clear the run's model or tool budgets. Or the agent can start a new run with a new budget scope (or, if it sends none, a new run id; an agent on an Agent runtime token needs a new token with a new budget scope, because the token fixes the scope).",
+      "This agent run was stopped, so the call was refused. An Owner or Admin can resume this run in Connectors & MCP > Analytics & tool calls > Call log, or with POST /agentcc/mcp/runs/<run scope>/resume/. Resuming reopens the run with a fresh tool-call allowance; it doesn't clear the run's model or tool budgets. Or the agent can start a new run with a new budget scope (or, if it sends none, a new run id; an agent on an Agent runtime token needs a new token with a new budget scope, because the token fixes the scope).",
     ],
     [
       "agent_envelope_exceeded",
@@ -40,7 +40,7 @@ describe("denialReason", () => {
     ],
     [
       "agent_run_paused",
-      "This agent run reached its tool-call limit and is paused, so the call was refused. This refusal didn't create an approval, and the Approvals tab can't release the run. An Owner or Admin can resume this run in Gateway > MCP > Tool calls, or with POST /agentcc/mcp/runs/<run scope>/resume/. Resuming reopens the run with a fresh tool-call allowance; it doesn't clear the run's model or tool budgets. To go on, the agent can start a new run with a new budget scope (or, if it sends none, a new run id; an agent on an Agent runtime token needs a new token with a new budget scope, because the token fixes the scope), as long as the limit is above zero. Or an Owner or Admin can raise the limit (routing.agents.envelopes.defaults.max_calls) in Gateway > Settings > Run guard, or through the org-config API. Once the gateway applies a limit above the number of calls it has counted for this run, this run can make calls again.",
+      "This agent run reached its tool-call limit and is paused, so the call was refused. This refusal didn't create an approval, and the Approvals tab can't release the run. An Owner or Admin can resume this run in Connectors & MCP > Analytics & tool calls > Call log, or with POST /agentcc/mcp/runs/<run scope>/resume/. Resuming reopens the run with a fresh tool-call allowance; it doesn't clear the run's model or tool budgets. To go on, the agent can start a new run with a new budget scope (or, if it sends none, a new run id; an agent on an Agent runtime token needs a new token with a new budget scope, because the token fixes the scope), as long as the limit is above zero. Or an Owner or Admin can raise the limit (routing.agents.envelopes.defaults.max_calls) in Gateway > Settings > Run guard, or through the org-config API. Once the gateway applies a limit above the number of calls it has counted for this run, this run can make calls again.",
     ],
     [
       "policy_unavailable",
@@ -81,7 +81,7 @@ describe("denialReason", () => {
     expect(
       denialReason({ error_code: "agent_run_stopped", denied_by: "run_guard" }),
     ).toBe(
-      "This agent run was stopped, so the call was refused. An Owner or Admin can resume this run in Gateway > MCP > Tool calls, or with POST /agentcc/mcp/runs/<run scope>/resume/. Resuming reopens the run with a fresh tool-call allowance; it doesn't clear the run's model or tool budgets. Or the agent can start a new run with a new budget scope (or, if it sends none, a new run id; an agent on an Agent runtime token needs a new token with a new budget scope, because the token fixes the scope).",
+      "This agent run was stopped, so the call was refused. An Owner or Admin can resume this run in Connectors & MCP > Analytics & tool calls > Call log, or with POST /agentcc/mcp/runs/<run scope>/resume/. Resuming reopens the run with a fresh tool-call allowance; it doesn't clear the run's model or tool budgets. Or the agent can start a new run with a new budget scope (or, if it sends none, a new run id; an agent on an Agent runtime token needs a new token with a new budget scope, because the token fixes the scope).",
     );
     expect(
       denialReason({ error_code: "tool_denied", denied_by: "registry" }),

@@ -230,7 +230,7 @@ const raiseMaxCalls = "ask an Owner or Admin to raise max_calls in Gateway > Set
 // runResumeRecovery is the Owner or Admin way to let a paused run go on:
 // resume reopens the run and gives it a fresh tool-call allowance.
 func runResumeRecovery(scope string) string {
-	return "An Owner or Admin can resume this run, with a fresh tool-call allowance, in Gateway > MCP > Tool calls, or with POST " +
+	return "An Owner or Admin can resume this run, with a fresh tool-call allowance, in Connectors & MCP > Analytics & tool calls > Call log, or with POST " +
 		agentbudget.RunResumePath(scope) + "."
 }
 
