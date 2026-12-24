@@ -31,6 +31,20 @@ describe("addedMessages", () => {
     expect(added).toEqual([]);
   });
 
+  it("doesn't report a moved problem whose text names its line", () => {
+    const rebuilt = (line) => ({
+      ruleId: "react/jsx-no-constructed-context-values",
+      message: `The 'value' object (at line ${line}) passed as the value prop to the Context provider (at line ${line + 4}) changes every render.`,
+      severity: 1,
+      line: line + 4,
+      column: 1,
+    });
+    const text = "const value = {};\n\n\n\n<Context.Provider value={value}>";
+    expect(
+      addedMessages([rebuilt(3)], `\n\n${text}`, [rebuilt(1)], text),
+    ).toEqual([]);
+  });
+
   it("reports an unchanged line the change left unused", () => {
     const text = 'import a from "a";';
     const added = addedMessages([unused("a", 1)], text, [], `${text}\nrun(a);`);

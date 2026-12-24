@@ -25,7 +25,9 @@ const git = (...args) =>
     maxBuffer: 64 * 1024 * 1024,
   });
 
-const keyOf = ({ ruleId, message }) => `${ruleId} ${message}`;
+// Some rules name a line in their text, which moves when anything above it does.
+const keyOf = ({ ruleId, message }) =>
+  `${ruleId} ${message.replace(/\(at line \d+\)/g, "")}`;
 
 /**
  * The messages the change added. They are matched by rule and text, not by
