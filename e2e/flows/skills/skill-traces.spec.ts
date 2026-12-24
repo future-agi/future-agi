@@ -334,7 +334,10 @@ for (const [flow, goal] of [[3,'Read production adoption and the reason an agent
     s.emit('python',[main],{requests:flow === 11 ? 32 : 1});
     if (flow !== 11) s.emit('python',[pinned, follower]);
     const v2 = await s.publishV2();
-    await page.goto(`/dashboard/skills/${s.refund.id}?tab=versions`);
+    // The label and its menu come from this read.
+    const labels = (response:Response) => response.request().method() === 'GET'
+      && new URL(response.url()).pathname.endsWith(`/model-hub/skills/${s.refund.id}/labels/`);
+    await awaitPageRead(page,labels,`skills-${100 + flow}.versions`,() => page.goto(`/dashboard/skills/${s.refund.id}?tab=versions`));
     await page.getByRole('button',{name:'Actions for production'}).click();
     await page.getByRole('menuitem',{name:'Move',exact:true}).click();
     const dialog = page.getByRole('dialog');
