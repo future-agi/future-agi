@@ -237,7 +237,10 @@ export default function CatalogueEntryDrawer({
                             borderRadius: 0.5,
                             textDecoration: "underline dotted",
                             textUnderlineOffset: "3px",
-                            "&:focus-visible": focusRing,
+                            "&:focus-visible": (t) => ({
+                              ...focusRing(t),
+                              outlineOffset: 0,
+                            }),
                           }}
                         >
                           {evalOnlyLabel}
