@@ -89,6 +89,16 @@ func TestChatCompletionRequestUnknownMessageFields(t *testing.T) {
 			want: true,
 		},
 		{
+			name: "legacy function call",
+			body: `{"model":"gpt-4o","messages":[{"role":"assistant","content":null,"function_call":{"name":"f","arguments":"{}"}}]}`,
+			want: false,
+		},
+		{
+			name: "legacy function call in another letter case",
+			body: `{"model":"gpt-4o","messages":[{"role":"assistant","content":null,"Function_Call":{"name":"f","arguments":"{}"}}]}`,
+			want: true,
+		},
+		{
 			name: "null message entry",
 			body: `{"model":"gpt-4o","messages":[null]}`,
 			want: true,

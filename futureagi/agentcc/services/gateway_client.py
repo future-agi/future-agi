@@ -90,9 +90,17 @@ TEST_ANSWER_TIMEOUT = httpx.Timeout(connect=10.0, read=310.0, write=10.0, pool=1
 
 class GatewayClientError(Exception):
     def __init__(
-        self, message, status_code=None, error_code=None, plain_error_code=None
+        self,
+        message,
+        status_code=None,
+        error_code=None,
+        plain_error_code=None,
+        gateway_message=None,
     ):
+        """``gateway_message`` is the gateway's own sentence: for an operator, not
+        for the users of the API, who get ``public_message``."""
         super().__init__(message)
+        self.gateway_message = gateway_message
         self.status_code = status_code
         self.error_code = error_code or "gateway_error"
         self.plain_error_code = plain_error_code
@@ -160,6 +168,7 @@ class GatewayClient:
             ):
                 error_code = None
                 plain_error_code = None
+                gateway_message = None
                 try:
                     payload = resp.json()
                     if isinstance(payload, dict):
@@ -170,6 +179,10 @@ class GatewayClient:
                             error_code = err_obj["code"]
                         elif isinstance(err_obj, str):
                             plain_error_code = err_obj
+                        if isinstance(err_obj, dict) and isinstance(
+                            err_obj.get("message"), str
+                        ):
+                            gateway_message = err_obj["message"]
                         if error_code is None and isinstance(payload.get("code"), str):
                             error_code = payload["code"]
                 except (ValueError, TypeError):
@@ -179,6 +192,7 @@ class GatewayClient:
                     status_code=resp.status_code,
                     error_code=error_code,
                     plain_error_code=plain_error_code,
+                    gateway_message=gateway_message,
                 )
             return resp.json() if resp.content else {}
         except httpx.ConnectError as e:

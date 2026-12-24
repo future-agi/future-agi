@@ -1095,19 +1095,81 @@ starts an Omega gateway. With no upstream configured, nginx answers
 > the gateway's Console listener, `/accounts/omega/session-exchange/`, runtime
 > `VITE_OMEGA_CONSOLE` / `VITE_OMEGA_CONSOLE_URL` injection, and the Omega
 > pages (the **Agent infrastructure** sidebar group). No prebuilt `omega-ee` or
-> `omega-console-static` image is published yet: enable `--profile omega-ee`
-> (default image `futureagi/omega-ee:local`, override with `OMEGA_EE_IMAGE`) or
-> run `./bin/install --with-omega` to wire `omega`, `omega-console-bundle`, and
-> `omega-ee` together (writing `OMEGA_REMOTE_BASE_URL=http://omega-ee:8787` in
-> `.env` when unset; the overlays themselves keep `OMEGA_REMOTE_BASE_URL` at
+> `omega-console-static` image is published yet: build both, then
+> [add Omega with the installer](#add-omega-with-the-installer), which turns on
+> `omega`, `omega-console-bundle` and `omega-ee` together and writes
+> `OMEGA_REMOTE_BASE_URL=http://omega-ee:8787` to `.env` when it is unset. (The
+> overlays themselves keep `OMEGA_REMOTE_BASE_URL` at
 > `http://host.docker.internal:8787` and fall back `OMEGA_EE_INTERNAL_URL` to
-> `${OMEGA_REMOTE_BASE_URL:-}` so BYO-EE `.env` files and non-`omega-ee` runs
-> keep their existing defaults). See [Omega Console](#omega-console). In auto mode
+> `${OMEGA_REMOTE_BASE_URL:-}`, for an Omega EE of your own.) See [Omega Console](#omega-console). In auto mode
 > (`VITE_OMEGA_CONSOLE` unset), a healthy gateway answering `{"live":true}` on
 > `/omega/api/healthz` turns the **Agent infrastructure** sidebar group on;
 > without a reachable gateway (or with `VITE_OMEGA_CONSOLE=0`), the sidebar
 > group stays hidden and the Omega pages say they aren't turned on for this
 > deployment.
+
+### Add Omega with the installer
+
+`./bin/install --with-omega` adds the gateway, the Console and an Omega EE
+server to a new install or to one that runs already, Standalone or Distributed.
+
+1. **Images.** Put the two Omega EE images on this machine. Build them in an
+   Omega EE checkout, with the Omega sources in its `vendor/omega` (Omega EE's
+   README says which commit):
+
+   ```bash
+   docker build -f deploy/Dockerfile -t futureagi/omega-ee:local .
+   docker build --target console-static -f deploy/Dockerfile -t futureagi/omega-console-static:local .
+   ```
+
+   For images in a registry, set `OMEGA_EE_IMAGE` and
+   `OMEGA_CONSOLE_STATIC_IMAGE` in `.env` instead. In a new checkout, make
+   `.env` first: `cp .env.example .env`.
+2. **Model.** Choose what Console chats answer with, in `.env`:
+
+   ```bash
+   OMEGA_EE_ARGS=--backend openai --model <model>
+   OPENAI_API_KEY=<your key>
+   ```
+
+   The model has to be one your Omega EE build knows. With another one its
+   server stops at the start with `invalid_agent_loop` in its log, and the
+   installer says that `omega-ee` keeps stopping.
+3. **Address.** If people open Future AGI on anything but
+   `http://localhost:3000`, set `OMEGA_ALLOWED_ORIGINS` to that address, for
+   example `https://futureagi.example.com`. For a plain `http` address of this
+   machine, such as `http://192.0.2.10:3000`, also set
+   `OMEGA_GATEWAY_LOCAL_HOSTS=192.0.2.10`.
+4. **Install:** `./bin/install --with-omega` (add `--distributed` for a new
+   Distributed install). People get into Omega through Future AGI, and its
+   published image can be older than this checkout and have no sign-in for
+   Omega. The installer looks into the image and says so; `--from-source` then
+   builds Future AGI from this checkout.
+
+The installer first checks that the images, the key files `.env` names and the
+settings are right. If something is missing it lists all of it at once and
+stops; `.env` and a running install stay as they were. Then it makes the key
+files ([Required settings](#required-settings-env)), generates
+`OMEGA_OS_API_KEY` and `OMEGA_EE_INTERNAL_TOKEN`, and records the overlay and
+its profiles in `COMPOSE_FILE` and `COMPOSE_PROFILES`, so plain
+`docker compose` commands include Omega from then on. It ends once the gateway
+answers `{"ready":true}` on `/omega/api/readyz`, or names the service that does
+not run and exits with 1; Future AGI keeps running.
+
+- **Your own Omega EE on another machine:** first do steps 1 to 4 of
+  [Connect Omega to Future AGI](CONNECT-OMEGA.md). With `OMEGA_REMOTE_BASE_URL`
+  set, the installer adds the gateway and the Console only.
+- **`docker-compose.override.yml`:** Compose does not load it by itself once
+  `COMPOSE_FILE` is set. When `.env` has no such setting yet, the installer
+  adds a file that is there, as the last one. If you make the file later, or
+  your own setting leaves it out, add `:docker-compose.override.yml` to
+  `COMPOSE_FILE` yourself; until then the installer says that it is not used.
+- **Take Omega out:** remove the Omega overlay from `COMPOSE_FILE` and the
+  `omega`, `omega-console-bundle` and `omega-ee` entries from
+  `COMPOSE_PROFILES`, then run the Compose command `up -d --remove-orphans`.
+  The Console's data stays in the `omega_ee_data` volume.
+
+### Start the overlay without the installer
 
 To run an Omega gateway alongside a self-hosted install, layer the matching
 Compose overlay and enable the `omega` profile:

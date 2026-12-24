@@ -93,6 +93,7 @@ import type {
   AddRunPromptColumnResponseApi,
   AdditionalOrganizationCreateResponseApi,
   AddonPostResponseApi,
+  AddonPreviewV2RequestApi,
   AddonV2RequestApi,
   AdminCustomPlanRequestApi,
   AdminCustomPlanResponseApi,
@@ -1811,6 +1812,7 @@ import type {
   OmegaHubV1ReviewSubmissionsRecheckCreateBody,
   OmegaHubV1ReviewSubmissionsStartCreateBody,
   OmegaHubV1ReviewSubmissionsTakeOverCreateBody,
+  OmegaHubV1ReviewVersionsUnyankCreateBody,
   OmegaHubV1ReviewVersionsYankCreateBody,
   OmegaHubV1SubmissionsCreateBody,
   OmegaHubV1SubmissionsWithdrawCreateBody,
@@ -110052,6 +110054,55 @@ export const omegaHubV1ReviewSubmissionsTakeOverCreate = async (
   );
 };
 
+export type omegaHubV1ReviewVersionsUnyankCreateResponse201 = {
+  data: void;
+  status: 201;
+};
+
+export type omegaHubV1ReviewVersionsUnyankCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201>;
+};
+
+export type omegaHubV1ReviewVersionsUnyankCreateResponseSuccess =
+  omegaHubV1ReviewVersionsUnyankCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type omegaHubV1ReviewVersionsUnyankCreateResponseError =
+  omegaHubV1ReviewVersionsUnyankCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type omegaHubV1ReviewVersionsUnyankCreateResponse =
+  | omegaHubV1ReviewVersionsUnyankCreateResponseSuccess
+  | omegaHubV1ReviewVersionsUnyankCreateResponseError;
+
+export const getOmegaHubV1ReviewVersionsUnyankCreateUrl = (
+  publisher: string,
+  name: string,
+  version: string,
+) => {
+  return `/omega-hub/v1/review/versions/${publisher}/${name}/${version}/unyank`;
+};
+
+export const omegaHubV1ReviewVersionsUnyankCreate = async (
+  publisher: string,
+  name: string,
+  version: string,
+  omegaHubV1ReviewVersionsUnyankCreateBody: OmegaHubV1ReviewVersionsUnyankCreateBody,
+  options?: RequestInit,
+): Promise<omegaHubV1ReviewVersionsUnyankCreateResponse> => {
+  return apiMutator<omegaHubV1ReviewVersionsUnyankCreateResponse>(
+    getOmegaHubV1ReviewVersionsUnyankCreateUrl(publisher, name, version),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(omegaHubV1ReviewVersionsUnyankCreateBody),
+    },
+  );
+};
+
 export type omegaHubV1ReviewVersionsYankCreateResponse201 = {
   data: void;
   status: 201;
@@ -184264,6 +184315,52 @@ export const usageV2AddonDelete = async (
   });
 };
 
+export type usageV2AddonPreviewCreateResponse201 = {
+  data: AddonPreviewV2RequestApi;
+  status: 201;
+};
+
+export type usageV2AddonPreviewCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201>;
+};
+
+export type usageV2AddonPreviewCreateResponseSuccess =
+  usageV2AddonPreviewCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageV2AddonPreviewCreateResponseError =
+  usageV2AddonPreviewCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageV2AddonPreviewCreateResponse =
+  | usageV2AddonPreviewCreateResponseSuccess
+  | usageV2AddonPreviewCreateResponseError;
+
+export const getUsageV2AddonPreviewCreateUrl = () => {
+  return `/usage/v2/addon/preview/`;
+};
+
+/**
+ * POST /usage/v2/addon/preview/ {addon}: the exact charge of adding the
+Security Pack now, for the person to agree to before it is added. Reads
+ */
+export const usageV2AddonPreviewCreate = async (
+  addonPreviewV2RequestApi: AddonPreviewV2RequestApi,
+  options?: RequestInit,
+): Promise<usageV2AddonPreviewCreateResponse> => {
+  return apiMutator<usageV2AddonPreviewCreateResponse>(
+    getUsageV2AddonPreviewCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(addonPreviewV2RequestApi),
+    },
+  );
+};
+
 export type usageV2AutoReloadListResponse200 = {
   data: void;
   status: 200;
@@ -185045,7 +185142,7 @@ export const getUsageV2InvoicesListUrl = () => {
 
 /**
  * Get invoice history for the billing page (local month-close rows merged
-with Stripe subscription/proration invoices).
+with Stripe subscription/proration invoices, and card payments for credits).
  */
 export const usageV2InvoicesList = async (
   options?: RequestInit,
@@ -185121,7 +185218,8 @@ export const getUsageV2InvoicesReadUrl = (invoiceId: string) => {
 };
 
 /**
- * Get invoice detail with line items (local UUID or Stripe ``in_...`` id).
+ * Get invoice detail with line items (local UUID, Stripe ``in_...`` id, or
+the id of a card payment for credits).
  */
 export const usageV2InvoicesRead = async (
   invoiceId: string,

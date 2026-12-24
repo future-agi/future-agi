@@ -5,7 +5,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import DeploymentDetailPage from "../DeploymentDetailPage";
 import { readInput } from "../detail/TestAgent";
-import { pendingTracingText, tracingStateOf } from "../lib/observeState";
+import {
+  TRACING,
+  pendingTracingText,
+  tracingStateOf,
+} from "../lib/observeState";
 // Answers recorded from a real server (see engineAnswers.test.jsx), and what
 // it answered to test calls and to a change of the tracing setting.
 import answers from "./fixtures/engineAnswers.json";
@@ -14,8 +18,9 @@ import { useTestRuns } from "../lib/testRuns";
 import { fakeApi, realApi, renderDeployments } from "./helpers";
 import { session, workspace } from "./session-mock";
 
+const person = vi.hoisted(() => ({ role: "Owner" }));
 vi.mock("src/auth/hooks/use-auth-context", () => ({
-  useSafeAuthContext: () => ({ role: "Owner" }),
+  useSafeAuthContext: () => person,
 }));
 
 vi.mock("src/contexts/WorkspaceContext", () => ({
@@ -56,6 +61,7 @@ async function openPage(detail, tab, api = {}) {
 
 beforeEach(() => {
   Object.assign(session, { state: "ready", code: null, message: null });
+  person.role = "Owner";
   useTestRuns.setState(useTestRuns.getInitialState(), true);
 });
 
@@ -135,6 +141,11 @@ describe("Logs", () => {
   it.each([
     ["asleep", asleep, "The agent is asleep."],
     ["not running", live, "Nothing is running"],
+    [
+      "paused",
+      { ...live, suspended: { at: live.updatedAt } },
+      "This deployment is paused, so there is no output to read.",
+    ],
   ])("says why an agent that is %s has no output", async (_, detail, text) => {
     await openPage(detail, "logs", {
       logs: logsOf({ end: "nothing is running" }),
@@ -284,11 +295,10 @@ describe("Tracing", () => {
   it("does not call tracing off while the live revision still traces", () => {
     const changed = { ...live, liveRevision: 3, observe: calls.tracingOff };
     expect(calls.tracingOff.appliesFromRevision).toBe(4);
-    expect(tracingStateOf(changed).label).toBe("Tracing off from revision 4");
     expect(pendingTracingText(changed)).toMatch(/revision 4.*Revision 3/s);
     // Revision 4 came up: the change is the state now.
     const deployed = { ...changed, liveRevision: 4 };
-    expect(tracingStateOf(deployed).label).toBe("Tracing off");
+    expect(tracingStateOf(deployed).state).toBe(TRACING.OFF);
     expect(pendingTracingText(deployed)).toBeNull();
   });
 
@@ -302,6 +312,15 @@ describe("Tracing", () => {
     const observe = { ...live.observe, link, linkError, projectId };
     await openPage({ ...live, observe }, "settings");
     expect(await screen.findByTestId("tracing-card")).toHaveTextContent(text);
+  });
+
+  it("tells a member before the change that it is not theirs to make", async () => {
+    person.role = "Member";
+    await openPage(live, "settings");
+    expect(screen.getByRole("checkbox", { name: "Trace runs" })).toBeDisabled();
+    expect(screen.getByTestId("tracing-card")).toHaveTextContent(
+      "Only workspace owners and admins can change this.",
+    );
   });
 
   it("shows the server's reason when a change is refused", async () => {
