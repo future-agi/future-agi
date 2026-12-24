@@ -53,6 +53,7 @@ StatusChip.propTypes = {
  *   name: string (current name)
  *   onNameChange?: (name) => void   — called on blur in edit mode
  *   projectName?: string            — read-only project name (edit mode)
+ *   datasetName?: string            — source dataset of a dataset task (edit mode)
  *   status?: string                 — task status (edit mode)
  *   actions?: ReactNode             — extra action buttons (Rerun / Pause / Delete)
  *   nameEditable?: boolean          — allow editing the name (default: true)
@@ -63,6 +64,7 @@ const TaskHeader = ({
   name,
   onNameChange,
   projectName,
+  datasetName,
   status,
   actions,
   nameEditable = true,
@@ -203,6 +205,19 @@ const TaskHeader = ({
           )}
         </Breadcrumbs>
 
+        {mode === "edit" && datasetName && (
+          <Chip
+            label={datasetName}
+            size="small"
+            variant="outlined"
+            icon={<Iconify icon="solar:database-linear" width={13} />}
+            sx={{
+              borderColor: "divider",
+              "& .MuiChip-icon": { ml: 0.5 },
+            }}
+          />
+        )}
+
         {mode === "edit" && projectName && (
           <Chip
             label={projectName}
@@ -243,6 +258,7 @@ TaskHeader.propTypes = {
   name: PropTypes.string,
   onNameChange: PropTypes.func,
   projectName: PropTypes.string,
+  datasetName: PropTypes.string,
   status: PropTypes.string,
   actions: PropTypes.node,
   nameEditable: PropTypes.bool,

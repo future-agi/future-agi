@@ -19,6 +19,7 @@ from tracer.serializers.eval_sampling import SamplingPolicySerializer
 from tracer.serializers.filters import (
     SortParamListQueryParamField,
     StrictInputSerializer,
+    eval_task_details_filters_field,
     eval_task_filters_field,
     filter_list_query_param_field,
 )
@@ -336,7 +337,7 @@ class EvalTaskDetailsResultSerializer(serializers.Serializer):
         choices=[*EvalTaskStatus.choices, ("", "")], allow_null=True, allow_blank=True
     )
     failure_reason = serializers.CharField(allow_null=True, required=False)
-    filters_applied = eval_task_filters_field(allow_null=True)
+    filters_applied = eval_task_details_filters_field(allow_null=True)
     created_at = serializers.DateTimeField()
     evals_applied = EvalTaskDetailsEvalSerializer(many=True)
     spans_limit = serializers.IntegerField(allow_null=True)

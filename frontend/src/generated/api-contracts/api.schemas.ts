@@ -75121,6 +75121,17 @@ export const EvalTaskDetailsResultApiFiltersAppliedSpanAttributesFiltersItemFilt
     boolean: "boolean",
   } as const;
 
+/**
+ * Where the task reads rows from. Absent on trace tasks.
+ */
+export type EvalTaskDetailsResultApiFiltersAppliedSourceType =
+  (typeof EvalTaskDetailsResultApiFiltersAppliedSourceType)[keyof typeof EvalTaskDetailsResultApiFiltersAppliedSourceType];
+
+export const EvalTaskDetailsResultApiFiltersAppliedSourceType = {
+  trace: "trace",
+  dataset: "dataset",
+} as const;
+
 export type EvalTaskDetailsEvalApiMapping = { [key: string]: JsonValueApi };
 
 export type EvalTaskDetailsEvalApiConfig = { [key: string]: JsonValueApi };
@@ -75313,6 +75324,20 @@ export type EvalTaskDetailsResultApiFiltersAppliedSpanAttributesFiltersItem = {
   filter_config: EvalTaskDetailsResultApiFiltersAppliedSpanAttributesFiltersItemFilterConfig;
 };
 
+/**
+ * Eval input key to dataset column.
+ */
+export type EvalTaskDetailsResultApiFiltersAppliedColumnMapping = {
+  [key: string]: unknown;
+};
+
+/**
+ * Scoring ledger kept by the dataset-source runner.
+ */
+export type EvalTaskDetailsResultApiFiltersAppliedDatasetProgress = {
+  [key: string]: unknown;
+};
+
 export type EvalTaskDetailsResultApiFiltersApplied = {
   /** Project scope for the evaluation task. */
   project_id?: string;
@@ -75336,6 +75361,20 @@ export type EvalTaskDetailsResultApiFiltersApplied = {
   observation_type?: string[];
   filters?: EvalTaskDetailsResultApiFiltersAppliedFiltersItem[];
   span_attributes_filters?: EvalTaskDetailsResultApiFiltersAppliedSpanAttributesFiltersItem[];
+  /** Where the task reads rows from. Absent on trace tasks. */
+  source_type?: EvalTaskDetailsResultApiFiltersAppliedSourceType;
+  /** Source dataset of a dataset-source task. */
+  dataset_id?: string;
+  /** Source dataset name, saved when the task was made. */
+  dataset_name?: string;
+  /** Pinned dataset version. Absent means the latest rows. */
+  dataset_version_id?: string;
+  /** Selected dataset rows. Absent means every row. */
+  row_ids?: string[];
+  /** Eval input key to dataset column. */
+  column_mapping?: EvalTaskDetailsResultApiFiltersAppliedColumnMapping;
+  /** Scoring ledger kept by the dataset-source runner. */
+  dataset_progress?: EvalTaskDetailsResultApiFiltersAppliedDatasetProgress;
 };
 
 export interface EvalTaskDetailsResultApi {
