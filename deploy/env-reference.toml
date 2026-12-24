@@ -2674,7 +2674,7 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     keys = ["AGENTCC_QUOTA_REDIS_URL"]
     default = "unset: the Redis of `AGENTCC_REDIS_ADDRESS`"
     setups = ["D", "H"]
-    text = "Only for installs that run the billing service. The backend's `REDIS_URL`, a `redis://` or `rediss://` URL with its database; of its options only `db`, the login and `ssl_cert_reqs=none` are followed, and a private authority comes from `SSL_CERT_FILE`. The LLM gateway reads there whether an organization's usage is paused and how much of its free requests is left. Set it when the backend's `REDIS_URL` names another server or database than `AGENTCC_REDIS_ADDRESS` and `AGENTCC_REDIS_DB`; otherwise a paused organization is still served. While that Redis does not answer, the gateway refuses requests with 503. Helm sets it with `config.usageEvents`."
+    text = "Only for installs that run the billing service. The backend's `REDIS_URL`, a `redis://` or `rediss://` URL with its database; of its options only `db`, the login and `ssl_cert_reqs=none` are followed, and a private authority comes from `SSL_CERT_FILE`. The LLM gateway reads there whether an organization's usage is paused and how much of its free requests is left. Set it when the backend's `REDIS_URL` names another server or database than `AGENTCC_REDIS_ADDRESS` and `AGENTCC_REDIS_DB`; otherwise a paused organization is still served. While that Redis does not answer, the gateway refuses requests with 503. A gateway that has not reached it since its start is not ready; a later outage is only reported on `/readyz`. Helm sets it with `config.usageEvents`."
 
   [[part.section]]
   heading = "Application behaviour"
