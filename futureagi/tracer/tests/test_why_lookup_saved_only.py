@@ -184,7 +184,7 @@ def _saved_with_confidence(metric, window, confidence, *, scope=None):
         },
         result={
             "confidence": confidence,
-            "verdict": {"kind": explain.EXPLAINED, "headline": "Prompt v2.4"},
+            "verdict": {"kind": explain.CAUSE, "headline": "Prompt v2.4"},
         },
     )
 
@@ -304,7 +304,9 @@ def test_topic_scoped_cached_lookup_links_newly_completed_explanation(
     first = lookup.lookup(project, [query])["t1"]
     assert first["explanation_id"] is None
 
-    saved = _saved_with_confidence(metric, window, explain.LIKELY)
+    saved = _saved_with_confidence(
+        metric, window, explain.LIKELY, scope={"topic_id": topic_id}
+    )
     saved_rows.append(saved)
     lookup.saved_changed(project.pk)
 
@@ -340,7 +342,11 @@ def test_unknown_topic_or_mismatched_lens_stays_not_clickable_after_bump(
     assert first["clickable"] is False
     assert timed == []
 
-    saved_rows.append(_saved_with_confidence(metric, window, explain.LIKELY))
+    saved_rows.append(
+        _saved_with_confidence(
+            metric, window, explain.LIKELY, scope={"topic_id": topic_id}
+        )
+    )
     lookup.saved_changed(project.pk)
 
     second = lookup.lookup(project, [query])["t1"]

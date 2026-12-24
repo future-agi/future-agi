@@ -1997,8 +1997,11 @@ def test_save_bumps_why_lookup_generation_only_when_completing_run(
         stage=explanations.SAVE,
         request={
             "metric": {"type": "system_metric", "id": "latency_p95"},
-            "window": {"start": start.isoformat(), "end": now.isoformat()},
-            "bucket": "day",
+            "window": {
+                "start": start.isoformat(),
+                "end": now.isoformat(),
+                "bucket": "day",
+            },
             "scope": {},
         },
         result={"verdict": {"kind": explain.NOISE}, "series": {"points": []}},
