@@ -910,8 +910,8 @@
     },
     {
       "path": "futureagi/tracer/services/clickhouse/schema.py",
-      "before_sha256": "a2578aa4c6079969b537e5176921b951c231a389de4e220cc77a3a80ae69d326",
-      "after_sha256": "3c23a79a878e895c205dc957cd74b700668a580b0bb66bbe1f55e8e3effdd798",
+      "before_sha256": "3c23a79a878e895c205dc957cd74b700668a580b0bb66bbe1f55e8e3effdd798",
+      "after_sha256": "ebaeb8503908bd2cb51037d9f61f05239f3caf826ffef47f1199ab7b0f6db929",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
@@ -951,9 +951,9 @@
           "clickhouse:spans",
           "clickhouse:spans_mv"
         ],
-        "mitigation": "Release-span row, v1.68.0 blob to dev head, for the dev -> main release, whose pull request compares with main and reads no review history. Reviewed the whole v1.68.0-to-head diff (7 added lines): the fresh-install CREATE TABLE IF NOT EXISTS for CDC model_hub_score gains value_updated_at Nullable(DateTime64(6)), and the one for CDC model_hub_dataset gains description, metadata, tags String, folder_id Nullable(UUID), status String and failure_reason Nullable(String): the columns cdc_006 and cdc_007 add, so fresh installs match retained installs upgraded by those operator files. IF NOT EXISTS leaves existing tables and rows untouched; no other statement in the file changes.",
+        "mitigation": "Fresh-install CREATE TABLE IF NOT EXISTS for CDC simulate_agent_version gains activated_at Nullable(DateTime64(6)), matching cdc_008_agent_version_activated_at.sql and _046_cdc_agent_version_activated_at.sql so fresh installs match retained installs upgraded by those migrations. IF NOT EXISTS leaves existing tables and rows untouched; no other statement in the file changes. Rollback: revert the code.",
         "reviewer": "nik13",
-        "review": "https://github.com/future-agi/future-agi/pull/13496#discussion_r4992540571",
+        "review": "https://github.com/future-agi/future-agi/pull/15671#discussion_r5044338774",
         "large_volume_rehearsal": true
       }
     },
@@ -1433,6 +1433,43 @@
         "mitigation": "No ClickHouse statement is added, removed or edited: the pre-existing ALTER TABLE error_embeddings UPDATE deleted = 1 and INSERT INTO error_embeddings in mark_embeddings_as_clustered, and the INSERT INTO cluster_centroids upserts, are untouched. The change writes ErrorClusterTraces.trace_id directly instead of a loaded Trace and drops the Postgres analysis__trace join, so analyses of traces with no Postgres row are clustered. No stored data or ClickHouse behavior change; rollback is code-only.",
         "reviewer": "nik13",
         "review": "https://github.com/future-agi/future-agi/pull/14454#discussion_r5011126431",
+        "large_volume_rehearsal": true
+      }
+    },
+    {
+      "path": "futureagi/tracer/services/clickhouse/oss_cdc_migrations/cdc_008_agent_version_activated_at.sql",
+      "before_sha256": null,
+      "after_sha256": "4bf0372556cc61c686e04cf608f2f2037e37375dd7c96aac7fb479b6447301ce",
+      "declaration": {
+        "schema_version": 1,
+        "risk_classes": [
+          "clickhouse_change"
+        ],
+        "tables": [
+          "clickhouse:simulate_agent_version",
+          "clickhouse:schema_versions"
+        ],
+        "mitigation": "Adds activated_at Nullable(DateTime64(6)) to simulate_agent_version with ADD COLUMN IF NOT EXISTS, matching Django migration simulate.0217_agentversion_activated_at. Metadata-only: zero mutation, backfill, or part rewrite; repeatable no-op on re-run and safe before or after simulate.0217. Registered as cdc_008 in oss_cdc_upgrade with expected type check before any write. Rollback: DROP COLUMN IF EXISTS.",
+        "reviewer": "nik13",
+        "review": "https://github.com/future-agi/future-agi/pull/15671#discussion_r5044338774",
+        "large_volume_rehearsal": true
+      }
+    },
+    {
+      "path": "futureagi/tracer/services/clickhouse/v2/schema/operator/_046_cdc_agent_version_activated_at.sql",
+      "before_sha256": null,
+      "after_sha256": "cb403e68d5df180ec6dc6520bbe0ffb61d7b724e09a21550c2a507790c7eb3d4",
+      "declaration": {
+        "schema_version": 1,
+        "risk_classes": [
+          "clickhouse_change"
+        ],
+        "tables": [
+          "clickhouse:simulate_agent_version"
+        ],
+        "mitigation": "Operator-run replicated equivalent of cdc_008: adds activated_at Nullable(DateTime64(6)) to simulate_agent_version with ADD COLUMN IF NOT EXISTS. Metadata-only: zero mutation, backfill, or part rewrite; repeatable and safe before or after Django migration simulate.0217. Replicated tables propagate the ALTER through Keeper. Rollback: DROP COLUMN IF EXISTS.",
+        "reviewer": "nik13",
+        "review": "https://github.com/future-agi/future-agi/pull/15671#discussion_r5044338774",
         "large_volume_rehearsal": true
       }
     }
