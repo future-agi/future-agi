@@ -241,6 +241,7 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
           <Autocomplete
             multiple
             freeSolo
+            disableCloseOnSelect
             options={configuredServers}
             value={form.allowedServers}
             onChange={(_, newValue) => {

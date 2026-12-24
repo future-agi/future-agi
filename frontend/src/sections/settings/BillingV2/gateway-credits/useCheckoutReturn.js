@@ -61,6 +61,8 @@ export function useCheckoutReturn() {
     let polls = 0;
     let timer;
     const refreshCredits = async () => {
+      // The payment is a row of the invoice list below too. Nobody waits for it.
+      queryClient.refetchQueries({ queryKey: ["v2-invoices"], type: "active" });
       await queryClient.cancelQueries({ queryKey: creditKeys.all });
       if (stopped) return;
       await queryClient.invalidateQueries(

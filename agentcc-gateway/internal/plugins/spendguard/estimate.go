@@ -11,10 +11,15 @@ import (
 )
 
 // Estimator is a managed request's worst-case cost, computed exactly as the
-// credits plugin computes the hold it takes right after the spend guard
+// credits plugin computes the smallest hold it takes right after the spend guard
 // (admission.WorstCase, including the bounded inclusive card), without writing the
 // request: the credits reserve records ReservePrice and billing_alert itself.
 // TestSpendGuardEstimateMatchesCreditsHold keeps the two equal.
+//
+// A request that sets no output limit may be held for more
+// (managed.default_max_output_tokens). The guard does not count that: its caps
+// would refuse calls at the same time that they admit without the default. The
+// window gets the call's real cost when the call ends.
 //
 // An unpriced model is counted at managed.unpriced_reserve_usd. The credits
 // plugin refuses that request with a 403 and holds nothing (one Future AGI

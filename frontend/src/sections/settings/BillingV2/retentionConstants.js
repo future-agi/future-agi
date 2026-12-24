@@ -12,6 +12,7 @@ const PENDING_BILLING_V2_PATHS = Object.freeze({
   retentionUpdate: "/usage/v2/retention/update/",
   customBilling: "/usage/custom-billing/",
   planPreview: "/usage/v2/plan/preview/",
+  addonPreview: "/usage/v2/addon/preview/",
   autoReload: "/usage/v2/auto-reload/",
   spendLimit: "/usage/v2/spend-limit/",
 });

@@ -1061,6 +1061,9 @@ agentccGateway:
       max_request_body_size: 10485760
       default_request_timeout: 60s
       max_in_flight: 1024
+      # Set this when several organizations use the gateway: without it one of
+      # them can hold every place, with it none holds more than this at any time.
+      # max_in_flight_per_org: 512
     provider_defaults:
       queue_timeout: 5s
     providers:

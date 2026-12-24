@@ -241,7 +241,7 @@ func TestRateLimitHeaderParsingAndCooldownAutoRecovery(t *testing.T) {
 	hOpenAI.Set("x-ratelimit-limit-tokens", "100000")
 	hOpenAI.Set("x-ratelimit-remaining-tokens", "40000")
 	hOpenAI.Set("x-ratelimit-reset-requests", "30s")
-	qt.ObserveResponse(acct.ID, http.StatusOK, hOpenAI)
+	qt.ObserveResponse(acct.ID, "", http.StatusOK, hOpenAI)
 
 	snap := qt.Snapshot(acct)
 	if snap.RPMRemainingPct != 60 || snap.TPMRemainingPct != 40 || snap.HeadroomPct != 40 {
@@ -255,7 +255,7 @@ func TestRateLimitHeaderParsingAndCooldownAutoRecovery(t *testing.T) {
 	hAnth.Set("anthropic-ratelimit-tokens-limit", "200000")
 	hAnth.Set("anthropic-ratelimit-tokens-remaining", "150000")
 	hAnth.Set("anthropic-ratelimit-tokens-reset", now.Add(45*time.Second).Format(time.RFC3339))
-	qt.ObserveResponse(acct.ID, http.StatusOK, hAnth)
+	qt.ObserveResponse(acct.ID, "", http.StatusOK, hAnth)
 
 	snap = qt.Snapshot(acct)
 	if snap.RPMRemainingPct != 50 || snap.TPMRemainingPct != 75 || snap.HeadroomPct != 50 {
@@ -265,7 +265,7 @@ func TestRateLimitHeaderParsingAndCooldownAutoRecovery(t *testing.T) {
 	// 3. 429 with retry-after triggers cooldown -> headroom 0
 	h429 := http.Header{}
 	h429.Set("retry-after", "20")
-	qt.ObserveResponse(acct.ID, http.StatusTooManyRequests, h429)
+	qt.ObserveResponse(acct.ID, "", http.StatusTooManyRequests, h429)
 	if !qt.IsCooling(acct.ID) {
 		t.Fatalf("expected account to be cooling after 429")
 	}
@@ -366,11 +366,11 @@ func TestConcurrent100Goroutine429Failover(t *testing.T) {
 	if errCount.Load() != 0 || successCount.Load() != goroutines {
 		t.Fatalf("expected %d/100 successes, got %d ok / %d err", goroutines, successCount.Load(), errCount.Load())
 	}
-	if !mgr.Quota().IsCooling(badAcct.ID) {
-		t.Fatalf("expected badAcct to be in cooldown after 429s")
+	if !mgr.Quota().IsResting(badAcct.ID, "gpt-4o") {
+		t.Fatalf("expected gpt-4o on badAcct to rest after 429s")
 	}
 	health, _ := mgr.HealthSummary(caller)
-	if health.TotalFailovers < 1 || health.CoolingAccounts != 1 || health.ActiveAccounts != 1 {
+	if health.TotalFailovers < 1 || health.CoolingAccounts != 0 || health.ActiveAccounts != 2 {
 		t.Fatalf("unexpected health after 100-goroutine failover: %+v", health)
 	}
 	t.Logf("100-goroutine 429 failover completed in %v (failovers=%d)", elapsed, health.TotalFailovers)
@@ -391,7 +391,7 @@ func TestRoutingStrategiesAndPrefixSticky(t *testing.T) {
 	hLow := http.Header{}
 	hLow.Set("x-ratelimit-limit-tokens", "100")
 	hLow.Set("x-ratelimit-remaining-tokens", "10")
-	mgr.Quota().ObserveResponse(a2.ID, http.StatusOK, hLow)
+	mgr.Quota().ObserveResponse(a2.ID, "", http.StatusOK, hLow)
 
 	sel, err := mgr.Select(context.Background(), caller, SelectRequest{Model: "gpt-4o", Strategy: StrategyLeastUtilized})
 	if err != nil || sel.Account.ID != a1.ID {
@@ -626,7 +626,7 @@ func TestCacheStickyBalancedAffinitySoftCapAnd429Migration(t *testing.T) {
 	hHighUtil := http.Header{}
 	hHighUtil.Set("anthropic-ratelimit-tokens-limit", "100000")
 	hHighUtil.Set("anthropic-ratelimit-tokens-remaining", "15000") // 85% utilized (15% headroom < 20% threshold)
-	mgr.Quota().ObserveResponse(primaryID, http.StatusOK, hHighUtil)
+	mgr.Quota().ObserveResponse(primaryID, "", http.StatusOK, hHighUtil)
 
 	rebalanced, err := mgr.Select(context.Background(), caller, SelectRequest{
 		Model:      "gemini-2.5-pro",
@@ -639,7 +639,7 @@ func TestCacheStickyBalancedAffinitySoftCapAnd429Migration(t *testing.T) {
 	// 4. 429 cooldown on otherID migrates back to primaryID cleanly
 	hCool := http.Header{}
 	hCool.Set("retry-after", "30")
-	mgr.Quota().ObserveResponse(otherID, http.StatusTooManyRequests, hCool)
+	mgr.Quota().ObserveResponse(otherID, "", http.StatusTooManyRequests, hCool)
 	migrated, err := mgr.Select(context.Background(), caller, SelectRequest{
 		Model:      "gemini-2.5-pro",
 		PrefixHash: fp1,

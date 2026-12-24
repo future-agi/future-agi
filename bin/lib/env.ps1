@@ -28,13 +28,44 @@ function Read-EnvLines {
     @()
   }
 }
-# PowerShell 7 on Linux and macOS: .env is kept owner read/write only, as
-# bin/install does. Windows is left as it was.
+# Keep .env readable and writable only by the installing user on Unix/macOS
+# (0600) and on Windows (owner, SYSTEM, and Administrators ACL with inherited
+# access rules disabled).
 function Test-EnvUnixHost {
   return ([System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Unix)
 }
+function Set-EnvPathPrivateWindows {
+  param([string]$Path)
+  $acl = [System.Security.AccessControl.FileSecurity]::new()
+  $acl.SetAccessRuleProtection($true, $false)
+  $rights = [System.Security.AccessControl.FileSystemRights]::FullControl
+  $allow = [System.Security.AccessControl.AccessControlType]::Allow
+  $identities = @(
+    [System.Security.Principal.WindowsIdentity]::GetCurrent().User,
+    [System.Security.Principal.SecurityIdentifier]::new(
+      [System.Security.Principal.WellKnownSidType]::LocalSystemSid,
+      $null
+    ),
+    [System.Security.Principal.SecurityIdentifier]::new(
+      [System.Security.Principal.WellKnownSidType]::BuiltinAdministratorsSid,
+      $null
+    )
+  )
+  foreach ($sid in $identities) {
+    if ($null -eq $sid) { continue }
+    $rule = [System.Security.AccessControl.FileSystemAccessRule]::new(
+      $sid, $rights, $allow
+    )
+    $acl.AddAccessRule($rule)
+  }
+  Set-Acl -LiteralPath $Path -AclObject $acl
+}
 function Set-EnvPathPrivate {
   param([string]$Path)
+  if (-not (Test-EnvUnixHost)) {
+    Set-EnvPathPrivateWindows $Path
+    return
+  }
   $modeType = 'System.IO.UnixFileMode' -as [type]
   $method = if ($null -ne $modeType) {
     [System.IO.File].GetMethod('SetUnixFileMode', [Type[]]@([string], $modeType))
@@ -49,14 +80,17 @@ function Set-EnvPathPrivate {
     if ($LASTEXITCODE -ne 0) { throw "chmod failed on $Path" }
   }
 }
-# Makes an existing .env private without rewriting it. A symlinked .env is
-# replaced by a private copy of what it points at, never chmod-ed through.
+# Restricts an existing .env in place without rewriting its contents. A
+# symlinked or junctioned .env is replaced by a restricted copy of what it
+# points at rather than modified through the link.
 function Protect-EnvFile {
-  if (-not (Test-EnvUnixHost)) { return }
   $path = Join-Path (Get-Location) '.env'
   $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
   if ($null -eq $item) { return }
-  if ($null -ne $item.LinkType) {
+  $isReparse = (
+    ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0
+  )
+  if ($null -ne $item.LinkType -or $isReparse) {
     Write-EnvLines @(Read-EnvLines)
   } else {
     Set-EnvPathPrivate $path
@@ -66,20 +100,23 @@ function Write-EnvLines {
   param([string[]]$Lines)
   $utf8 = [System.Text.UTF8Encoding]::new($false)
   $path = Join-Path (Get-Location) '.env'
-  if (-not (Test-EnvUnixHost)) {
-    [System.IO.File]::WriteAllLines($path, [string[]]$Lines, $utf8)
-    return
-  }
-  # A temp file in the same directory, made owner-only before any content is
-  # written, then moved over .env (a symlinked .env is replaced, not followed).
+  # Create a temp file in the same directory and restrict its permissions
+  # before writing any values, then move it over .env (a symlink or reparse
+  # point is replaced, not followed).
   $tmp = Join-Path (Get-Location) ('.env.tmp.' + [guid]::NewGuid().ToString('N'))
   try {
-    [System.IO.File]::Open($tmp, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write).Dispose()
+    [System.IO.File]::Open(
+      $tmp,
+      [System.IO.FileMode]::CreateNew,
+      [System.IO.FileAccess]::Write
+    ).Dispose()
     Set-EnvPathPrivate $tmp
     [System.IO.File]::WriteAllLines($tmp, [string[]]$Lines, $utf8)
     Move-Item -LiteralPath $tmp -Destination $path -Force
   } finally {
-    if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
+    if (Test-Path -LiteralPath $tmp) {
+      Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+    }
   }
 }
 

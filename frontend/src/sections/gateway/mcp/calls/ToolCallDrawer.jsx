@@ -19,7 +19,7 @@ import { ASSISTANT_BOTTOM_CLEARANCE } from "../components/layoutClearance";
 import KeyValueList from "../components/KeyValueList";
 import CopyReferenceButton from "../components/CopyReferenceButton";
 import SectionTitle from "../components/SectionTitle";
-import { deniedByLabel, denialReason } from "../../logs/enforcement";
+import { refuserLabel, denialReason } from "../../logs/enforcement";
 import { refusalSettingsLink } from "../../settings/settingsLinks";
 import CallOutcomes from "./CallOutcomes";
 import ReviewApprovalLink from "./ReviewApprovalLink";
@@ -195,7 +195,7 @@ function Content({
               { label: "Reason", value: denialReason(call) },
               {
                 label: "Refused by",
-                value: deniedByLabel(call.denied_by) || undefined,
+                value: refuserLabel(call.error_code, call.denied_by) || undefined,
               },
               {
                 label: "Setting",

@@ -19,10 +19,8 @@ export const buildCustomPropertyPayload = (form, id) => {
   return payload;
 };
 
-// Where Required and Allowed values work: the Validate API checks a
-// request's properties against them; the gateway does not apply them.
 export const RULES_CHECKED_BY_VALIDATE_API =
-  "Required and Allowed values are checked when you test metadata; the gateway does not enforce them on requests.";
+  "Required and Allowed values are checked when you test metadata. For real requests, it depends on the gateway key's Request metadata enforcement setting.";
 
 export const hasStoredDefault = (property) =>
   property?.default_value !== undefined && property?.default_value !== null;

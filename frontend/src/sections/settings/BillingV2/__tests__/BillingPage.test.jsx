@@ -481,7 +481,7 @@ describe("BillingPageV2", () => {
 
       await waitFor(() => {
         expect(mockPut).toHaveBeenCalledWith("/usage/v2/spend-limit/", {
-          hard_cap_usd: 700,
+          hard_cap_usd: "700",
         });
       });
     } finally {

@@ -70,7 +70,7 @@ describe("What a question says to a screen reader", () => {
     [
       "Redeploy",
       () => userEvent.click(screen.getByTestId("deployment-redeploy-btn")),
-      "is built and deployed again",
+      "starts again with the same files and settings",
     ],
     [
       "Rollback",

@@ -16,23 +16,30 @@ vi.mock("src/contexts/OrganizationContext", () => ({
   useOrganization: () => ({ orgLevel: 8 }),
 }));
 
-const { mockRemoveMutate, mockUpdateMutate, configuredStatus, configQuery } =
-  vi.hoisted(() => ({
-    mockRemoveMutate: vi.fn(),
-    mockUpdateMutate: vi.fn(),
-    configuredStatus: {
-      enabled: true,
-      sessions: 0,
-      tools: 0,
-      resources: 0,
-      prompts: 0,
-      servers: [{ id: "browser_smoke_mcp", status: "configured" }],
-    },
-    configQuery: { current: { data: undefined, isLoading: false } },
-  }));
+const {
+  mockRemoveMutate,
+  mockUpdateMutate,
+  configuredStatus,
+  configQuery,
+  toolsQuery,
+} = vi.hoisted(() => ({
+  toolsQuery: { current: { data: undefined, isLoading: false } },
+  mockRemoveMutate: vi.fn(),
+  mockUpdateMutate: vi.fn(),
+  configuredStatus: {
+    enabled: true,
+    sessions: 0,
+    tools: 0,
+    resources: 0,
+    prompts: 0,
+    servers: [{ id: "browser_smoke_mcp", status: "configured" }],
+  },
+  configQuery: { current: { data: undefined, isLoading: false } },
+}));
 
 vi.mock("./hooks/useMCPConfig", () => ({
   useMCPStatus: () => ({ data: configuredStatus, isLoading: false }),
+  useMCPTools: () => toolsQuery.current,
   useRemoveMCPServer: () => ({ mutate: mockRemoveMutate, isPending: false }),
   useUpdateMCPServer: () => ({ mutate: mockUpdateMutate, isPending: false }),
   useUpdateMCPGuardrails: () => ({
@@ -77,6 +84,27 @@ describe("Gateway MCP status compatibility", () => {
     expect(screen.getByText("Server health")).toBeInTheDocument();
     expect(screen.getByText("browser_smoke_mcp")).toBeInTheDocument();
     expect(screen.getByText("Configured")).toBeInTheDocument();
+    expect(screen.getByText("x/mcp")).toBeInTheDocument();
+    expect(screen.getByTestId("mcp-kpi-Tools")).toHaveTextContent("Unknown");
+  });
+
+  it("counts the listed tools when the status row has no count", () => {
+    const tools = ["a", "b", "c"].map((name) => ({
+      name,
+      server_id: "browser_smoke_mcp",
+    }));
+    const mcp = { servers: { browser_smoke_mcp: { url: "http://x/mcp" } } };
+    configQuery.current = { data: { mcp }, isLoading: false };
+    toolsQuery.current = { data: tools, isLoading: false };
+    render(<OverviewTab gatewayId="default" />);
+    configQuery.current = { data: undefined, isLoading: false };
+    toolsQuery.current = { data: undefined, isLoading: false };
+
+    expect(screen.getByText("x/mcp · 3 tools")).toBeInTheDocument();
+    expect(screen.getByTestId("mcp-kpi-Tools")).toHaveTextContent("3");
+    expect(serverRows(mcp, configuredStatus, [], { tools })[0].toolCount).toBe(
+      3,
+    );
   });
 
   it("matches server cards to id/status fallback health rows", async () => {

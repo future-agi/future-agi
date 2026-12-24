@@ -55,8 +55,8 @@ func (h *Handlers) sealOwnedHop(rc *models.RequestContext) bool {
 
 // OrgDefaultMaxTokensEstimate is the org's stored
 // managed_models.default_max_tokens_estimate, 0 when unset: the output the
-// credits plugin holds a managed request with no max_tokens for, below the
-// model's own max output. A stored value below billing.MinOrgDefaultMaxOut
+// credits plugin holds a managed request with no max_tokens for and sends as
+// its limit, below the model's own max output. A stored value below billing.MinOrgDefaultMaxOut
 // reads as that floor.
 func (h *Handlers) OrgDefaultMaxTokensEstimate(orgID string) int {
 	if h.tenantStore == nil || orgID == "" {

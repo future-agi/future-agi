@@ -140,7 +140,7 @@ describe("buildTimeline", () => {
       "Primary · Future AGI / deepseek/deepseek-v4.1-flash",
     );
     expect(attempt("byok").label).toBe(
-      "Primary · openrouter / deepseek/deepseek-v4.1-flash",
+      "Primary · OpenRouter / deepseek/deepseek-v4.1-flash",
     );
   });
 

@@ -555,8 +555,13 @@ class GatewayClient:
         arguments: Mapping[str, object] | None = None,
         vs: str | None = None,
         timeout: float = 30.0,
+        test_run: bool = False,
     ) -> dict[str, object]:
-        """Execute an org-scoped MCP tool call through the gateway."""
+        """Execute an org-scoped MCP tool call through the gateway.
+
+        ``test_run`` is only for a person who tries a tool: the virtual server's
+        tool call limits do not count such a call. Every other caller leaves it off.
+        """
         normalized_org_id = str(org_id or "").strip()
         normalized_name = str(name or "").strip()
         if not normalized_org_id:
@@ -570,6 +575,8 @@ class GatewayClient:
         }
         if vs:
             body["vs"] = vs
+        if test_run:
+            body["test_run"] = True
         result = self._request(
             "POST",
             "/-/mcp/test",

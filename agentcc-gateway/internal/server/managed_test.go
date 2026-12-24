@@ -45,6 +45,7 @@ type recordingUpstream struct {
 	auths         []string
 	providerPrefs []json.RawMessage
 	modalities    [][]string
+	maxTokens     []int        // the output limit each call carried, 0 for none
 	status        atomic.Int32 // non-zero: reply with this status
 	failFor       sync.Map     // model → status to reply with for that model
 	noUsage       atomic.Bool  // streams end without a usage chunk
@@ -92,6 +93,7 @@ func startRecordingUpstream(t *testing.T) *recordingUpstream {
 		u.auths = append(u.auths, r.Header.Get("Authorization"))
 		u.providerPrefs = append(u.providerPrefs, req.Extra["provider"])
 		u.modalities = append(u.modalities, req.Modalities)
+		u.maxTokens = append(u.maxTokens, billing.OutputCap(&req, 0))
 		u.mu.Unlock()
 		if s, ok := u.failFor.Load(req.Model); ok {
 			w.WriteHeader(s.(int))
@@ -283,6 +285,7 @@ func newManagedTestGatewayWith(t *testing.T, orgCfg *tenant.OrgConfig, opts mana
 		return h.Deps().Prices(providerID, model, endpointID)
 	})
 	credits.SetOrgMaxTokens(h.OrgDefaultMaxTokensEstimate)
+	credits.SetContextLength(h.ManagedContextLength)
 	h.SetBilling(credits)
 	srv.ready.Store(true)
 	g := &managedTestGateway{srv: srv, ledger: ledger, credits: credits, cost: cost, tenants: tenants, managed: managed, operator: operator}

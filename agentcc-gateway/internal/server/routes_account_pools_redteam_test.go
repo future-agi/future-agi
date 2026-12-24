@@ -219,7 +219,7 @@ func TestRedTeamF3_InferenceTrafficFeedsPoolQuotaCapsAndCooldowns(t *testing.T) 
 		return w
 	}
 
-	// 1. Simulate upstream 429 on acct1 -> MUST put acct1 into cooldown, record
+	// 1. Simulate upstream 429 on acct1 -> MUST rest the model on acct1, record
 	//    the failover in HealthSummary, AND automatically fail over in-request to
 	//    acct2 (returning 200 and consuming 600 tokens, capping acct2)!
 	force429Key.Store("oa-pool-acct1-secret")
@@ -230,15 +230,15 @@ func TestRedTeamF3_InferenceTrafficFeedsPoolQuotaCapsAndCooldowns(t *testing.T) 
 	if acct1Calls.Load() != 1 || acct2Calls.Load() != 1 {
 		t.Fatalf("expected acct1=1 and failover acct2=1, got acct1=%d acct2=%d", acct1Calls.Load(), acct2Calls.Load())
 	}
-	if !srv.accountPoolMgr.Quota().IsCooling(acct1.ID) {
-		t.Fatalf("acct1 MUST be in cooldown after real inference 429")
+	if !srv.accountPoolMgr.Quota().IsResting(acct1.ID, "grok-4.5") {
+		t.Fatalf("the model on acct1 MUST be in cooldown after real inference 429")
 	}
 	health, err := srv.accountPoolMgr.HealthSummary(adminCaller)
 	if err != nil {
 		t.Fatalf("HealthSummary: %v", err)
 	}
-	if health.TotalFailovers < 1 || health.CoolingAccounts < 1 {
-		t.Fatalf("expected HealthSummary to reflect real-traffic 429 failover and cooldown, got %+v", health)
+	if health.TotalFailovers < 1 || health.CoolingAccounts != 0 {
+		t.Fatalf("expected HealthSummary to reflect the real-traffic 429 failover and no account that rests as a whole, got %+v", health)
 	}
 	force429Key.Store("")
 

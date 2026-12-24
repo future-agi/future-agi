@@ -306,8 +306,12 @@ describe("Deployment settings ops sections (Resources, Health & Alerts, Automati
     expect(await screen.findByTestId("notification-row-notif-1")).toHaveTextContent(
       "Slack #deploys: failed",
     );
-    expect(screen.getByText("Slack channels: deploys (C123)")).toBeInTheDocument();
-    await userEvent.type(screen.getByTestId("notification-target-input"), "sub-99");
+    await userEvent.click(
+      screen.getByRole("combobox", { name: "Webhook subscription" }),
+    );
+    await userEvent.click(
+      screen.getByRole("option", { name: "PagerDuty (webhook)" }),
+    );
     await userEvent.click(screen.getByTestId("notification-create-btn"));
     await waitFor(() => expect(api.createNotification).toHaveBeenCalledTimes(1));
   });

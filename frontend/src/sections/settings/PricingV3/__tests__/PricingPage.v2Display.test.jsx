@@ -356,11 +356,25 @@ describe("PricingPage with the Pricing V2 reply", () => {
     expect(screen.queryByText(/billed annually/i)).not.toBeInTheDocument();
   });
 
-  it("skips plan/preview for Security Pack and keeps confirm enabled", async () => {
+  it("asks for the Security Pack amount, not plan/preview, and confirms with it", async () => {
     mockPost.mockImplementation((url) => {
       if (url === "/usage/v2/plan/preview/") {
         return Promise.reject({
           response: { status: 400, data: { result: "Invalid plan." } },
+        });
+      }
+      if (url === "/usage/v2/addon/preview/") {
+        return Promise.resolve({
+          data: {
+            result: {
+              addon: "security_pack",
+              estimated_charge_today_usd: 3,
+              amount_due_cents: 300,
+              currency: "usd",
+              proration_date: 1797000000,
+              preview_source: "stripe",
+            },
+          },
         });
       }
       return Promise.resolve({
@@ -374,7 +388,7 @@ describe("PricingPage with the Pricing V2 reply", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Add Security Pack" }));
 
-    expect(await screen.findByTestId("addon-preview-fallback")).toBeInTheDocument();
+    expect(await screen.findByTestId("exact-charge")).toBeInTheDocument();
     const confirmBtn = screen.getByRole("button", { name: "Add for $250.00/mo" });
     expect(confirmBtn).toBeEnabled();
     expect(mockPost).not.toHaveBeenCalledWith(
@@ -386,6 +400,9 @@ describe("PricingPage with the Pricing V2 reply", () => {
     await waitFor(() => {
       expect(mockPost).toHaveBeenCalledWith("/usage/v2/add-addon/", {
         plan: "security_pack",
+        agreed_amount_cents: 300,
+        agreed_currency: "usd",
+        proration_date: 1797000000,
       });
     });
   });

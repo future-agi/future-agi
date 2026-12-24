@@ -1,6 +1,6 @@
 import React from "react";
-import { describe, expect, it } from "vitest";
-import { render, screen } from "src/utils/test-utils";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { render, screen, userEvent } from "src/utils/test-utils";
 
 import FullConfigTab from "../FullConfigTab";
 
@@ -67,6 +67,33 @@ describe("Full config", () => {
       mcp: { enabled: true },
       a2a: { agents: ["helper"] },
       tool_policy: { default_action: "allow" },
+    });
+  });
+
+  describe("search", () => {
+    afterEach(() => vi.unstubAllGlobals());
+
+    it("steps through the matches with the arrows and Enter, and wraps", async () => {
+      vi.stubGlobal("Highlight", Set);
+      vi.stubGlobal("CSS", { ...window.CSS, highlights: new Map() });
+      const user = userEvent.setup();
+      render(
+        <FullConfigTab
+          config={{ routing: { model: "gpt" }, cache: { model: "gpt-mini" } }}
+        />,
+      );
+      const search = screen.getByPlaceholderText("Search the config");
+      await user.type(search, "gpt");
+      expect(screen.getByText("1 of 2")).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Next match" }));
+      expect(screen.getByText("2 of 2")).toBeInTheDocument();
+      await user.type(search, "{Enter}");
+      expect(screen.getByText("1 of 2")).toBeInTheDocument();
+      await user.type(search, "{Shift>}{Enter}{/Shift}");
+      expect(screen.getByText("2 of 2")).toBeInTheDocument();
+      await user.type(search, "-none");
+      expect(screen.getByText("No matches")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Next match" })).toBeDisabled();
     });
   });
 });

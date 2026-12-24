@@ -57,13 +57,13 @@ export function getDateRange(preset, reference = new Date()) {
       start.setUTCDate(start.getUTCDate() - 30);
       break;
     case "3M":
-      start.setMonth(start.getMonth() - 3);
+      start.setUTCDate(start.getUTCDate() - 90);
       break;
     case "6M":
-      start.setMonth(start.getMonth() - 6);
+      start.setUTCDate(start.getUTCDate() - 180);
       break;
     case "12M":
-      start.setMonth(start.getMonth() - 12);
+      start.setUTCDate(start.getUTCDate() - 365);
       break;
     default:
       return null;

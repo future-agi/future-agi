@@ -65,11 +65,12 @@ const NOT_OFFERED = [
  * The real client over an engine that says its `limits`, or says nothing: for a
  * new deployment beside the plan's table, for an existing one in its detail.
  * `state.limits` changes both later; `silent` leaves out one of them, and
- * `refused` is the whole answer about a new one, `asked` how often it was asked.
+ * `state.refused` is the whole answer about a new one, `asked` how often it was
+ * asked.
  */
 function engineWith({ limits, refusal, detail, silent, refused } = {}) {
   const creates = [];
-  const state = { limits, asked: 0 };
+  const state = { limits, refused, asked: 0 };
   const { api } = realApi((route, init = {}) => {
     const method = String(init.method || "GET").toUpperCase();
     if (route === "/workspace/deployments" && method === "POST") {
@@ -82,7 +83,9 @@ function engineWith({ limits, refusal, detail, silent, refused } = {}) {
       state.limits && silent !== where ? { [name]: state.limits } : {};
     if (route === "/workspace/deployments/limits") {
       state.asked += 1;
-      return refused || [200, { ...PLAN_TABLE, ...said("server", "answer") }];
+      return (
+        state.refused || [200, { ...PLAN_TABLE, ...said("server", "answer") }]
+      );
     }
     if (route === `/workspace/deployments/${ID}` && detail)
       return [200, { ...detail, ...said("limits", "detail") }];
@@ -230,23 +233,62 @@ describe("How many replicas the form allows", () => {
     },
   );
 
+  const KNOWS_NO_PATH = [404, { error: "not_found" }];
+  const comeBack = async (queryClient) => {
+    act(() => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+  };
+
   it.each([
-    ["the path is not offered to the app", NOT_OFFERED],
-    ["the server does not know the path", [404, { error: "not_found" }]],
+    ["the path is not offered to the app", NOT_OFFERED, 1],
+    ["the server does not know the path", KNOWS_NO_PATH, 1],
+    [
+      "but does after another refusal",
+      [NOT_OFFERED[0], { ...NOT_OFFERED[1], reason: "role_below_floor" }],
+      4,
+    ],
   ])(
     "does not ask again each time the person comes back to the tab: %s",
-    async (_case, refused) => {
+    async (_case, refused, asked) => {
       const engine = engineWith({ refused });
       const { queryClient } = await openSettings(engine);
       await waitFor(() => expect(queryClient.isFetching()).toBe(0));
-      for (let visit = 0; visit < 3; visit += 1) {
-        act(() => {
-          focusManager.setFocused(false);
-          focusManager.setFocused(true);
-        });
-        await waitFor(() => expect(queryClient.isFetching()).toBe(0));
-      }
-      expect(engine.state.asked).toBe(1);
+      for (let visit = 0; visit < 3; visit += 1) await comeBack(queryClient);
+      expect(engine.state.asked).toBe(asked);
+    },
+  );
+
+  it.each([
+    ["the path is not offered to the app", NOT_OFFERED],
+    ["the server does not know the path", KNOWS_NO_PATH],
+  ])(
+    "keeps a limit it has read when one later read is refused: %s",
+    async (_case, refused) => {
+      const engine = engineWith({ limits: { maxReplicas: 3 } });
+      const { queryClient } = await openSettings(engine);
+      const form = () => [
+        screen.getByTestId("scaling-min-replicas").value,
+        maxBox().value,
+        screen.queryByText("This server allows up to 3") !== null,
+      ];
+      await waitFor(() => expect(form()).toEqual(["0", "3", true]));
+
+      const later = Date.now() + 61_000;
+      vi.spyOn(Date, "now").mockImplementation(() => later);
+      engine.state.refused = refused;
+      await comeBack(queryClient);
+      expect(engine.state.asked).toBe(2);
+      expect(form()).toEqual(["0", "3", true]);
+
+      // Not kept as an answer: the next return to the tab asks again.
+      engine.state.refused = undefined;
+      engine.state.limits = { maxReplicas: 2 };
+      await comeBack(queryClient);
+      expect(engine.state.asked).toBe(3);
+      await waitFor(() => expect(maxBox()).toHaveValue(2));
     },
   );
 

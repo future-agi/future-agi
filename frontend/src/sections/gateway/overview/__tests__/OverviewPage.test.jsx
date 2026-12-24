@@ -1436,7 +1436,7 @@ describe("GatewayOverviewPage request logging banner", () => {
     );
     expect(
       within(banner).getByRole("link", { name: "Gateway settings" }),
-    ).toHaveAttribute("href", "/dashboard/gateway/settings");
+    ).toHaveAttribute("href", "/dashboard/gateway/settings?section=logging");
   });
 
   it("shows RequestLoggingOffBanner when only gateway_log_storage_mode is off", () => {

@@ -4,14 +4,21 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import {
   MutationCache,
+  QueryCache,
   QueryClient,
   QueryClientProvider,
 } from "@tanstack/react-query";
 
 import { handleError } from "src/utils/queryErrorHandler";
-import { useCreateWebhook, useUpdateWebhook } from "../hooks/useWebhooks";
+import {
+  useCreateWebhook,
+  useRetryWebhookEvent,
+  useUpdateWebhook,
+  useWebhookEvents,
+} from "../hooks/useWebhooks";
 
 const mocks = vi.hoisted(() => ({
+  get: vi.fn(),
   post: vi.fn(),
   patch: vi.fn(),
   enqueueSnackbar: vi.fn(),
@@ -20,7 +27,10 @@ const mocks = vi.hoisted(() => ({
 // Only the axios instance is replaced; the endpoints are the real ones.
 vi.mock("src/utils/axios", async (importOriginal) => {
   const actual = await importOriginal();
-  return { ...actual, default: { post: mocks.post, patch: mocks.patch } };
+  return {
+    ...actual,
+    default: { get: mocks.get, post: mocks.post, patch: mocks.patch },
+  };
 });
 vi.mock("notistack", () => ({ enqueueSnackbar: mocks.enqueueSnackbar }));
 
@@ -171,3 +181,116 @@ describe.each(SAVES)(
     });
   },
 );
+
+describe("Webhooks: a delivery waiting to be sent", () => {
+  it("is read again until it is settled, without the earlier attempt's response", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const read = (event) => ({ data: { result: [{ id: "ev-1", ...event }] } });
+    mocks.get
+      .mockResolvedValueOnce(
+        read({
+          status: "pending",
+          attempts: 0,
+          last_error: "",
+          last_response_code: 500,
+          last_attempt_at: "2026-12-23T10:00:00Z",
+        }),
+      )
+      .mockResolvedValue(
+        read({ status: "delivered", attempts: 1, last_response_code: 200 }),
+      );
+    const client = new QueryClient();
+    const wrapper = ({ children }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    wrapper.propTypes = { children: PropTypes.node };
+    const { result, unmount } = renderHook(() => useWebhookEvents(), {
+      wrapper,
+    });
+    await waitFor(() =>
+      expect(result.current.data?.[0]).toMatchObject({
+        status: "pending",
+        last_response_code: null,
+        last_attempt_at: null,
+      }),
+    );
+    await act(() => vi.advanceTimersByTimeAsync(6000));
+    expect(result.current.data[0]).toMatchObject({
+      status: "delivered",
+      last_response_code: 200,
+    });
+    await act(() => vi.advanceTimersByTimeAsync(60000));
+    expect(mocks.get).toHaveBeenCalledTimes(2);
+    unmount();
+    vi.useRealTimers();
+  });
+
+  it("keeps reading quietly after a failed refresh", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    mocks.enqueueSnackbar.mockReset();
+    const read = (status) => ({ data: { result: [{ id: "ev-1", status }] } });
+    mocks.get
+      .mockReset()
+      .mockResolvedValueOnce(read("pending"))
+      .mockRejectedValueOnce({ result: "Try later", statusCode: 400 })
+      .mockResolvedValue(read("delivered"));
+    const client = new QueryClient({
+      queryCache: new QueryCache({ onError: handleError }),
+      defaultOptions: { queries: { retry: false } },
+    });
+    const wrapper = ({ children }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    wrapper.propTypes = { children: PropTypes.node };
+    const { result, unmount } = renderHook(() => useWebhookEvents(), {
+      wrapper,
+    });
+    await waitFor(() =>
+      expect(result.current.data?.[0].status).toBe("pending"),
+    );
+    await act(() => vi.advanceTimersByTimeAsync(5500));
+    expect(mocks.get).toHaveBeenCalledTimes(2);
+    expect(result.current.data[0].status).toBe("pending");
+    await act(() => vi.advanceTimersByTimeAsync(5500));
+    expect(result.current.data[0].status).toBe("delivered");
+    expect(mocks.enqueueSnackbar).not.toHaveBeenCalled();
+    unmount();
+    vi.useRealTimers();
+  });
+
+  it("brings a retried delivery back to a status-filtered list, then stops reading", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const gaveUp = {
+      data: { result: [{ id: "ev-1", status: "dead_letter" }] },
+    };
+    mocks.get
+      .mockReset()
+      .mockResolvedValueOnce(gaveUp)
+      .mockResolvedValueOnce({ data: { result: [] } })
+      .mockResolvedValue(gaveUp);
+    mocks.post.mockReset().mockResolvedValue({ data: { result: {} } });
+    const client = new QueryClient();
+    const wrapper = ({ children }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    wrapper.propTypes = { children: PropTypes.node };
+    const { result, unmount } = renderHook(
+      () => ({
+        events: useWebhookEvents({ status: "dead_letter" }),
+        retry: useRetryWebhookEvent(),
+      }),
+      { wrapper },
+    );
+    await waitFor(() => expect(result.current.events.data).toHaveLength(1));
+    await act(() => result.current.retry.mutateAsync("ev-1"));
+    await waitFor(() => expect(result.current.events.data).toHaveLength(0));
+    await act(() => vi.advanceTimersByTimeAsync(5500));
+    expect(result.current.events.data).toHaveLength(1);
+    await act(() => vi.advanceTimersByTimeAsync(70000));
+    const reads = mocks.get.mock.calls.length;
+    await act(() => vi.advanceTimersByTimeAsync(60000));
+    expect(mocks.get).toHaveBeenCalledTimes(reads);
+    unmount();
+    vi.useRealTimers();
+  });
+});

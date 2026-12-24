@@ -14,8 +14,11 @@ type Settings struct {
 	MarkupPercent              float64
 	HoldTTL                    time.Duration
 	ReserveDefaultOutputTokens int
-	UnpricedReserveUSD         float64
-	AccountMissingRetryAfter   time.Duration
+	// DefaultMaxOutputTokens is the output limit a request that sets none is
+	// held for and sent with when the balance allows it; 0 sends none.
+	DefaultMaxOutputTokens   int
+	UnpricedReserveUSD       float64
+	AccountMissingRetryAfter time.Duration
 	// GrantOnlyCredits is managed.grant_only_credits: credit purchase is
 	// not installed, so a 402 says an operator grants credit instead of
 	// sending the caller to buy it.
@@ -28,6 +31,7 @@ func DefaultSettings() Settings {
 		MarkupPercent:              0,
 		HoldTTL:                    15 * time.Minute,
 		ReserveDefaultOutputTokens: 4096,
+		DefaultMaxOutputTokens:     65536,
 		UnpricedReserveUSD:         0.10,
 		AccountMissingRetryAfter:   30 * time.Second,
 	}

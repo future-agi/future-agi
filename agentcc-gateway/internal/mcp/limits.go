@@ -113,6 +113,9 @@ func (l *ToolLimits) Admit(cc *CallContext) (func(), *Denial) {
 			return nil, limitBlocked(cc, rules[i])
 		}
 	}
+	if isTestRun(cc) {
+		return func() {}, nil
+	}
 	if !validApprovalPrincipal(cc.Principal) || cc.VirtualServer == "" {
 		return nil, limitUnavailable()
 	}
@@ -134,6 +137,9 @@ func (l *ToolLimits) Hold(cc *CallContext, _ int64) (BudgetHold, *Denial) {
 	limited := cfg.MaxToolCallsPerRun != nil
 	for _, pattern := range patterns {
 		limited = limited || cfg.PerTool[pattern].MaxCallsPerRun != nil
+	}
+	if isTestRun(cc) {
+		return testRunHold(cfg, patterns)
 	}
 	// Once this virtual server has any run ceiling, unmatched tools in a
 	// named run are activity too. An unmatched call outside a run still has
@@ -194,6 +200,31 @@ func (l *ToolLimits) Hold(cc *CallContext, _ int64) (BudgetHold, *Denial) {
 		return nil, toolBudgetExhausted(scope)
 	}
 	return &toolCountHold{store: l.store, id: hold, limits: limits, ttl: ttl}, nil
+}
+
+// testRunHold is Hold for a test run, which is in no agent run: nothing is
+// counted, and only a limit of 0 on the called tool, or one that cannot be
+// read, refuses it.
+func testRunHold(cfg tenant.MCPVirtualServerBudgets, patterns []string) (BudgetHold, *Denial) {
+	ceilings, rules := []*int{cfg.MaxToolCallsPerRun}, []string{"budgets.max_tool_calls_per_run"}
+	for _, p := range patterns {
+		ceilings, rules = append(ceilings, cfg.PerTool[p].MaxCallsPerRun), append(rules, "budgets.per_tool."+p+".max_calls_per_run")
+	}
+	for i, ceiling := range ceilings {
+		switch {
+		case ceiling == nil:
+		case *ceiling < 0:
+			return nil, limitUnavailable()
+		case *ceiling == 0:
+			d := toolBudgetExhausted("")
+			if meta, ok := d.Metadata.(map[string]any); ok {
+				delete(meta, "scope") // there is no run to name
+				meta["rule"] = rules[i]
+			}
+			return nil, d
+		}
+	}
+	return noHold{}, nil
 }
 
 // toolBudgetExhausted is the refusal of a run that has used its tool-call

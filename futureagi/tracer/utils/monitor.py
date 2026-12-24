@@ -175,17 +175,21 @@ def build_monitor_ch_builder(monitor: UserAlertMonitor) -> "MonitorMetricsQueryB
         raise MonitorConfigError(f"Invalid monitor filters: {e}") from e
 
 
-def get_interval_kind(monitor: UserAlertMonitor) -> str:
-    """Calendar bucket kind for the monitor's frequency (Trunc parity)."""
-    interval = timedelta(minutes=monitor.alert_frequency)
-
+def _metric_window_duration(monitor: UserAlertMonitor) -> timedelta:
+    """Measured trailing window for a monitor's metric type."""
     if monitor.metric_type in (
         MonitorMetricTypeChoices.DAILY_TOKENS_SPENT,
         MonitorMetricTypeChoices.DAILY_COST,
     ):
-        interval = timedelta(days=1)
-    elif monitor.metric_type == MonitorMetricTypeChoices.MONTHLY_TOKENS_SPENT:
-        interval = timedelta(days=30)
+        return timedelta(days=1)
+    if monitor.metric_type == MonitorMetricTypeChoices.MONTHLY_TOKENS_SPENT:
+        return timedelta(days=30)
+    return timedelta(minutes=monitor.alert_frequency)
+
+
+def get_interval_kind(monitor: UserAlertMonitor) -> str:
+    """Calendar bucket kind for the monitor's frequency (Trunc parity)."""
+    interval = _metric_window_duration(monitor)
 
     if interval.days >= 30:
         return "month"
@@ -742,7 +746,7 @@ def _process_monitor(monitor: UserAlertMonitor, now: datetime) -> None:
 
         return process_derived_monitor(monitor, now)
 
-    time_window_start = now - timedelta(minutes=monitor.alert_frequency)
+    time_window_start = now - _metric_window_duration(monitor)
 
     # An eval whose own version change someone marked as expected (the
     # explainer's "Mark as expected") stepped because of it: no alert on

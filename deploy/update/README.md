@@ -355,6 +355,22 @@ Model Hub credentials again. Then run
 production). For Helm, see
 [UPGRADING.md](../helm/futureagi/UPGRADING.md#restoring-api-key-secrets-before-a-rollback).
 
+### Omega Hub search after a rollback
+
+Earlier releases (v1.68.1 and older) search Hub entries through an index that
+this release's migration `omega_hub.0003_entry_search_vector` drops. On the
+migrated database they answer correctly but slowly: seconds instead of
+milliseconds in a Hub with several thousand entries. An empty or small Hub needs
+nothing.
+
+To bring the old index back, stop the writers as in step 1 above and, before
+`./bin/update rollback --yes`, run the `seal_org_api_keys --reverse` command for
+your setup once more with `migrate omega_hub 0002_repair_pre_squash_schema` in
+place of `seal_org_api_keys --reverse`. It loses no entry and takes about half a
+minute with 50,000 entries. On Standalone it then waits one more minute and
+prints `Omega Hub storage NOT ready`, because the object store runs in the
+stopped `app`: that is expected. The next upgrade applies the migration again.
+
 ## When something fails
 
 | Exit | Meaning | What to do |

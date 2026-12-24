@@ -65,6 +65,18 @@ func TestEndpointsOfOtherProvidersIgnored(t *testing.T) {
 	if !v.OK || tags(v.EndpointSet(5)) != "anthropic" {
 		t.Fatalf("verdict %+v, set %s; want only openrouter's endpoint", v, tags(v.EndpointSet(5)))
 	}
+
+	// When Entry.Endpoints lists endpoints only for other providers, the
+	// candidate has no endpoints of its own and checkBillability must not
+	// reject it with managed_model_not_allowed.
+	onlyOther := managedIn(nil, entry(other))
+	v2 := Check(&onlyOther)
+	if !v2.OK {
+		t.Fatalf("candidate with only other-provider endpoints refused: %+v", v2)
+	}
+	if v2.Endpoint != nil || len(v2.EndpointSet(5)) != 0 {
+		t.Fatalf("expected empty endpoint set when only other providers have endpoints, got %+v", v2.EndpointSet(5))
+	}
 }
 
 func TestPriceCardOfEndpoint(t *testing.T) {
@@ -111,5 +123,26 @@ func TestChooseSource(t *testing.T) {
 	}
 	if best, _ := ChooseSource(nil); best != -1 {
 		t.Fatal("no sources must choose none")
+	}
+}
+
+// The upstream may serve from any endpoint of the set, so a limit must fit the
+// lowest one that is published; an endpoint that publishes none does not count.
+func TestLowestLimits(t *testing.T) {
+	limits := func(out, context int) *catalog.Endpoint {
+		return &catalog.Endpoint{MaxCompletion: out, ContextLength: context}
+	}
+	for _, tc := range []struct {
+		name             string
+		set              []*catalog.Endpoint
+		maxOut, contextN int
+	}{
+		{"no endpoints", nil, 0, 0},
+		{"none published", []*catalog.Endpoint{limits(0, 0)}, 0, 0},
+		{"the lowest of each, from different endpoints", []*catalog.Endpoint{limits(64_000, 128_000), limits(7_168, 200_000), limits(0, 0)}, 7_168, 128_000},
+	} {
+		if maxOut, contextN := LowestLimits(tc.set); maxOut != tc.maxOut || contextN != tc.contextN {
+			t.Errorf("%s: %d, %d; want %d, %d", tc.name, maxOut, contextN, tc.maxOut, tc.contextN)
+		}
 	}
 }

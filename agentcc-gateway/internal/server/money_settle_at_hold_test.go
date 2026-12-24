@@ -113,6 +113,11 @@ func atHoldHangingUpstream(g *managedTestGateway, u *recordingUpstream, stream b
 	return held, dispatched
 }
 
+// heldChatBody is chatBody with the output limit its hold is for.
+func heldChatBody(model string) string {
+	return `{"model":"` + model + `","max_tokens":4096,"messages":[{"role":"user","content":"hi"}]}`
+}
+
 // atHoldChat sends a chat request with the managed org's key on ctx.
 func atHoldChat(ctx context.Context, g *managedTestGateway, body string, headers map[string]string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body)).WithContext(ctx)
@@ -188,7 +193,7 @@ func TestManagedNonStreamUnknownOutcomeSettlesAtHold(t *testing.T) {
 		defer cancel()
 		go cancelOnDispatch(dispatched, cancel)
 
-		w := atHoldChat(ctx, g, chatBody("anthropic/claude-sonnet-5.5"), nil)
+		w := atHoldChat(ctx, g, heldChatBody("anthropic/claude-sonnet-5.5"), nil)
 
 		if w.Code == http.StatusOK {
 			t.Fatalf("a cancelled call answered 200: %s", w.Body)
@@ -204,7 +209,7 @@ func TestManagedNonStreamUnknownOutcomeSettlesAtHold(t *testing.T) {
 		g.ledger.SetMicros("org-m", auth.USDToMicros(1))
 		held, _ := atHoldHangingUpstream(g, g.managed, false)
 
-		w := atHoldChat(context.Background(), g, chatBody("anthropic/claude-sonnet-5.5"), map[string]string{"x-agentcc-request-timeout": "300"})
+		w := atHoldChat(context.Background(), g, heldChatBody("anthropic/claude-sonnet-5.5"), map[string]string{"x-agentcc-request-timeout": "300"})
 
 		if w.Code != http.StatusGatewayTimeout && w.Code != http.StatusRequestTimeout {
 			t.Fatalf("status = %d body %s, want the caller's own timeout (504 or 408)", w.Code, w.Body)
@@ -226,7 +231,7 @@ func TestManagedCallNeverSentIsStillVoided(t *testing.T) {
 	g := newManagedTestGatewayWith(t, managedOptIn(), managedGatewayOptions{extraPlugins: []pipeline.Plugin{probe}, dialContext: refuse})
 	g.ledger.SetMicros("org-m", auth.USDToMicros(1))
 
-	w := atHoldChat(context.Background(), g, chatBody("anthropic/claude-sonnet-5.5"), nil)
+	w := atHoldChat(context.Background(), g, heldChatBody("anthropic/claude-sonnet-5.5"), nil)
 
 	if w.Code == http.StatusOK || g.managed.calls() != 0 {
 		t.Fatalf("status = %d, upstream calls = %d; the call must fail before the upstream", w.Code, g.managed.calls())

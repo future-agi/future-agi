@@ -20,6 +20,8 @@ import {
   useShipCandidate,
 } from "src/api/simulate-environments/fixRuns";
 import { isVerifyChange } from "src/api/simulate-environments/verifyChange";
+import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
+import { WORKSPACE_COPY } from "src/sections/simulate/environments/workspace/workspace.constants";
 
 import { downloadText } from "./downloadText";
 import ShipCandidateDrawer from "./ShipCandidateDrawer";
@@ -163,6 +165,7 @@ AnywayFields.propTypes = {
 // opens a pull request, with the patch as the way out when the repository
 // cannot take one.
 export default function ShipButton({ fix }) {
+  const { canRun } = useSimulationAccess();
   const winner = isReadyToShip(fix) ? winnerOf(fix) : null;
   const trials = [winner, ...overridableOf(fix)].filter(Boolean);
   const ship = useShipCandidate(fix);
@@ -248,12 +251,14 @@ export default function ShipButton({ fix }) {
   const stale = isStaleForShip(fix);
   const closed = Boolean(fix.closed_as);
   const shipDisabled =
-    busy || fix.eval_grading === "pending" || stale || closed;
-  const tooltipText = closed
-    ? "Reopen this epoch before shipping"
-    : stale
-      ? "Agent moved on. Re-check the change on the current version before shipping."
-      : shipHint(fix, trials[0], !winner);
+    busy || fix.eval_grading === "pending" || stale || closed || !canRun;
+  const tooltipText = !canRun
+    ? WORKSPACE_COPY.viewer.run
+    : closed
+      ? "Reopen this epoch before shipping"
+      : stale
+        ? "Agent moved on. Re-check the change on the current version before shipping."
+        : shipHint(fix, trials[0], !winner);
   return (
     <>
       <Stack direction="row" alignItems="center" spacing={1}>

@@ -73,6 +73,7 @@ export function useModeration({
   version,
   versionStatus,
   yankedReason,
+  onYanked,
 }) {
   const [action, setAction] = useState(null);
   const [choice, setChoice] = useState("");
@@ -103,9 +104,10 @@ export function useModeration({
     if (pending || !spec || (action === "yank" ? !choice.trim() : !note.trim()))
       return;
     try {
-      if (action === "yank")
+      if (action === "yank") {
         await yank.mutateAsync({ version, reason: choice || note });
-      else if (action === "unyank") await unyank.mutateAsync({ version, note });
+        onYanked?.(version);
+      } else if (action === "unyank") await unyank.mutateAsync({ version, note });
       else if (action === "unrank")
         await entryAction.mutateAsync({ action, reason: choice, note });
       else if (action === "remove")

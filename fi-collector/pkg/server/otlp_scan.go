@@ -444,9 +444,10 @@ func (s *otlpShape) endSpan(rs *rsAccum, sp *spanAccum) {
 	sp.hotInput = max(sp.hotInput, sp.altInput)
 	sp.hotOutput = max(sp.hotOutput, sp.altOutput)
 	sp.json += sp.hotInput + sp.hotOutput
-	// model, provider, raw gen_ai_system and raw gen_ai_operation. These
+	// model, provider, raw gen_ai_system, raw gen_ai_operation and
+	// operation_name (also populated from gen_ai.operation.name). These
 	// share string backing with attrs_string but each is encoded on the wire.
-	sp.json += firstPromotedJSON(sp.promoted[1:5]) + firstPromotedJSON(sp.promoted[5:10]) + sp.promoted[7] + sp.promoted[10]
+	sp.json += firstPromotedJSON(sp.promoted[1:5]) + firstPromotedJSON(sp.promoted[5:10]) + sp.promoted[7] + 2*sp.promoted[10]
 	rs.spans++
 	rs.spanJSON += sp.json
 	rs.maxSpanJSON = max(rs.maxSpanJSON, sp.json)

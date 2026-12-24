@@ -466,8 +466,8 @@ function ActionsCellRenderer({ data, context }) {
       ? { role: data.viewer_role, roles: data.viewer_roles }
       : myEntry;
   const isQueueManager = hasQueueRole(viewerEntry, QUEUE_ROLES.MANAGER);
-  // Show menu only for queue managers
-  if (!isQueueManager) return null;
+  // Show menu only for queue managers with workspace write access
+  if (!isQueueManager || !context?.canWrite) return null;
   const title = context?.archivedView ? "Restore queue" : "Queue actions";
   return (
     <Box

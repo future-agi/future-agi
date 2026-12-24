@@ -5988,7 +5988,7 @@ export async function checkSameDays(body) {
 export function checkItText(found, unit = "", noun = "traces") {
   const got = found?.with;
   const other = found?.without;
-  if (!isNumber(got?.value) || !isNumber(other?.value)) {
+  if (!(found?.days > 0) || !isNumber(got?.value) || !isNumber(other?.value)) {
     return `No day had ${noun} with and without it.`;
   }
   const [withoutText, withText] = formatPair(other.value, got.value, unit);

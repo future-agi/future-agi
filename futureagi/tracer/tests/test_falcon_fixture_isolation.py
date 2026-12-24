@@ -80,9 +80,10 @@ class TestOwnedFalconRedisTeardown:
         fake_store = {
             "ent:org-owned:falcon_ai": "1",
             "ent:org-other:falcon_ai": "1",
-            "deep_analysis:running:trace-owned": "1",
-            "deep_analysis:failed:trace-owned": "1",
-            "deep_analysis:running:trace-other": "1",
+            "deep_analysis:running:proj-owned:trace-owned": "1",
+            "deep_analysis:failed:proj-owned:trace-owned": "1",
+            "deep_analysis:running:proj-other:trace-owned": "1",
+            "deep_analysis:running:proj-owned:trace-other": "1",
         }
 
         class _FakeRedis:
@@ -94,26 +95,25 @@ class TestOwnedFalconRedisTeardown:
                 fake_store.pop(key, None)
 
         fake_redis = _FakeRedis()
-        fake_cache = MagicMock()
-        fake_cache.delete.side_effect = lambda key: fake_store.pop(key, None)
 
         with (
             patch("ee.usage.services.entitlements.get_redis", return_value=fake_redis),
-            patch("django.core.cache.cache", fake_cache),
             patch(
                 "tracer.queries.deep_analysis_state.clear",
-                side_effect=lambda tid: (
-                    fake_store.pop(f"deep_analysis:running:{tid}", None),
-                    fake_store.pop(f"deep_analysis:failed:{tid}", None),
+                side_effect=lambda tid, *, project_id: (
+                    fake_store.pop(f"deep_analysis:running:{project_id}:{tid}", None),
+                    fake_store.pop(f"deep_analysis:failed:{project_id}:{tid}", None),
                 ),
             ),
         ):
             clear_owned_falcon_redis_state(
-                org_ids=["org-owned"], trace_ids=["trace-owned"]
+                org_ids=["org-owned"],
+                project_trace_pairs=[("proj-owned", "trace-owned")],
             )
 
         assert "ent:org-owned:falcon_ai" not in fake_store
-        assert "deep_analysis:running:trace-owned" not in fake_store
-        assert "deep_analysis:failed:trace-owned" not in fake_store
+        assert "deep_analysis:running:proj-owned:trace-owned" not in fake_store
+        assert "deep_analysis:failed:proj-owned:trace-owned" not in fake_store
         assert fake_store["ent:org-other:falcon_ai"] == "1"
-        assert fake_store["deep_analysis:running:trace-other"] == "1"
+        assert fake_store["deep_analysis:running:proj-other:trace-owned"] == "1"
+        assert fake_store["deep_analysis:running:proj-owned:trace-other"] == "1"

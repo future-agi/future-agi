@@ -1,3 +1,5 @@
+import { providerDisplayName } from "../providers/providerDisplayName";
+
 // The provider a customer screen names for a request, an attempt or a
 // ledger charge.
 //
@@ -40,5 +42,7 @@ export function billingModeLabel(mode) {
 /** The provider to show: "Future AGI" for a call on Future AGI credits. */
 export function providerLabel(provider, billingMode) {
   if (isManagedMode(billingMode)) return MANAGED_PROVIDER_LABEL;
-  return provider || "";
+  return String(provider ?? "").trim()
+    ? providerDisplayName({ name: provider })
+    : "";
 }

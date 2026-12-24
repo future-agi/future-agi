@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -81,6 +83,41 @@ func TestRefreshCarriesEndpointsAndZDR(t *testing.T) {
 	}
 	if snap := s.Load().byProvider["or"]; snap.Source != OriginLive || !snap.FetchedAt.Equal(clock.Now()) {
 		t.Fatalf("snapshot origin %q fetched %v", snap.Source, snap.FetchedAt)
+	}
+}
+
+// The upstream's prices change after a refresh read the model list and before
+// it stored it, and a second refresh starts. The prices read last stay.
+func TestTheListFetchedLastIsKept(t *testing.T) {
+	const id = "acme/priced"
+	list := func(price string) []byte {
+		return []byte(fmt.Sprintf(`{"data":[{"id":%q,"context_length":1000,"pricing":{"prompt":%q,"completion":%q}}]}`, id, price, price))
+	}
+	u := newFakeUpstream(t, list("0.000001"))
+	s, r, _ := newTestRefresher(t, u, newFakeClock(), Options{})
+	done := make(chan struct{})
+	var second atomic.Bool
+	// The ZDR list is read between the model list and the store.
+	serve := u.Config.Handler
+	u.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path == "/api/v1/endpoints/zdr" && second.CompareAndSwap(false, true) {
+			u.set(func(u *fakeUpstream) { u.models = list("0.000003") })
+			// When the first refresh does not hold the lock here, the second
+			// one ends before it.
+			if r.refreshMu.TryLock() {
+				r.refreshMu.Unlock()
+				r.RefreshModels("or")
+				close(done)
+			} else {
+				go func() { defer close(done); r.RefreshModels("or") }()
+			}
+		}
+		serve.ServeHTTP(w, req)
+	})
+	r.RefreshModels("or")
+	<-done
+	if m, ok := s.Load().Get("or", id); !ok || m.Prices.Prompt != 3e-6 {
+		t.Fatalf("the stored model is %+v, want the prompt price 3e-6", m)
 	}
 }
 

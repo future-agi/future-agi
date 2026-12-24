@@ -20,7 +20,10 @@ import Iconify from "src/components/iconify";
 import TaskPanels from "./components/task_panels";
 import TaskLogsView from "src/sections/common/EvalsTasks/TaskLogsView";
 import { useGetTaskData } from "src/sections/common/EvalsTasks/common";
-import { isResumableTaskStatus } from "src/sections/common/EvalsTasks/task_status";
+import {
+  isResumableTaskStatus,
+  shouldPollTaskStatus,
+} from "src/sections/common/EvalsTasks/task_status";
 import { useResumeEvalTask } from "src/sections/common/EvalsTasks/useResumeEvalTask";
 import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
@@ -39,6 +42,7 @@ import {
   getNewTaskFilters,
   samplingRequestFilterFields,
 } from "./schema";
+import { getTaskConfigSignature } from "./taskConfigSignature";
 import TaskConfirmDialog from "src/sections/common/EvalsTasks/EditTaskDrawer/TaskConfirmBox";
 import DuplicateTaskDialog from "./components/DuplicateTaskDialog";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
@@ -113,10 +117,8 @@ const TaskDetailPage = () => {
     enabled: !!taskId,
     // Poll while non-terminal so the header/badge advance without a refresh.
     // queryFn returns the raw axios response, so status is pre-`select`.
-    refetchInterval: (query) => {
-      const s = query?.state?.data?.data?.result?.status?.toLowerCase?.();
-      return s === "pending" || s === "running" ? 4000 : false;
-    },
+    refetchInterval: (query) =>
+      shouldPollTaskStatus(query?.state?.data?.data?.result) ? 4000 : false,
   });
 
   const {
@@ -134,14 +136,18 @@ const TaskDetailPage = () => {
   const project = useWatch({ control, name: "project" });
   const formValues = useWatch({ control });
 
-  // Populate form once task is loaded
+  const hydratedConfigRef = useRef(null);
+
+  // Populate form once task is loaded, or when its saved config changes.
   useEffect(() => {
-    if (taskDetails) {
-      reset({
-        ...getDefaultTaskValues(taskDetails, null),
-        samplingTaskId: taskId,
-      });
-    }
+    if (!taskDetails) return;
+    const key = JSON.stringify([taskId, getTaskConfigSignature(taskDetails)]);
+    if (hydratedConfigRef.current === key) return;
+    hydratedConfigRef.current = key;
+    reset({
+      ...getDefaultTaskValues(taskDetails, null),
+      samplingTaskId: taskId,
+    });
   }, [taskDetails, taskId, reset]);
 
   // ── Mutations ──

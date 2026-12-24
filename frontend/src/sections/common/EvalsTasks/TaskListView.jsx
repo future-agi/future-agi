@@ -26,7 +26,10 @@ import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import DeleteConfirmation from "./DeleteConfirmation";
 import { QUERY_FAILED_RETRY_MESSAGE } from "src/utils/queryReadState";
 import { readEvalTaskListPage } from "./task_list_read";
-import { isResumableTaskStatus } from "./task_status";
+import {
+  isResumableTaskStatus,
+  shouldPollTaskStatus,
+} from "./task_status";
 import { useResumeEvalTask } from "./useResumeEvalTask";
 import { compactSamplingLabel } from "src/sections/tasks/components/simpleSamplingPolicy";
 
@@ -37,15 +40,6 @@ const VIEWER_CREATE_REASON =
 // The create endpoint needs a project in this workspace.
 const NO_OBSERVE_PROJECT_REASON =
   "A task runs on an Observe project, and this workspace has none.";
-
-// Continuous tasks stay in "running" forever — only poll their pending → running flip.
-const shouldPollRow = (row) => {
-  const status = row?.status?.toLowerCase?.();
-  const runType = row?.run_type?.toLowerCase?.();
-  if (status === "pending") return true;
-  if (status === "running") return runType === "historical";
-  return false;
-};
 
 // ── Status Config ──
 
@@ -347,7 +341,7 @@ const TaskListView = ({
         : undefined,
     structuralSharing: false,
     refetchInterval: (query) =>
-      (query?.state?.data?.table || []).some(shouldPollRow)
+      (query?.state?.data?.table || []).some(shouldPollTaskStatus)
         ? POLL_INTERVAL_MS
         : false,
     refetchIntervalInBackground: false,

@@ -74,7 +74,7 @@ func sendManaged(t *testing.T, g *managedTestGateway, surface, model string, str
 	ts := httptest.NewServer(g.srv.httpServer.Handler)
 	// Close waits for the gateway's handler, which settles the request.
 	defer ts.Close()
-	body := fmt.Sprintf(`{"model":%q,"stream":%t,"messages":[{"role":"user","content":"hi"}]}`, model, stream)
+	body := fmt.Sprintf(`{"model":%q,"stream":%t,"max_tokens":4096,"messages":[{"role":"user","content":"hi"}]}`, model, stream)
 	if surface == "/v1/messages" {
 		body = managedMessagesBody(model, stream, "")
 	}

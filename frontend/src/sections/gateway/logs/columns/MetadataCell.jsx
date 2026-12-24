@@ -96,7 +96,11 @@ export const MetadataValue = React.memo(function MetadataValue({
       noWrap
       component="span"
       tabIndex={showsFull ? 0 : undefined}
-      sx={{ display: "block", maxWidth: CUSTOM_COLUMN_TEXT_WIDTH }}
+      sx={{
+        display: "block",
+        maxWidth: CUSTOM_COLUMN_TEXT_WIDTH,
+        lineHeight: "inherit",
+      }}
     >
       {text}
     </Typography>

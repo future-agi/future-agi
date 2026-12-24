@@ -19,6 +19,7 @@ const state = vi.hoisted(() => ({
   config: null,
   tracked: [],
   reads: 0,
+  canRun: true,
 }));
 const track = vi.hoisted(() => ({ mutateAsync: vi.fn() }));
 const invalidate = vi.hoisted(() => vi.fn());
@@ -35,6 +36,10 @@ vi.mock("src/sections/insights-hub/hubContext", async (importOriginal) => ({
 vi.mock("src/sections/topics/topicsTabFlag", async (importOriginal) => ({
   ...(await importOriginal()),
   useTopicsTabEnabled: () => state.topics,
+}));
+vi.mock("src/sections/projects/runPermission", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useCanStartRuns: () => state.canRun,
 }));
 vi.mock("src/sections/topics/explore/api/configApi", () => ({
   useTopicsMode: () => {
@@ -135,6 +140,7 @@ beforeEach(() => {
   state.config = CONFIG;
   state.tracked = [];
   state.reads = 0;
+  state.canRun = true;
   track.mutateAsync.mockReset();
   invalidate.mockReset();
   vi.mocked(enqueueSnackbar).mockClear();
@@ -317,6 +323,34 @@ describe("TrackCategoryMenuItem", () => {
     expect(openItem()).toHaveAttribute(
       "title",
       "In Topics · What users want. Opens Topics.",
+    );
+  });
+
+  it("a Viewer cannot add a category", () => {
+    state.canRun = false;
+    const { onClose } = renderItem();
+    expect(item()).toHaveAttribute("aria-disabled", "true");
+    expect(item()).toHaveAttribute("title", "Viewers can't add topics.");
+    expect(item()).toHaveStyle("pointer-events: auto");
+
+    fireEvent.click(item());
+    expect(onClose).not.toHaveBeenCalled();
+    expect(track.mutateAsync).not.toHaveBeenCalled();
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
+  });
+
+  it("a Viewer can still open a tracked category", () => {
+    state.canRun = false;
+    const { onClose } = renderItem({
+      tracked: { topic_id: "t1", lens: "want", sorting: false },
+    });
+    expect(openItem()).not.toHaveAttribute("aria-disabled", "true");
+
+    fireEvent.click(openItem());
+    expect(onClose).toHaveBeenCalled();
+    expect(track.mutateAsync).not.toHaveBeenCalled();
+    expect(screen.getAllByTestId("where").at(-1)).toHaveTextContent(
+      "/dashboard/insights/p1/topics?lens=want",
     );
   });
 });

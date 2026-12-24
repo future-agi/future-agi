@@ -103,6 +103,7 @@ const ServersTab = ({ gatewayId, runtimeOff = false }) => {
     () =>
       serverRows(config?.mcp, runtimeOff ? undefined : mcpStatus, [], {
         statusRead: !statusError,
+        tools: mcpTools,
       }).map((row) =>
         runtimeOff
           ? {
@@ -116,7 +117,7 @@ const ServersTab = ({ gatewayId, runtimeOff = false }) => {
             }
           : row,
       ),
-    [config, mcpStatus, statusError, runtimeOff],
+    [config, mcpStatus, statusError, mcpTools, runtimeOff],
   );
   const shown = useMemo(() => filterServers(rows, filters), [rows, filters]);
   const open = rows.find((row) => row.id === openId) || null;

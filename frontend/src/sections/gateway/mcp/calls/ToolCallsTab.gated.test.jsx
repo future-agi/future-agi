@@ -1,6 +1,6 @@
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 
 import { renderMcp, DEMO_MCP, demoToolCall } from "../testing/renderMcp";
 import ToolCallsTab from "./ToolCallsTab";
@@ -87,14 +87,20 @@ describe("Tool calls tab, explorer switch off", () => {
     );
   });
 
-  it("stays blank while the status is unread, not a false 'off'", async () => {
+  it("says the page could not be loaded when the status is unread, with Try again", async () => {
     routeGets([], { status: new Error("down") });
     renderMcp(<ToolCallsTab gatewayId="gw-1" />);
-    await waitFor(() =>
-      expect(
-        api.get.mock.calls.some(([url]) => url.endsWith("/mcp-status/")),
-      ).toBe(true),
-    );
+    expect(
+      await screen.findByText(/Tool calls could not be loaded/),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+    expect(screen.queryByText("Not available in this deployment")).toBeNull();
+  });
+
+  it("shows a loading state, not an empty page, while the status is read", () => {
+    api.get.mockImplementation(() => new Promise(() => {}));
+    const { container } = renderMcp(<ToolCallsTab gatewayId="gw-1" />);
+    expect(container).not.toBeEmptyDOMElement();
     expect(screen.queryByText("Not available in this deployment")).toBeNull();
   });
 });

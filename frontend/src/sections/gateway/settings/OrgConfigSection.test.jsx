@@ -215,6 +215,19 @@ describe("OrgConfigSection", () => {
     expect(mockMutate).not.toHaveBeenCalled();
   });
 
+  it("opens Security from the log storage link and clears the link on close", async () => {
+    window.history.replaceState(
+      {},
+      "",
+      "/dashboard/gateway/settings?tab=org-config&section=security&focus=log-storage",
+    );
+    render(<OrgConfigSection />);
+    expect(screen.getByRole("dialog")).toHaveTextContent("security");
+    await userEvent.click(screen.getByRole("button", { name: "Close editor" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(window.location.search).toBe("?tab=org-config");
+  });
+
   it.each(["providers", "unknown"])(
     "does not open an editor from an unsupported section=%s",
     (section) => {

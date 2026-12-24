@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
-import { render, screen } from "src/utils/test-utils";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "src/utils/test-utils";
 import ErrorMetadataPanel from "../ErrorMetadataPanel";
 import { SharedIssueContext } from "../../sharedIssueContext";
 import { useErrorFeedStore } from "../../store";
@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   useErrorFeedSidebar: vi.fn(() => ({ data: undefined, isLoading: false })),
   useLinearTeams: vi.fn(() => ({ data: undefined, isLoading: false })),
   useSharedIssueSidebar: vi.fn(() => ({ data: undefined, isLoading: false })),
+  useCanTriageErrorFeed: vi.fn(() => true),
   mutate: vi.fn(),
 }));
 
@@ -32,6 +33,9 @@ vi.mock("src/api/errorFeed/alerts", () => ({
 }));
 vi.mock("src/api/integrations", () => ({
   useIntegrationConnections: () => ({ data: [], isLoading: false }),
+}));
+vi.mock("src/utils/errorFeedPermissions", () => ({
+  useCanTriageErrorFeed: () => mocks.useCanTriageErrorFeed(),
 }));
 
 const error = {
@@ -230,5 +234,83 @@ describe("ErrorMetadataPanel issue switching and details", () => {
     expect(screen.getByText("Age")).toBeInTheDocument();
     expect(screen.getByText("5 days")).toBeInTheDocument();
     expect(screen.getByText("Reopened manually")).toBeInTheDocument();
+  });
+});
+
+describe("ErrorMetadataPanel Linear sidebar actions by workspace role", () => {
+  afterEach(() => {
+    mocks.useCanTriageErrorFeed.mockReturnValue(true);
+    mocks.useLinearTeams.mockReturnValue({ data: undefined, isLoading: false });
+  });
+
+  const unlinkedError = {
+    ...error,
+    external_issue_url: null,
+    external_issue_id: null,
+  };
+
+  it("hides Create issue for read-only viewers when Linear is connected", () => {
+    mocks.useCanTriageErrorFeed.mockReturnValue(false);
+    mocks.useLinearTeams.mockReturnValue({
+      data: { connected: true, teams: [{ id: "team-1", name: "Platform" }] },
+      isLoading: false,
+    });
+
+    render(<ErrorMetadataPanel error={unlinkedError} />);
+
+    expect(screen.getByText("Connected")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /create issue/i }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("hides Connect for read-only viewers when Linear is not connected", () => {
+    mocks.useCanTriageErrorFeed.mockReturnValue(false);
+    mocks.useLinearTeams.mockReturnValue({
+      data: { connected: false, teams: [] },
+      isLoading: false,
+    });
+
+    render(<ErrorMetadataPanel error={unlinkedError} />);
+
+    expect(screen.getByText("Not connected")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /^connect$/i }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("keeps the View link action for read-only viewers when an issue is already linked", () => {
+    mocks.useCanTriageErrorFeed.mockReturnValue(false);
+    mocks.useLinearTeams.mockReturnValue({
+      data: { connected: true, teams: [] },
+      isLoading: false,
+    });
+
+    render(
+      <ErrorMetadataPanel
+        error={{
+          ...error,
+          external_issue_url: "https://linear.app/acme/issue/LIN-1",
+          external_issue_id: "LIN-1",
+        }}
+      />,
+    );
+
+    expect(
+      screen.getByRole("button", { name: /view lin-1/i }),
+    ).toBeInTheDocument();
+  });
+
+  it("lets members with triage access open the Linear team picker", () => {
+    mocks.useCanTriageErrorFeed.mockReturnValue(true);
+    mocks.useLinearTeams.mockReturnValue({
+      data: { connected: true, teams: [{ id: "team-1", name: "Platform" }] },
+      isLoading: false,
+    });
+
+    render(<ErrorMetadataPanel error={unlinkedError} />);
+
+    fireEvent.click(screen.getByRole("button", { name: /create issue/i }));
+    expect(screen.getByText("Create Linear Issue")).toBeInTheDocument();
   });
 });

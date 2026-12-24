@@ -107,6 +107,8 @@ export default function RegistryTab() {
         setSearchParams(
           (prev) => {
             const next = new URLSearchParams(prev);
+            next.delete("hub");
+            next.delete("sub");
             next.set("tab", "servers");
             next.set("add", "1");
             return next;

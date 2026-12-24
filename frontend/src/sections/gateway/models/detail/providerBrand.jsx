@@ -67,7 +67,7 @@ export function buildModelQuickstartSnippets({
   baseUrl,
   prompt = "Explain how to optimize a slow SQL query in 3 bullet points.",
   systemPrompt = "",
-  temperature = 0.7,
+  temperature,
   maxTokens = 1024,
   stream = true,
 }) {

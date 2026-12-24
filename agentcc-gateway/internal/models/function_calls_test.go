@@ -95,7 +95,8 @@ func TestOfferedToolsReadsTheLegacyFunctions(t *testing.T) {
 		{name: "no list", functions: `{"name":"a"}`, want: []string{"tool"}, unreadable: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			req := &ChatCompletionRequest{Tools: []Tool{{Type: "function", Function: ToolFunction{Name: "tool"}}}}
+			// Room for one more tool, so an append would write into the request's own.
+			req := &ChatCompletionRequest{Tools: append(make([]Tool, 0, 2), Tool{Type: "function", Function: ToolFunction{Name: "tool"}})}
 			if tc.functions != "" {
 				req.Extra = map[string]json.RawMessage{"functions": json.RawMessage(tc.functions)}
 			}
@@ -107,8 +108,39 @@ func TestOfferedToolsReadsTheLegacyFunctions(t *testing.T) {
 			if !reflect.DeepEqual(got, tc.want) || ok == tc.unreadable {
 				t.Errorf("offered %q, readable %v; want %q, readable %v", got, ok, tc.want, !tc.unreadable)
 			}
-			if len(req.Tools) != 1 {
-				t.Errorf("the request's tools changed: %+v", req.Tools)
+			if len(req.Tools) != 1 || req.Tools[:2][1].Function.Name != "" {
+				t.Errorf("the request's tools changed: %+v", req.Tools[:2])
+			}
+		})
+	}
+}
+
+func TestOfferedToolsReadsTheKeysInAnyLetterCase(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		want       []string
+		unreadable bool
+	}{
+		{name: "Tools", body: `{"Tools":[{"type":"function","function":{"name":"a"}}]}`, want: []string{"a"}},
+		{name: "Functions", body: `{"Functions":[{"name":"a"}]}`, want: []string{"a"}},
+		{name: "each key twice", body: `{"tools":[{"type":"function","function":{"name":"a"}}],"TOOLS":[{"type":"function","function":{"name":"b"}}],"functions":[{"name":"c"}],"FUNCTIONS":[{"name":"d"}]}`,
+			want: []string{"a", "d", "b", "c"}},
+		{name: "null", body: `{"Tools":null,"Functions":null}`},
+		{name: "no list", body: `{"tools":[{"type":"function","function":{"name":"a"}}],"Tools":"b"}`, want: []string{"a"}, unreadable: true},
+		{name: "another key", body: `{"tool":[{"type":"function","function":{"name":"a"}}]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var req ChatCompletionRequest
+			if err := json.Unmarshal([]byte(tc.body), &req); err != nil {
+				t.Fatal(err)
+			}
+			tools, ok := req.OfferedTools()
+			var got []string
+			for _, tool := range tools {
+				got = append(got, tool.Capability())
+			}
+			if !reflect.DeepEqual(got, tc.want) || ok == tc.unreadable {
+				t.Errorf("offered %q, readable %v; want %q, readable %v", got, ok, tc.want, !tc.unreadable)
 			}
 		})
 	}

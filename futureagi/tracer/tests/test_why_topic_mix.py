@@ -312,6 +312,31 @@ def test_a_measured_agent_change_stays_a_part_beside_the_new_request():
     assert "The rest is mostly Prompt v2.4." in result["verdict"]["sentence"]
 
 
+def test_unmeasured_overlapping_changes_stay_open_leads_under_mix_verdict():
+    prompt = lanes.event("prompt", "v2", ONSET - timedelta(hours=3), "Prompt v2.4", "x")
+    model = lanes.event(
+        "model", "gpt-5", ONSET - timedelta(hours=3, minutes=20), "gpt-5", "x"
+    )
+    traffic = new_request()
+    result = explain.explain(
+        change(),
+        every_lane(),
+        [prompt, model, traffic],
+        {},
+        bucket="day",
+        metric="resolution rate",
+        unit="%",
+        mix=mixed()["mix"],
+    )
+    assert result["verdict"]["kind"] == explain.MIX
+    states = {row["source"]: row["state"] for row in result["sources"]}
+    assert states["traffic"] == explain.CAUSE
+    assert states["prompt"] == explain.NOT_TESTED
+    assert states["model"] == explain.NOT_TESTED
+    assert "Prompt v2.4" not in result["verdict"]["sentence"]
+    assert "gpt-5" not in result["verdict"]["sentence"]
+
+
 # ---------------------------------------------------------------- the reads
 
 

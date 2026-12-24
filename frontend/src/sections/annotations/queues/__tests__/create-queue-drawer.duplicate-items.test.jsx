@@ -55,7 +55,7 @@ const DUPLICATE_STANDARD_QUEUE = {
   description: "Duplicate test",
   status: "draft",
   mode: "standard",
-  total_items: 2,
+  item_count: 2,
   annotations_required: 1,
   annotators: [{ user_id: "user-1", role: "manager", roles: ["manager", "annotator"] }],
   labels: [{ id: "label-1", name: "Sentiment" }],
@@ -207,7 +207,7 @@ describe("CreateQueueDrawer duplicate with items", () => {
         editQueue={{
           ...DUPLICATE_STANDARD_QUEUE,
           mode: "pairwise",
-          total_items: 1,
+          item_count: 1,
         }}
       />,
     );
@@ -239,5 +239,49 @@ describe("CreateQueueDrawer duplicate with items", () => {
 
     getSpy.mockRestore();
     postSpy.mockRestore();
+  });
+
+  it("displays item_count in the include-items label and omits count when 0 or absent", () => {
+    const { rerender } = render(
+      <CreateQueueDrawer
+        open
+        onClose={vi.fn()}
+        editQueue={{ ...DUPLICATE_STANDARD_QUEUE, item_count: 3 }}
+      />,
+    );
+
+    expect(
+      screen.getByRole("checkbox", {
+        name: /^include items from original queue \(3\)$/i,
+      }),
+    ).toBeInTheDocument();
+
+    rerender(
+      <CreateQueueDrawer
+        open
+        onClose={vi.fn()}
+        editQueue={{ ...DUPLICATE_STANDARD_QUEUE, item_count: 0 }}
+      />,
+    );
+
+    expect(
+      screen.getByRole("checkbox", {
+        name: /^include items from original queue$/i,
+      }),
+    ).toBeInTheDocument();
+
+    rerender(
+      <CreateQueueDrawer
+        open
+        onClose={vi.fn()}
+        editQueue={{ ...DUPLICATE_STANDARD_QUEUE, item_count: undefined }}
+      />,
+    );
+
+    expect(
+      screen.getByRole("checkbox", {
+        name: /^include items from original queue$/i,
+      }),
+    ).toBeInTheDocument();
   });
 });

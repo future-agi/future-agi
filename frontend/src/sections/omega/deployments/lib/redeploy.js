@@ -41,6 +41,7 @@ export function redeployBase(detail) {
     tracing: detail.tracing,
     observe: detail.observe,
     limits: detail.limits,
+    replicaFiles: detail.replicaFiles,
   };
 }
 

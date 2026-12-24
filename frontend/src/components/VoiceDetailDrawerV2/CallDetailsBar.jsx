@@ -11,7 +11,11 @@ import TagChip from "src/components/traceDetail/TagChip";
 import TagInput from "src/components/traceDetail/TagInput";
 import { normalizeTags } from "src/components/traceDetail/tagUtils";
 import { useGetTraceDetail } from "src/api/project/trace-detail";
-import VoiceActionsDropdown, { VOICE_ACTIONS } from "./VoiceActionsDropdown";
+import useObserveProjectPermissions from "src/sections/project/useObserveProjectPermissions";
+import VoiceActionsDropdown, {
+  VOICE_ACTIONS,
+  VOICE_WRITE_ACTION_IDS,
+} from "./VoiceActionsDropdown";
 
 // Action ids that operate strictly on the trace record (and therefore
 // no-op when the call isn't linked to a tracer trace).
@@ -81,7 +85,7 @@ const formatCost = (cost) => {
  * calls persist tags on the underlying trace record via the same endpoint
  * trace tags use.
  */
-const InlineTagsRow = ({ tags = [], traceId }) => {
+const InlineTagsRow = ({ tags = [], traceId, readOnly = false }) => {
   const [isAdding, setIsAdding] = useState(false);
   const queryClient = useQueryClient();
 
@@ -119,6 +123,7 @@ const InlineTagsRow = ({ tags = [], traceId }) => {
           name={tag.name}
           color={tag.color}
           size="small"
+          readOnly={readOnly}
           onRemove={() => persist(normalized.filter((_, i) => i !== idx))}
           onColorChange={(c) =>
             persist(
@@ -133,34 +138,36 @@ const InlineTagsRow = ({ tags = [], traceId }) => {
           }}
         />
       ))}
-      {isAdding ? (
-        <Box
-          sx={{ minWidth: 130 }}
-          onBlur={(e) => {
-            if (!e.currentTarget.contains(e.relatedTarget)) setIsAdding(false);
-          }}
-        >
-          <TagInput
-            onAdd={(newTag) => {
-              persist([...normalized, newTag]);
-              setIsAdding(false);
+      {!readOnly &&
+        (isAdding ? (
+          <Box
+            sx={{ minWidth: 130 }}
+            onBlur={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget))
+                setIsAdding(false);
             }}
-            existingNames={normalized.map((t) => t.name)}
-            disabled={isPending}
-            placeholder="tag name"
-          />
-        </Box>
-      ) : (
-        <Button
-          size="small"
-          color="inherit"
-          onClick={() => setIsAdding(true)}
-          startIcon={<Iconify icon="solar:add-linear" width={11} />}
-          sx={{ color: "text.secondary" }}
-        >
-          tag
-        </Button>
-      )}
+          >
+            <TagInput
+              onAdd={(newTag) => {
+                persist([...normalized, newTag]);
+                setIsAdding(false);
+              }}
+              existingNames={normalized.map((t) => t.name)}
+              disabled={isPending}
+              placeholder="tag name"
+            />
+          </Box>
+        ) : (
+          <Button
+            size="small"
+            color="inherit"
+            onClick={() => setIsAdding(true)}
+            startIcon={<Iconify icon="solar:add-linear" width={11} />}
+            sx={{ color: "text.secondary" }}
+          >
+            tag
+          </Button>
+        ))}
     </Stack>
   );
 };
@@ -168,6 +175,7 @@ const InlineTagsRow = ({ tags = [], traceId }) => {
 InlineTagsRow.propTypes = {
   tags: PropTypes.array,
   traceId: PropTypes.string,
+  readOnly: PropTypes.bool,
 };
 
 const PROVIDER_LABELS = {
@@ -215,7 +223,10 @@ const CallDetailsBar = ({
   onAction,
   hiddenActionIds = [],
   hideStatusChip = false,
+  readOnly = false,
 }) => {
+  const { canEdit } = useObserveProjectPermissions();
+  const canWrite = !readOnly && canEdit;
   const chips = useMemo(() => {
     const out = [];
     const callType = data?.call_type;
@@ -292,15 +303,18 @@ const CallDetailsBar = ({
       ? VOICE_ACTIONS
       : VOICE_ACTIONS.filter((a) => !TRACE_GATED_ACTION_IDS.has(a.id));
 
-    return availableActions.filter((a) => !hiddenIds.has(a.id));
-  }, [data?.trace_id, hiddenActionIds]);
+    return availableActions.filter(
+      (a) =>
+        !hiddenIds.has(a.id) && (canWrite || !VOICE_WRITE_ACTION_IDS.has(a.id)),
+    );
+  }, [data?.trace_id, hiddenActionIds, canWrite]);
 
   if (
     chips.length === 0 &&
     !providerEndReason &&
     tags.length === 0 &&
     !onAction &&
-    !traceId
+    !(traceId && canWrite)
   )
     return null;
 
@@ -356,9 +370,9 @@ const CallDetailsBar = ({
 
       {/* Inline tags row with "+ tag" — only when we have a traceId to
           persist against. Mirrors trace drawer InlineTagsRow exactly. */}
-      {traceId && (
+      {traceId && (canWrite || tags.length > 0) && (
         <Box sx={{ mt: 0.75 }}>
-          <InlineTagsRow tags={tags} traceId={traceId} />
+          <InlineTagsRow tags={tags} traceId={traceId} readOnly={!canWrite} />
         </Box>
       )}
     </Box>
@@ -370,6 +384,7 @@ CallDetailsBar.propTypes = {
   onAction: PropTypes.func,
   hiddenActionIds: PropTypes.arrayOf(PropTypes.string),
   hideStatusChip: PropTypes.bool,
+  readOnly: PropTypes.bool,
 };
 
 export default CallDetailsBar;

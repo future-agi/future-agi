@@ -30,14 +30,29 @@ def text(value, name: str, low: int = 1, high: int = 2000) -> str:
     return value.strip()
 
 
+def locked_entry(entry: Entry) -> Entry:
+    """The entry as it is now, locked. The caller was let in for the publisher that the entry had
+    before the wait, so one that has just moved to another publisher is refused."""
+    locked = Entry.objects.select_for_update().get(pk=entry.pk)
+    if locked.publisher_id != entry.publisher_id:
+        raise HubError(
+            "OMEGA_HUB_BAD_STATE",
+            409,
+            "This entry has just moved to another publisher. Open it again.",
+        )
+    return locked
+
+
+def locked_publisher(publisher: Publisher) -> Publisher:
+    """The publisher as it is now, locked for a change of its entries too. The weaker lock lets
+    somebody who already holds one of the entries finish; the stronger one ends in a deadlock."""
+    return Publisher.objects.select_for_update(no_key=True).get(pk=publisher.pk)
+
+
 def _locked(version: Version) -> Version:
     """The version and its entry as they are now, both locked. The entry comes first, as when a
     version is published or the entry unlisted, so what somebody else just saved is not lost."""
-    entry = (
-        Entry.objects.select_for_update(of=("self",))
-        .select_related("publisher")
-        .get(pk=version.entry_id)
-    )
+    entry = locked_entry(version.entry)
     version = Version.objects.select_for_update(of=("self",)).get(pk=version.pk)
     version.entry = entry
     return version
@@ -84,10 +99,20 @@ def unyank_version(user, version: Version, note) -> Version:
     """Undo a yank, by a maintainer: the same approved files count for `latest` again."""
     note = text(note, "note")
     version = _locked(version)
+    if version.status == Version.Status.APPROVED:
+        raise HubError(
+            "OMEGA_HUB_BAD_STATE",
+            409,
+            "This version is not yanked. Somebody may have undone it already.",
+        )
     if version.status != Version.Status.YANKED:
         raise HubError("OMEGA_HUB_BAD_STATE", 409, f"version is {version.status}")
     if blocklist.is_blocked(version.digest, version.bundle_sha256):
-        raise HubError("OMEGA_HUB_BAD_STATE", 409, "lift its block first")
+        raise HubError(
+            "OMEGA_HUB_BAD_STATE",
+            409,
+            "The files of this version are on the blocklist. Lift that block first.",
+        )
     version.status = Version.Status.APPROVED
     version.yanked_reason, version.yanked_by, version.yanked_at = "", None, None
     version.save()
@@ -107,11 +132,7 @@ def unyank_version(user, version: Version, note) -> Version:
 
 @transaction.atomic
 def unlist_entry(user, entry: Entry, note: str = "") -> Entry:
-    entry = (
-        Entry.objects.select_for_update(of=("self",))
-        .select_related("publisher")
-        .get(pk=entry.pk)
-    )
+    entry = locked_entry(entry)
     if entry.status != Entry.Status.LISTED:
         raise HubError("OMEGA_HUB_BAD_STATE", 409, f"entry is {entry.status}")
     entry.status = Entry.Status.UNLISTED
@@ -136,11 +157,7 @@ def unrank(user, entry: Entry, reason, note) -> Entry:
             "OMEGA_HUB_INVALID", 400, f"reason is one of: {', '.join(UNRANK_REASONS)}"
         )
     note = text(note, "note")
-    entry = (
-        Entry.objects.select_for_update(of=("self",))
-        .select_related("publisher")
-        .get(pk=entry.pk)
-    )
+    entry = locked_entry(entry)
     if not entry.ranked:
         raise HubError("OMEGA_HUB_BAD_STATE", 409, "already unranked")
     entry.ranked = False
@@ -169,11 +186,7 @@ def unrank(user, entry: Entry, reason, note) -> Entry:
 @transaction.atomic
 def rerank(user, entry: Entry, note) -> Entry:
     note = text(note, "note")
-    entry = (
-        Entry.objects.select_for_update(of=("self",))
-        .select_related("publisher")
-        .get(pk=entry.pk)
-    )
+    entry = locked_entry(entry)
     if entry.ranked:
         raise HubError("OMEGA_HUB_BAD_STATE", 409, "already ranked")
     entry.ranked = True
@@ -199,11 +212,7 @@ def remove_entry(
     one email for all of their entries."""
     category = blocklist.check_category(category)
     note = text(note, "note")
-    entry = (
-        Entry.objects.select_for_update(of=("self",))
-        .select_related("publisher")
-        .get(pk=entry.pk)
-    )
+    entry = locked_entry(entry)
     if entry.status == Entry.Status.REMOVED:
         raise HubError("OMEGA_HUB_BAD_STATE", 409, "already removed")
     was = entry.status
@@ -240,18 +249,22 @@ def remove_entry(
 
 @transaction.atomic
 def restore_entry(user, entry: Entry, note) -> Entry:
+    """Undo a removal: the entry is again what it was. One that its publisher had unlisted before
+    stays unlisted, and only a second restore, of the unlisted entry, makes it public."""
     note = text(note, "note")
-    entry = (
-        Entry.objects.select_for_update(of=("self",))
-        .select_related("publisher")
-        .get(pk=entry.pk)
-    )
+    entry = locked_entry(entry)
     if entry.status == Entry.Status.LISTED:
         raise HubError("OMEGA_HUB_BAD_STATE", 409, "the entry is listed")
     if entry.publisher.suspended_at is not None:
         raise HubError(
             "OMEGA_HUB_PUBLISHER_SUSPENDED", 409, "unsuspend the publisher first"
         )
+    removal = _last_removals([entry]).get(str(entry.pk))
+    unlisted = (
+        entry.status == Entry.Status.REMOVED
+        and removal is not None
+        and _was_unlisted(entry, removal)
+    )
     for version in entry.versions.all():
         version.status = (
             Version.Status.YANKED if version.yanked_at else Version.Status.APPROVED
@@ -271,13 +284,15 @@ def restore_entry(user, entry: Entry, note) -> Entry:
         data={"ref": entry.ref},
     )
     blocklist.lift_entry(entry, user)
+    if unlisted:
+        entry = unlist_entry(user, entry, "unlisted before the removal")
     return entry
 
 
 @transaction.atomic
 def suspend_publisher(user, publisher: Publisher, note) -> Publisher:
     note = text(note, "note")
-    publisher = Publisher.objects.select_for_update().get(pk=publisher.pk)
+    publisher = locked_publisher(publisher)
     if publisher.tier == Publisher.Tier.OFFICIAL:
         raise HubError(
             "OMEGA_HUB_FORBIDDEN", 403, "the Official publisher cannot be suspended"
@@ -395,7 +410,7 @@ def unsuspend_publisher(
     user, publisher: Publisher, note, *, restore_entries: bool = False
 ) -> Publisher:
     note = text(note, "note")
-    publisher = Publisher.objects.select_for_update().get(pk=publisher.pk)
+    publisher = locked_publisher(publisher)
     if publisher.suspended_at is None:
         raise HubError("OMEGA_HUB_BAD_STATE", 409, "not suspended")
     entries = removed_by_suspension(publisher)
@@ -416,12 +431,8 @@ def unsuspend_publisher(
         },
     )
     if restore_entries:
-        removals = _last_removals(entries)
         for entry in entries:
-            unlisted = _was_unlisted(entry, removals[str(entry.pk)])
             restore_entry(user, entry, note)
-            if unlisted:
-                unlist_entry(user, entry, "unlisted before the suspension")
     refs = [entry.ref for entry in entries]
     notify.unsuspended(
         publisher,

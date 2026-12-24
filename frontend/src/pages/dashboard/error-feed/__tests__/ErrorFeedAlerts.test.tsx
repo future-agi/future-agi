@@ -3,9 +3,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "src/utils/test-utils";
 import ErrorFeedAlerts from "../ErrorFeedAlerts";
 
+const { mockUseErrorFeedAlerts } = vi.hoisted(() => ({
+  mockUseErrorFeedAlerts: vi.fn(),
+}));
+
 // Keep the real drawer, form, and storage lifecycle; only replace API hooks.
 vi.mock("src/api/errorFeed/alerts", () => ({
-  useErrorFeedAlerts: () => ({ data: [], isLoading: false, isError: false }),
+  useErrorFeedAlerts: () => mockUseErrorFeedAlerts(),
   useErrorFeedAlertOptions: () => ({
     data: { projects: [{ value: "project-1", label: "Checkout bot" }] },
     isLoading: false,
@@ -97,6 +101,11 @@ const expectBlankForm = () => {
 
 describe("Error Feed alert draft after Slack connection (unit)", () => {
   beforeEach(() => {
+    mockUseErrorFeedAlerts.mockReturnValue({
+      data: [],
+      isLoading: false,
+      isError: false,
+    });
     sessionStorage.clear();
     window.history.replaceState({}, "", `${ALERTS_PATH}?resume_alert=1`);
   });
@@ -185,5 +194,45 @@ describe("Error Feed alert draft after Slack connection (unit)", () => {
     expect(screen.getByRole("textbox", { name: "Rule name" })).toHaveValue(
       "Updated rule",
     );
+  });
+
+  it("shows each scoped rule's project name in the rules list Project column", () => {
+    window.history.replaceState({}, "", ALERTS_PATH);
+    mockUseErrorFeedAlerts.mockReturnValue({
+      data: [
+        {
+          id: "rule-1",
+          name: "Checkout rule",
+          enabled: true,
+          project_id: "project-1",
+          project_name: "Checkout bot",
+          trigger_type: "new_issue",
+          filters: {},
+          email_enabled: true,
+          email_recipients: ["ops@example.com"],
+          cooldown_seconds: 3600,
+        },
+        {
+          id: "rule-2",
+          name: "Workspace rule",
+          enabled: true,
+          project_id: null,
+          project_name: null,
+          trigger_type: "new_issue",
+          filters: {},
+          email_enabled: true,
+          email_recipients: ["ops@example.com"],
+          cooldown_seconds: 3600,
+        },
+      ],
+      isLoading: false,
+      isError: false,
+    });
+
+    renderPage();
+
+    expect(screen.getByText("Checkout bot")).toBeInTheDocument();
+    expect(screen.getByText("All projects")).toBeInTheDocument();
+    expect(screen.queryByText("Selected project")).not.toBeInTheDocument();
   });
 });

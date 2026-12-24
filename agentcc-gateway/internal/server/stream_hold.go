@@ -114,8 +114,8 @@ func (s *heldStream) discard() {
 // beforeChecks is called right before the post-plugins run on a held
 // stream's answer: when the stream went over its bound, or read is false
 // (the assembly the checks read is not the whole answer: a choice past
-// maxStreamCaptureChoices, or a line past maxSSELineBytes), the checks
-// cannot read what the client would get, and the guardrail plugin refuses it
+// maxStreamCaptureChoices, a line past maxSSELineBytes, or a tool call that is
+// cut off or cannot be told from another), the checks cannot read what the client would get, and the guardrail plugin refuses it
 // (answer_unavailable) rather than let it out unchecked. Safe on nil.
 func (s *heldStream) beforeChecks(rc *models.RequestContext, read bool) {
 	if s == nil {

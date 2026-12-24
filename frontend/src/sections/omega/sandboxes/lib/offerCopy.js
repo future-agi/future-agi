@@ -5,6 +5,7 @@ import {
   WORKSPACE_ADMIN,
   workspaceAdminWho,
 } from "./recipients";
+import { limitReached } from "./runningLimit";
 
 /**
  * Future AGI's words for why a template, or any create at all, is not offered.
@@ -420,10 +421,13 @@ export function createRefusalText(refusal) {
  * or a resume past the cap with 409 quota_exceeded. The page is at the cap
  * when the sandboxes it can see reach the limit; the workspace's own count is
  * at least that, so "at its limit" holds for a member who sees only their own.
+ * `limit` is of runningLimit.js: a plan counts more than this workspace.
  */
-export function capReason(max) {
-  return `This workspace is at its limit of ${max} running sandbox${max === 1 ? "" : "es"}. Hibernate or delete one to start another; hibernated and paused sandboxes don't count.`;
-}
+export const capReason = (limit) =>
+  limitReached(
+    limit,
+    "Hibernate or delete one to start another; hibernated and paused sandboxes don't count.",
+  );
 
 /** The code EE answers with when sandboxes can't run on this deployment. */
 export const SANDBOXES_UNAVAILABLE = "sandboxes_unavailable";
@@ -508,6 +512,8 @@ export function sandboxErrorText(error) {
   ) {
     return "Sandboxes with the network on can't start on this deployment right now, so nothing was started. Sandboxes with the network off are not affected.";
   }
+  if (error.detail?.managedCode === "content_too_large")
+    return "This sandbox holds more files than can be copied or saved at once. Delete large files you no longer need, then try again.";
   return error.message;
 }
 

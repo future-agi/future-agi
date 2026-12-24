@@ -7,6 +7,7 @@ import {
   waitFor,
   within,
 } from "src/utils/test-utils";
+import { enqueueSnackbar } from "notistack";
 import SecurityConfigTab from "./SecurityConfigTab";
 
 const { get, post } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
@@ -47,6 +48,7 @@ describe("SecurityConfigTab gateway request log storage", () => {
   beforeEach(() => {
     get.mockReset();
     post.mockReset();
+    enqueueSnackbar.mockReset();
   });
 
   it("offers only the storage modes the retention API accepts", async () => {
@@ -93,5 +95,43 @@ describe("SecurityConfigTab gateway request log storage", () => {
         gateway_log_storage_mode: "off",
       }),
     );
+  });
+
+  it.each([
+    [
+      "the server's reason",
+      {
+        statusCode: 403,
+        code: "upgrade_required",
+        result:
+          "Paid gateway log storage modes require an active Team, Business, or Enterprise plan.",
+      },
+      "Paid gateway log storage modes require an active Team, Business, or Enterprise plan.",
+    ],
+    [
+      "its own message when the server gave no answer",
+      { message: "Network Error", transportCode: "ERR_NETWORK" },
+      "Failed to update gateway request log storage",
+    ],
+  ])("shows %s once when a change is refused", async (_, error, shown) => {
+    get.mockResolvedValue({
+      data: { result: { gateway_log_storage_mode: "off" } },
+    });
+    post.mockRejectedValue(error);
+    renderTab();
+    const select = within(
+      screen.getByTestId("gateway-log-storage-section"),
+    ).getByRole("combobox");
+    await waitFor(() => expect(select).toHaveTextContent("Off"));
+    openSelect();
+    fireEvent.click(
+      within(screen.getByRole("listbox")).getByText("Raw gateway logs"),
+    );
+    await waitFor(() =>
+      expect(enqueueSnackbar.mock.calls).toEqual([
+        [shown, { variant: "error" }],
+      ]),
+    );
+    expect(select).toHaveTextContent("Off");
   });
 });

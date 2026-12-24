@@ -167,7 +167,12 @@ class TestErrorFeedEmailAlerts:
         assert message.to == ["alerts@example.com"]
         assert "[Test] Error Feed alert: Email test rule" in message.subject
         html_body = message.alternatives[0][0]
-        assert "https://ui.example.test/dashboard/alerts" in html_body
+        assert 'href="https://ui.example.test/dashboard/error-feed/alerts"' in html_body
+        assert "Open Error Feed alerts" in html_body
+        assert "edit or pause this rule" in html_body
+        assert '/dashboard/alerts"' not in html_body
+        assert "Open monitor" not in html_body
+        assert "adjust thresholds" not in html_body
         assert "https://api-fallback.example.test" not in html_body
         token = parse_qs(
             urlparse(message.extra_headers["List-Unsubscribe"].strip("<>")).query
@@ -325,7 +330,13 @@ class TestErrorFeedEmailAlerts:
                 in message.body
             )
             html_body = message.alternatives[0][0]
-            assert "https://ui.example.test/dashboard/alerts" in html_body
+            assert (
+                'href="https://ui.example.test/dashboard/error-feed/EMAIL-ALERT-1"'
+                in html_body
+            )
+            assert "Open issue" in html_body
+            assert "Open the issue in Error Feed" in html_body
+            assert "adjust thresholds" not in html_body
             assert "https://api-fallback.example.test" not in html_body
             header = message.extra_headers["List-Unsubscribe"]
             token = parse_qs(urlparse(header.strip("<>")).query)["token"][0]
@@ -608,3 +619,99 @@ class TestErrorFeedEmailAlerts:
                 workspace=workspace,
                 user=user,
             )
+
+    def test_email_delivery_without_cluster_id_links_to_error_feed_alerts(
+        self,
+        organization,
+        workspace,
+        user,
+        observe_project,
+        issue,
+        settings,
+    ):
+        settings.FRONTEND_BASE_URL = "https://ui.example.test"
+        settings.APP_BASE_URL = "https://api-fallback.example.test"
+        mail.outbox = []
+        rule = ErrorFeedAlertRule.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            created_by=user,
+            project=observe_project,
+            name="Fallback rules link",
+            trigger_type=FeedAlertTrigger.NEW_ISSUE,
+            slack_enabled=False,
+            slack_connection=None,
+            slack_channel_id="",
+            slack_channel_name="",
+            email_enabled=True,
+            email_recipients=["alerts@example.com"],
+            cooldown_seconds=300,
+        )
+        events.record_issue_event(
+            cluster=issue, before=None, source_key=f"no-cluster:{issue.id}"
+        )
+        event = ErrorFeedIssueEvent.no_workspace_objects.get(
+            source_key=f"no-cluster:{issue.id}"
+        )
+        event.after = {k: v for k, v in event.after.items() if k != "cluster_id"}
+        event.save(update_fields=["after"])
+        events._queue_event(event)
+        delivery = ErrorFeedAlertDelivery.no_workspace_objects.get(
+            rule=rule, event=event, channel_id="email"
+        )
+
+        events._send_delivery(delivery.id)
+
+        assert len(mail.outbox) == 1
+        html_body = mail.outbox[0].alternatives[0][0]
+        assert 'href="https://ui.example.test/dashboard/error-feed/alerts"' in html_body
+        assert "Open Error Feed alerts" in html_body
+        assert "edit or pause this rule" in html_body
+        assert "Open the issue in Error Feed" not in html_body
+
+    def test_email_delivery_without_base_url_falls_back_to_monitor_copy(
+        self,
+        organization,
+        workspace,
+        user,
+        observe_project,
+        issue,
+        settings,
+    ):
+        settings.FRONTEND_BASE_URL = ""
+        settings.APP_BASE_URL = ""
+        mail.outbox = []
+        rule = ErrorFeedAlertRule.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            created_by=user,
+            project=observe_project,
+            name="No base URL fallback",
+            trigger_type=FeedAlertTrigger.NEW_ISSUE,
+            slack_enabled=False,
+            slack_connection=None,
+            slack_channel_id="",
+            slack_channel_name="",
+            email_enabled=True,
+            email_recipients=["alerts@example.com"],
+            cooldown_seconds=300,
+        )
+        events.record_issue_event(
+            cluster=issue, before=None, source_key=f"no-base:{issue.id}"
+        )
+        event = ErrorFeedIssueEvent.no_workspace_objects.get(
+            source_key=f"no-base:{issue.id}"
+        )
+        events._queue_event(event)
+        delivery = ErrorFeedAlertDelivery.no_workspace_objects.get(
+            rule=rule, event=event, channel_id="email"
+        )
+
+        events._send_delivery(delivery.id)
+
+        assert len(mail.outbox) == 1
+        html_body = mail.outbox[0].alternatives[0][0]
+        assert "Open monitor" in html_body
+        assert "adjust thresholds" in html_body
+        assert "Open the issue in Error Feed" not in html_body
+        assert "edit or pause this rule" not in html_body

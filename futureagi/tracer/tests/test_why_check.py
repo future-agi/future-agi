@@ -238,12 +238,43 @@ def test_nothing_answers_while_the_explainer_is_off(
     assert compared["calls"] == []
 
 
+def test_a_change_with_no_same_day_answers_no_values(
+    organization, workspace, observe_project, licensed, explainer_on, compared
+):
+    compared["found"][MODEL] = {
+        "with": {"value": 60.0, "n": 30, "ci": None, "daily": []},
+        "without": {"value": 10.0, "n": 30, "ci": None, "daily": []},
+        "effect": None,
+        "p": None,
+        "share": None,
+        "days": 0,
+        "unit": "%",
+        "also_moved": [],
+    }
+    person = _member(organization, workspace, **VIEWER)
+    viewer = _session(person, organization, workspace)
+    explanation = _explained(observe_project)
+
+    response = _check(viewer, explanation.id)
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert response.json()["result"] == {
+        "with": {"value": None, "n": 0},
+        "without": {"value": None, "n": 0},
+        "effect": None,
+        "p": None,
+        "days": 0,
+        "unit": "%",
+    }
+
+
 def test_the_answer_keeps_only_what_the_chip_shows():
     found = {
         "with": {"value": None, "n": None},
         "without": {"value": 60.4},
         "effect": None,
         "p": None,
+        "days": 7,
         "unit": None,
         "also_moved": [{"label": "Cost"}],
     }
@@ -252,6 +283,22 @@ def test_the_answer_keeps_only_what_the_chip_shows():
         "without": {"value": 60.4, "n": 0},
         "effect": None,
         "p": None,
-        "days": 0,
+        "days": 7,
         "unit": "",
+    }
+    no_same_days = {
+        "with": {"value": 60.0, "n": 30},
+        "without": {"value": 10.0, "n": 30},
+        "effect": None,
+        "p": None,
+        "days": 0,
+        "unit": "%",
+    }
+    assert why_check.answer(no_same_days) == {
+        "with": {"value": None, "n": 0},
+        "without": {"value": None, "n": 0},
+        "effect": None,
+        "p": None,
+        "days": 0,
+        "unit": "%",
     }

@@ -22,7 +22,10 @@ const (
 
 	startupFetchTimeout = 5 * time.Second
 	fetchTimeout        = 30 * time.Second
-	maxCatalogueBytes   = 64 << 20
+	// maxCatalogueBytes bounds a fetched catalogue to 16 MiB (>4x the bundled
+	// ~3.5 MiB LiteLLM catalogue) so parsing and overlaying a refresh stays
+	// well within the gateway's container memory limit.
+	maxCatalogueBytes = 16 << 20
 
 	// minFetchedEntries and the half-of-bundled rule reject a fetch that is
 	// truncated, empty or the wrong file, as LiteLLM's proxy does.
@@ -111,6 +114,9 @@ func (s *Syncer) fetch(ctx context.Context, zero priceDeclarations) (map[string]
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("fetch: status %d", resp.StatusCode)
+	}
+	if resp.ContentLength > maxCatalogueBytes {
+		return nil, fmt.Errorf("catalogue larger than %d bytes", maxCatalogueBytes)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxCatalogueBytes+1))
 	if err != nil {

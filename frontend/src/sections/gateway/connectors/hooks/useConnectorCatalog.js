@@ -149,19 +149,23 @@ export function useConnectorCatalog({
     queryKey,
     queryFn: async ({ signal }) => {
       requireFeature("catalog", { read: true });
+      const existing = queryClient.getQueryData(queryKey);
+      const hasCompleteCatalog = Boolean(existing && !existing._partial);
       const result = await fetchCatalog({
         signal,
-        onPartial: (snapshot) => {
-          if (signal?.aborted) return;
-          // Push partial page snapshots straight into React Query's cache so
-          // all mounted observers (including across React 18 StrictMode
-          // double-mounts or deduped queryFn calls) render page 1 immediately
-          // and keep search usable while pages 2..N stream in.
-          queryClient.setQueryData(queryKey, snapshot);
-          if (mountedRef.current) {
-            setProgressive({ keySig, data: snapshot });
-          }
-        },
+        onPartial: hasCompleteCatalog
+          ? undefined
+          : (snapshot) => {
+              if (signal?.aborted) return;
+              // Push partial page snapshots straight into React Query's cache so
+              // all mounted observers (including across React 18 StrictMode
+              // double-mounts or deduped queryFn calls) render page 1 immediately
+              // and keep search usable while pages 2..N stream in.
+              queryClient.setQueryData(queryKey, snapshot);
+              if (mountedRef.current) {
+                setProgressive({ keySig, data: snapshot });
+              }
+            },
       });
       if (mountedRef.current && !signal?.aborted) {
         setProgressive(null);

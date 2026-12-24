@@ -7,7 +7,12 @@ import { Alert } from "@mui/material";
 const OLD_ADDONS = ["boost", "scale", "enterprise"];
 
 // What ends, and when, while a cancellation is scheduled.
-export default function PendingCancelNotice({ overview = null, sx }) {
+export default function PendingCancelNotice({
+  overview = null,
+  hasAddons = false,
+  action = null,
+  sx,
+}) {
   if (!overview?.pending_cancel) return null;
 
   const isAddon =
@@ -24,9 +29,16 @@ export default function PendingCancelNotice({ overview = null, sx }) {
     : "the end of the paid period";
 
   return (
-    <Alert severity="warning" sx={sx} data-testid="pending-cancel-notice">
+    <Alert
+      severity="warning"
+      action={action}
+      sx={sx}
+      data-testid="pending-cancel-notice"
+    >
       Your {name} stays active until {until} and does not renew.
       {overview.is_v2_subscription === true && " You then move to Developer."}
+      {hasAddons &&
+        " Your add-ons stay on and are billed as before until that day."}
     </Alert>
   );
 }
@@ -40,5 +52,7 @@ PendingCancelNotice.propTypes = {
     pending_cancel: PropTypes.bool,
     cancel_at: PropTypes.string,
   }),
+  hasAddons: PropTypes.bool,
+  action: PropTypes.node,
   sx: PropTypes.object,
 };

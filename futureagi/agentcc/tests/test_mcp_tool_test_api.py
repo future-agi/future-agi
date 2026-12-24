@@ -146,6 +146,7 @@ def test_an_admin_runs_a_tool_once_for_the_sessions_organization(
             "org_id": str(user.organization_id),
             "name": "docs__search",
             "arguments": {"query": "refund"},
+            "test_run": True,
         }
     ]
     assert gateway.timeouts == [TOOL_RUN_TIMEOUT]
@@ -177,6 +178,19 @@ def test_a_support_session_cannot_run_a_tool():
     view = AgentccGatewayViewSet()
     view.action = "test_mcp_tool"
     assert RefusesSupportSession in {type(p) for p in view.get_permissions()}
+
+
+@pytest.mark.parametrize("value", [True, False])
+def test_the_test_run_mark_is_never_taken_from_the_request(
+    auth_client, config, gateway, value
+):
+    response = auth_client.post(
+        URL,
+        {"name": "docs__search", "arguments": {}, "test_run": value},
+        format="json",
+    )
+    assert response.status_code == 400
+    assert gateway.runs == []
 
 
 def test_the_organization_is_never_taken_from_the_request(auth_client, config, gateway):

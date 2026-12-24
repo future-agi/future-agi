@@ -47,8 +47,7 @@ import {
 import { formatMs, statusOf } from "./logStatus";
 import { callEndOf } from "./callEnd";
 import { NO_CHARGE, formatLogCostCell, noChargeComputed } from "./logCost";
-import { isManagedMode, providerLabel } from "../utils/providerLabel";
-import { providerDisplayName } from "../providers/providerDisplayName";
+import { providerLabel } from "../utils/providerLabel";
 import { deniedLayerOf, deniedToolOf, denialReason } from "./enforcement";
 
 // The Logs table: one dense row per request on the Future AGI grid (AG Grid
@@ -350,11 +349,7 @@ const BUILTIN_RENDERERS = {
     return <Text title={model}>{model}</Text>;
   },
   provider: ({ data }) => {
-    const raw = providerLabel(data.provider, data.billing_mode);
-    const label =
-      raw && !isManagedMode(data.billing_mode)
-        ? providerDisplayName({ name: raw })
-        : raw;
+    const label = providerLabel(data.provider, data.billing_mode);
     return <Text title={label || undefined}>{label}</Text>;
   },
   application: ({ data }) => (

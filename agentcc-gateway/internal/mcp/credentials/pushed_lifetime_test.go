@@ -167,3 +167,40 @@ func TestCredentialLifecyclePushedExpiryAtCompletion(t *testing.T) {
 		t.Fatal("expired pushed grant passed the completion fence")
 	}
 }
+
+func TestCredentialLifecyclePushedRevisionlessRevokedWithoutRedis(t *testing.T) {
+	r := NewPushedResolver(nil)
+	ctx := context.Background()
+	old, err := r.PushedCredential(ctx, "org-a", "issues", mcp.PushedGrant{Identity: "synthetic-legacy-secret"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Check(ctx); err != nil {
+		t.Fatalf("expected revisionless grant to be live before revocation, got %v", err)
+	}
+	if err := r.RevokePushedGrants(ctx, "org-a", "issues", 1); err != nil {
+		t.Fatal(err)
+	}
+	if old.Lifetime.Err() == nil || old.Check(ctx) == nil {
+		t.Fatal("revisionless pushed grant remained live on open session after revocation")
+	}
+	if again, err := r.PushedCredential(ctx, "org-a", "issues", mcp.PushedGrant{Identity: "synthetic-legacy-secret"}); err == nil || again != nil {
+		t.Fatal("revoked revisionless pushed grant was re-admitted for a new session")
+	}
+	successor, err := r.PushedCredential(ctx, "org-a", "issues", mcp.PushedGrant{Identity: "synthetic-rev2-secret", Revision: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.RevokePushedGrants(ctx, "org-a", "issues", 1); err != nil {
+		t.Fatal(err)
+	}
+	if successor.Lifetime.Err() != nil || successor.Check(ctx) != nil {
+		t.Fatal("revoking an older revision cancelled a newer revisioned grant")
+	}
+	if err := r.RevokePushedGrants(ctx, "org-a", "unknown-server", 2); err != nil {
+		t.Fatal(err)
+	}
+	if stale, err := r.PushedCredential(ctx, "org-a", "unknown-server", mcp.PushedGrant{Identity: "synthetic-stale", Revision: 2}); err == nil || stale != nil {
+		t.Fatal("stale revision was admitted after revocation for an unknown server")
+	}
+}

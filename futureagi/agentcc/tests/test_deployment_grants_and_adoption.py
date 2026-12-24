@@ -785,37 +785,46 @@ def _replace(owner, parent):
     )
 
 
-def test_replacing_an_agent_key_ends_its_grants(gateway, console_grants):
+def test_an_agent_key_with_grants_is_not_replaced(gateway, console_grants):
+    # A key of its own would lack what makes the old one an agent key, its scopes
+    # and budget included. Rotate secret and Revoke still end the grants.
     owner, make = console_grants
     parent, made = make("dep_one", "dep_two")
-    _, (other,) = make("dep_other")
+    keys = AgentccAPIKey._base_manager.count()
 
     response = _replace(owner, parent)
 
-    assert response.status_code == 201, response.json()
-    assert [_is_live(grant) for grant in made] == [False, False]
-    assert _is_live(other)
+    assert response.status_code == 409, response.json()
+    assert "it belongs to Omega EE" in response.json()["message"]
+    assert "Use Rotate secret instead" in response.json()["message"]
+    parent.refresh_from_db()
+    assert parent.status == AgentccAPIKey.ACTIVE
+    assert [_is_live(grant) for grant in made] == [True, True]
+    assert AgentccAPIKey._base_manager.count() == keys
 
 
-def test_replacing_an_agent_key_survives_a_failure_after_the_old_one_is_revoked(
+def test_replacing_a_key_survives_a_failure_after_the_old_one_is_revoked(
     console_grants, monkeypatch
 ):
-    owner, make = console_grants
-    parent, made = make("dep_one", "dep_two")
+    owner, _ = console_grants
+    created = _bearer(owner).post(
+        "/agentcc/api-keys/", {"name": "plain"}, format="json"
+    )
+    assert created.status_code == 201, created.json()
+    old = AgentccAPIKey._base_manager.get(pk=created.json()["result"]["id"])
     monkeypatch.setattr(
         auth_bridge, "revoke_key", MagicMock(side_effect=RuntimeError("stopped"))
     )
 
-    response = _replace(owner, parent)
+    response = _replace(owner, old)
 
     # The secret is only ever returned here.
     assert response.status_code == 201, response.json()
     result = response.json()["result"]
     assert result["key"].startswith("sk-agentcc-")
     assert "gateway could not be reached" in result["rotation"]["warning"]
-    parent.refresh_from_db()
-    assert parent.status == AgentccAPIKey.REVOKED
-    assert [_is_live(grant) for grant in made] == [False, False]
+    old.refresh_from_db()
+    assert old.status == AgentccAPIKey.REVOKED
 
 
 @pytest.mark.parametrize(
@@ -824,9 +833,8 @@ def test_replacing_an_agent_key_survives_a_failure_after_the_old_one_is_revoked(
         lambda owner, key: _in_admin(("status", AgentccAPIKey.REVOKED), key),
         lambda owner, key: _in_admin("delete", key),
         lambda owner, key: auth_bridge.rotate_key_secret(key, grace="none"),
-        _replace,
     ],
-    ids=["admin status", "admin delete", "rotate secret", "rotate key"],
+    ids=["admin status", "admin delete", "rotate secret"],
 )
 def test_a_key_whose_grants_cannot_be_ended_stays_as_it_was(
     gateway, console_grants, monkeypatch, stop

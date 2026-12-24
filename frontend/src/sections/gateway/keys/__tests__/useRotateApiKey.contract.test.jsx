@@ -1,11 +1,20 @@
 import React from "react";
+import PropTypes from "prop-types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  MutationCache,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
 import { renderHook, act } from "@testing-library/react";
+import { enqueueSnackbar } from "notistack";
 import { endpoints } from "src/utils/axios";
+import { handleError } from "src/utils/queryErrorHandler";
 import { useRotateApiKey } from "../hooks/useApiKeys";
 
 const postMock = vi.hoisted(() => vi.fn());
+
+vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
 
 vi.mock("src/utils/axios", async (importOriginal) => {
   const original = await importOriginal();
@@ -19,11 +28,14 @@ vi.mock("src/utils/axios", async (importOriginal) => {
 
 function createWrapper() {
   const client = new QueryClient({
+    mutationCache: new MutationCache({ onError: handleError }),
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  return ({ children }) => (
+  const Wrapper = ({ children }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
+  Wrapper.propTypes = { children: PropTypes.node };
+  return Wrapper;
 }
 
 const SOURCE_KEY = {
@@ -72,10 +84,6 @@ describe("useRotateApiKey server rotation contract", () => {
     expect(postMock).toHaveBeenCalledTimes(1);
     expect(postMock).toHaveBeenCalledWith(endpoints.gateway.createApiKey, {
       name: "prod-key",
-      owner: "alice@example.com",
-      allowed_models: ["gpt-4o"],
-      allowed_providers: ["openai"],
-      metadata: { env: "prod" },
       rotates_key_id: SOURCE_KEY.id,
       revoke_rotated_key: true,
     });
@@ -105,5 +113,7 @@ describe("useRotateApiKey server rotation contract", () => {
 
     expect(caught).toBe(refusal);
     expect(postMock).toHaveBeenCalledTimes(1);
+    // The page shows the reason; the app does not repeat it.
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
   });
 });

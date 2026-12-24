@@ -36,8 +36,8 @@ func TestStreamChecker_AccumulatesText(t *testing.T) {
 	sc.ProcessChunk(context.Background(), makeChunk("Hello "))
 	sc.ProcessChunk(context.Background(), makeChunk("world"))
 
-	if sc.AccumulatedText() != "Hello world" {
-		t.Errorf("accumulated = %q, want 'Hello world'", sc.AccumulatedText())
+	if got := string(sc.answer().Choices[0].Message.Content); got != `"Hello world"` {
+		t.Errorf("the text read = %s, want \"Hello world\"", got)
 	}
 }
 
@@ -95,6 +95,26 @@ func TestStreamChecker_BlocksOnTrigger(t *testing.T) {
 	}
 	if res.Message != "toxic content detected" {
 		t.Errorf("message = %q", res.Message)
+	}
+}
+
+// A rule's message is cleaned before it is stored, as the post stage does.
+func TestStreamCheckResult_StoreBlockCleansTheMessage(t *testing.T) {
+	const raw = "matched\nBearer abcdefghijklmnopqrstuvwxyz123456"
+	for name, result := range map[string]*StreamCheckResult{
+		"of a rule": {Blocked: true, Message: raw, pipeline: &PipelineResult{Blocked: true,
+			Triggered: []TriggeredGuardrail{{Name: "rule", Action: ActionBlock, Message: raw}}}},
+		"of no rule": {Blocked: true, Message: raw},
+	} {
+		rc := models.AcquireRequestContext()
+		result.StoreBlock(rc)
+		if n := len(rc.GuardrailResults); n != 1 {
+			t.Fatalf("%s: %d results, want 1", name, n)
+		}
+		if got, want := rc.GuardrailResults[0].Message, sanitizeDiagnosticMessage(rc, raw); got != want || got == raw {
+			t.Errorf("%s: stored message %q, want %q", name, got, want)
+		}
+		rc.Release()
 	}
 }
 

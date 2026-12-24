@@ -84,7 +84,7 @@ func TestScrubResourceSpansWalksContentStatusAndEvents(t *testing.T) {
 		tracesAssertRaw(t, "scope input.value", got.Str())
 		for i := 0; i < ss.Spans().Len(); i++ {
 			sp := ss.Spans().At(i)
-			tracesAssertRaw(t, "span name", sp.Name())
+			tracesAssertScrubbed(t, "span name", sp.Name())
 			for _, key := range []string{"input.value", "span.output", "user.id", "gen_ai.request.model"} {
 				got, _ = sp.Attributes().Get(key)
 				tracesAssertScrubbed(t, "span "+key, got.Str())
@@ -96,7 +96,7 @@ func TestScrubResourceSpansWalksContentStatusAndEvents(t *testing.T) {
 				t.Errorf("status code changed: %v", sp.Status().Code())
 			}
 			ev := sp.Events().At(0)
-			tracesAssertRaw(t, "event name", ev.Name())
+			tracesAssertScrubbed(t, "event name", ev.Name())
 			for _, key := range []string{"exception.message", "error.type"} {
 				got, _ = ev.Attributes().Get(key)
 				tracesAssertScrubbed(t, "event "+key, got.Str())

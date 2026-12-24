@@ -16,7 +16,10 @@ import re
 from datetime import UTC, datetime
 from typing import Any, NamedTuple
 
-from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
+from tracer.services.clickhouse.query_builders.base import (
+    BaseQueryBuilder,
+    exact_datetime_bounds_in_sql,
+)
 from tracer.services.clickhouse.v2.query_builders.filters import (
     ENVIRONMENT_READ_SQL,
     RELEASE_READ_SQL,
@@ -106,10 +109,16 @@ class PublicObserveQueryBuilder(SpanListQueryBuilderV2):
     # shared fragments
     # ------------------------------------------------------------------
 
+    _WINDOW_BOUNDS = ("start_date", "end_date")
+
     def _window(self) -> None:
         start_date, end_date = self.parse_time_range(self.filters)
         self.params["start_date"] = start_date
         self.params["end_date"] = end_date
+
+    def _exact_window(self, query: str) -> str:
+        """Render the request window at DateTime64(6) precision."""
+        return exact_datetime_bounds_in_sql(query, self.params, self._WINDOW_BOUNDS)
 
     def _filter_sql(self, *, trace_mode: bool) -> str:
         fb = self._FILTER_BUILDER_CLS(
@@ -274,7 +283,7 @@ class PublicObserveQueryBuilder(SpanListQueryBuilderV2):
             source = self._slice_traces_source_sql(body)
         else:
             source = self._page_source_sql(body)
-        return body.replace("{source}", source, 1), self.params
+        return self._exact_window(body.replace("{source}", source, 1)), self.params
 
     # ------------------------------------------------------------------
     # runs
@@ -493,7 +502,7 @@ class PublicObserveQueryBuilder(SpanListQueryBuilderV2):
         {self._FILTER_READ_SETTINGS}
         """
         source = self._normal_span_source_sql(consumer_sql=body)
-        return body.replace("{source}", source, 1), self.params
+        return self._exact_window(body.replace("{source}", source, 1)), self.params
 
     def build_public_daily_usage(
         self, *, page_start: datetime, page_end: datetime
@@ -531,7 +540,7 @@ class PublicObserveQueryBuilder(SpanListQueryBuilderV2):
             "{source}", self._normal_span_source_sql(consumer_sql=matching_traces)
         )
         query = query.replace("{page_source}", self._page_source_sql(body))
-        return query, self.params
+        return self._exact_window(query), self.params
 
     # ------------------------------------------------------------------
     # metrics with group-by
@@ -706,7 +715,7 @@ class PublicObserveQueryBuilder(SpanListQueryBuilderV2):
             "{source}", self._normal_span_source_sql(consumer_sql=matching_traces)
         )
         query = query.replace("{page_source}", self._page_source_sql(body))
-        return query, self.params
+        return self._exact_window(query), self.params
 
     # ------------------------------------------------------------------
     # threads (sessions aggregated from their spans)
@@ -818,7 +827,7 @@ class PublicObserveQueryBuilder(SpanListQueryBuilderV2):
         {self._FILTER_READ_SETTINGS}
         """
         source = self._normal_span_source_sql(consumer_sql=body)
-        return body.replace("{source}", source, 1), self.params
+        return self._exact_window(body.replace("{source}", source, 1)), self.params
 
     def build_public_thread(self, session_id: str) -> tuple[str, dict[str, Any]]:
         params = {"project_id": self.project_id, "public_session_id": str(session_id)}

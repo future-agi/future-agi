@@ -9,10 +9,21 @@ export const projectDetailQueryKey = (projectId) => [
   projectId,
 ];
 
+export const projectDetailWithTracesQueryKey = (projectId) => [
+  ...projectDetailQueryKey(projectId),
+  "voice",
+];
+
 export const fetchProjectDetail = (projectId, config) =>
   config !== undefined
     ? axios.get(endpoints.project.projectExperimentDetail(projectId), config)
     : axios.get(endpoints.project.projectExperimentDetail(projectId));
+
+export const fetchProjectDetailWithTraces = (projectId, config = {}) =>
+  fetchProjectDetail(projectId, {
+    ...config,
+    params: { ...config.params, include_has_traces: true },
+  });
 
 export const useGetProjectDetails = (
   projectId,
@@ -24,15 +35,12 @@ export const useGetProjectDetails = (
 ) => {
   return useQuery({
     queryKey: includeHasVoiceCalls
-      ? [...projectDetailQueryKey(projectId), "voice"]
+      ? projectDetailWithTracesQueryKey(projectId)
       : projectDetailQueryKey(projectId),
     queryFn: () =>
-      fetchProjectDetail(
-        projectId,
-        includeHasVoiceCalls
-          ? { params: { include_has_traces: true } }
-          : undefined,
-      ),
+      includeHasVoiceCalls
+        ? fetchProjectDetailWithTraces(projectId)
+        : fetchProjectDetail(projectId),
     select: (d) => d?.data?.result,
     enabled: enabled,
     staleTime: 1 * 60 * 1000, // 1 min stale time

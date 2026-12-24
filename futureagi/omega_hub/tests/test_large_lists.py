@@ -90,8 +90,12 @@ def _pages(client, url, params, size):
         page += 1
 
 
+def _published(entry):
+    return -(entry.first_published_at.timestamp() if entry.first_published_at else 0)
+
+
 def _newest(entry):
-    return -entry.latest_version.approved_at.timestamp()
+    return -entry.latest_version.approved_at.timestamp(), _published(entry)
 
 
 def _installs(entry):
@@ -99,7 +103,7 @@ def _installs(entry):
 
 
 ORDERS = {
-    "new": lambda e: -(e.first_published_at.timestamp() if e.first_published_at else 0),
+    "new": _published,
     "likes": lambda e: (-e.like_count, _newest(e)),
     "installs": lambda e: (-_installs(e), _newest(e)),
     "trending": lambda e: (-_installs(e), _newest(e)),

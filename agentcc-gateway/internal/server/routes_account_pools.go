@@ -599,6 +599,7 @@ func (h *Handlers) selectAccountPoolProvider(ctx context.Context, rc *models.Req
 		Model:      model,
 		ExcludeIDs: excludeIDs,
 		Allowed:    allowed,
+		Peek:       rc != nil && rc.Flags.AdmissionDryRun != nil,
 	}
 	if rc != nil && rc.Request != nil {
 		selReq.SystemPrompt, selReq.Tools, selReq.OpeningMessages = extractAccountPoolPrefixSignals(rc.Request)
@@ -659,6 +660,7 @@ func (h *Handlers) selectAccountPoolProvider(ctx context.Context, rc *models.Req
 		rc.Metadata["account_pool_id"] = sel.Account.ID
 		rc.Metadata["account_pool_scope"] = string(sel.Account.Scope)
 		rc.Metadata["account_pool_workspace_id"] = caller.WorkspaceID
+		rc.Metadata[metaAccountPoolModel] = sel.ModelKey
 		if sel.ReservationID != "" {
 			rc.Metadata[accountPoolReservationKey] = sel.ReservationID
 			reserved = false
@@ -684,6 +686,12 @@ func accountUpstreamModel(provider, model string) string {
 // account affinity operates on real production inference traffic (Truth F3).
 // accountPoolReservationKey holds the request's connected-account quota reservation id.
 const accountPoolReservationKey = "account_pool_reservation_id"
+
+// metaAccountPoolModel holds the asked model's key on the connected account, which a rate limit rests.
+const metaAccountPoolModel = "account_pool_model"
+
+// metaAccountPoolNextServed is set when the next call for the model, which rests on the account after a 429, is served elsewhere.
+const metaAccountPoolNextServed = "account_pool_next_served"
 
 // estimateAccountPoolReservation is the pre-dispatch estimate reserved against a pooled account's
 // caps: counted prompt tokens plus requested output limit (max_completion_tokens, max_tokens, or
@@ -838,7 +846,7 @@ func (h *Handlers) failoverAccountPoolAttempt(ctx context.Context, rc *models.Re
 	// called before it, which says nothing about this one.
 	if own, known := accountPoolOutcomeOwner(rc, failedAcctID); own || !known {
 		if !h.isAccountPoolGatewayError(failedErr) {
-			h.accountPoolMgr.Quota().ObserveResponse(failedAcctID, status, hdrs)
+			h.accountPoolMgr.Quota().ObserveResponse(failedAcctID, accountpool.RestingModel(rc.Metadata[metaAccountPoolModel], failedErr), status, hdrs)
 		}
 		h.accountPoolMgr.RecordFailover(strings.TrimSpace(rc.Metadata["account_pool_workspace_id"]), failedAcctID)
 	}
@@ -1133,6 +1141,22 @@ func accountPoolOutcomeOwner(rc *models.RequestContext, accountID string) (own, 
 	return false, false
 }
 
+// nextCallServed reports whether something else would take rc's request if it
+// came again now, while the account's model rests: it asks the resolver and the
+// rules that the next call meets, on a copy, without a call or a hold.
+func (h *Handlers) nextCallServed(ctx context.Context, rc *models.RequestContext) bool {
+	next := rc.CloneRequest()
+	defer next.Release()
+	next.Flags.AdmissionDryRun = &models.AdmissionDryRun{}
+	for _, key := range []string{accountPoolReservationKey, "account_pool_id", "billing_mode"} {
+		delete(next.Metadata, key)
+	}
+	orgID, orgCfg := h.resolveOrgConfig(next)
+	p, upstream, err := h.resolveProviderOrgFirst(ctx, next, orgID, orgCfg, next.Model)
+	return err == nil && p != nil && h.judge(next, orgCfg, next.Provider, upstream, next.Model, false, p).OK &&
+		h.engine.AdmitProvider(ctx, next, next.Provider) == nil
+}
+
 // markAccountPoolReauth flags pooled account accountID reauth_required after
 // an upstream 401, only when own says the 401 came from that account's own
 // upstream call (accountPoolOutcomeOwner). A 401 that cannot be tied to the
@@ -1230,23 +1254,26 @@ func (h *Handlers) recordAccountPoolStatusOutcome(ctx context.Context, rc *model
 			}
 		}
 		if status > 0 {
-			h.accountPoolMgr.Quota().ObserveResponse(accountID, status, hdrs)
+			h.accountPoolMgr.Quota().ObserveResponse(accountID, accountpool.RestingModel(rc.Metadata[metaAccountPoolModel], err), status, hdrs)
 			if status == http.StatusUnauthorized {
 				h.markAccountPoolReauth(accountID, own)
+			}
+			if status == http.StatusTooManyRequests && h.nextCallServed(ctx, rc) {
+				rc.Metadata[metaAccountPoolNextServed] = "true"
 			}
 		}
 		return
 	}
 
 	if explicitStatus >= 400 {
-		h.accountPoolMgr.Quota().ObserveResponse(accountID, explicitStatus, nil)
+		h.accountPoolMgr.Quota().ObserveResponse(accountID, rc.Metadata[metaAccountPoolModel], explicitStatus, nil)
 		if explicitStatus == http.StatusUnauthorized {
 			h.markAccountPoolReauth(accountID, own)
 		}
 		return
 	}
 
-	h.accountPoolMgr.Quota().ObserveResponse(accountID, http.StatusOK, nil)
+	h.accountPoolMgr.Quota().ObserveResponse(accountID, rc.Metadata[metaAccountPoolModel], http.StatusOK, nil)
 
 	if rc.Response == nil || rc.Response.Usage == nil {
 		return

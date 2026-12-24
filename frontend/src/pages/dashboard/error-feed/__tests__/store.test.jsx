@@ -48,4 +48,30 @@ describe("Error Feed store", () => {
       sort_dir: "desc",
     });
   });
+
+  it("clamps page back to the last existing page without moving forward", () => {
+    act(() => {
+      useErrorFeedStore.setState({ page: 1, pageSize: 10 });
+      useErrorFeedStore.getState().clampPageToTotal(10);
+    });
+    expect(useErrorFeedStore.getState().page).toBe(0);
+
+    act(() => {
+      useErrorFeedStore.setState({ page: 3, pageSize: 25 });
+      useErrorFeedStore.getState().clampPageToTotal(60);
+    });
+    expect(useErrorFeedStore.getState().page).toBe(2);
+
+    act(() => {
+      useErrorFeedStore.setState({ page: 0, pageSize: 10 });
+      useErrorFeedStore.getState().clampPageToTotal(0);
+    });
+    expect(useErrorFeedStore.getState().page).toBe(0);
+
+    act(() => {
+      useErrorFeedStore.setState({ page: 1, pageSize: 10 });
+      useErrorFeedStore.getState().clampPageToTotal(50);
+    });
+    expect(useErrorFeedStore.getState().page).toBe(1);
+  });
 });

@@ -170,7 +170,7 @@ func attemptsBody(primary string, fallbacks ...string) string {
 		}
 		list += strconv.Quote(m)
 	}
-	return `{"model":"` + primary + `","models":[` + list + `],"messages":[{"role":"user","content":"hi"}]}`
+	return `{"model":"` + primary + `","models":[` + list + `],"max_tokens":4096,"messages":[{"role":"user","content":"hi"}]}`
 }
 
 // servedBilled is what the served fallback bills: the upstream's charge plus

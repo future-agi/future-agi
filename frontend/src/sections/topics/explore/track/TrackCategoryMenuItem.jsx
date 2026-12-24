@@ -28,6 +28,11 @@ import {
   useTrackedCategories,
 } from "src/sections/topics/explore/api/trackApi";
 import {
+  VIEWER_CANT_ADD_TOPICS,
+  useCanStartRuns,
+} from "src/sections/projects/runPermission";
+import { ITEM_SX } from "src/sections/topics/explore/track/TrackAsTopicMenuItems";
+import {
   TOPIC_LENSES,
   topicLens,
 } from "src/sections/topics/explore/topicsFromInsights";
@@ -178,6 +183,7 @@ export const TrackCategoryMenuItem = forwardRef(function TrackCategoryMenuItem(
   ref,
 ) {
   const track = useTrackTopic();
+  const canAdd = useCanStartRuns();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const name = lensName || topicLens(lensId)?.name || lensId;
@@ -208,7 +214,12 @@ export const TrackCategoryMenuItem = forwardRef(function TrackCategoryMenuItem(
     tip = `Topics already counts this as “${matched.name}” in ${lensWords(matched.lens)}. Opens that topic.`;
   }
 
+  // Opening a topic is a read; adding one is a workspace write.
+  const blocked = !open && !canAdd;
+  if (blocked) tip = VIEWER_CANT_ADD_TOPICS;
+
   const add = async () => {
+    if (blocked) return;
     onClose?.();
     if (open) {
       navigate(open);
@@ -288,7 +299,7 @@ export const TrackCategoryMenuItem = forwardRef(function TrackCategoryMenuItem(
 
   return (
     <Tooltip title={tip} placement="left" arrow describeChild>
-      <MenuItem ref={ref} {...other} onClick={add}>
+      <MenuItem ref={ref} {...other} disabled={blocked} onClick={add} sx={ITEM_SX}>
         <ListItemIcon>
           <Iconify icon={ICON} width={14} />
         </ListItemIcon>

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import uuid
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -208,6 +209,34 @@ class TestRunBilledEval:
         event = usage_emit.call_args.args[0]
         assert event.org_id == "user-org"
         assert event.properties["source"] == "standalone_v2"
+
+    def test_usage_event_of_a_background_evaluation_can_be_counted_once(
+        self, usage_emit, monkeypatch
+    ):
+        monkeypatch.setattr(
+            evaluations, "_claim_standalone_eval_charge", Mock(return_value=True)
+        )
+
+        def event_id(evaluation_id):
+            evaluations._run_eval(
+                _template(),
+                {},
+                None,
+                SimpleNamespace(id="user-id"),
+                None,
+                organization=SimpleNamespace(id="user-org"),
+                evaluation_id=evaluation_id,
+            )
+            return usage_emit.call_args.args[0].event_id
+
+        stored, other = str(uuid.uuid4()), str(uuid.uuid4())
+        first = event_id(stored)
+
+        # The billing consumer reads only a UUID.
+        assert str(uuid.UUID(first)) == first
+        assert event_id(stored) == first
+        assert event_id(other) != first
+        assert event_id(None) != event_id(None)
 
 
 PER_RUN_FEE = 0.0005

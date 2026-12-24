@@ -23,5 +23,7 @@ describe("formatUsageUnit and fUsage", () => {
     expect(fUsage(1, "events")).toBe("1 event");
     expect(fUsage(1500, "events")).toBe("1.5K events");
     expect(formatUsageUnit("vCPU-hours", 1)).toBe("vCPU-hr");
+    expect(formatUsageUnit("vcpu_hour", 10)).toBe("vCPU-hr");
+    expect(formatUsageUnit("gib_hour", 20)).toBe("GiB-hr");
   });
 });

@@ -457,6 +457,34 @@ describe("Run tab on a hibernated sandbox", () => {
     expect(screen.getByTestId("run-resume-note")).toBeInTheDocument();
   });
 
+  it("names the plan when a resume is refused at the plan's limit", async () => {
+    const api = fakeApi({
+      get: vi.fn(async () => asleep()),
+      list: vi.fn(async () => ({
+        sandboxes: [asleep()],
+        caps: { ...CAPS, maxActiveSandboxes: 5, limitedBy: "plan" },
+      })),
+      exec: vi.fn(() => ({
+        close: vi.fn(),
+        done: Promise.resolve({
+          ok: false,
+          state: "error",
+          status: 409,
+          code: "conflict",
+          reason: "quota_exceeded",
+          message: "The limit is reached.",
+        }),
+      })),
+    });
+    await openRun(api);
+    type("run-command", "ls");
+    fireEvent.click(screen.getByTestId("run-submit"));
+    // None runs in this workspace: the plan counts the others too.
+    expect(await screen.findByTestId("run-error")).toHaveTextContent(
+      "You are at the limit of your plan: 5 running sandboxes, in all workspaces of your organization together. Hibernate or delete one, then run the command again.",
+    );
+  });
+
   it("shows any other refused resume in the sandbox's own words", async () => {
     const message =
       "This server is busy right now, so the sandbox was not started. Try again in a few minutes.";

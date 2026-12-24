@@ -28,6 +28,7 @@ type Admission struct {
 	runReady                       atomic.Bool
 	quoteMicros                    int64
 	quoteReady                     bool
+	quoteLongPrompt                bool
 	managed                        bool
 	provider, model, endpoint      string
 	agentActivation, keyActivation string

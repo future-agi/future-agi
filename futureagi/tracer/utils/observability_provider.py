@@ -1433,7 +1433,7 @@ def _manual_retell_run(
 
 def _poll_other_provider(
     provider, *, start_time: datetime | None, end_time: datetime | None
-) -> StoreOutcome:
+) -> StoreOutcome | None:
     provider_id = provider.id
     vapi = (
         ObservabilityService.resolve_vapi_configuration(provider)
@@ -1461,6 +1461,10 @@ def _poll_other_provider(
     logs = ObservabilityService.get_call_logs(
         provider=provider, start_time=start, end_time=end, vapi_configuration=vapi
     )  # HTTPError propagates to fetch_logs_for_provider
+    # Must run before process_and_store_logs: its own key check can reset the flag.
+    if provider.__dict__.get("_last_key_validation_error"):
+        # The listing was skipped: keep the watermark so the gap is fetched later.
+        return None
     try:
         outcome = process_and_store_logs(
             logs, provider, api_key=vapi.api_key if vapi else None

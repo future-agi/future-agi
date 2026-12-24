@@ -71,9 +71,13 @@ func TestSenderDropsOnlyTheOwnerPastItsShare(t *testing.T) {
 	slow, release := newHeldChannel(t)
 	healthy := &captureChannel{}
 	s := NewSender()
-	m := firing(0, map[string]Channel{"slow": slow}, []string{"slow"})
-	for range maxPendingPerOwner + 5 {
+	m := firing(0, map[string]Channel{"slow": slow}, []string{"slow"}, []string{"slow"})
+	for range maxPendingPerOwner / 2 {
 		s.Evaluate("slow-org", m)
+	}
+	extra := firing(0, map[string]Channel{"slow": slow}, []string{"slow"})
+	for range 5 {
+		s.Evaluate("slow-org", extra)
 	}
 	if got := s.Dropped(); got != 5 {
 		t.Fatalf("dropped = %d, want 5", got)
@@ -93,8 +97,8 @@ func TestSenderSendsADroppedAlertOnceAPlaceIsFree(t *testing.T) {
 	hung, release := newHeldChannel(t)
 	slack, hook := &captureChannel{}, &captureChannel{}
 	s := NewSender()
-	noisy := firing(0, map[string]Channel{"hung": hung}, []string{"hung"})
-	for range maxPendingPerOwner {
+	noisy := firing(0, map[string]Channel{"hung": hung}, []string{"hung"}, []string{"hung"})
+	for range maxPendingPerOwner / 2 {
 		s.Evaluate("org", noisy)
 	}
 	hourly := firing(time.Hour, map[string]Channel{"slack": slack, "hook": hook}, []string{"slack", "hook"})
@@ -205,5 +209,42 @@ func TestSenderSurvivesAChannelThatPanics(t *testing.T) {
 	s.Evaluate("org", firing(0, map[string]Channel{"bad": panicChannel{}}, []string{"bad"}))
 	if n := finish(t, s, 10*time.Second); n != 0 {
 		t.Fatalf("unsent = %d, want 0", n)
+	}
+}
+
+// A rule whose webhook hangs fills only its own share of the owner's places,
+// so another rule of the same organization still sends its alert.
+func TestSenderIsolatesSlowRuleFromOtherRulesOfSameOwner(t *testing.T) {
+	hung, release := newHeldChannel(t)
+	healthy := &captureChannel{}
+	s := NewSender()
+
+	slowRule := NewRule("hung-rule", "m", ">=", 1, time.Minute, 0, []string{"hung"})
+	healthyRule := NewRule("healthy-rule", "m", ">=", 1, time.Minute, time.Hour, []string{"ok"})
+	m := NewManagerWithChannels(
+		[]*Rule{slowRule, healthyRule},
+		map[string]Channel{"hung": hung, "ok": healthy},
+	)
+	m.Record("m", 1)
+
+	// First saturate the hung rule alone on a manager containing only it,
+	// then evaluate both rules together (hung rule first in config order).
+	hungOnly := NewManagerWithChannels([]*Rule{slowRule}, map[string]Channel{"hung": hung})
+	for range maxPendingPerOwner + 5 {
+		s.Evaluate("org", hungOnly)
+	}
+	wantDropped := int64(maxPendingPerOwner + 5 - maxPendingPerRule)
+	if got := s.Dropped(); got != wantDropped || s.running() != maxPendingPerRule {
+		t.Fatalf("dropped = %d with %d running, want %d with %d", got, s.running(), wantDropped, maxPendingPerRule)
+	}
+
+	s.Evaluate("org", m)
+	eventually(t, "the healthy rule of the same org waits for the hung rule", func() bool {
+		return len(healthy.Alerts()) == 1
+	})
+
+	release()
+	if n := finish(t, s, 10*time.Second); n != 0 || len(hung.Alerts()) != maxPendingPerRule {
+		t.Fatalf("unsent = %d, hung sent = %d; want 0 and %d", n, len(hung.Alerts()), maxPendingPerRule)
 	}
 }

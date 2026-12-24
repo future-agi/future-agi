@@ -329,7 +329,7 @@ describe("Deployment Detail — Overview + Settings", () => {
     await waitFor(() =>
       expect(api.updateScaling).toHaveBeenCalledWith(
         dep.id,
-        { min: 2, max: 6, expectedGeneration: 3 },
+        { min: 2, max: 6, expectedGeneration: 3, keepConversations: true },
         { idempotencyKey: expect.stringMatching(/^fa-dep-scaling-/) },
       ),
     );

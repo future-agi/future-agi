@@ -5,7 +5,7 @@ import uuid
 from django.conf import settings
 from django.contrib.postgres.fields import ArrayField
 from django.contrib.postgres.indexes import GinIndex
-from django.contrib.postgres.search import SearchVector
+from django.contrib.postgres.search import SearchVector, SearchVectorField
 from django.db import models
 
 from omega_hub import semver
@@ -57,6 +57,12 @@ class Entry(BaseModel):
     unranked_at = models.DateTimeField(null=True, blank=True)
     like_count = models.PositiveIntegerField(default=0)
     search_text = models.TextField(blank=True, default="")
+    # Kept by the database. To rank a match it reads this instead of taking the text apart again.
+    search_vector = models.GeneratedField(
+        expression=SearchVector("search_text", config="english"),
+        output_field=SearchVectorField(),
+        db_persist=True,
+    )
     vendors = ArrayField(models.CharField(max_length=40), default=list, blank=True)
     tags = ArrayField(models.CharField(max_length=40), default=list, blank=True)
     no_key_needed = models.BooleanField(default=False)
@@ -71,10 +77,7 @@ class Entry(BaseModel):
             )
         ]
         indexes = [
-            GinIndex(
-                SearchVector("search_text", config="english"),
-                name="omega_hub_entry_fts",
-            ),
+            GinIndex(fields=["search_vector"], name="omega_hub_entry_search_idx"),
             models.Index(
                 fields=["status", "first_published_at"],
                 name="omega_hub_entry_status_idx",

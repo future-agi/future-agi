@@ -32,10 +32,14 @@
   </div>
 
   <p class="px" style="font-family:'Inter',sans-serif; font-size:15px; line-height:1.65; color:#c7c7cc; margin:20px 0 16px 0;">
-    Open the monitor in your dashboard to inspect recent traces, adjust thresholds, or silence the alert.
+    {{ alert_hint|default:"Open the monitor in your dashboard to inspect recent traces, adjust thresholds, or silence the alert." }}
   </p>
 
   <div style="margin: 8px 0 0 0;">
-    {% include "billing/_button.html" with url=base_url|add:"/dashboard/alerts" text="Open monitor" variant="primary" %}
+    {% if alert_url %}
+      {% include "billing/_button.html" with url=alert_url text=alert_action variant="primary" %}
+    {% else %}
+      {% include "billing/_button.html" with url=base_url|add:"/dashboard/alerts" text="Open monitor" variant="primary" %}
+    {% endif %}
   </div>
 {% endblock %}

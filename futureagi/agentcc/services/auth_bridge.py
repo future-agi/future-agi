@@ -575,6 +575,22 @@ def provision_key(
     return api_key, raw_key
 
 
+def _metadata_after_edit(stored, edited, *, metadata_edited, addresses_edited):
+    """The metadata to store when only one part of ``edited`` was changed.
+
+    The address list is an entry of the metadata, and either can be edited
+    alone. ``edited`` was made before the gateway was asked. ``stored`` is the
+    row now: it can hold an edit of the other part that was saved meanwhile.
+    """
+    metadata = dict(edited if metadata_edited else stored)
+    addresses = (edited if addresses_edited else stored).get(PLATFORM_ALLOWED_IPS)
+    if addresses:
+        metadata[PLATFORM_ALLOWED_IPS] = addresses
+    else:
+        metadata.pop(PLATFORM_ALLOWED_IPS, None)
+    return metadata
+
+
 def update_key(api_key, **kwargs):
     """
     Update an API key on the Go gateway and update the local record.
@@ -668,16 +684,32 @@ def update_key(api_key, **kwargs):
             setattr(api_key, field, kwargs[field])
             update_fields.append(field)
 
-    if "expires_at" not in kwargs:
-        api_key.save(update_fields=update_fields)
-        return api_key
-
     from agentcc.services import deployment_grants
 
+    new_expiry = "expires_at" in kwargs
     with transaction.atomic():
-        deployment_grants.lock_grant_of(api_key)
+        if new_expiry:
+            deployment_grants.lock_grant_of(api_key)
+        row = (
+            AgentccAPIKey.no_workspace_objects.select_for_update()
+            .filter(pk=api_key.pk, deleted=False)
+            .values("status", "metadata")
+            .first()
+        )
+        # A key that was replaced while the gateway was asked has handed its
+        # settings on without this change, so the change is not made.
+        if row and row["status"] == AgentccAPIKey.REVOKED:
+            raise ValueError("Cannot update a revoked key")
+        if row and "metadata" in kwargs:
+            api_key.metadata = _metadata_after_edit(
+                row["metadata"] or {},
+                kwargs["metadata"],
+                metadata_edited=metadata_passed,
+                addresses_edited="allowed_ips" in kwargs,
+            )
         api_key.save(update_fields=update_fields)
-        deployment_grants.key_expiry_changed(api_key)
+        if new_expiry:
+            deployment_grants.key_expiry_changed(api_key)
     return api_key
 
 
@@ -1414,9 +1446,9 @@ def sync_keys(org=None):
                                 if gk.get("status") != "revoked"
                                 else AgentccAPIKey.REVOKED
                             ),
-                            "allowed_models": gk.get("models") or [],
-                            "allowed_providers": gk.get("providers") or [],
-                            "metadata": gk.get("metadata") or {},
+                            "allowed_models": gk.get("allowed_models") or [],
+                            "allowed_providers": gk.get("allowed_providers") or [],
+                            "metadata": _adopted_key_metadata(gk),
                             "metadata_enforcement": gk.get("metadata_enforcement")
                             or "off",
                             # The row records the key's expiry as the gateway holds it.
@@ -1433,6 +1465,17 @@ def sync_keys(org=None):
                 continue
 
     return org_key_count + _restore_missing_keys(client, org, gateway_key_ids)
+
+
+def _adopted_key_metadata(gateway_key):
+    """The metadata to store for a key only the gateway holds, with the IP
+    addresses it is limited to: the row is what the gateway is sent later."""
+    metadata = dict(gateway_key.get("metadata") or {})
+    metadata.pop(PLATFORM_ALLOWED_IPS, None)
+    allowed_ips = gateway_key.get("allowed_ips")
+    if allowed_ips:
+        metadata[PLATFORM_ALLOWED_IPS] = list(allowed_ips)
+    return metadata
 
 
 def _gateway_expires_at(gateway_key):

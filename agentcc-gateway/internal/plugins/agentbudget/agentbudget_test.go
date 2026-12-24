@@ -344,7 +344,7 @@ func TestLimitErrorCarriesScopeAndReset(t *testing.T) {
 	for _, err := range []*models.APIError{
 		ErrBudgetExhausted("L1", 10_000, 2_000),
 		ErrBudgetExhausted("L1", -1, 0),
-		ErrCallCapExceeded("L1", 10_000, 2_000),
+		ErrCallCapExceeded("L1", 10_000, 2_000, true),
 		ErrCallCapUnenforceable("L1", "m"),
 		ErrRunStopped("L1", "tool_call_blocked:shell"),
 	} {

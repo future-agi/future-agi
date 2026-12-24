@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 
@@ -22,9 +23,10 @@ type StreamGuardrailChecker struct {
 	request           *models.ChatCompletionRequest
 	metadata          map[string]string
 	callerKeys        []string
-	checkInterval     int    // chars between checks (0 = only check at end)
-	failureAction     string // "stop" or "disclaimer"
-	accumulated       strings.Builder
+	checkInterval     int                      // chars between checks (0 = only check at end)
+	failureAction     string                   // "stop" or "disclaimer"
+	texts             map[int]*strings.Builder // each choice's text so far, by its index
+	textLen           int                      // the length of all texts
 	lastCheckLen      int
 	pendingDisclaimer string
 	// arguments is what the checks read in the request's tool calls'
@@ -61,6 +63,7 @@ func NewStreamChecker(
 		metadata:      credentials.WithoutCredentials(metadata), // as the plugin's checks get it
 		checkInterval: interval,
 		failureAction: action,
+		texts:         make(map[int]*strings.Builder),
 		arguments:     newArgumentsCacheFor(request),
 	}
 }
@@ -94,6 +97,7 @@ func (r *StreamCheckResult) StoreBlock(rc *models.RequestContext) {
 	if r == nil || !r.Blocked || rc == nil {
 		return
 	}
+	sanitizePostDiagnostics(rc, r.pipeline)
 	rc.Flags.GuardrailTriggered = true
 	rc.Flags.GuardrailRefused = true
 	rc.Flags.StreamGuardrailBlocked = true
@@ -114,13 +118,13 @@ func (r *StreamCheckResult) StoreBlock(rc *models.RequestContext) {
 	}
 	if len(rc.GuardrailResults) == before {
 		rc.GuardrailResults = append(rc.GuardrailResults, models.GuardrailResult{
-			Name: name, Action: "block", Message: r.Message, Outcome: "blocked",
+			Name: name, Action: "block", Message: sanitizeDiagnosticMessage(rc, r.Message), Outcome: "blocked",
 		})
 	}
 	// As the non-streaming post stage does, so the audit event and the log
 	// name the check that blocked rather than an earlier logged one.
-	rc.Metadata["guardrail_name"] = name
-	rc.Metadata["guardrail_action"] = "blocked"
+	rc.SetMetadata("guardrail_name", name)
+	rc.SetMetadata("guardrail_action", "blocked")
 }
 
 // ProcessChunk accumulates text from a stream chunk and runs guardrails
@@ -129,14 +133,20 @@ func (r *StreamCheckResult) StoreBlock(rc *models.RequestContext) {
 func (sc *StreamGuardrailChecker) ProcessChunk(ctx context.Context, chunk models.StreamChunk) *StreamCheckResult {
 	// Extract delta content.
 	for _, choice := range chunk.Choices {
-		if choice.Delta.Content != nil {
-			sc.accumulated.WriteString(*choice.Delta.Content)
+		if choice.Delta.Content == nil || *choice.Delta.Content == "" {
+			continue
 		}
+		text := sc.texts[choice.Index]
+		if text == nil {
+			text = &strings.Builder{}
+			sc.texts[choice.Index] = text
+		}
+		text.WriteString(*choice.Delta.Content)
+		sc.textLen += len(*choice.Delta.Content)
 	}
 
 	// Check if we've accumulated enough new content to run guardrails.
-	currentLen := sc.accumulated.Len()
-	if currentLen-sc.lastCheckLen < sc.checkInterval {
+	if sc.textLen-sc.lastCheckLen < sc.checkInterval {
 		return &StreamCheckResult{} // not enough new content yet
 	}
 
@@ -148,11 +158,11 @@ func (sc *StreamGuardrailChecker) ProcessChunk(ctx context.Context, chunk models
 // already triggered a disclaimer and no new text arrived after it, Finish
 // still returns that disclaimer so it is not lost at stream end.
 func (sc *StreamGuardrailChecker) Finish(ctx context.Context) *StreamCheckResult {
-	if sc.accumulated.Len() == 0 {
+	if sc.textLen == 0 {
 		return &StreamCheckResult{}
 	}
 	// Only run if we haven't just checked at this length.
-	if sc.accumulated.Len() == sc.lastCheckLen {
+	if sc.textLen == sc.lastCheckLen {
 		if sc.pendingDisclaimer != "" {
 			disclaimer := sc.pendingDisclaimer
 			sc.pendingDisclaimer = ""
@@ -177,6 +187,12 @@ func (sc *StreamGuardrailChecker) Finish(ctx context.Context) *StreamCheckResult
 	return res
 }
 
+// Stops reports whether the checker's failure action is "stop" and not
+// "disclaimer".
+func (sc *StreamGuardrailChecker) Stops() bool {
+	return sc != nil && sc.failureAction != "disclaimer"
+}
+
 // Blocks reports whether the checker can stop the stream: its failure
 // action is "stop" (not "disclaimer"), and a rule it runs blocks under its
 // rule policy (the organization's with the key's on top, RulePolicy) and
@@ -184,43 +200,39 @@ func (sc *StreamGuardrailChecker) Finish(ctx context.Context) *StreamCheckResult
 // checker blocks until the checker has passed the whole answer, so no text
 // of a blocked answer reaches the client.
 func (sc *StreamGuardrailChecker) Blocks() bool {
-	if sc == nil || sc.failureAction == "disclaimer" {
+	if !sc.Stops() {
 		return false
 	}
 	return len(sc.engine.BlockingPost(sc.rulePolicy, sc.requestPolicy)) > 0
 }
 
-// AccumulatedText returns the full accumulated response text.
-func (sc *StreamGuardrailChecker) AccumulatedText() string {
-	return sc.accumulated.String()
+// answer is the text read so far, each choice's on its own, in the order of
+// their indexes.
+func (sc *StreamGuardrailChecker) answer() *models.ChatCompletionResponse {
+	resp := &models.ChatCompletionResponse{}
+	for _, index := range slices.Sorted(maps.Keys(sc.texts)) {
+		content, _ := json.Marshal(sc.texts[index].String())
+		resp.Choices = append(resp.Choices, models.Choice{
+			Index:   index,
+			Message: models.Message{Role: "assistant", Content: content},
+		})
+	}
+	return resp
 }
 
 func (sc *StreamGuardrailChecker) runCheck(ctx context.Context) *StreamCheckResult {
-	sc.lastCheckLen = sc.accumulated.Len()
+	sc.lastCheckLen = sc.textLen
 
 	if sc.engine == nil || sc.engine.PostCount() == 0 {
 		return &StreamCheckResult{}
 	}
 
-	// Build a synthetic response for the guardrails.
-	text := sc.accumulated.String()
-	contentJSON, _ := json.Marshal(text)
-
 	input := &CheckInput{
-		Request: sc.request,
-		Response: &models.ChatCompletionResponse{
-			Choices: []models.Choice{
-				{
-					Message: models.Message{
-						Role:    "assistant",
-						Content: contentJSON,
-					},
-				},
-			},
-		},
-		Metadata: sc.metadata,
+		Request:            sc.request,
+		Response:           sc.answer(),
+		Metadata:           sc.metadata,
+		CallerMetadataKeys: sc.callerKeys,
 	}
-	input.CallerMetadataKeys = sc.callerKeys
 
 	result := sc.engine.RunPost(withCache(ctx, sc.arguments), input, sc.rulePolicy, sc.requestPolicy)
 	if !result.Blocked {
@@ -235,7 +247,7 @@ func (sc *StreamGuardrailChecker) runCheck(ctx context.Context) *StreamCheckResu
 	slog.Info("streaming guardrail triggered",
 		"action", sc.failureAction,
 		"message", msg,
-		"accumulated_chars", sc.accumulated.Len(),
+		"accumulated_chars", sc.textLen,
 	)
 
 	if sc.failureAction == "disclaimer" {

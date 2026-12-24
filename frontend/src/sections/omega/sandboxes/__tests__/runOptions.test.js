@@ -125,6 +125,10 @@ describe("Run options (unit)", () => {
     };
     expect(folderMissing("src/app", listing)).toBe(false);
     expect(folderMissing("src/nope", listing)).toBe(true);
+    // A list that was cut proves nothing.
+    expect(folderMissing("src/nope", { ...listing, truncated: true })).toBe(
+      false,
+    );
     // Not marked a directory may be a symlink (EE lists with lstat): EE decides.
     expect(folderMissing("src/link", listing)).toBe(false);
     expect(folderMissing("src/app", null)).toBe(false);
@@ -229,10 +233,10 @@ describe("Future AGI's words for EE's reasons (unit)", () => {
     ).toBe(
       "None of the sizes this workspace offers can run on this deployment.",
     );
-    expect(capReason(4)).toBe(
+    expect(capReason({ max: 4, by: "server" })).toBe(
       "This workspace is at its limit of 4 running sandboxes. Hibernate or delete one to start another; hibernated and paused sandboxes don't count.",
     );
-    expect(capReason(1)).toBe(
+    expect(capReason({ max: 1, by: "workspace" })).toBe(
       "This workspace is at its limit of 1 running sandbox. Hibernate or delete one to start another; hibernated and paused sandboxes don't count.",
     );
   });

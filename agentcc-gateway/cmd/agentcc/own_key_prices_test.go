@@ -286,6 +286,7 @@ func TestPrepaidKeyHoldsTheTablePriceOnTheOrgsOwnProvider(t *testing.T) {
 			d.orgLedger.SetMicros("org", 5_000_000)
 			held := func(mode, keyType string) (key, credits int64) {
 				rc := ownKeyCall(tt.model)
+				rc.RequestID += mode + keyType // each call has its own id
 				rc.Metadata["billing_mode"], rc.Metadata["key_type"] = mode, keyType
 				rc.Metadata["auth_key_id"] = d.keyStore.List()[0].ID
 				_ = d.creditsPlugin.ProcessRequest(ctx, rc)

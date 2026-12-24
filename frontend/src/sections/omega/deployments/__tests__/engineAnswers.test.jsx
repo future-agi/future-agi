@@ -950,6 +950,31 @@ describe("Status words", () => {
     },
   );
 
+  it.each([
+    ["after it ended", "02:30:00", "Did not wake, last deploy failed"],
+    ["while it ran", "01:59:00", "Live · 0/1 ready, last deploy failed"],
+  ])(
+    "tells a wake that failed from a change that failed: a replica down %s",
+    (_, time, label) => {
+      const asleep = withReplicas({ min: 0, max: 2 }, "failed");
+      const deployment = {
+        ...asleep,
+        status: "failed",
+        replicas: asleep.replicas.map((replica) => ({
+          ...replica,
+          since: `2026-12-24T${time}.000Z`,
+        })),
+        operation: {
+          ...live.operation,
+          status: "failed",
+          endedAt: "2026-12-24T02:00:00.000Z",
+        },
+      };
+      expect(deriveDeploymentStatus(deployment).label).toBe(label);
+      expect(listStatusOf(deployment).label).toBe(label);
+    },
+  );
+
   it("does not hide a failed update behind an unhealthy or missing replica", () => {
     const failed = { ...live, status: "failed" };
     const unhealthy = { health: { status: "unavailable" } };

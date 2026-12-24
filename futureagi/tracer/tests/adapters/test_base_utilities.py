@@ -272,6 +272,23 @@ class TestFlattenToolCalls:
         assert attrs["pfx.tool_calls.0.tool_call.function.name"] == "search"
         assert attrs["pfx.tool_calls.1.tool_call.function.name"] == "calc"
 
+    def test_non_dict_function_skipped(self):
+        attrs = {}
+        msg = {
+            "tool_calls": [
+                {"id": "c1", "function": "lookup"},
+                {"id": "c2", "function": ["x"]},
+                {"id": "c3", "function": {"name": "fn"}},
+            ]
+        }
+        _flatten_tool_calls(msg, "pfx", attrs)
+        assert attrs["pfx.tool_calls.0.tool_call.id"] == "c1"
+        assert "pfx.tool_calls.0.tool_call.function.name" not in attrs
+        assert attrs["pfx.tool_calls.1.tool_call.id"] == "c2"
+        assert "pfx.tool_calls.1.tool_call.function.name" not in attrs
+        assert attrs["pfx.tool_calls.2.tool_call.id"] == "c3"
+        assert attrs["pfx.tool_calls.2.tool_call.function.name"] == "fn"
+
     def test_no_tool_calls(self):
         attrs = {}
         _flatten_tool_calls({"role": "user", "content": "hi"}, "pfx", attrs)

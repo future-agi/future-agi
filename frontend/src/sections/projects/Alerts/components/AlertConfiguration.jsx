@@ -34,6 +34,7 @@ import { getDefaultAlertConfigValues } from "./validation";
 import { useAlertSheetView } from "../store/useAlertSheetView";
 import { useAlertStore } from "../store/useAlertStore";
 import {
+  keepPreviousGraphDataForMonitor,
   keepPreviousMonitorGraphData,
   MONITOR_GRAPH_ERROR_MESSAGE,
   monitorGraphDisplayState,
@@ -101,7 +102,7 @@ export default function AlertConfiguration({
     enabled: Boolean(
       openSheetView && !isFormDirty && !isAnomalyPreviewUnsupported,
     ),
-    placeholderData: keepPreviousMonitorGraphData,
+    placeholderData: keepPreviousGraphDataForMonitor(openSheetView),
     retry: false,
   });
 

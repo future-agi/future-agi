@@ -1,12 +1,12 @@
 import { useReviewPublishers, useReviewReports } from "../api/queries";
 
-// The verification requests nobody has answered, as the Publishers page asks
-// for them when it opens.
+// The verification requests nobody has answered.
 const REQUESTED = { verification: "requested" };
 
-// How many reports and verification requests wait for a maintainer. Each is
-// the same request its own page makes, so a page and its tab's number share
-// one answer. Undefined until it has arrived.
+// How many reports and verification requests wait for a maintainer. The
+// reports are the request the Reports page makes, so both share one answer; the
+// Publishers page asks for its rows in parts and cannot. Undefined until it has
+// arrived.
 export function useOpenWork(enabled) {
   const reports = useReviewReports("open", enabled);
   const requests = useReviewPublishers(REQUESTED, enabled);

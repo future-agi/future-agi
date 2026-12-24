@@ -77,7 +77,18 @@ _DRF_CODES = (
 
 
 def hub_exception_handler(exc, context):
-    """Exception handler for every Hub view (set per view, not in settings)."""
+    """Exception handler for every Hub view (set per view, not in settings).
+
+    A browser keeps a 410 or a 301 without a word about caching for good. It would then show an
+    entry as removed, or lead to where it once was, long after a maintainer restored or moved it.
+    """
+    response = _answer(exc, context)
+    if response is not None:
+        response.setdefault("Cache-Control", "no-store")
+    return response
+
+
+def _answer(exc, context) -> Response | None:
     from django.http import Http404
 
     if isinstance(exc, HubMoved):

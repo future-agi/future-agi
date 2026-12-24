@@ -298,6 +298,7 @@ func DeriveHotKeys(
 	hk.GenAISystem = attrsString["gen_ai.system"]
 	if v, ok := attrsString["gen_ai.operation.name"]; ok {
 		hk.GenAIOperation = v
+		hk.OperationName = v
 	}
 	if v, ok := firstNumber(attrsString, attrsNumber, inputTokenKeys); ok {
 		hk.PromptTokens = int32(v)

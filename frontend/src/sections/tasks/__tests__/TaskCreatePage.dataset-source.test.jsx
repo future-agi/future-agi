@@ -177,8 +177,9 @@ describe("TaskCreatePage dataset source prefill", () => {
       run_immediately: true,
     });
     expect(payload).not.toHaveProperty("project");
+    // Opened from the dataset (returnTo set): Create goes back there.
     expect(harness.navigate).toHaveBeenCalledWith(
-      `/dashboard/tasks/${TASK_UUID}`,
+      `/dashboard/develop/${DATASET_UUID}`,
     );
   });
 

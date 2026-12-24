@@ -304,6 +304,9 @@ const CreateEditWebhookDialog = ({
           <Box>
             <Typography typography="s1" fontWeight={500} sx={{ mb: 0.5 }}>
               Events
+              <Box component="span" aria-hidden color="error.main">
+                {"\u2009*"}
+              </Box>
             </Typography>
             <Stack>
               {offered.map((event) => (

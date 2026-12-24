@@ -313,7 +313,7 @@ func (p retryPlan) delayFor(n int, lastErr error) time.Duration {
 // shouldRetry evaluates whether err is retryable under p's overrides (if
 // on_status_codes or on_timeout was set in x-agentcc-config) else r's policy.
 func (p retryPlan) shouldRetry(err error) bool {
-	if err == nil || IsHopSkipped(err) || models.IsProviderBusy(err) {
+	if err == nil || DispatchRejection(err) != nil || IsHopSkipped(err) || models.IsProviderBusy(err) || models.IsGatewayRateLimit(err) || IsGatewayToolRefusal(err) {
 		return false
 	}
 	if p.overrides.StatusCodesSet || p.overrides.OnTimeout != nil {

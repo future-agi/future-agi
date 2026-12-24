@@ -257,6 +257,139 @@ function evalAggregate(funcName, spans, fieldPath, filterExpr, ctx) {
   }
 }
 
+function tokenizeArithmetic(input) {
+  const tokens = [];
+  let i = 0;
+  while (i < input.length) {
+    const ch = input[i];
+    if (/\s/.test(ch)) {
+      i += 1;
+      continue;
+    }
+    if ("+-*/()".includes(ch)) {
+      tokens.push({ type: "op", value: ch });
+      i += 1;
+      continue;
+    }
+    if ((ch >= "0" && ch <= "9") || ch === ".") {
+      const start = i;
+      let seenDot = false;
+      while (i < input.length) {
+        const c = input[i];
+        if (c >= "0" && c <= "9") {
+          i += 1;
+        } else if (c === "." && !seenDot) {
+          seenDot = true;
+          i += 1;
+        } else {
+          break;
+        }
+      }
+      const raw = input.slice(start, i);
+      if (raw === "." || input[i] === ".") return null;
+      const num = Number(raw);
+      if (!Number.isFinite(num)) return null;
+      tokens.push({ type: "num", value: num });
+      continue;
+    }
+    return null;
+  }
+  return tokens;
+}
+
+function evaluateArithmetic(input) {
+  const tokens = tokenizeArithmetic(input);
+  if (!tokens || tokens.length === 0) return undefined;
+
+  let pos = 0;
+
+  function peek() {
+    return tokens[pos];
+  }
+
+  function consume() {
+    const token = tokens[pos];
+    pos += 1;
+    return token;
+  }
+
+  function parseExpression() {
+    let left = parseTerm();
+    if (left === undefined) return undefined;
+    while (
+      peek()?.type === "op" &&
+      (peek().value === "+" || peek().value === "-")
+    ) {
+      const op = consume().value;
+      const right = parseTerm();
+      if (right === undefined) return undefined;
+      left = op === "+" ? left + right : left - right;
+    }
+    return left;
+  }
+
+  function parseTerm() {
+    let left = parseUnary();
+    if (left === undefined) return undefined;
+    while (
+      peek()?.type === "op" &&
+      (peek().value === "*" || peek().value === "/")
+    ) {
+      const op = consume().value;
+      const right = parseUnary();
+      if (right === undefined) return undefined;
+      if (op === "/") {
+        if (right === 0) return undefined;
+        left = left / right;
+      } else {
+        left = left * right;
+      }
+    }
+    return left;
+  }
+
+  function parseUnary() {
+    if (
+      peek()?.type === "op" &&
+      (peek().value === "+" || peek().value === "-")
+    ) {
+      const op = consume().value;
+      const val = parseUnary();
+      if (val === undefined) return undefined;
+      return op === "-" ? -val : val;
+    }
+    return parsePrimary();
+  }
+
+  function parsePrimary() {
+    const token = peek();
+    if (!token) return undefined;
+    if (token.type === "num") {
+      consume();
+      return token.value;
+    }
+    if (token.type === "op" && token.value === "(") {
+      consume();
+      const val = parseExpression();
+      if (val === undefined) return undefined;
+      if (peek()?.type !== "op" || peek().value !== ")") return undefined;
+      consume();
+      return val;
+    }
+    return undefined;
+  }
+
+  const result = parseExpression();
+  if (
+    result === undefined ||
+    pos !== tokens.length ||
+    !Number.isFinite(result)
+  ) {
+    return undefined;
+  }
+  return result;
+}
+
 function evaluateCompute(expr, ctx) {
   if (!expr) return undefined;
   const read = readerFor(ctx);
@@ -282,30 +415,12 @@ function evaluateCompute(expr, ctx) {
     return val != null ? String(val) : match;
   });
 
-  // Evaluate simple arithmetic (only +, -, *, /)
-  try {
-    if (/^[\d\s+\-*/.()]+$/.test(resolved)) {
-      // Safe arithmetic eval without Function constructor
-      // Split into tokens and compute left-to-right
-      const num = resolved
-        .replace(/\s/g, "")
-        .split(/([+\-*/])/)
-        .filter(Boolean)
-        .reduce((acc, token, i, arr) => {
-          if (i === 0) return parseFloat(token);
-          const op = arr[i - 1];
-          const val = parseFloat(token);
-          if (isNaN(val)) return acc;
-          if (op === "+") return acc + val;
-          if (op === "-") return acc - val;
-          if (op === "*") return acc * val;
-          if (op === "/") return val !== 0 ? acc / val : acc;
-          return acc;
-        }, 0);
-      if (!isNaN(num)) return Math.round(num * 100) / 100; // round to 2 decimals
-    }
-  } catch {
-    /* ignore */
+  // Evaluate arithmetic with standard operator precedence and parentheses
+  if (/^[\d\s+\-*/.()]+$/.test(resolved)) {
+    const num = evaluateArithmetic(resolved);
+    if (num === undefined) return undefined;
+    const rounded = Math.round(num * 100) / 100;
+    return rounded === 0 ? 0 : rounded;
   }
 
   // If not arithmetic, return as string

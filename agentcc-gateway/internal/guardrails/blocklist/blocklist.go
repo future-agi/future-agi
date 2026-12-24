@@ -167,6 +167,14 @@ func (g *BlocklistGuardrail) MutatesInput() bool { return g.remediation != Remed
 // Check scans messages for blocklisted words/phrases and custom regexes,
 // optionally remediating matched spans on input.
 func (g *BlocklistGuardrail) Check(ctx context.Context, input *guardrails.CheckInput) *guardrails.CheckResult {
+	if err := ctx.Err(); err != nil {
+		return &guardrails.CheckResult{
+			Pass:    false,
+			Score:   1.0,
+			Message: fmt.Sprintf("blocklist check interrupted: %v", err),
+			Err:     err,
+		}
+	}
 	if input == nil || len(g.patterns) == 0 {
 		return &guardrails.CheckResult{Pass: true}
 	}
@@ -175,10 +183,26 @@ func (g *BlocklistGuardrail) Check(ctx context.Context, input *guardrails.CheckI
 	// Post-stage checks inspect both sides without changing an already sent request.
 	if rem != RemediationBlock && input.Request != nil && input.Response == nil {
 		matched, spans := g.remediateRequestMessages(ctx, input.Request.Messages, rem)
+		if err := ctx.Err(); err != nil {
+			return &guardrails.CheckResult{
+				Pass:    false,
+				Score:   1.0,
+				Message: fmt.Sprintf("blocklist check interrupted: %v", err),
+				Err:     err,
+			}
+		}
 		return buildRedactedResult(matched, spans, g.maxMatches)
 	}
 
 	text := extractAllText(ctx, input)
+	if err := ctx.Err(); err != nil {
+		return &guardrails.CheckResult{
+			Pass:    false,
+			Score:   1.0,
+			Message: fmt.Sprintf("blocklist check interrupted: %v", err),
+			Err:     err,
+		}
+	}
 	if text == "" {
 		return &guardrails.CheckResult{Pass: true}
 	}
@@ -188,7 +212,12 @@ func (g *BlocklistGuardrail) Check(ctx context.Context, input *guardrails.CheckI
 	for _, p := range g.patterns {
 		select {
 		case <-ctx.Done():
-			return buildResult(matched, spans, g.maxMatches)
+			return &guardrails.CheckResult{
+				Pass:    false,
+				Score:   1.0,
+				Message: fmt.Sprintf("blocklist check interrupted: %v", ctx.Err()),
+				Err:     ctx.Err(),
+			}
 		default:
 		}
 		indices := p.regex.FindAllStringIndex(text, -1)

@@ -47,7 +47,7 @@ import { useAlertSheetView } from "../../store/useAlertSheetView";
 import { AlertTableSkeleton } from "../AlertSkeletons";
 import { isAlertMuted } from "../../common";
 import {
-  keepPreviousMonitorGraphData,
+  keepPreviousGraphDataForMonitor,
   MONITOR_GRAPH_ERROR_MESSAGE,
   monitorGraphDisplayState,
   monitorGraphRequestConfig,
@@ -128,19 +128,24 @@ export default function AlertsSheetView() {
       query.state.status === "error" ? false : 10 * 1000,
     enabled: !!openSheetView,
     select: (data) => data?.data,
-    placeholderData: keepPreviousMonitorGraphData,
+    placeholderData: keepPreviousGraphDataForMonitor(openSheetView),
     retry: false,
   });
 
   useEffect(() => {
     if (latestGraphData !== undefined) {
-      retainedGraphDataRef.current = latestGraphData;
+      retainedGraphDataRef.current = {
+        alertId: openSheetView,
+        data: latestGraphData,
+      };
     }
-  }, [latestGraphData]);
+  }, [latestGraphData, openSheetView]);
 
+  const retained = retainedGraphDataRef.current;
   const graphState = monitorGraphDisplayState({
     latestData: latestGraphData,
-    retainedData: retainedGraphDataRef.current,
+    retainedData:
+      retained?.alertId === openSheetView ? retained.data : undefined,
     isError: isGraphError,
   });
   const data = graphState.data;

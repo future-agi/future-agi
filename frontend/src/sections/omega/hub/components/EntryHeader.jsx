@@ -10,6 +10,7 @@ import ListSubheader from "@mui/material/ListSubheader";
 import Menu from "@mui/material/Menu";
 import MenuItem from "@mui/material/MenuItem";
 import Typography from "@mui/material/Typography";
+import { useSearchParams } from "react-router-dom";
 
 import { RouterLink } from "src/routes/components";
 
@@ -220,17 +221,31 @@ function MoreMenu({
   const [anchor, setAnchor] = useState(null);
   const buttonId = useId();
   const menuId = useId();
+  const [, setSearch] = useSearchParams();
+  // The page stays on the version that was taken back, which says so and gives
+  // the reason. The latest one left would offer the same step again.
+  const onYanked = (taken) =>
+    setSearch(
+      (search) => {
+        const next = new URLSearchParams(search);
+        next.set("version", taken);
+        return next;
+      },
+      { replace: true },
+    );
   const moderation = useModeration({
     entry,
     version,
     versionStatus,
     yankedReason,
+    onYanked,
   });
   // A maintainer yanks from their own group, so the item is not there twice.
   const owner = useOwnerActions({
     entry,
     version,
     canYank: Boolean(version) && versionStatus !== "yanked" && !isMaintainer,
+    onYanked,
   });
   const close = () => setAnchor(null);
   const group = (key, label, actions) => [

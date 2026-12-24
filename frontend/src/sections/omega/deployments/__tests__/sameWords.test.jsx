@@ -273,6 +273,52 @@ describe("What the names in the list cost", () => {
     expect(get).toHaveBeenCalledTimes(1);
   });
 
+  it("does so also when the list never saw the last one end", async () => {
+    const server = { row: PAUSE.row, detail: PAUSE.detail };
+    const get = vi.fn(async () => server.detail);
+    openList([], { list: vi.fn(async () => [server.row]), get });
+    await passUntil("Pausing");
+    server.row = START.row;
+    get.mockRejectedValueOnce(Object.assign(new Error("off"), { status: 503 }));
+    server.detail = START.detail;
+    await passUntil("Updating");
+    await passUntil("Starting again");
+  });
+
+  it.each([
+    ["with another sentence", "Revision 1 could not be paused."],
+    ["with the same sentence", "Revision 1 could not be started."],
+  ])("tells two changes apart that failed, %s", async (_, message) => {
+    const failed = (action, row) => {
+      const after = { ...row, status: "failed", latestOutcome: "failed" };
+      return {
+        row: { ...RESTART.row, ...after },
+        detail: {
+          ...RESTART.detail,
+          ...after,
+          operation: { action, ...after },
+        },
+      };
+    };
+    let server = failed("restart", {
+      message: "Revision 1 could not be started.",
+      updatedAt: "2026-12-24T02:00:00.000Z",
+    });
+    const get = vi.fn(async () => server.detail);
+    openList([], { list: vi.fn(async () => [server.row]), get });
+    await passUntil("Live, last restart failed");
+    server = failed("suspend", {
+      message,
+      updatedAt: "2026-12-24T02:01:00.000Z",
+    });
+    // The first read of it gets no answer: not the old name meanwhile.
+    get.mockRejectedValueOnce(Object.assign(new Error("off"), { status: 503 }));
+    await passUntil("Live, last change failed");
+    await passUntil("Live, last pause failed");
+    await pass(30_000);
+    expect(get).toHaveBeenCalledTimes(3);
+  });
+
   it("reads a few rows at a time, at the pace of the list", async () => {
     const rows = many(10);
     const get = vi.fn(async (id) => ({ ...RESTART.detail, id }));
@@ -301,6 +347,46 @@ describe("What the names in the list cost", () => {
     await pass(60_000);
     expect(chips()[0]).toBe("Live · Update deploying");
     expect(get).toHaveBeenCalledTimes(3 * 3 + 2);
+  });
+
+  it("shows the good answers beside one that does not come", async () => {
+    const rows = many(5);
+    const get = vi.fn((id) =>
+      id === rows[0].id
+        ? new Promise(() => {})
+        : Promise.resolve({ ...RESTART.detail, id }),
+    );
+    openList(rows, { get });
+    await pass(300);
+    expect(chips().slice(1, 3)).toEqual([
+      "Live · Restarting",
+      "Live · Restarting",
+    ]);
+    await pass(10_000);
+    expect(chips()).toEqual([
+      "Live · Update deploying",
+      ...rows.slice(1).map(() => "Live · Restarting"),
+    ]);
+    await pass(60_000);
+    expect(get).toHaveBeenCalledTimes(3 + 4);
+  });
+
+  it("keeps the good answers beside one that is refused", async () => {
+    const rows = many(3);
+    const get = vi.fn(async (id) => ({ ...RESTART.detail, id }));
+    get.mockRejectedValueOnce(
+      Object.assign(new Error("later"), { code: "session_exchange_throttled" }),
+    );
+    openList(rows, { get });
+    await pass(300);
+    expect(chips()).toEqual([
+      "Live · Update deploying",
+      "Live · Restarting",
+      "Live · Restarting",
+    ]);
+    await pass(10_000);
+    expect(chips()[0]).toBe("Live · Restarting");
+    expect(get).toHaveBeenCalledTimes(4);
   });
 
   it("waits longer once the person has used up the sign-ins", async () => {

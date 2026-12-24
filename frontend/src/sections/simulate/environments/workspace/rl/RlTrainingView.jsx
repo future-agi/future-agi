@@ -41,7 +41,7 @@ import {
   compareIds,
   lockSpan,
 } from "./rl.constants";
-import { runsPollMs } from "./rlPolling";
+import { listAccessPollMs, runsPollMs } from "./rlPolling";
 
 // The runs skeleton's height (header, ten rows, pager), so an error in its place keeps the foot still.
 const SKELETON_HEIGHT = 33 + 10 * ROW_HEIGHT.default + 44;
@@ -64,7 +64,10 @@ export default function RlTrainingView({ env, actionsSlot = null }) {
   const comparing = runId ? null : compareIds(params.get(RL_COMPARE_PARAM));
   const inPlace = Boolean(runId || comparing);
 
-  const access = useRlAccess(isReady ? null : env.id);
+  const access = useRlAccess(isReady ? null : env.id, {
+    refetchInterval: ({ state }) => listAccessPollMs(state.data, { inPlace }),
+  });
+  const runsCanStart = isReady || Boolean(access.data?.locked);
   const listeningFor =
     !isReady && Boolean(access.data?.locked && access.data.trainerKey);
   // Another lock's list (after Unlock and Lock, here or by a teammate) starts on page 1 with
@@ -79,9 +82,10 @@ export default function RlTrainingView({ env, actionsSlot = null }) {
   const runs = useTrainingRuns(env.id, {
     page,
     pageSize,
+    enabled: !inPlace,
     keepPage: true,
     refetchInterval: ({ state }) =>
-      runsPollMs(state.data, { listening: listeningFor, inPlace }),
+      runsPollMs(state.data, { listening: listeningFor, runsCanStart }),
   });
   const data = runs.data;
   const empty = Boolean(data) && !data.count;
@@ -302,6 +306,7 @@ export default function RlTrainingView({ env, actionsSlot = null }) {
         <RlRunView
           env={env}
           runId={runId}
+          runsCanStart={runsCanStart}
           onBack={() => setParam(RL_RUN_PARAM, null)}
         />
       )}
@@ -309,6 +314,7 @@ export default function RlTrainingView({ env, actionsSlot = null }) {
         <RlCompareView
           env={env}
           runIds={comparing}
+          runsCanStart={runsCanStart}
           onBack={() => setParam(RL_COMPARE_PARAM, null)}
           onChangeRuns={(ids) => setParam(RL_COMPARE_PARAM, ids.join(","))}
         />

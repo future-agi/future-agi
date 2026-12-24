@@ -3,8 +3,10 @@ package models
 import (
 	"encoding/json"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
+	"weak"
 )
 
 func TestParsedContentCachedAcrossValueCopies(t *testing.T) {
@@ -64,6 +66,28 @@ func TestParsedContentCachedAcrossValueCopies(t *testing.T) {
 	}
 	if !reflect.DeepEqual(&roundTripped, wantLiteral) {
 		t.Fatalf("round-tripped request = %+v, want reflect.DeepEqual to %+v", &roundTripped, wantLiteral)
+	}
+}
+
+// A cached summary of text would hold the prompt twice for the whole request.
+func TestParsedContentKeepsNoCopyOfText(t *testing.T) {
+	for _, content := range []string{`"a long prompt"`, `[{"type":"text","text":"a long prompt"}]`} {
+		var req ChatCompletionRequest
+		if err := json.Unmarshal([]byte(`{"messages":[{"role":"user","content":`+content+`}]}`), &req); err != nil {
+			t.Fatal(err)
+		}
+		raw := req.Messages[0].Content
+		if p := req.Messages[0].ParsedContent(); p.StrictTextJoined != "a long prompt" {
+			t.Fatalf("%s: parsed as %+v", content, p)
+		}
+		c, ok := contentCacheRegistry.Load(contentCacheKey{base: weak.Make(&raw[0]), len: len(raw)})
+		if !ok {
+			t.Fatalf("%s: not registered", content)
+		}
+		if c.(*parsedContentCache).parsed != nil {
+			t.Errorf("%s: the text is kept", content)
+		}
+		runtime.KeepAlive(raw)
 	}
 }
 

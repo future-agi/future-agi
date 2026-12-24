@@ -636,11 +636,9 @@ describe("Real SSE/JSON Code runner parsing & honest AuthProxy enforcement statu
       }),
     }));
 
-    render(
-      <SandboxesApiProvider api={{ runCode, exec }}>
-        <CodeInterpreterPanel sandbox={sandbox} />
-      </SandboxesApiProvider>,
-    );
+    renderSandboxes(<CodeInterpreterPanel sandbox={sandbox} />, {
+      api: { runCode, exec },
+    });
 
     // 1. Direct Python runCode success + rich result
     fireEvent.click(screen.getByTestId("code-interpreter-run"));

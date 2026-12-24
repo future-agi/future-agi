@@ -38,6 +38,7 @@ export const CAPS = {
   },
   files: { maxReadBytes: 8388608, maxWriteBytes: 8388608 },
   maxActiveSandboxes: 10,
+  limitedBy: "server",
 };
 
 const ID = (n) => `sha256:${String(n).padStart(64, "0")}`;
@@ -170,6 +171,7 @@ export function settingsView(overrides = {}) {
       defaultSize: "small",
       allowNetwork: true,
       maxActivePerWorkspace: 10,
+      limitedBy: "server",
       idleTtlSeconds: 1800,
       customLimits: true,
     },

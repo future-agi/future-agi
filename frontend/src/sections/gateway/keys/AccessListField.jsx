@@ -18,6 +18,7 @@ export default function AccessListField({
     <Autocomplete
       multiple
       freeSolo
+      disableCloseOnSelect
       disabled={disabled}
       readOnly={disabled}
       size="small"

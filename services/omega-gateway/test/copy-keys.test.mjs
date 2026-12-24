@@ -18,6 +18,7 @@ const SECRET = "synthetic-host-events-secret-0123456789";
 const pair = () => crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
 const { privateKey, publicKey } = pair();
 const pem = privateKey.export({ type: "pkcs8", format: "pem" });
+const { dp, dq, qi } = privateKey.export({ format: "jwk" });
 const jwk = (key, kid) => ({ ...key.export({ format: "jwk" }), kid });
 const secrets = (...keys) => ({
   schemaVersion: "omega-host-events-secrets/v1",
@@ -55,7 +56,7 @@ function copy(t, { inputs = {}, env = {}, volumes } = {}) {
       KEYS_IN: path.join(root, "in"),
       KEYS_OUT: out,
       ISSUER: "https://localhost/omega",
-      KEY_ID: "selfhost-1",
+      GATEWAY_KEY_ID: "selfhost-1",
       SIGNING_KEY_ID: "selfhost-1",
       APP_USER: "10001",
       ...env,
@@ -151,11 +152,58 @@ test("a key is chosen by its whole name", (t) => {
   const inputs = { "host-events-secrets.json": keys };
   assert.equal(copy(t, { inputs }).app["host-events-secret"], SECRET);
   assert.equal(
-    copy(t, { inputs, env: { KEY_ID: "selfhost-10" } }).app[
+    copy(t, { inputs, env: { GATEWAY_KEY_ID: "selfhost-10" } }).app[
       "host-events-secret"
     ],
     `${SECRET}-ten`,
   );
+});
+
+test("a wrong key name of Future AGI alone leaves Omega its keys", (t) => {
+  const { out } = copy(t);
+  const inputs = {
+    "host-events-secrets.json": secrets(
+      ["selfhost-1", SECRET],
+      ["short", "too-short"],
+    ),
+  };
+  for (const name of ["prod-1", "short"]) {
+    const env = { APP_KEY_ID: name };
+    const result = copy(t, { inputs, env, volumes: out });
+    assert.equal(result.status, 0, result.text);
+    // Without the line that says all is well: the installer repeats this one.
+    assert.match(result.text, /\bOMEGA_HOST_EVENTS_KEY_ID\b.*Omega works/);
+    assert.equal(result.text.trim().split("\n").length, 1);
+    assert.equal("host-events-secret" in result.app, false);
+    assert.equal(result.app["issuer.pem"], pem);
+    assert.ok(result.gateway["jwks.json"] && result.ee["host-assertions.json"]);
+  }
+});
+
+test("only the public fields of a key are passed on", (t) => {
+  const key = jwk(publicKey, "selfhost-1");
+  const file = { keys: [{ ...key, note: SECRET }], note: SECRET };
+  const result = copy(t, { inputs: { "jwks.json": file } });
+  assert.equal(result.status, 0, result.text);
+  assert.deepEqual(JSON.parse(result.gateway["jwks.json"]), { keys: [key] });
+  assert.deepEqual(JSON.parse(result.ee["host-assertions.json"]).jwks, {
+    keys: [key],
+  });
+});
+
+test("a file another run is still writing is left to it", (t) => {
+  const { out } = copy(t);
+  const file = (name) => path.join(out, "gateway", name);
+  fs.writeFileSync(file("jwks.json.other.new"), "");
+  fs.writeFileSync(file("jwks.json.killed.new"), "");
+  fs.utimesSync(file("jwks.json.killed.new"), 0, 0);
+  const result = copy(t, { volumes: out });
+  assert.equal(result.status, 0, result.text);
+  assert.deepEqual(Object.keys(result.gateway).sort(), [
+    "host-events-secrets.json",
+    "jwks.json",
+    "jwks.json.other.new",
+  ]);
 });
 
 test("an issuer with a quote or an at sign is passed on as it is", (t) => {
@@ -199,19 +247,18 @@ test("what cannot work is named, without a part of a file, and leaves every volu
       "OMEGA_GATEWAY_HOST_EVENTS_KEY_ID",
       { inputs: { "host-events-secrets.json": secrets(["prod-1", SECRET]) } },
     ],
-    // The setting that decides, when both are set.
-    [
-      "OMEGA_HOST_EVENTS_KEY_ID",
-      { env: { KEY_ID: "prod-1", APP_KEY_ID: "prod-1" } },
-    ],
     ["OMEGA_ASSERTION_JWKS_FILE", { inputs: { "jwks.json": "folder" } }],
     ["OMEGA_ASSERTION_JWKS_FILE", { inputs: { "jwks.json": "not json" } }],
     ["OMEGA_ASSERTION_JWKS_FILE", { inputs: { "jwks.json": { keys: [] } } }],
-    // Both halves in the public file: every Omega service would get the private one.
-    [
+    // Both halves in the public file, or a part of the private one anywhere in it.
+    ...[
+      { keys: [jwk(privateKey, "selfhost-1")] },
+      { keys: [{ ...jwk(publicKey, "selfhost-1"), dp, dq, qi }] },
+      { ...jwk(privateKey, "old"), keys: [jwk(publicKey, "selfhost-1")] },
+    ].map((file) => [
       "OMEGA_ASSERTION_JWKS_FILE",
-      { inputs: { "jwks.json": { keys: [jwk(privateKey, "selfhost-1")] } } },
-    ],
+      { inputs: { "jwks.json": file } },
+    ]),
     ["OMEGA_ISSUER_PRIVATE_KEY_PATH", { inputs: { "issuer.pem": "folder" } }],
     ["OMEGA_ISSUER_PRIVATE_KEY_PATH", { inputs: { "issuer.pem": "no key" } }],
     [
@@ -260,26 +307,30 @@ test("no message holds a name from a file or from .env", (t) => {
       "2 of the 2 keys",
       {
         inputs: file(secrets([own, own], [own, own])),
-        env: { KEY_ID: own },
+        env: { GATEWAY_KEY_ID: own },
       },
     ],
-    ["32 bytes", { inputs: file(swapped), env: { KEY_ID: own } }],
-    ["OMEGA_GATEWAY_HOST_EVENTS_KEY_ID", { env: { KEY_ID: own } }],
-    ["OMEGA_HOST_EVENTS_KEY_ID", { env: { KEY_ID: own, APP_KEY_ID: own } }],
+    ["32 bytes", { inputs: file(swapped), env: { GATEWAY_KEY_ID: own } }],
+    ["OMEGA_GATEWAY_HOST_EVENTS_KEY_ID", { env: { GATEWAY_KEY_ID: own } }],
     ["OMEGA_SQUAD_DELEGATION_KEY_ID", { env: { SIGNING_KEY_ID: own } }],
     [
       "OMEGA_SQUAD_DELEGATION_KEY_ID",
       { inputs: { "jwks.json": { keys: [jwk(publicKey, own)] } } },
     ],
-    // The file is used, and only the note about the space is there.
+    // The files are used, and only a note is there.
     [
       "has a space",
-      { inputs: file(secrets([own, ` ${SECRET}`])), env: { KEY_ID: own } },
+      {
+        inputs: file(secrets([own, ` ${SECRET}`])),
+        env: { GATEWAY_KEY_ID: own },
+      },
     ],
+    ["and OMEGA_HOST_EVENTS_KEY_ID", { env: { APP_KEY_ID: own } }],
   ];
+  const notes = ["has a space", "and OMEGA_HOST_EVENTS_KEY_ID"];
   for (const [wanted, change] of cases) {
     const { text, status } = copy(t, change);
-    assert.equal(status, wanted === "has a space" ? 0 : 1, wanted);
+    assert.equal(status, notes.includes(wanted) ? 0 : 1, wanted);
     assert.ok(text.includes(wanted), wanted);
     const names = [own, own.slice(0, 16), own.slice(-16), SECRET, "prod-1"];
     for (const name of names)
@@ -299,5 +350,5 @@ test("a private key that is no longer named does not stay in the volume", (t) =>
     inputs: { "issuer.pem": "unset" },
     env: { SIGNING_KEY_ELSEWHERE: "/run/own/issuer.pem" },
   });
-  assert.equal(elsewhere.text, "");
+  assert.equal(elsewhere.text, "The key files are in place.\n");
 });

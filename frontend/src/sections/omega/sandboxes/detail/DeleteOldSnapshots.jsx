@@ -20,33 +20,67 @@ import {
   countSnapshots,
   deletedLine,
   deleteEach,
+  lateLine,
   selectOldSnapshots,
   stillOld,
   wrongNumber,
 } from "../lib/oldSnapshots";
+import useStartOnce from "./useStartOnce";
 
-/** Why some could not be deleted: each different reason once. */
-function failedLine({ failed, left }) {
-  const reasons = failed.map(({ error }) => sandboxErrorText(error));
+const wasOrWere = (n) => (n === 1 ? "was" : "were");
+/** Each different reason once. */
+const reasons = (list) =>
+  [...new Set(list.map(({ error }) => sandboxErrorText(error)))].join(" ");
+
+/** Why some are still there, or may be. */
+function failedLine({ failed, unknown, late, left, stopped }) {
+  if (failed.length + unknown.length + late.length === 0)
+    return `${countSnapshots(left)} ${wasOrWere(left)} not tried: ${sandboxErrorText(stopped)}`;
+  const why = stopped ? sandboxErrorText(stopped) : "";
+  const isSaid = reasons([...failed, ...unknown]).includes(why);
   return [
-    `${countSnapshots(failed.length)} could not be deleted: ${[...new Set(reasons)].join(" ")}`,
-    left > 0 && `The other ${left} ${left === 1 ? "was" : "were"} not tried.`,
+    failed.length > 0 &&
+      `${countSnapshots(failed.length)} could not be deleted: ${reasons(failed)}`,
+    unknown.length > 0 &&
+      `It is not known whether ${countSnapshots(unknown.length)} ${wasOrWere(unknown.length)} deleted: ${reasons(unknown)}`,
+    late.length > 0 && lateLine(countSnapshots(late.length)),
+    left > 0 &&
+      `The other ${left} ${wasOrWere(left)} not tried${isSaid ? "." : `: ${why}`}`,
   ]
     .filter(Boolean)
     .join(" ");
 }
 
+const isUnfinished = (result) =>
+  Boolean(result) &&
+  result.failed.length +
+    result.unknown.length +
+    result.late.length +
+    result.left >
+    0;
+
+/** The list could not be read. `before`: what the earlier tries have done. */
+const unreadLine = ({ deleted, unknown }) => {
+  if (unknown) return "The list of snapshots could not be read.";
+  const more = deleted > 0 ? "more " : "";
+  return `The list of snapshots could not be read, so nothing ${more}was deleted.`;
+};
+
 function DeleteOldDialog({ sandbox, chosen, numbers, snapshots, onClose }) {
   const { enqueueSnackbar } = useSnackbar();
-  const [progress, setProgress] = useState({ at: 1, of: 1 });
+  // Null while the list is read, before anything is deleted.
+  const [progress, setProgress] = useState(null);
+  const [before, setBefore] = useState({ deleted: 0, unknown: false });
   // Never more than was chosen: a snapshot taken since is not added.
   const { targets } = stillOld(chosen, snapshots, numbers);
   const remove = useSandboxMutation(
     async (api) => {
       const list = () => api.snapshots(sandbox.id);
+      setProgress(null);
       // The list on the page may be old, and this can't be undone.
       const now = stillOld(targets, await list(), numbers);
-      const result = await deleteEach(now.targets, {
+      // The oldest first, so that the newer ones are left when it stops.
+      const result = await deleteEach([...now.targets].reverse(), {
         remove: (snapshot) => api.deleteSnapshot(sandbox.id, snapshot.id),
         list,
         onProgress: (index) =>
@@ -56,7 +90,13 @@ function DeleteOldDialog({ sandbox, chosen, numbers, snapshots, onClose }) {
     },
     {
       onSuccess: (result) => {
-        if (result.failed.length > 0) return;
+        if (isUnfinished(result)) {
+          setBefore(({ deleted }) => ({
+            deleted: deleted + result.deleted,
+            unknown: result.unknown.length + result.late.length > 0,
+          }));
+          return;
+        }
         enqueueSnackbar(deletedLine(result), {
           variant: result.kept > 0 ? "info" : "success",
         });
@@ -64,7 +104,8 @@ function DeleteOldDialog({ sandbox, chosen, numbers, snapshots, onClose }) {
       },
     },
   );
-  const failed = remove.data?.failed ?? [];
+  const start = useStartOnce(remove);
+  const unfinished = isUnfinished(remove.data);
   const oldest = targets[targets.length - 1];
   const total = countSnapshots(targets.length);
   return (
@@ -91,10 +132,12 @@ function DeleteOldDialog({ sandbox, chosen, numbers, snapshots, onClose }) {
         )}
         {remove.isPending && (
           <Typography typography="s1" color="text.secondary" role="status">
-            Deleting {progress.at} of {progress.of}…
+            {progress
+              ? `Deleting ${progress.at} of ${progress.of}…`
+              : "Checking the list…"}
           </Typography>
         )}
-        {failed.length > 0 && !remove.isPending && (
+        {unfinished && !remove.isPending && (
           <Alert severity="error" data-testid="snapshot-prune-error">
             {[deletedLine(remove.data), failedLine(remove.data)]
               .filter(Boolean)
@@ -103,26 +146,23 @@ function DeleteOldDialog({ sandbox, chosen, numbers, snapshots, onClose }) {
         )}
         {remove.error && (
           <Alert severity="error" data-testid="snapshot-prune-error">
-            The list of snapshots could not be read, so nothing was deleted.{" "}
-            {sandboxErrorText(remove.error)}
+            {unreadLine(before)} {sandboxErrorText(remove.error)}
           </Alert>
         )}
       </DialogContent>
       <DialogActions>
         <Button color="inherit" onClick={onClose} disabled={remove.isPending}>
-          {failed.length > 0 || targets.length === 0 ? "Close" : "Cancel"}
+          {unfinished || targets.length === 0 ? "Close" : "Cancel"}
         </Button>
         {targets.length > 0 && (
           <LoadingButton
             variant="contained"
             color="error"
             loading={remove.isPending}
-            onClick={() => remove.mutate()}
+            onClick={start}
             data-testid="snapshot-prune-confirm"
           >
-            {failed.length > 0 || remove.error
-              ? "Try again"
-              : `Delete ${total}`}
+            {unfinished || remove.error ? "Try again" : `Delete ${total}`}
           </LoadingButton>
         )}
       </DialogActions>

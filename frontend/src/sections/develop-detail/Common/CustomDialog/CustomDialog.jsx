@@ -44,6 +44,7 @@ const CustomDialog = ({
   preTitleIcon,
   color = "primary",
   actionButton,
+  actionDescribedBy,
   open,
   onClose,
   isData = true,
@@ -136,6 +137,7 @@ const CustomDialog = ({
             color={color}
             sx={{ minWidth: "max-content" }}
             onClick={handleActionClick}
+            aria-describedby={actionDescribedBy}
             startIcon={actionStartIcon ? actionStartIcon : undefined}
           >
             {actionButton}
@@ -151,6 +153,8 @@ CustomDialog.propTypes = {
   open: PropTypes.bool,
   onClose: PropTypes.func,
   actionButton: PropTypes.oneOfType([PropTypes.node, PropTypes.string]),
+  /** The id of what the action button does not say itself, such as an amount. */
+  actionDescribedBy: PropTypes.string,
   title: PropTypes.oneOfType([PropTypes.node, PropTypes.string]),
   children: PropTypes.node,
   className: PropTypes.string,

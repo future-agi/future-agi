@@ -97,6 +97,12 @@ def _error(message: str) -> PublicQueryError:
     return PublicQueryError("invalid_filter", message)
 
 
+def _hex4(text: str) -> int | None:
+    if len(text) != 4 or not all(c in "0123456789abcdefABCDEF" for c in text):
+        return None
+    return int(text, 16)
+
+
 def _unescape(raw: str, position: int) -> str:
     body = raw[1:-1]
     out: list[str] = []
@@ -111,13 +117,20 @@ def _unescape(raw: str, position: int) -> str:
             raise _error(f"Unterminated escape in string at position {position}.")
         escaped = body[index + 1]
         if escaped == "u":
-            digits = body[index + 2 : index + 6]
-            if len(digits) != 4 or not all(
-                c in "0123456789abcdefABCDEF" for c in digits
-            ):
+            code = _hex4(body[index + 2 : index + 6])
+            if code is None:
                 raise _error(f"Invalid \\u escape in string at position {position}.")
-            out.append(chr(int(digits, 16)))
             index += 6
+            if 0xD800 <= code <= 0xDBFF and body[index : index + 2] == "\\u":
+                low = _hex4(body[index + 2 : index + 6])
+                if low is not None and 0xDC00 <= low <= 0xDFFF:
+                    code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00)
+                    index += 6
+            if 0xD800 <= code <= 0xDFFF:
+                raise _error(
+                    f"Unpaired surrogate \\u escape in string at position {position}."
+                )
+            out.append(chr(code))
             continue
         if escaped not in _ESCAPES:
             raise _error(

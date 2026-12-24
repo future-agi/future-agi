@@ -1755,7 +1755,8 @@ export default function ErrorFeedAlerts() {
                       </TableCell>
                       <TableCell>
                         <Typography typography="s1">
-                          {rule.project_scope ||
+                          {rule.project_name ||
+                            rule.project_scope ||
                             (rule.project_id
                               ? "Selected project"
                               : "All projects")}

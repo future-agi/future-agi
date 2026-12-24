@@ -226,6 +226,7 @@ func main() {
 		}
 		opts = append(opts, server.WithTraceNotifier(traceNotifications))
 	}
+	opts = append(opts, server.WithDeletedTraceLookup(writer))
 	srv := server.New(cfg.Server, writer, authenticator, usageEmitter, metering, opts...)
 
 	// Admin HTTP server — internal only: /healthz and /metrics.

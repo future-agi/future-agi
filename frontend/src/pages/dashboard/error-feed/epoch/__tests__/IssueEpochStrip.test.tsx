@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { SnackbarProvider } from "notistack";
+import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
 
 import {
   SOURCE_RUN_ID,
@@ -31,18 +33,23 @@ vi.mock("src/hooks/useCapabilities", async (importOriginal) => {
 });
 
 // The issue's epoch: the job's summary of it (no run named) or the epoch's own read.
-const issue = vi.hoisted(() => ({ epoch: null as IssueEpoch | null }));
+const issue = vi.hoisted(() => ({
+  epoch: null as IssueEpoch | null,
+  phase: "launched" as string,
+  ending: null as string | null,
+  stopMutate: vi.fn(),
+}));
 vi.mock("src/api/errorFeed/epochFromIssue", () => ({
   useIssueEpoch: () => ({
     status: {
       jobId: "job-1",
-      phase: "launched",
-      ending: null,
+      phase: issue.phase,
+      ending: issue.ending,
       epoch: issue.epoch,
     },
     known: true,
   }),
-  useStopIssueEpoch: () => ({ mutate: vi.fn(), isPending: false }),
+  useStopIssueEpoch: () => ({ mutate: issue.stopMutate, isPending: false }),
 }));
 
 const api = vi.hoisted(() => ({
@@ -92,6 +99,9 @@ function renderStrip() {
 beforeEach(() => {
   caps.codingAgent = true;
   issue.epoch = fullRead();
+  issue.phase = "launched";
+  issue.ending = null;
+  issue.stopMutate.mockClear();
   api.get.mockClear();
   clipboard.copy.mockClear();
 });
@@ -145,5 +155,50 @@ describe("Issue epoch strip never upsells coding agent on paid Epochs (A14)", ()
     const strip = screen.getByTestId("issue-epoch-strip");
     expect(strip).toHaveTextContent("Queued (#2 in line)");
     expect(strip).toHaveTextContent("is queued for platform capacity.");
+  });
+});
+
+describe("IssueEpochStrip Viewer locks", () => {
+  it("disables Stop with viewer.stop copy when measuring and sends no stop request", async () => {
+    vi.mocked(useSimulationAccess).mockReturnValue({
+      canEdit: false,
+      canRun: false,
+    });
+    issue.epoch = null;
+    issue.phase = "measuring";
+    try {
+      renderStrip();
+      const stopBtn = screen.getByRole("button", { name: "Stop" });
+      expect(stopBtn).toBeDisabled();
+      await userEvent.setup().hover(stopBtn.parentElement!);
+      expect(
+        await screen.findByText("You don't have permission to stop runs."),
+      ).toBeInTheDocument();
+      expect(issue.stopMutate).not.toHaveBeenCalled();
+    } finally {
+      vi.mocked(useSimulationAccess).mockReturnValue({
+        canEdit: true,
+        canRun: true,
+      });
+    }
+  });
+
+  it("disables Run Epoch again for a Viewer on a failed retryable epoch", () => {
+    vi.mocked(useSimulationAccess).mockReturnValue({
+      canEdit: false,
+      canRun: false,
+    });
+    issue.epoch = structuredClone(fixtureFixRun("fix-failed"));
+    issue.phase = "launched";
+    try {
+      renderStrip();
+      const againBtn = screen.getByRole("button", { name: /again/i });
+      expect(againBtn).toBeDisabled();
+    } finally {
+      vi.mocked(useSimulationAccess).mockReturnValue({
+        canEdit: true,
+        canRun: true,
+      });
+    }
   });
 });

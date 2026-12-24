@@ -304,8 +304,10 @@ func translateMessage(msg models.Message) bedrockMessage {
 		Role: msg.Role,
 	}
 
-	// Handle tool result messages.
+	// Handle tool result messages. The Messages API accepts only the user and
+	// assistant roles, so a tool result travels as a user message.
 	if msg.Role == "tool" {
+		bm.Role = "user"
 		block := bedrockContentBlock{
 			Type:      "tool_result",
 			ToolUseID: msg.ToolCallID,

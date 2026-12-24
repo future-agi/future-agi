@@ -620,9 +620,9 @@ export default function CreateQueueDrawer({
                   }
                   label={
                     <Typography variant="body2">
-                      {typeof editQueue?.total_items === "number" &&
-                      editQueue.total_items > 0
-                        ? `Include items from original queue (${editQueue.total_items})`
+                      {typeof editQueue?.item_count === "number" &&
+                      editQueue.item_count > 0
+                        ? `Include items from original queue (${editQueue.item_count})`
                         : "Include items from original queue"}
                     </Typography>
                   }

@@ -306,10 +306,13 @@ describe("MCP approval cards", () => {
     state.rows[1].virtual_server_id = "vs_02XYZ";
     render(<ApprovalsTab gatewayId="gw" />);
     // An id missing from the loaded config reads as a deleted server; a
-    // configured server without a usable title reads as unknown.
+    // configured server without a usable title reads as its name.
+    expect(card("acme__create_ticket")).toHaveTextContent(
+      "Virtual server: ops-vs",
+    );
+    expect(card("acme__create_ticket")).not.toHaveTextContent(/vs_02XYZ/);
     for (const [el, text] of [
       [pendingCard(), "Virtual server: Deleted virtual server"],
-      [card("acme__create_ticket"), "Unknown server"],
     ]) {
       const label = within(el).getByText(text);
       expect(label).toHaveAttribute("title", explanation);

@@ -5,6 +5,7 @@ Scoring it from span-level evals gave a trace-target eval issue no score, which
 the Traces and Trends tabs then showed as 0.00.
 """
 
+import uuid
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -203,3 +204,65 @@ def test_score_chart_keeps_a_member_that_joined_in_the_window_with_an_old_eval(
     )
 
     assert [t.current for t in trends] == [pytest.approx(0.4)]
+
+
+def test_trend_error_rate_counts_each_failing_trace_once(
+    project, observation_span, custom_eval_config, no_clickhouse
+):
+    cluster = TraceErrorGroup.objects.create(
+        project=project,
+        cluster_id="E-RATE-DISTINCT",
+        error_type="eval",
+        issue_group=custom_eval_config.name,
+        source=ClusterSource.EVAL,
+        eval_target_type=EvalTargetType.SPAN,
+        eval_config=custom_eval_config,
+    )
+    trace_a = uuid.uuid4()
+    trace_b = uuid.uuid4()
+    for _ in range(3):
+        ev = _eval(
+            custom_eval_config,
+            observation_span,
+            0.0,
+            target_type=EvalTargetType.SPAN,
+        )
+        ErrorClusterTraces.objects.create(
+            cluster=cluster, trace_id=trace_a, eval_logger=ev
+        )
+    ev_b = _eval(
+        custom_eval_config,
+        observation_span,
+        0.0,
+        target_type=EvalTargetType.SPAN,
+    )
+    ErrorClusterTraces.objects.create(
+        cluster=cluster, trace_id=trace_b, eval_logger=ev_b
+    )
+
+    with patch.object(feed, "_project_scope_total", return_value=2):
+        metrics = feed._fetch_trend_metrics(cluster.cluster_id, str(project.id), 14)
+
+    assert metrics[0].label == "Error rate"
+    assert metrics[0].value == "100%"
+
+
+def test_scanner_trend_error_rate_counts_traces_not_spans(project, no_clickhouse):
+    cluster = TraceErrorGroup.objects.create(
+        project=project,
+        cluster_id="S-RATE-DISTINCT",
+        error_type="scanner",
+        issue_group="Tool Failures",
+        source=ClusterSource.SCANNER,
+    )
+    trace_a = uuid.uuid4()
+    for _ in range(2):
+        ErrorClusterTraces.objects.create(
+            cluster=cluster, trace_id=trace_a, span_id=uuid.uuid4()
+        )
+
+    with patch.object(feed, "_project_scope_total", return_value=1):
+        metrics = feed._fetch_trend_metrics(cluster.cluster_id, str(project.id), 14)
+
+    assert metrics[0].label == "Error rate"
+    assert metrics[0].value == "100%"

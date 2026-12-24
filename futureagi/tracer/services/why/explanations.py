@@ -1860,6 +1860,9 @@ def save(explanation_id: str, now: datetime | None = None) -> None:
     )
     if not completed:
         raise Stopped
+    from tracer.services.why import lookup
+
+    transaction.on_commit(lambda: lookup.saved_changed(explanation.project_id))
 
 
 def fail(explanation_id: str, message: str, code: str = "") -> None:
@@ -2327,6 +2330,10 @@ def relane(explanation_id: str, *, spans: bool = True, now=None) -> bool:
     WhyExplanation._base_manager.filter(pk=found.pk, status=COMPLETED).update(
         result=fresh
     )
+    if changed:
+        from tracer.services.why import lookup
+
+        transaction.on_commit(lambda: lookup.saved_changed(found.project_id))
     return changed
 
 

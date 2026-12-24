@@ -34,6 +34,7 @@ export const runEvalTaskAction = ({
     {
       id: EVAL_TASK_INTENT.NEW,
       label: "New eval task for this dataset",
+      icon: "solar:add-circle-linear",
       disabled: Boolean(disabled),
       reason: disabled ? reason || undefined : undefined,
       run: () => onNew(),
@@ -41,6 +42,7 @@ export const runEvalTaskAction = ({
     {
       id: EVAL_TASK_INTENT.ATTACH,
       label: "Attach & run existing task",
+      icon: "solar:link-linear",
       disabled: Boolean(disabled),
       reason: disabled ? reason || undefined : undefined,
       run: () => onAttach(),

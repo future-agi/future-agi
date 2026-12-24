@@ -34,7 +34,15 @@ export function RuleCell({ data }) {
       : "Managed by policy"
     : null;
   return (
-    <Box sx={{ minWidth: 0, lineHeight: 1.3, py: 0.75 }}>
+    <Box
+      sx={{
+        display: "flex",
+        flexDirection: "column",
+        justifyContent: "center",
+        height: "100%",
+        minWidth: 0,
+      }}
+    >
       <Typography typography="s1" color="text.primary" noWrap>
         {data.label}
       </Typography>

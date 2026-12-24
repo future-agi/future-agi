@@ -455,6 +455,7 @@ func (f *LogFlusher) EnqueueEvent(kind string, payload any) {
 }
 
 func (f *LogFlusher) enqueue(rec TraceRecord, st *requestState) {
+	limitBodies(&rec)
 	f.mu.Lock()
 	if f.spool != nil && (f.closed || len(f.buffer) >= 2*f.maxBuffer) && len(f.spill) < 2*f.maxBuffer {
 		// The buffer cannot take it (full, or Close has begun): spooled

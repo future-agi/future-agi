@@ -50,7 +50,7 @@ const openDrawer = (detail) => {
 
 describe("a failed request's drawer: whose words the error is", () => {
   it.each([
-    ["provider", {}, "Error from openai"],
+    ["provider", {}, "Error from OpenAI"],
     [
       "provider",
       { metadata: { billing_mode: "managed" }, billing: { mode: "managed" } },

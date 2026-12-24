@@ -30,6 +30,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
 from accounts.authentication import is_browser_session
+from accounts.services.simulate_access import restrict_simulate_to_environments
 from model_hub.models.develop_dataset import Dataset
 from model_hub.models.evals_metric import EvalTemplateVersion
 from model_hub.views.utils.dataset_limit import (
@@ -646,7 +647,11 @@ class WhyGuardView(InsightsLicenseRequired, APIView):
             raise
         try:
             mapping = create_new_columns(dataset, GUARD_COLUMNS)
-            agent = _agent_for(project)
+            agent = (
+                None
+                if restrict_simulate_to_environments(organization)
+                else _agent_for(project)
+            )
             if agent is not None:
                 _write_cells_now(
                     dataset, mapping, span_ids, project, organization, scope
@@ -714,7 +719,11 @@ class WhyGuardView(InsightsLicenseRequired, APIView):
         ).first()
         if dataset is None:
             return None
-        scenario = _scenario_for(name, organization, workspace)
+        scenario = (
+            None
+            if restrict_simulate_to_environments(organization)
+            else _scenario_for(name, organization, workspace)
+        )
         return self._gm.success_response(
             _guard_result(dataset, saved, True, scenario.id if scenario else None)
         )

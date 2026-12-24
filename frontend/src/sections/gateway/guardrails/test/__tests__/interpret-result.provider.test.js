@@ -40,14 +40,14 @@ describe("Guardrails Test result: the provider it names", () => {
         "x-agentcc-billing-mode": "byok",
       }),
     );
-    expect(result.provider).toBe("openrouter");
+    expect(result.provider).toBe("OpenRouter");
   });
 
   it("keeps the provider when the answer names no billing mode", () => {
     const result = interpretTestResult(
       answer({ "x-agentcc-provider": "anthropic" }),
     );
-    expect(result.provider).toBe("anthropic");
+    expect(result.provider).toBe("Anthropic");
   });
 
   it("names no provider when the answer has none", () => {

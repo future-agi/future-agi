@@ -111,8 +111,8 @@ function MetadataSample({ onClose, properties }) {
               properties are allowed.
             </Typography>
             <Typography typography="s2" color="text.secondary" sx={{ mt: 0.5 }}>
-              Passing doesn&apos;t prove the gateway accepts or enforces it;
-              nothing is sent or changed.
+              Nothing is sent or changed. Real requests are checked only when
+              their gateway key has Request metadata enforcement turned on.
             </Typography>
           </Box>
           <Box>
@@ -162,7 +162,7 @@ function MetadataSample({ onClose, properties }) {
             >
               <Typography typography="s1">
                 {result.valid
-                  ? "Passed validation — not enforced by gateway."
+                  ? "Passed validation. The gateway checks real requests only when the key's Request metadata enforcement is on."
                   : "Failed validation"}
               </Typography>
               {result.errors.length > 0 && (

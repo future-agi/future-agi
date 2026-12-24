@@ -328,6 +328,7 @@ type fakeUpstream struct {
 	path string
 
 	mu         sync.Mutex
+	closed     bool   // stops accepting new notification streams during shutdown
 	era2026    bool   // stateless 2026-07-28; else legacy sessions
 	version    string // the revision a legacy initialize gets (default ProtocolVersion)
 	refuse2026 bool   // answer 2026 _meta requests 400 -32022 and discover as legacy
@@ -382,10 +383,7 @@ func newFakeUpstream(t *testing.T, path string, configure func(f *fakeUpstream))
 		h = f.wrap(h)
 	}
 	f.Server = httptest.NewServer(h)
-	t.Cleanup(func() {
-		f.closeStreams()
-		f.Server.Close()
-	})
+	t.Cleanup(f.shutdown)
 	return f
 }
 
@@ -426,6 +424,19 @@ func (f *fakeUpstream) closeStreams() {
 		close(ch)
 		delete(f.streams, ch)
 	}
+}
+
+// shutdown prevents new notification streams from staying open, closes all
+// existing streams, and closes the underlying test HTTP server.
+func (f *fakeUpstream) shutdown() {
+	f.mu.Lock()
+	f.closed = true
+	for ch := range f.streams {
+		close(ch)
+		delete(f.streams, ch)
+	}
+	f.mu.Unlock()
+	f.Server.Close()
 }
 
 // broadcast sends a notification on every open stream.
@@ -614,6 +625,11 @@ func (f *fakeUpstream) answer(w http.ResponseWriter, r *http.Request, req fakeRe
 func (f *fakeUpstream) stream(w http.ResponseWriter, r *http.Request) {
 	ch := make(chan []byte, 16)
 	f.mu.Lock()
+	if f.closed {
+		f.mu.Unlock()
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
 	f.streams[ch] = true
 	f.mu.Unlock()
 	defer func() {
@@ -1395,8 +1411,7 @@ func TestUpstreamErrorCodeKept(t *testing.T) {
 	d := &flipDialer{refused: refusedAddr(t), d: net.Dialer{Timeout: 30 * time.Second}}
 	s3, session3 := gatewayWith(t, "gone", gone, ClientConfig{Dialer: d}, 5*time.Second)
 	d.refuse() // drain normal-route dials while the original listener is held
-	gone.closeStreams()
-	gone.Server.Close()
+	gone.shutdown()
 	if _, obj := denialOf(t, callGateway(t, s3, session3, "gone_echo", "", nil)); obj.Metadata.(map[string]any)["attribution"] != "network" {
 		t.Errorf("a call to a closed upstream: %+v, want attribution network", obj)
 	}

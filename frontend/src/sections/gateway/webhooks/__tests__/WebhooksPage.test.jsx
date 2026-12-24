@@ -259,6 +259,11 @@ beforeEach(() => {
 });
 
 describe("Webhooks: endpoints", () => {
+  it("redraws the name cell when only the description changed", () => {
+    renderAt("/dashboard/gateway/webhooks");
+    expect(column(lastGrid(), "name").equals(OPS.name, OPS.name)).toBe(false);
+  });
+
   it("offers guardrail subscriptions without an unused gateway-config read", async () => {
     guardrailsRead.mockClear();
     renderAt("/dashboard/gateway/webhooks");

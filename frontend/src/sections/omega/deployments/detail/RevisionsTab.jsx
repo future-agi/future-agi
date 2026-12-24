@@ -8,7 +8,11 @@ import { useCanManageDeployments } from "src/sections/omega/code/manageRole";
 
 import DeployIcon from "../components/DeployIcon";
 import { StatusChip } from "../components/StatusChip";
-import { HOLD_LABELS, servingRevision } from "../lib/deploymentStatus";
+import {
+  HOLD_LABELS,
+  WAITING_LABEL,
+  servingRevision,
+} from "../lib/deploymentStatus";
 import {
   absoluteTime,
   actionLabel,
@@ -17,7 +21,7 @@ import {
   relativeTime,
   shortDigest,
 } from "../lib/format";
-import { holdOf } from "../lib/holdState";
+import { holdOf, startWaitOf } from "../lib/holdState";
 import { computeRevisionDiff } from "../lib/revisionDiff";
 import { RevisionDiffPanel, RollbackDialog } from "./actions";
 
@@ -48,10 +52,11 @@ const servedLast = ({ revisions = [] }, { liveAt }) =>
 /**
  * "live" only for the revision that serves, whatever its record still says;
  * for the one that serves again later, what keeps it from serving ("stopped",
- * "paused", or on the way there or back).
+ * "paused", or on the way there or back; "waiting" while it is down).
  */
 function shownStatus(deployment, revision) {
-  const hold = holdOf(deployment)?.kind;
+  const hold =
+    holdOf(deployment)?.kind ?? (startWaitOf(deployment) ? "waiting" : null);
   const current = hold ? deployment.liveRevision : servingRevision(deployment);
   if (revision.revision === current)
     return deployment.stopped?.closing === true && hold === "stopped"
@@ -112,14 +117,19 @@ function RevisionRow({
         }}
       >
         <Box
-          sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            gap: 1,
+            flexWrap: "wrap",
+          }}
         >
           <Typography typography="s1" fontWeight="fontWeightMedium">
             Revision {revision.revision}
           </Typography>
           <StatusChip
             status={status}
-            label={HOLD_LABELS[status]}
+            label={status === "waiting" ? WAITING_LABEL : HOLD_LABELS[status]}
             testId="revision-status"
           />
         </Box>
@@ -145,8 +155,7 @@ function RevisionRow({
             {env.length
               ? `${env.length} ${env.length === 1 ? "variable" : "variables"}`
               : "No variables"}{" "}
-            ·{" "}
-            {secrets.length ? `secrets ${secrets.join(", ")}` : "no secrets"}
+            · {secrets.length ? `secrets ${secrets.join(", ")}` : "no secrets"}
           </Typography>
           {revision.message && ENDED_EARLY.has(revision.status) && (
             <Typography

@@ -1176,40 +1176,14 @@ def process_spans_chunk_task(
             f"dataset_id={dataset_id}"
         )
 
-        # Emit storage usage event for unkeyed callers; keyed chunks publish via their receipt outbox.
+        # Emit storage usage for unkeyed callers; keyed chunks publish via their receipt outbox.
         if identity is None:
-            try:
-                from model_hub.models.develop_dataset import Database
-
-                try:
-                    from ee.usage.schemas.events import UsageEvent
-                except ImportError:
-                    UsageEvent = None
-                try:
-                    from ee.usage.services.emitter import emit
-                except ImportError:
-                    emit = None
-
-                dataset = Database.objects.only("organization_id").get(id=dataset_id)
-                data_size = sum(
-                    len(str(c.value or "").encode()) for c in cells_to_create
-                )
-                emit(
-                    UsageEvent(
-                        org_id=str(dataset.organization_id),
-                        event_type="dataset_row_from_spans",
-                        amount=data_size,
-                        properties={
-                            "source": "dataset_from_spans",
-                            "source_id": str(dataset_id),
-                            "rows_created": len(created_rows),
-                        },
-                    )
-                )
-            except Exception:
-                logger.debug(
-                    "emit_dataset_storage_event_failed", dataset_id=str(dataset_id)
-                )
+            _emit_dataset_storage_usage(
+                dataset_id,
+                sum(len(str(c.value or "").encode()) for c in cells_to_create),
+                len(created_rows),
+                organization_id=org_id,
+            )
 
         summary = {
             "rows_created": len(created_rows),

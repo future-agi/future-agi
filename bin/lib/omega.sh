@@ -20,9 +20,13 @@ OMEGA_STATE=""
 OMEGA_PROBLEM=""
 # The service whose log says why, when one of them stops.
 OMEGA_SERVICE=""
+# What to put right although Omega is ready.
+OMEGA_NOTE=""
+# The machines plain http may go to, from omega_check_local_hosts.
+OMEGA_LISTED_HOSTS=""
 
-# A line of the check names the setting, not what it holds, except an image, a
-# path or a host: this output is kept in the install log.
+# A line of the check names the setting, not what it holds, except an image that
+# is here or the host of an address: this output is kept in the install log.
 omega_lacks() { OMEGA_MISSING+=("$1"); }
 
 # Sets OMEGA_VALUE to VAR as Compose reads it, or to DEFAULT when it is empty.
@@ -87,26 +91,41 @@ omega_builds_gateway() {
   omega_is_selected && [[ -z "$(compose_env_value OMEGA_GATEWAY_IMAGE "")" ]]
 }
 
+# TEXT without IMAGE. Docker also names a part of it alone, such as the registry
+# or the name without the tag, so every long part goes too.
+omega_hide_image() { # TEXT IMAGE
+  local text=${1//"$2"/the image} part
+  local -a parts=()
+  IFS='/:@' read -ra parts <<<"$2"
+  for part in ${parts[@]+"${parts[@]}"}; do
+    if (( ${#part} >= 12 )); then text=${text//"$part"/...}; fi
+  done
+  printf '%s' "$text"
+}
+
 # An image has to be on this machine or in a registry it can pull from. No
 # option of the installer builds these two: they come from Omega EE.
 omega_check_image() { # VAR DEFAULT WHAT BUILD_COMMAND
-  local image
+  local image named error
   if ! omega_read "$1" "$2"; then return 0; fi
   image=$OMEGA_VALUE
+  named="the image in $1"
+  if [[ "$image" == "$2" ]]; then named="image $image"; fi
   if docker image inspect "$image" >/dev/null 2>&1; then
     ok "  $3: $image"
   elif [[ "$image" == *:local ]]; then
-    omega_lacks "$3: image $image is not on this machine. Build it in your Omega EE checkout with \`$4\`, or set $1 in .env to an image this machine can pull"
+    omega_lacks "$3: $named is not on this machine. Build it in your Omega EE checkout with \`$4\`, or set $1 in .env to an image this machine can pull"
   elif image_ref_floats "$image" && ! floating_images_allowed; then
-    omega_lacks "$3: $1=$image is latest or untagged. Pin it to a release tag or digest"
+    omega_lacks "$3: $1 names an image that is latest or untagged. Pin it to a release tag or digest"
   elif (( NO_UP == 1 )); then
-    ok "  $3: $image (pulled when the stack starts)"
+    ok "  $3: $named (pulled when the stack starts)"
   else
-    say "  Pulling $image"
-    if docker pull --quiet "$image" >/dev/null; then
+    say "  Pulling $named"
+    if error=$(docker pull --quiet "$image" 2>&1 >/dev/null); then
       ok "  $3: $image"
     else
-      omega_lacks "$3: this machine cannot pull $image (the line above says why). Check $1 in .env and \`docker login\`"
+      warn "  $(omega_hide_image "$error" "$image")"
+      omega_lacks "$3: this machine cannot pull $named (the line above says why). Check $1 in .env and \`docker login\`"
     fi
   fi
 }
@@ -162,7 +181,7 @@ omega_check_app() {
 # A setting that names a file has to name one. An empty setting is fine: the
 # installer makes that file.
 omega_check_file() { # VAR
-  local file
+  local file folder
   if ! omega_read "$1" || [[ -z "$OMEGA_VALUE" ]]; then return 0; fi
   if ! omega_path "$OMEGA_VALUE"; then
     omega_lacks "$1 has to be an absolute path, or one that starts with ./"
@@ -170,39 +189,93 @@ omega_check_file() { # VAR
   fi
   file=$OMEGA_PATH
   if [[ -d "$file" ]]; then
-    omega_lacks "$1 names a folder: $file. Docker makes an empty one when a file it mounts is missing: remove it, then put the file there"
+    omega_lacks "$1 names a folder. Docker makes an empty one when a file it mounts is missing: remove it, then put the file there"
   elif [[ ! -s "$file" ]]; then
-    omega_lacks "$1 names a file that is missing, empty or not visible to you: $file"
+    # Docker can read in a folder that is closed to you.
+    folder=${file%/*}
+    while [[ "$folder" == */* && ! -d "$folder" ]]; do folder=${folder%/*}; done
+    if [[ -d "$folder" && ! -x "$folder" ]]; then
+      warn "  $1 names a file in a folder you cannot look into, so the installer cannot check it"
+      return 0
+    fi
+    omega_lacks "$1 names a file that is missing or empty"
   fi
 }
 
-# TEXT as the gateway reads a list of names: in small letters, commas as spaces.
-omega_words() { # TEXT
-  printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | tr ',\t' '  '
+# The names in OMEGA_GATEWAY_LOCAL_HOSTS as the gateway reads them, in small
+# letters with a space on each side. The gateway takes no address there.
+omega_check_local_hosts() {
+  local host pattern='^[a-z0-9][a-z0-9.-]*$'
+  local -a hosts=()
+  OMEGA_LISTED_HOSTS=" localhost 127.0.0.1 host.docker.internal omega-ee "
+  if ! omega_read OMEGA_GATEWAY_LOCAL_HOSTS; then return 0; fi
+  read -ra hosts <<<"$(printf '%s' "$OMEGA_VALUE" | tr '[:upper:]' '[:lower:]' | tr ',\t' '  ')"
+  for host in ${hosts[@]+"${hosts[@]}"}; do
+    OMEGA_LISTED_HOSTS+="$host "
+    if [[ ! "$host" =~ $pattern ]]; then
+      omega_lacks "OMEGA_GATEWAY_LOCAL_HOSTS has to be names or IPv4 addresses, separated by commas, without http:// or a port"
+      return 0
+    fi
+  done
 }
 
-# Addresses the gateway does not start with: one without http(s)://, one with a
-# path where an origin belongs, or plain http to another machine nobody listed.
+# Addresses the gateway does not start with: one without http(s)://, one with
+# more than an origin where an origin belongs, or plain http to another machine
+# nobody listed. Several allowed addresses are separated by commas.
 omega_check_address() { # VAR
-  local address host listed=" localhost 127.0.0.1 host.docker.internal omega-ee "
-  if ! omega_read OMEGA_GATEWAY_LOCAL_HOSTS; then return 0; fi
-  listed+="$(omega_words "$OMEGA_VALUE") "
+  local address host rest port listed=$OMEGA_LISTED_HOSTS
+  local pattern='^https?://([^/?#[:space:]]+)([/?#][^[:space:]]*)?$'
+  local -a addresses=()
   if ! omega_read "$1"; then return 0; fi
-  for address in $(omega_words "$OMEGA_VALUE"); do
-    host=${address#*://}
-    host=${host%%[/?#]*}
-    if [[ "$address" != http://?* && "$address" != https://?* ]]; then
-      omega_lacks "$1 has to be an address such as https://futureagi.example.com"
+  IFS=',' read -ra addresses <<<"$(printf '%s' "$OMEGA_VALUE" | tr '[:upper:]' '[:lower:]')"
+  for address in ${addresses[@]+"${addresses[@]}"}; do
+    read -r address <<<"$address"
+    if [[ -z "$address" ]]; then continue; fi
+    if [[ ! "$address" =~ $pattern ]]; then
+      if [[ "$1" == OMEGA_ALLOWED_ORIGINS && "$address" == *[[:space:]]* ]]; then
+        omega_lacks "$1 has to have a comma between two addresses"
+      else
+        omega_lacks "$1 has to be an address such as https://futureagi.example.com"
+      fi
       continue
     fi
-    if [[ "$1" == OMEGA_ALLOWED_ORIGINS && "${address#*://}" != "$host" && "${address#*://}" != "$host/" ]]; then
+    host=${BASH_REMATCH[1]}
+    rest=${BASH_REMATCH[2]:-}
+    port=${host##*]}
+    port=${port##*:}
+    if [[ "$host" == *:* && "$port" =~ ^[0-9]+$ ]] && (( ${#port} > 5 || 10#$port > 65535 )); then
+      omega_lacks "$1 has a port above 65535"
+    fi
+    if [[ "$1" == OMEGA_ALLOWED_ORIGINS && -n "$rest" && "$rest" != / ]]; then
       omega_lacks "$1 has to be an address without a path, such as https://futureagi.example.com"
+    elif [[ "$1" != OMEGA_ALLOWED_ORIGINS && "$host$rest" == *[@?#]* ]]; then
+      omega_lacks "$1 has to be an address without a user name, \`?\` or \`#\`"
     fi
     host=${host##*@}
     if [[ "$address" == http://* && "$host" != \[::1\]* && "$listed" != *" ${host%%:*} "* ]]; then
       omega_lacks "$1 has plain http to another machine. Use https, or add ${host%%:*} to OMEGA_GATEWAY_LOCAL_HOSTS in .env"
     fi
   done
+}
+
+# Whether Future AGI may get its signing key in a way the installer does not
+# look into: a setting for it, or an override file that may hold one.
+omega_signs_with_own_key() {
+  if [[ -n "$(compose_env_value OMEGA_SQUAD_DELEGATION_PRIVATE_KEY_FILE "")" ]]; then return 0; fi
+  [[ -f docker-compose.override.yml ]] \
+    && grep -qE 'OMEGA_SQUAD_DELEGATION_PRIVATE_KEY|env_file' docker-compose.override.yml
+}
+
+# Compose takes COMPOSE_FILE and COMPOSE_PROFILES from the shell before the ones
+# in .env, where --with-omega writes: Omega would not be in the stack it starts.
+omega_check_shell() {
+  if (( WITH_OMEGA == 0 )); then return 0; fi
+  if [[ -n "${COMPOSE_FILE+set}" && "$COMPOSE_FILE" != *deploy/docker-compose.omega.* ]]; then
+    omega_lacks "COMPOSE_FILE is set in your shell, without Omega's overlay, and wins over the one in .env. Run: unset COMPOSE_FILE"
+  fi
+  if [[ -n "${COMPOSE_PROFILES+set}" ]] && ! omega_profile_is_on omega; then
+    omega_lacks "COMPOSE_PROFILES is set in your shell, without omega, and wins over the one in .env. Run: unset COMPOSE_PROFILES"
+  fi
 }
 
 # The private key and the public keys belong together: the installer makes
@@ -236,22 +309,26 @@ omega_check() {
     elif [[ -s "$OMEGA_PATH/console.html" || -s "$OMEGA_PATH/index.html" ]]; then
       ok "  Omega Console files: $OMEGA_PATH"
     else
-      omega_lacks "OMEGA_CONSOLE_STATIC_DIR names a folder without the Console's console.html: $OMEGA_PATH"
+      omega_lacks "OMEGA_CONSOLE_STATIC_DIR does not name a folder with the Console's console.html"
     fi
   fi
 
   omega_check_app
+  omega_check_shell
   for var in "${OMEGA_FILE_SETTINGS[@]}"; do omega_check_file "$var"; done
   # Half a pair of your own: nobody could open Omega.
   public=$(compose_env_value OMEGA_ASSERTION_JWKS_FILE "")
   private=$(compose_env_value OMEGA_ISSUER_PRIVATE_KEY_PATH "")
-  if [[ -n "$public" && -z "$private" && -z "$(compose_env_value OMEGA_SQUAD_DELEGATION_PRIVATE_KEY_FILE "")" ]]; then
-    item="OMEGA_ISSUER_PRIVATE_KEY_PATH is empty. Set it to the private key of the public keys in OMEGA_ASSERTION_JWKS_FILE, or empty both and the installer makes a pair"
+  if [[ -n "$public" && -z "$private" ]] && ! omega_signs_with_own_key; then
+    item="OMEGA_ISSUER_PRIVATE_KEY_PATH is empty. Set it to the private key of the public keys in OMEGA_ASSERTION_JWKS_FILE"
+    # An Omega EE elsewhere trusts the public keys it was given.
+    if omega_runs_own_server; then item+=", or empty both and the installer makes a pair"; fi
     # An install that ran like this may go on: Future AGI works without it.
     if (( WITH_OMEGA == 1 )); then omega_lacks "$item"; else warn "  $item"; fi
   elif [[ -z "$public" && -n "$private" ]]; then
     omega_lacks "OMEGA_ASSERTION_JWKS_FILE is empty. Set it to the public keys (JWKS) of the key in OMEGA_ISSUER_PRIVATE_KEY_PATH, or empty both and the installer makes a pair"
   fi
+  omega_check_local_hosts
   omega_check_address OMEGA_ALLOWED_ORIGINS
   omega_check_address OMEGA_REMOTE_BASE_URL
   if omega_read OMEGA_ASSERTION_ISSUER https://localhost/omega && [[ "$OMEGA_VALUE" != https://?* ]]; then
@@ -278,15 +355,20 @@ omega_check() {
 # Makes the key files .env does not name yet. The new settings are exported,
 # so Compose can read the stack at once, and written by omega_record_settings.
 omega_prepare_keys() {
-  local lines line public
+  local lines line public secrets
   if ! omega_keys_have_to_be_made; then return 0; fi
   public=$(compose_env_value OMEGA_ASSERTION_JWKS_FILE "")
+  secrets=$(compose_env_value OMEGA_HOST_EVENTS_SECRETS_FILE "")
   lines=$(./services/omega-gateway/scripts/init-keys.sh) \
     || die "Could not make Omega's key files (the line above says why). .env is as it was."
   while IFS= read -r line; do
     if [[ -n "$(compose_env_value "${line%%=*}" "")" ]]; then continue; fi
-    # Not the new private key next to public keys of your own.
-    if [[ "$line" == OMEGA_ISSUER_PRIVATE_KEY_PATH=* && -n "$public" ]]; then continue; fi
+    # Not the new private key next to public keys of your own, nor the name of
+    # a new key for a file of yours.
+    case "$line" in
+      OMEGA_ISSUER_PRIVATE_KEY_PATH=* | OMEGA_SQUAD_DELEGATION_KEY_ID=*) if [[ -n "$public" ]]; then continue; fi ;;
+      OMEGA_GATEWAY_HOST_EVENTS_KEY_ID=*) if [[ -n "$secrets" ]]; then continue; fi ;;
+    esac
     OMEGA_NEW_SETTINGS+=("$line")
     export "${line%%=*}=${line#*=}"
   done <<<"$lines"
@@ -393,6 +475,7 @@ omega_wait_ready() { # TIMEOUT_SECONDS
     omega_look
     if [[ "$OMEGA_STATE" == ready ]]; then
       ok "Omega is ready"
+      omega_read_note
       return 0
     fi
     if [[ "$OMEGA_STATE" == down ]] || (( $(date +%s) >= deadline )); then break; fi
@@ -402,6 +485,15 @@ omega_wait_ready() { # TIMEOUT_SECONDS
   if [[ -n "$OMEGA_SERVICE" ]]; then reason=$(omega_last_reason "$OMEGA_SERVICE"); fi
   if [[ -n "$reason" ]]; then OMEGA_PROBLEM+=". It says: $reason"; fi
   warn "Omega is not running: $OMEGA_PROBLEM"
+}
+
+# Sets OMEGA_NOTE to what the key copy said when it could give out the keys and
+# yet something does not work. Its last line is of this start: it always ends
+# with one.
+omega_read_note() {
+  OMEGA_NOTE=$($DC logs --no-color --no-log-prefix --tail 1 omega-keys-init 2>/dev/null </dev/null || true)
+  if [[ "$OMEGA_NOTE" == "The key files are in place." ]]; then OMEGA_NOTE=""; fi
+  if [[ -n "$OMEGA_NOTE" ]]; then warn "$OMEGA_NOTE"; fi
 }
 
 # Omega's part of the closing summary.
@@ -416,6 +508,7 @@ omega_summary() { # UI_URL
   fi
   say "  ${BOLD}Omega${RESET}"
   say "     Console:  $1/dashboard/console"
+  if [[ -n "$OMEGA_NOTE" ]]; then say "     ${YELLOW}${OMEGA_NOTE}${RESET}"; fi
   if omega_profile_is_on omega-ee && [[ -z "$(compose_env_value OMEGA_EE_ARGS "")" ]]; then
     say "     Chats need a model: set OMEGA_EE_ARGS in .env ($OMEGA_GUIDE)."
   fi

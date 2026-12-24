@@ -371,6 +371,9 @@ func (s *Server) HandleMessage(w http.ResponseWriter, r *http.Request) {
 
 	var msg mcp.Message
 	if err := json.NewDecoder(r.Body).Decode(&msg); err != nil {
+		if middleware.AnsweredBodyWithoutRoom(w, r) {
+			return
+		}
 		writeA2AError(w, nil, mcp.ErrCodeParse, "invalid JSON: "+err.Error())
 		return
 	}

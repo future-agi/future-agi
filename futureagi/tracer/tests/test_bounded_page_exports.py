@@ -1379,3 +1379,25 @@ def test_bounded_csv_marks_a_legacy_total_beyond_the_page():
     ]
     assert _rows(complete) == [["trace_id"], ["trace-1"]]
     assert _rows(bounded_contract) == [["trace_id"], ["trace-1"]]
+
+
+def test_bounded_csv_sanitizes_header_unsafe_filenames():
+    from tracer.utils.bounded_csv import (
+        bounded_page_csv_response,
+        sanitize_csv_filename,
+    )
+
+    assert sanitize_csv_filename("Observe_traces.csv") == "Observe_traces.csv"
+    assert sanitize_csv_filename("Prod\nUS_spans.csv") == "Prod_US_spans.csv"
+    assert sanitize_csv_filename('Prod "US"\\a/b;c.csv') == "Prod _US_a_b_c.csv"
+    assert sanitize_csv_filename("") == "export.csv"
+
+    response = bounded_page_csv_response(
+        rows=[{"trace_id": "trace-1"}],
+        metadata={"has_more": False, "query_complete": True},
+        filename='Prod\r\n"US"_traces.csv',
+    )
+    assert response.status_code == 200
+    assert (
+        response["Content-Disposition"] == 'attachment; filename="Prod_US__traces.csv"'
+    )

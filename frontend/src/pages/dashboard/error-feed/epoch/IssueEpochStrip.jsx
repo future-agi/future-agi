@@ -12,6 +12,9 @@ import {
 import { useLinkedEnvironments } from "src/api/simulate-environments/evidenceReview";
 import { fixErrorOf } from "src/api/simulate-environments/fixRuns";
 import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
+import ViewerLock from "src/sections/simulate/environments/components/ViewerLock";
+import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
+import { WORKSPACE_COPY } from "src/sections/simulate/environments/workspace/workspace.constants";
 
 import {
   epochHref,
@@ -24,29 +27,34 @@ import {
   secondaryActions,
 } from "./issueEpochView";
 
-function StopJob({ jobId }) {
+function StopJob({ jobId, canRun }) {
   const stop = useStopIssueEpoch(jobId);
   return (
-    <Button
-      size="small"
-      variant="outlined"
-      disabled={stop.isPending}
-      onClick={() =>
-        stop.mutate(undefined, {
-          onError: (e) =>
-            enqueueSnackbar(
-              fixErrorOf(e).message || "Could not stop the epoch",
-              { variant: "error" },
-            ),
-        })
-      }
-      sx={{ color: "text.secondary" }}
-    >
-      Stop
-    </Button>
+    <ViewerLock locked={!canRun} title={WORKSPACE_COPY.viewer.stop}>
+      <Button
+        size="small"
+        variant="outlined"
+        disabled={!canRun || stop.isPending}
+        onClick={() =>
+          stop.mutate(undefined, {
+            onError: (e) =>
+              enqueueSnackbar(
+                fixErrorOf(e).message || "Could not stop the epoch",
+                { variant: "error" },
+              ),
+          })
+        }
+        sx={{ color: "text.secondary" }}
+      >
+        Stop
+      </Button>
+    </ViewerLock>
   );
 }
-StopJob.propTypes = { jobId: PropTypes.string.isRequired };
+StopJob.propTypes = {
+  jobId: PropTypes.string.isRequired,
+  canRun: PropTypes.bool.isRequired,
+};
 
 // The issue's epoch in one line under the header: its state, what it means, and the
 // other ways on. When no epoch exists and the project is not linked to an agent,
@@ -57,6 +65,7 @@ export default function IssueEpochStrip({
   projectName,
   onRunAgain,
 }) {
+  const { canRun } = useSimulationAccess();
   const { allowed } = useFeatureAllowed(CAPABILITY.FIX_MY_AGENT);
   const { status } = useIssueEpoch({ clusterId, projectId });
   const key = epochKey(status);
@@ -135,17 +144,23 @@ export default function IssueEpochStrip({
           );
         }
         if (action.kind === "stop") {
-          return <StopJob key="stop" jobId={status.jobId} />;
+          return <StopJob key="stop" jobId={status.jobId} canRun={canRun} />;
         }
         return (
-          <Button
+          <ViewerLock
             key="again"
-            size="small"
-            variant="outlined"
-            onClick={onRunAgain}
+            locked={!canRun}
+            title={WORKSPACE_COPY.viewer.run}
           >
-            {action.label}
-          </Button>
+            <Button
+              size="small"
+              variant="outlined"
+              disabled={!canRun}
+              onClick={onRunAgain}
+            >
+              {action.label}
+            </Button>
+          </ViewerLock>
         );
       })}
     </Stack>

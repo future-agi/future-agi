@@ -60,7 +60,9 @@ elif args[:1] == ["run"]:
     sys.exit(1 if args[-3] in os.environ.get("FAKE_OLD_RELEASES", "").split() else 0)
 elif args[:1] == ["pull"]:
     if args[-1] not in os.environ.get("FAKE_REGISTRY", "").split():
-        sys.stderr.write("pull access denied\\n")
+        # Docker names the image without its tag here.
+        name = args[-1].rsplit(":", 1)[0]
+        sys.stderr.write(f"pull access denied for {name}, may require login\\n")
         sys.exit(1)
 elif args[:2] == ["volume", "inspect"]:
     sys.exit(0 if args[-1] in os.environ.get("FAKE_VOLUMES", "").split() else 1)
@@ -206,7 +208,7 @@ class WithOmegaTests(unittest.TestCase):
             "OMEGA_GATEWAY_ROUTE_POLICY_FILE names a file that is missing",
             "OMEGA_ASSERTION_ISSUER has to start with https://",
             "OMEGA_CONSOLE_STATIC_DIR",
-            "cannot pull registry.example/omega-ee:1.2.3",
+            "cannot pull the image in OMEGA_EE_IMAGE",
         ):
             self.assertIn(name, self.output)
         self.assertEqual(self.env_file.read_bytes(), before)
@@ -224,6 +226,15 @@ class WithOmegaTests(unittest.TestCase):
             ("OMEGA_ALLOWED_ORIGINS=https://ai.example.com/", ""),
             ("OMEGA_ALLOWED_ORIGINS=https://ai.example.com/app", "without a path"),
             ("OMEGA_REMOTE_BASE_URL=https://omega.example.com/base", ""),
+            ("OMEGA_REMOTE_BASE_URL=https://me@omega.example.com", "a user name"),
+            ("OMEGA_REMOTE_BASE_URL=https://omega.example.com/?a=1", "a user name"),
+            ("OMEGA_ALLOWED_ORIGINS=https://a.example https://b.example", "a comma"),
+            ("OMEGA_ALLOWED_ORIGINS=https://a.example , https://b.example", ""),
+            ("OMEGA_ALLOWED_ORIGINS=https:///", "has to be an address"),
+            ("OMEGA_ALLOWED_ORIGINS=https://ai.example.com:99999", "above 65535"),
+            ("OMEGA_GATEWAY_LOCAL_HOSTS=http://box", "HOSTS has to be names"),
+            ("OMEGA_GATEWAY_LOCAL_HOSTS=box:3000", "HOSTS has to be names"),
+            ("OMEGA_GATEWAY_LOCAL_HOSTS=my_box", "HOSTS has to be names"),
             (
                 f"OMEGA_ALLOWED_ORIGINS={lan}\nOMEGA_GATEWAY_LOCAL_HOSTS=a, 192.0.2.10",
                 "",
@@ -240,6 +251,31 @@ class WithOmegaTests(unittest.TestCase):
                 result = self.install("--no-up", images=images)
                 self.assertEqual(result.returncode != 0, bool(said), self.output)
                 self.assertIn(said, self.output)
+
+    def test_a_star_is_named_once(self) -> None:
+        self.env_file.write_text("OMEGA_ALLOWED_ORIGINS=*\n")
+        result = self.install("--no-up", images=(EE_IMAGE, CONSOLE_IMAGE))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.output.count("OMEGA_ALLOWED_ORIGINS has to be"), 1)
+
+    def test_a_stack_chosen_in_the_shell_without_omega_is_refused(self) -> None:
+        images = (EE_IMAGE, CONSOLE_IMAGE)
+        for name, value, enough in (
+            (
+                "COMPOSE_FILE",
+                "docker-compose.yml",
+                f"docker-compose.yml:{STANDALONE_OVERLAY}",
+            ),
+            ("COMPOSE_PROFILES", "extra", "extra,omega"),
+        ):
+            with self.subTest(setting=name):
+                result = self.install("--no-up", images=images, shell={name: value})
+                self.assertNotEqual(result.returncode, 0, self.output)
+                self.assertIn(f"Run: unset {name}", self.output)
+                self.assertFalse(self.env_file.exists())
+                result = self.install("--no-up", images=images, shell={name: enough})
+                self.assertEqual(result.returncode, 0, self.output)
+                self.env_file.unlink()
 
     def test_a_release_without_the_sign_in_is_named_before_anything_changes(
         self,
@@ -364,6 +400,20 @@ class WithOmegaTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(f"{name} has to ", self.output)
                 self.assertFalse(secret in self.output, "the value is in the output")
+        for name in (
+            "OMEGA_HOST_EVENTS_SECRETS_FILE",
+            "OMEGA_CONSOLE_STATIC_DIR",
+            "OMEGA_EE_IMAGE",
+        ):
+            for value in (f"/{secret}", f"./{secret}", f"{secret}:1", f"{secret}/a:1"):
+                if name != "OMEGA_EE_IMAGE" and not value.startswith(("/", ".")):
+                    continue
+                for flags in ((), ("--no-up",)):
+                    with self.subTest(setting=name, value=value[:1], flags=flags):
+                        self.env_file.write_text(f"{name}={value}\n")
+                        self.install(*flags, images=(CONSOLE_IMAGE,))
+                        self.assertIn(name, self.output)
+                        self.assertFalse(secret in self.output, "the value is there")
 
     def test_force_goes_on_and_does_not_say_that_nothing_changed(self) -> None:
         self.env_file.write_text("OMEGA_ASSERTION_ISSUER=http://localhost/omega\n")
@@ -386,6 +436,36 @@ class WithOmegaTests(unittest.TestCase):
                 result = self.install("--no-up", images=(EE_IMAGE, CONSOLE_IMAGE))
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(f"{other} is empty", self.output)
+
+    def test_a_signing_key_the_installer_cannot_see_is_left_to_its_owner(self) -> None:
+        public = self.checkout / "own.json"
+        public.write_text("{}")
+        own = f"OMEGA_ASSERTION_JWKS_FILE={public}\n"
+        remote = "OMEGA_REMOTE_BASE_URL=https://omega.example.com\n"
+        self.env_file.write_text(own + remote)
+        self.assertNotEqual(self.install("--no-up", images=(CONSOLE_IMAGE,)).returncode, 0)
+        self.assertIn("OMEGA_ISSUER_PRIVATE_KEY_PATH is empty", self.output)
+        # The Omega EE elsewhere trusts the public keys it has.
+        self.assertNotIn("the installer makes a pair", self.output)
+        (self.checkout / "docker-compose.override.yml").write_text(
+            "services: {app: {environment: {OMEGA_SQUAD_DELEGATION_PRIVATE_KEY_FILE: /k}}}\n"
+        )
+        result = self.install("--no-up", images=(CONSOLE_IMAGE,))
+        self.assertEqual(result.returncode, 0, self.output)
+
+    @unittest.skipIf(os.geteuid() == 0, "root can look into every folder")
+    def test_a_file_in_a_folder_closed_to_you_is_not_called_missing(self) -> None:
+        folder = self.checkout.parent / "closed"
+        folder.mkdir(mode=0o000)
+        self.addCleanup(folder.chmod, 0o700)
+        for name in ("secrets.json", "deeper/secrets.json"):
+            with self.subTest(name=name):
+                self.env_file.write_text(
+                    f"OMEGA_HOST_EVENTS_SECRETS_FILE={folder}/{name}\n"
+                )
+                result = self.install("--no-up", images=(EE_IMAGE, CONSOLE_IMAGE))
+                self.assertEqual(result.returncode, 0, self.output)
+                self.assertIn("a folder you cannot look into", self.output)
 
     # ---- a run that can ----
 
@@ -566,6 +646,24 @@ class WithOmegaTests(unittest.TestCase):
                 self.assertEqual("is NOT used" in self.output, bool(said))
                 self.assertIn(said, self.output)
 
+    def test_omega_is_added_with_the_separator_of_the_install(self) -> None:
+        (self.checkout / "docker-compose.override.yml").write_text("services: {}\n")
+        for listed, flags, wanted in (
+            ("", (), f"docker-compose.yml,{STANDALONE_OVERLAY},docker-compose.override.yml"),
+            (
+                "COMPOSE_FILE=docker-compose.yml,mine.yml\n",
+                ("--distributed",),
+                f"docker-compose.distributed.yml,mine.yml,{DISTRIBUTED_OVERLAY}",
+            ),
+        ):
+            with self.subTest(listed=listed):
+                self.env_file.write_text(f"COMPOSE_PATH_SEPARATOR=,\n{listed}")
+                result = self.install(
+                    "--no-up", *flags, images=(EE_IMAGE, CONSOLE_IMAGE)
+                )
+                self.assertEqual(result.returncode, 0, self.output)
+                self.assertEqual(self.settings()["COMPOSE_FILE"], wanted)
+
     def test_an_override_file_added_later_is_named_as_not_used(self) -> None:
         images = (EE_IMAGE, CONSOLE_IMAGE)
         self.assertEqual(self.install("--no-up", images=images).returncode, 0)
@@ -681,6 +779,15 @@ class OmegaReadinessTests(unittest.TestCase):
         output = self.wait()
         self.assertIn("STATE ready", output)
         self.assertIn("http://localhost:3000/dashboard/console", output)
+
+    def test_a_note_of_the_key_copy_is_repeated(self) -> None:
+        note = "The secret in OMEGA_HOST_EVENTS_SECRETS_FILE has a space at its end."
+        output = self.wait(LOG=note)
+        self.assertIn("STATE ready", output)
+        self.assertEqual(output.count(note), 2)  # at once and in the summary
+        good = "The key files are in place."
+        self.assertIn(good, (ROOT / "services/omega-gateway/scripts/copy-keys.mjs").read_text())
+        self.assertNotIn(good, self.wait(LOG=good))
 
     def test_a_server_that_keeps_stopping_is_named(self) -> None:
         # Up for a moment between two stops: Docker has no exit code then.

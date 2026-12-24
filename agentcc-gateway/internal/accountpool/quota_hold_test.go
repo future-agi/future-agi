@@ -35,7 +35,7 @@ func TestHoldIsTheCapOrElseTheCooldown(t *testing.T) {
 			acct.ID = "a"
 			q.RecordUsage("a", tc.tokens, tc.usd)
 			q.SetCooldown("a", tc.cooldown, "rate_limited_429")
-			if got := q.hold(&acct); got != tc.want {
+			if got := q.hold(&acct, ""); got != tc.want {
 				t.Fatalf("hold = %+v, want %+v", got, tc.want)
 			}
 		})

@@ -1,5 +1,6 @@
 import { API_KEY_ENV } from "../../models/snippets";
 import { PLACEHOLDER_BASE_URL } from "../../utils/snippetBaseUrl";
+import { accessDefaultOf } from "../../settings/mcpAccessRules";
 
 // Resolves effective MCP tool exposure for UniversalMcpModal matching
 // agentcc-gateway/internal/tenant/config_mcp.go (MCPDefaultVirtualServer)
@@ -378,8 +379,11 @@ export function resolveEffectiveMcpEndpoint({
       return catalogRef === "";
     });
 
+  const deniedByDefault =
+    compatMembers.length > 0 && accessDefaultOf(mcpConfig) === "deny";
+
   let effectiveTools = 0;
-  for (const memberId of compatMembers) {
+  for (const memberId of deniedByDefault ? [] : compatMembers) {
     const count = meta.counts.get(memberId);
     if (count === null || count === undefined) {
       effectiveTools = null;
@@ -392,6 +396,7 @@ export function resolveEffectiveMcpEndpoint({
     mode: "compat",
     endpointPath: "/mcp",
     virtualServer: null,
+    deniedByDefault,
     effectiveTools,
     effectiveServerCount: compatMembers.length,
     virtualServerOptions,

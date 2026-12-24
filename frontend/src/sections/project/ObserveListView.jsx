@@ -299,10 +299,14 @@ const ObserveListView = forwardRef(
                 </Typography>
               );
             }
-            // Validity-aware fallback: an unparseable last_active must not win over a valid updated_at.
+            // Validity-aware fallback: only fall back to updated_at when the
+            // activity query was not confirmed complete (legacy payloads).
             const activityDate = toValidDate(getValue());
             const parsed =
-              activityDate ?? toValidDate(row.original?.updated_at);
+              activityDate ??
+              (row.original.activity_query_complete === true
+                ? null
+                : toValidDate(row.original?.updated_at));
             const color = getHealthColor(parsed, theme);
             if (!parsed) return null;
             return (

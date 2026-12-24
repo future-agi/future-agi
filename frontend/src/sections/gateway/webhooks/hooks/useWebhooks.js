@@ -6,9 +6,27 @@ import {
 } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { isAlreadyDeliveredRefusal } from "../webhookErrors";
+import { isAwaitingDelivery, withoutEarlierAttempt } from "../webhookEvents";
 
 const WH_KEY = "agentcc-webhooks";
 const WH_EVENT_KEY = "agentcc-webhook-events";
+const WH_RETRY_KEY = "agentcc-webhook-event-retry";
+const DELIVERY_POLL_MS = 5000;
+const RETRY_WATCH_MS = 60000;
+
+const hasQueuedDelivery = (rows) => Boolean(rows?.some(isAwaitingDelivery));
+
+function retriedRecently(client) {
+  return client
+    .getMutationCache()
+    .findAll({ mutationKey: [WH_RETRY_KEY], status: "success" })
+    .some(({ state }) => Date.now() - state.submittedAt < RETRY_WATCH_MS);
+}
+
+function withoutToast(error) {
+  const { result: _toastedByApp, ...quiet } = error;
+  return quiet;
+}
 
 // A list can return stale data even after a previous read confirmed a PATCH.
 // Once we acknowledge a rename, only a newer server version may replace it.
@@ -193,14 +211,27 @@ export function useTestWebhook() {
 }
 
 export function useWebhookEvents(params = {}) {
+  const qc = useQueryClient();
+  const queryKey = [WH_EVENT_KEY, params];
+  const isWatching = (rows) =>
+    hasQueuedDelivery(rows) ||
+    Boolean(rows && params.status && retriedRecently(qc));
   return useQuery({
-    queryKey: [WH_EVENT_KEY, params],
+    queryKey,
     queryFn: async () => {
-      const { data } = await axios.get(endpoints.gateway.webhookEvents.list, {
-        params,
-      });
-      return data.result || [];
+      try {
+        const { data } = await axios.get(endpoints.gateway.webhookEvents.list, {
+          params,
+        });
+        return (data.result || []).map(withoutEarlierAttempt);
+      } catch (error) {
+        throw isWatching(qc.getQueryData(queryKey))
+          ? withoutToast(error)
+          : error;
+      }
     },
+    refetchInterval: ({ state }) =>
+      isWatching(state.data) ? DELIVERY_POLL_MS : false,
     staleTime: 15000,
     placeholderData: keepPreviousData,
   });
@@ -220,6 +251,7 @@ export function useRetryWebhookEvent({ pageReports } = {}) {
       return data.result;
     },
     {
+      mutationKey: [WH_RETRY_KEY],
       retry: false,
       onSuccess: refresh,
       onError: (error) => {

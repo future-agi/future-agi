@@ -140,7 +140,7 @@ describe("provider quota 429 rows without gateway refusal evidence", () => {
   });
 
   it("names the provider when error_source is provider without a category", () => {
-    expect(errorSourceLabel(PROVIDER_SOURCE_QUOTA)).toBe("Error from openai");
+    expect(errorSourceLabel(PROVIDER_SOURCE_QUOTA)).toBe("Error from OpenAI");
     expect(errorSourceLabel(UNATTRIBUTED_QUOTA)).toBe("");
   });
 
@@ -233,7 +233,7 @@ describe("Logs table and drawer for a provider quota 429", () => {
     );
 
     expect(screen.getByTestId("error-source")).toHaveTextContent(
-      /^Error from openai$/,
+      /^Error from OpenAI$/,
     );
     expect(screen.getByRole("alert")).toHaveTextContent(
       PROVIDER_SOURCE_QUOTA.error_message,

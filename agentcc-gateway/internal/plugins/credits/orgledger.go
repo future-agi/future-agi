@@ -66,6 +66,13 @@ func (o *OrgLedger) Void(ctx context.Context, org, holdID string, rec billing.Se
 	return o.l.Void(ctx, org, holdID, rec)
 }
 
+// voidReplayer voids what a SettlementRetryQueue replays.
+type voidReplayer struct{ *OrgLedger }
+
+func (v voidReplayer) Settle(ctx context.Context, org, holdID string, rec billing.Settlement) (billing.SettleResult, error) {
+	return v.Void(ctx, org, holdID, rec)
+}
+
 // Grant is billing.Ledger.Grant.
 func (o *OrgLedger) Grant(ctx context.Context, org string, push billing.GrantPush) (billing.GrantResult, error) {
 	if o.l == nil {

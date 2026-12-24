@@ -929,3 +929,89 @@ def test_active_version_switch_clears_sync_backoff_on_next_poll(monkeypatch) -> 
     assert len(cleared_updates) == 1
     assert cleared_updates[0]["next_retry_at"] is None
     assert cleared_updates[0]["consecutive_failures"] == 0
+
+
+def test_twilio_key_without_colon_records_configuration_error(monkeypatch):
+    from tracer.services import observability_providers as ops
+
+    agent = SimpleNamespace(provider="twilio", api_key="ACxxxxnocolon", assistant_id="")
+    provider = SimpleNamespace(
+        id=uuid.uuid4(),
+        provider=ProviderChoices.TWILIO,
+        agent_definition=agent,
+    )
+    monkeypatch.setattr(
+        ops.requests,
+        "get",
+        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("HTTP unexpected")),
+    )
+
+    assert ObservabilityService._fetch_twilio_logs(provider) == []
+    assert provider._last_key_validation_error == "configuration_error"
+
+
+def test_scheduled_poll_with_key_error_records_error_and_keeps_watermark(monkeypatch):
+    now = datetime(2026, 6, 15, 12, 0, 0, tzinfo=UTC)
+    provider_id = uuid.uuid4()
+    provider = SimpleNamespace(
+        id=provider_id,
+        provider=ProviderChoices.BLAND,
+        last_fetched_at=now - timedelta(days=2),
+        poll_state={},
+    )
+    recorded_errors: list[str] = []
+    recorded_successes: list[uuid.UUID] = []
+    watermark_calls: list[tuple] = []
+    store_calls: list[tuple] = []
+
+    monkeypatch.setattr(
+        "tracer.services.collector_ingest.provider_import_poll_enabled",
+        lambda: True,
+    )
+    monkeypatch.setattr(
+        provider_utils,
+        "ObservabilityProvider",
+        SimpleNamespace(
+            objects=SimpleNamespace(get=lambda id: provider),
+            DoesNotExist=ObservabilityProvider.DoesNotExist,
+        ),
+    )
+    monkeypatch.setattr(provider_utils.timezone, "now", lambda: now)
+    monkeypatch.setattr(
+        provider_utils,
+        "_record_provider_sync_error",
+        lambda p, code, **kw: recorded_errors.append(code),
+    )
+    monkeypatch.setattr(
+        provider_utils,
+        "_record_provider_sync_success",
+        lambda p, **kw: recorded_successes.append(p.id),
+    )
+    monkeypatch.setattr(
+        provider_utils,
+        "_advance_watermark",
+        lambda pid, end: watermark_calls.append((pid, end)),
+    )
+    monkeypatch.setattr(
+        provider_utils,
+        "process_and_store_logs",
+        lambda logs, p, **kw: (
+            store_calls.append((logs, p)) or provider_utils.StoreOutcome(0, 0, 0)
+        ),
+    )
+
+    def fake_get_call_logs(provider, **_kw):
+        provider.__dict__["_last_key_validation_error"] = "missing_api_key"
+        return []
+
+    monkeypatch.setattr(ObservabilityService, "get_call_logs", fake_get_call_logs)
+
+    result = provider_utils.fetch_logs_for_provider(
+        provider_id, scheduled=True, start_time=None, end_time=None
+    )
+
+    assert result is None
+    assert recorded_errors == ["missing_api_key"]
+    assert recorded_successes == []
+    assert watermark_calls == []
+    assert store_calls == []

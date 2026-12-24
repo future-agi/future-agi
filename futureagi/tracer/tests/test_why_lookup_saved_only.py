@@ -25,6 +25,10 @@ class _Cache:
         self.trips += 1
         return {key: self.kept[key] for key in keys if key in self.kept}
 
+    def set(self, key, value, timeout=None):
+        self.trips += 1
+        self.kept[key] = value
+
     def set_many(self, values, _timeout=None):
         self.trips += 1
         self.kept.update(values)
@@ -167,3 +171,185 @@ def test_why_refs_keeps_the_moved_rows_within_the_cap(monkeypatch, now):
         "resolution_rate",
     )
     assert [query["key"] for query in asked] == ["m1", "m2"]
+
+
+def _saved_with_confidence(metric, window, confidence, *, scope=None):
+    return WhyExplanation(
+        id=uuid4(),
+        status=COMPLETED,
+        request={
+            "metric": metric,
+            "window": {k: v.isoformat() for k, v in window.items()},
+            "scope": scope or {},
+        },
+        result={
+            "confidence": confidence,
+            "verdict": {"kind": explain.CAUSE, "headline": "Prompt v2.4"},
+        },
+    )
+
+
+def test_an_explanation_completed_after_a_cached_timing_answer_is_linked(
+    monkeypatch, timed, window
+):
+    metric = {"type": "system_metric", "id": "latency_p95"}
+    saved_rows = []
+    monkeypatch.setattr(lookup, "_saved", lambda *_: list(saved_rows))
+    project = SimpleNamespace(pk=uuid4())
+    query = {"key": "k", "metric": metric, **window}
+
+    first = lookup.lookup(project, [query])["k"]
+    assert first["explanation_id"] is None
+    assert first["clickable"] is True and first["fits"] == 1
+    assert timed == ["k"]
+
+    saved = _noise(metric, window)
+    saved_rows.append(saved)
+    lookup.saved_changed(project.pk)
+
+    second = lookup.lookup(project, [query])["k"]
+    assert second["explanation_id"] == str(saved.pk)
+    assert second["clickable"] is True
+    assert timed == ["k"]
+
+
+def test_saved_only_miss_is_linked_after_explanation_completes(
+    monkeypatch, timed, window
+):
+    metric = {"type": "system_metric", "id": "latency_p95"}
+    saved_rows = []
+    monkeypatch.setattr(lookup, "_saved", lambda *_: list(saved_rows))
+    project = SimpleNamespace(pk=uuid4())
+    query = {"key": "held", "metric": metric, **window, "saved_only": True}
+
+    first = lookup.lookup(project, [query])["held"]
+    assert first["clickable"] is False and first["explanation_id"] is None
+    assert timed == []
+
+    saved = _noise(metric, window)
+    saved_rows.append(saved)
+    lookup.saved_changed(project.pk)
+
+    second = lookup.lookup(project, [query])["held"]
+    assert second["clickable"] is True
+    assert second["explanation_id"] == str(saved.pk)
+    assert timed == []
+
+
+def test_a_stronger_completed_explanation_replaces_a_cached_weaker_link(
+    monkeypatch, timed, window
+):
+    metric = {"type": "system_metric", "id": "error_rate"}
+    weak = _saved_with_confidence(metric, window, explain.TIMING_ONLY)
+    strong = _saved_with_confidence(metric, window, explain.LIKELY)
+    saved_rows = [weak]
+    monkeypatch.setattr(lookup, "_saved", lambda *_: list(saved_rows))
+    project = SimpleNamespace(pk=uuid4())
+    query = {"key": "k", "metric": metric, **window}
+
+    first = lookup.lookup(project, [query])["k"]
+    assert first["explanation_id"] == str(weak.pk)
+    assert first["confidence"] == explain.TIMING_ONLY
+
+    saved_rows.insert(0, strong)
+    lookup.saved_changed(project.pk)
+
+    second = lookup.lookup(project, [query])["k"]
+    assert second["explanation_id"] == str(strong.pk)
+    assert second["confidence"] == explain.LIKELY
+    assert timed == []
+
+
+def test_a_warm_lookup_reads_no_saved_explanations(monkeypatch, timed, kept, window):
+    metric = {"type": "system_metric", "id": "latency_p95"}
+    monkeypatch.setattr(lookup, "_saved", lambda *_: [])
+    project = SimpleNamespace(pk=uuid4())
+    query = {"key": "k", "metric": metric, **window}
+
+    first = lookup.lookup(project, [query])["k"]
+    trips = kept.trips
+
+    def fail(*_args, **_kwargs):
+        raise AssertionError("warm cache hit must not read Postgres")
+
+    monkeypatch.setattr(lookup, "_saved", fail)
+    monkeypatch.setattr(lookup, "_topics", fail)
+
+    second = lookup.lookup(project, [query])["k"]
+    assert second == first
+    assert kept.trips == trips + 1
+
+
+def test_topic_scoped_cached_lookup_links_newly_completed_explanation(
+    monkeypatch, timed, window
+):
+    topic_id = str(uuid4())
+    metric = {"type": "topic_measure", "id": "resolution_rate", "topic_id": topic_id}
+    saved_rows = []
+    monkeypatch.setattr(lookup, "_saved", lambda *_: list(saved_rows))
+    monkeypatch.setattr(
+        lookup,
+        "_topics",
+        lambda *_a: {topic_id: SimpleNamespace(pk=topic_id, lens="want")},
+    )
+    project = SimpleNamespace(pk=uuid4())
+    query = {
+        "key": "t1",
+        "metric": {"type": "topic_measure", "id": "resolution_rate"},
+        "topic_id": topic_id,
+        "lens": "want",
+        **window,
+    }
+
+    first = lookup.lookup(project, [query])["t1"]
+    assert first["explanation_id"] is None
+
+    saved = _saved_with_confidence(
+        metric, window, explain.LIKELY, scope={"topic_id": topic_id}
+    )
+    saved_rows.append(saved)
+    lookup.saved_changed(project.pk)
+
+    second = lookup.lookup(project, [query])["t1"]
+    assert second["explanation_id"] == str(saved.pk)
+    assert second["clickable"] is True
+
+
+@pytest.mark.parametrize("case", ["unknown_topic", "mismatched_lens"])
+def test_unknown_topic_or_mismatched_lens_stays_not_clickable_after_bump(
+    monkeypatch, timed, window, case
+):
+    topic_id = str(uuid4())
+    metric = {"type": "topic_measure", "id": "resolution_rate", "topic_id": topic_id}
+    saved_rows = []
+    topics = (
+        {}
+        if case == "unknown_topic"
+        else {topic_id: SimpleNamespace(pk=topic_id, lens="other_lens")}
+    )
+    monkeypatch.setattr(lookup, "_saved", lambda *_: list(saved_rows))
+    monkeypatch.setattr(lookup, "_topics", lambda *_a: topics)
+    project = SimpleNamespace(pk=uuid4())
+    query = {
+        "key": "t1",
+        "metric": {"type": "topic_measure", "id": "resolution_rate"},
+        "topic_id": topic_id,
+        "lens": "want",
+        **window,
+    }
+
+    first = lookup.lookup(project, [query])["t1"]
+    assert first["clickable"] is False
+    assert timed == []
+
+    saved_rows.append(
+        _saved_with_confidence(
+            metric, window, explain.LIKELY, scope={"topic_id": topic_id}
+        )
+    )
+    lookup.saved_changed(project.pk)
+
+    second = lookup.lookup(project, [query])["t1"]
+    assert second["clickable"] is False
+    assert second["explanation_id"] is None
+    assert timed == []

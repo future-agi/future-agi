@@ -103,9 +103,9 @@ export default function ConnectedAccountPlayground({
         [
           {
             at: Date.now(),
-            model: selected.displayName,
             provider: selected.providerLabel,
             ...out,
+            model: out.model || selected.displayName,
           },
           ...h,
         ].slice(0, MAX_HISTORY),

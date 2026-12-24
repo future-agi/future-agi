@@ -32,6 +32,11 @@ vi.mock(
 
 const { default: RlTrainingPage } = await import("../RlTrainingPage");
 
+const pollMs = (results) =>
+  read.args.at(-1).refetchInterval({
+    state: { data: { count: results.length, results } },
+  });
+
 const ok = (rows, count = rows.length) => ({
   data: workspaceRunsFromApi({ count, page: 1, page_size: 10, results: rows }),
   isError: false,
@@ -72,6 +77,33 @@ beforeEach(() => {
 });
 
 describe("RlTrainingPage", () => {
+  it.each([
+    ["a run is live", [{ run: null }, { run: { state: "running" } }], 30000],
+    [
+      "an environment is locked",
+      [{ active_lock: LOCK, run: null }, { run: { state: "finished" } }],
+      60000,
+    ],
+    [
+      "a ready-made environment is listed",
+      [{ suite_release_id: "s-1", run: { state: "finished" } }],
+      60000,
+    ],
+    [
+      "no run is live or can start",
+      [
+        { run: null },
+        { run: { state: "finished" } },
+        { run: { state: "cancelled" } },
+      ],
+      false,
+    ],
+    ["the workspace has no rows", [], false],
+  ])("sets how often it re-reads when %s", (_, rows, ms) => {
+    renderPage();
+    expect(pollMs(rows)).toBe(ms);
+  });
+
   it("groups runs by environment and folds a group", async () => {
     renderPage();
     const name = screen.getByRole("link", {
@@ -151,7 +183,7 @@ describe("RlTrainingPage", () => {
       screen.getByRole("combobox", { name: "Rows per page" }),
       "25",
     );
-    expect(read.args.at(-1)).toEqual({ page: 1, pageSize: 25 });
+    expect(read.args.at(-1)).toMatchObject({ page: 1, pageSize: 25 });
     expect(screen.getByRole("status")).toHaveTextContent("?pageSize=25");
   });
 

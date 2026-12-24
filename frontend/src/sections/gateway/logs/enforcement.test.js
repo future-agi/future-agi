@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { DENIED_BY_LABELS, denialReason, isDenied } from "./enforcement";
+import {
+  DENIED_BY_LABELS,
+  deniedLayerOf,
+  denialReason,
+  isDenied,
+  refuserLabel,
+} from "./enforcement";
 
 // A denied MCP tool call reads in plain language: the reason comes from the
 // denial's typed code first, then from the layer that refused it, else a
@@ -129,5 +135,36 @@ describe("isDenied", () => {
     expect(isDenied({})).toBe(false);
     expect(Boolean(isDenied(undefined))).toBe(false);
     expect(Boolean(isDenied(null))).toBe(false);
+  });
+});
+
+describe("refuserLabel", () => {
+  it("names a guardrail for both guardrail codes, whatever layer was recorded", () => {
+    for (const code of ["tool_call_blocked", "tool_result_blocked"]) {
+      expect(refuserLabel(code, "policy")).toBe("Guardrail");
+      expect(refuserLabel(code, undefined)).toBe("Guardrail");
+    }
+  });
+
+  it("keeps the recorded layer for a call an access rule refused", () => {
+    expect(refuserLabel("tool_denied", "policy")).toBe("Gateway policy");
+    expect(refuserLabel("tool_rate_limited", "rate_limit")).toBe("Rate limit");
+  });
+
+  it("is empty when the call names neither a guardrail code nor a known layer", () => {
+    expect(refuserLabel("tool_denied", "something_else")).toBe("");
+    expect(refuserLabel(undefined, undefined)).toBe("");
+  });
+
+  it("gives the Logs page the same words as the Call log", () => {
+    for (const [code, by] of [
+      ["tool_call_blocked", "policy"],
+      ["tool_result_blocked", "policy"],
+      ["tool_denied", "policy"],
+    ]) {
+      expect(deniedLayerOf({ error_code: code, metadata: { denied_by: by } })).toBe(
+        refuserLabel(code, by),
+      );
+    }
   });
 });

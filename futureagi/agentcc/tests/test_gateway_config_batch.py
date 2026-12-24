@@ -21,6 +21,7 @@ def test_config_read_passes_through_gateway_batch_settings(auth_client):
                 "storage": "memory",
                 "default_max_concurrency": 10,
                 "max_body_bytes": 10485760,
+                "result_retention_s": 3600,
                 "unexpected_internal_field": "should-not-pass-through",
             }
         }
@@ -32,6 +33,7 @@ def test_config_read_passes_through_gateway_batch_settings(auth_client):
         "storage": "memory",
         "default_max_concurrency": 10,
         "max_body_bytes": 10485760,
+        "result_retention_s": 3600,
     }
 
 
@@ -47,6 +49,7 @@ def test_config_read_passes_through_gateway_batch_settings(auth_client):
                 "storage": 123,
                 "default_max_concurrency": True,
                 "max_body_bytes": "10485760",
+                "result_retention_s": "3600",
             }
         },
     ],

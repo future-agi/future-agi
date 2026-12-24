@@ -11,6 +11,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from agentcc.models.provider_credential import AgentccProviderCredential
+from agentcc.services.config_push import _assemble_providers
 from agentcc.views.gateway import _normalize_circuit_state
 from integrations.services.credentials import CredentialManager
 
@@ -102,6 +103,49 @@ def test_provider_status_follows_circuit_state(
     assert provider["id"] == PROVIDER
     assert provider["status"] == expected_status
     assert provider["circuit_state"] == expected_circuit
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.parametrize(
+    "credentials,reason",
+    [
+        ({"api_key": "sk-test"}, None),
+        (b"not-a-token", "not pushed: the stored credential cannot be read"),
+        (
+            ["sk-test"],
+            "not pushed: the stored credential cannot be read",
+        ),
+        (
+            {"api_key": "sk-test", "api_secret": "s"},
+            "not pushed: unsupported credential field: api_secret",
+        ),
+        (
+            {"api_key": 123},
+            "not pushed: the gateway cannot accept the value of: api_key",
+        ),
+    ],
+    ids=["sent", "undecryptable", "not_an_object", "unsupported_field", "refused"],
+)
+@patch("agentcc.views.gateway.get_gateway_client")
+def test_provider_says_whether_the_push_sends_it(
+    mock_get_client, credentials, reason, auth_client, provider_credential
+):
+    mock_get_client.return_value.provider_health.return_value = {"providers": []}
+    provider_credential.encrypted_credentials = (
+        credentials
+        if isinstance(credentials, bytes)
+        else CredentialManager.encrypt(credentials)
+    )
+    provider_credential.save(update_fields=["encrypted_credentials"])
+
+    response = auth_client.get("/agentcc/gateways/default/providers/")
+
+    assert response.status_code == 200, response.json()
+    [provider] = response.json()["result"]["providers"]
+    sent = _assemble_providers(provider_credential.organization_id)
+    assert provider["pushed"] is (PROVIDER in sent) is (reason is None)
+    assert provider.get("status_reason") == reason
 
 
 @pytest.mark.parametrize(

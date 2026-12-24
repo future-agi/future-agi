@@ -10,13 +10,13 @@ import { typography } from "src/theme/typography";
 import { GatewayFilterBar } from "..";
 import FilterSelect from "../../../mcp/components/FilterSelect";
 
-const renderBar = () =>
+const renderBar = (search = "") =>
   render(
     <ThemeProvider
       theme={createTheme({ palette: palette("light"), typography })}
     >
       <GatewayFilterBar
-        search=""
+        search={search}
         onSearchChange={() => {}}
         searchPlaceholder="Search servers"
         actions={<Button size="small">Add server</Button>}
@@ -113,6 +113,14 @@ describe("GatewayFilterBar (layout)", () => {
     expect(ownRules(searchBox())).not.toMatch(/align-self:\s*flex-end/);
     expect(ownRules(actionsBox())).not.toMatch(/align-self:\s*flex-end/);
     expect(ownRules(actionsBox())).not.toMatch(/min-height:\s*32px/);
+  });
+
+  it("keeps the clear button out of the search field's baseline", () => {
+    renderBar("weather");
+    const clear = screen.getByRole("button", { name: "Clear search" });
+    expect(window.getComputedStyle(clear.parentElement).position).toBe(
+      "absolute",
+    );
   });
 
   it("centres the row where last baseline is not supported", () => {
