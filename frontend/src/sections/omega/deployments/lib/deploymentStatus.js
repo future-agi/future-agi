@@ -1,3 +1,5 @@
+import { holdOf } from "./holdState";
+
 // Honest lifecycle, readiness, health-probe, and endpoint URL derivation for
 // Deployment detail views (DeploymentDetailPage + DeploymentLiveWorkspace).
 
@@ -12,6 +14,15 @@ const UNHEALTHY_PROBE_STATES = new Set([
   "error",
   "failed",
 ]);
+
+// What keeps the agent from answering, in one word (holdState.js).
+const HOLD_LABELS = {
+  paused: "Paused",
+  pausing: "Pausing",
+  starting: "Starting again",
+  stopped: "Stopped",
+  deleting: "Deleting",
+};
 
 const ROLE_TO_MUI_COLOR = {
   success: "success",
@@ -142,18 +153,19 @@ export function deriveDeploymentStatus(deployment, healthQueryData = null) {
   const rawStatus =
     typeof deployment?.status === "string" ? deployment.status.trim() : "";
   const normalizedStatus = rawStatus.toLowerCase();
-  const isStopped = Boolean(deployment?.stopped) || normalizedStatus === "stopped";
+  const hold = holdOf(deployment)?.kind ?? null;
+  const isStopped = hold === "stopped";
   const isLive =
-    !isStopped &&
+    !hold &&
     (normalizedStatus === "live" || normalizedStatus === "running");
 
   let label = "Unknown";
   let role = "neutral";
   let canServe = false;
 
-  if (isStopped) {
-    label = "Stopped";
-    role = "neutral";
+  if (hold) {
+    label = HOLD_LABELS[hold];
+    role = hold === "pausing" || hold === "starting" ? "info" : "neutral";
     canServe = false;
   } else if (!rawStatus) {
     label = "Unknown";

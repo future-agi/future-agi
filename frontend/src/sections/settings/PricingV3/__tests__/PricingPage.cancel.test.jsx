@@ -243,8 +243,8 @@ describe("leaving a paid plan", () => {
     mockPut.mockResolvedValue({ data: { result: { message: "ok" } } });
     await renderPlans(ENDING);
 
-    expect(screen.getByTestId("plan-ending-notice")).toHaveTextContent(
-      "Your plan ends on 2027-11-01. You then move to Developer.",
+    expect(screen.getByTestId("pending-cancel-notice")).toHaveTextContent(
+      "Your Team plan stays active until Nov 1, 2027 and does not renew. You then move to Developer.",
     );
     expect(screen.queryByText(/Renews/)).not.toBeInTheDocument();
 
@@ -270,7 +270,7 @@ describe("leaving a paid plan", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Keep my plan" }));
     await waitFor(() =>
-      expect(screen.queryByTestId("plan-ending-notice")).toBeNull(),
+      expect(screen.queryByTestId("pending-cancel-notice")).toBeNull(),
     );
     expect(enqueueSnackbar.mock.calls).toEqual([
       ["Nothing is scheduled to be cancelled.", { variant: "error" }],
@@ -284,8 +284,8 @@ describe("leaving a paid plan", () => {
     mockGet.mockResolvedValue(ENDING);
     await switchToDeveloper();
 
-    expect(await screen.findByTestId("plan-ending-notice")).toHaveTextContent(
-      "Your plan ends on 2027-11-01.",
+    expect(await screen.findByTestId("pending-cancel-notice")).toHaveTextContent(
+      "Your Team plan stays active until Nov 1, 2027 and does not renew.",
     );
   });
 
@@ -297,8 +297,8 @@ describe("leaving a paid plan", () => {
         custom_contract: { is_active: true, plan_change_locked: false },
       }),
     );
-    expect(screen.getByTestId("plan-ending-notice")).toHaveTextContent(
-      "Your plan ends on 2027-11-01.",
+    expect(screen.getByTestId("pending-cancel-notice")).toHaveTextContent(
+      "Your Team plan stays active until Nov 1, 2027 and does not renew.",
     );
     expect(
       screen.getByRole("button", { name: "Keep my plan" }),
@@ -313,7 +313,7 @@ describe("leaving a paid plan", () => {
         cancel_at: "2027-11-01T00:00:00+00:00",
       }),
     );
-    expect(screen.getByTestId("plan-ending-notice")).toHaveTextContent(
+    expect(screen.getByTestId("pending-cancel-notice")).toHaveTextContent(
       "Your add-ons stay on and are billed as before until that day.",
     );
     expect(screen.getByText("Ends with your plan")).toBeInTheDocument();
@@ -329,7 +329,7 @@ describe("leaving a paid plan", () => {
   it("shows the renewal, and no end, while the plan is not cancelled", async () => {
     await renderPlans(v2Reply("team"));
     expect(screen.getByText(/Renews 2027-11-01/)).toBeInTheDocument();
-    expect(screen.queryByTestId("plan-ending-notice")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("pending-cancel-notice")).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "Keep my plan" }),
     ).not.toBeInTheDocument();

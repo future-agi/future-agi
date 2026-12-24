@@ -245,6 +245,7 @@ def test_csv_export_escapes_formula_injection_and_ndjson_excludes_content():
     ):
         csv_resp = MCPToolCallExportView.as_view()(csv_req)
     assert csv_resp.status_code == 200
+    assert 'filename="mcp-tool-calls.csv"' in csv_resp["Content-Disposition"]
     body = b"".join(csv_resp.streaming_content).decode("utf-8")
     assert "never-exported" not in body
     assert "other-tool" not in body
@@ -266,6 +267,7 @@ def test_csv_export_escapes_formula_injection_and_ndjson_excludes_content():
     ):
         nd_resp = MCPToolCallExportView.as_view()(nd_req)
     assert nd_resp.status_code == 200
+    assert 'filename="mcp-tool-calls.ndjson"' in nd_resp["Content-Disposition"]
     lines = [
         json.loads(line)
         for line in b"".join(nd_resp.streaming_content).decode("utf-8").splitlines()

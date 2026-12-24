@@ -9,6 +9,7 @@
  * - Live cost calculator
  */
 
+import LoadFailedState from "src/components/load-failed-state";
 import PageHeader from "src/components/page-header";
 import React, { useState, useCallback, useEffect } from "react";
 import PropTypes from "prop-types";
@@ -57,9 +58,9 @@ import { canonicalEntries } from "src/utils/utils";
 import CustomContractAndCreditsCard from "src/sections/settings/BillingV2/CustomContractAndCreditsCard";
 import { useCustomBillingSummary } from "src/sections/settings/BillingV2/useCustomBillingSummary";
 import { getBillingV2Endpoint } from "src/sections/settings/BillingV2/retentionConstants";
+import PendingCancelNotice from "src/sections/settings/BillingV2/PendingCancelNotice";
 import AddonSpendLimitWarning from "./AddonSpendLimitWarning";
 import CardProblemNotice from "./CardProblemNotice";
-import PlanEndingNotice from "./PlanEndingNotice";
 import SalesPlanCard from "./SalesPlanCard";
 import {
   ENTERPRISE_SALES_URL,
@@ -1320,7 +1321,9 @@ export default function PricingPage() {
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const { data, isLoading } = usePlansAndAddons();
+  const { data, isLoading, refetch, isRefetching } = usePlansAndAddons(true, {
+    errorHandled: true,
+  });
 
   const needsSpendLimitFallback = Boolean(
     addonDialog.open &&
@@ -1609,6 +1612,20 @@ export default function PricingPage() {
     );
   }
 
+  // Without the plan in force, any plan named or offered here could be wrong.
+  if (!data || data.plan_unavailable === true) {
+    return (
+      <Box>
+        <PageHeader title="Plans & Pricing" sx={{ mb: 3 }} />
+        <LoadFailedState
+          title="Plans couldn't be loaded"
+          onRetry={refetch}
+          retrying={isRefetching}
+        />
+      </Box>
+    );
+  }
+
   const tiers = data?.tiers || [];
   const addons = data?.addons || [];
   const rawCurrentPlan = data?.current_plan || "free";
@@ -1750,12 +1767,26 @@ export default function PricingPage() {
 
       {/* Also with a contract, which hides the line of the current plan. */}
       {planIsEnding && !planChangeLocked && (
-        <PlanEndingNotice
-          data={data}
-          isPlan
+        <PendingCancelNotice
+          overview={{
+            pending_cancel: true,
+            cancel_at: data?.cancel_at,
+            plan_display_name: statusPlan.display_name,
+            is_v2_subscription: true,
+          }}
           hasAddons={Boolean(explicitCurrentAddon)}
-          onKeep={handleReinstateAddon}
-          isKeeping={reinstateMutation.isPending}
+          action={
+            <Button
+              color="inherit"
+              size="small"
+              disabled={reinstateMutation.isPending}
+              onClick={handleReinstateAddon}
+              sx={{ whiteSpace: "nowrap" }}
+            >
+              Keep my plan
+            </Button>
+          }
+          sx={{ mb: 3 }}
         />
       )}
 
