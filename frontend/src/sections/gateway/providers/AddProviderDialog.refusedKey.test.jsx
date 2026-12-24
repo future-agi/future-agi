@@ -67,6 +67,8 @@ let typedLookup;
 
 const postsTo = (url) =>
   axios.post.mock.calls.filter(([calledUrl]) => calledUrl === url);
+const typedLookups = () =>
+  postsTo("/fetch_models/").filter(([, body]) => body.api_key);
 const savedConfig = () => postsTo("/update-provider/")[0][1].config;
 const keyField = () => screen.getByLabelText(/^API key/);
 const typeKey = (value) => fireEvent.change(keyField(), { target: { value } });
@@ -210,33 +212,29 @@ describe("AddProviderDialog with a key the provider refuses", () => {
 
   it("waits for the answer about the key when Save is pressed before it", async () => {
     const answer = openLookup();
-    openDialog();
-    typeKey("sk-refused");
-    typeModel("gpt-4o");
-    await press("Add provider");
+    await replaceKeyWith("sk-refused");
+    typeModel("gpt-4o-mini");
+    await press("Save changes");
 
     expect(
       await screen.findByRole("button", { name: "Checking the key..." }),
     ).toBeDisabled();
     await waitFor(
-      () => expect(postsTo("/fetch_models/")).toHaveLength(1),
+      () => expect(typedLookups()).toHaveLength(1),
       DEBOUNCED,
     );
     expect(postsTo("/update-provider/")).toHaveLength(0);
 
     answer.reject(LOOKUP_REFUSED);
-    expect(
-      await screen.findByText("Save a key the provider refused?"),
-    ).toBeVisible();
+    expect(await screen.findByText(REPLACE_TITLE)).toBeVisible();
     expect(postsTo("/update-provider/")).toHaveLength(0);
   });
 
   it("goes on with the save by itself when the key is accepted", async () => {
     const answer = openLookup();
-    openDialog();
-    typeKey("sk-good");
-    typeModel("gpt-4o");
-    await press("Add provider");
+    await replaceKeyWith("sk-good");
+    typeModel("gpt-4o-mini");
+    await press("Save changes");
     expect(postsTo("/update-provider/")).toHaveLength(0);
 
     answer.resolve({ data: { result: { models: ["gpt-4o"] } } });
@@ -246,25 +244,24 @@ describe("AddProviderDialog with a key the provider refuses", () => {
     );
     expect(savedConfig()).toMatchObject({
       api_key: "sk-good",
-      models: ["gpt-4o"],
+      models: ["gpt-4o", "gpt-4o-mini"],
     });
   });
 
   it("does not save by itself after a field was changed", async () => {
     const answer = openLookup();
-    openDialog();
-    typeKey("sk-good");
-    typeModel("gpt-4o");
-    await press("Add provider");
+    await replaceKeyWith("sk-good");
+    typeModel("gpt-4o-mini");
+    await press("Save changes");
     await screen.findByRole("button", { name: "Checking the key..." });
     await waitFor(
-      () => expect(postsTo("/fetch_models/")).toHaveLength(1),
+      () => expect(typedLookups()).toHaveLength(1),
       DEBOUNCED,
     );
 
-    typeModel("gpt-4o-mini");
+    typeModel("gpt-4.1");
     expect(
-      await screen.findByRole("button", { name: "Add provider" }),
+      await screen.findByRole("button", { name: "Save changes" }),
     ).toBeEnabled();
     answer.resolve({ data: { result: { models: ["gpt-4o"] } } });
     await waitFor(() => expect(screen.queryByText(/Loading/)).toBeNull());
@@ -275,20 +272,29 @@ describe("AddProviderDialog with a key the provider refuses", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       openLookup();
-      openDialog();
-      typeKey("sk-unknown");
-      typeModel("gpt-4o");
-      fireEvent.click(screen.getByRole("button", { name: "Add provider" }));
+      await replaceKeyWith("sk-unknown");
+      typeModel("gpt-4o-mini");
+      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
       await screen.findByRole("button", { name: "Checking the key..." });
       await vi.advanceTimersByTimeAsync(9000);
       expect(postsTo("/update-provider/")).toHaveLength(0);
 
       await vi.advanceTimersByTimeAsync(2000);
       expect(postsTo("/update-provider/")).toHaveLength(1);
-      expect(screen.queryByText("Save a key the provider refused?")).toBeNull();
+      expect(screen.queryByText(REPLACE_TITLE)).toBeNull();
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("does not hold a new provider, which has no working key to lose", async () => {
+    openLookup();
+    openDialog();
+    typeKey("sk-unknown");
+    typeModel("gpt-4o");
+    await press("Add provider");
+
+    await waitFor(() => expect(postsTo("/update-provider/")).toHaveLength(1));
   });
 
   it("asks when the refusal comes as an empty list", async () => {

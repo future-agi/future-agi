@@ -234,8 +234,9 @@ const KEY_FETCH_FAILED =
 // the key (its 401 or 403), as opposed to a lookup that could not be made.
 const PROVIDER_REFUSED_KEY_CODE = "provider_auth_rejected";
 
-// How long Save waits for the provider's answer about a typed key. A lookup
-// that takes longer says nothing about the key, and does not hold the save.
+// How long Save waits for the provider's answer about a key that replaces a
+// saved one. A lookup that takes longer says nothing about the key, and does
+// not hold the save.
 const KEY_ANSWER_WAIT_MS = 10000;
 
 const KEY_REFUSED =
@@ -1397,8 +1398,9 @@ const AddProviderDialog = ({
       contentRef.current?.scrollTo?.({ top: 0, behavior: "smooth" });
       return;
     }
-    // The answer about a key typed a moment ago is still on its way.
-    if (typedKeyLookupOpen && !keyWasAwaited) {
+    // The answer about a key typed a moment ago is still on its way. A new
+    // provider has no working key to lose, so its save does not wait.
+    if (hasSavedApiKey && typedKeyLookupOpen && !keyWasAwaited) {
       setSaveWaitsForKey(true);
       return;
     }

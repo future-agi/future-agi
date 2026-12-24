@@ -14,8 +14,8 @@ no test is not listed here as a feature.
   page and in the connection test. Before, a wrong key read "Connected".
 - xAI answers a wrong key with status 400. It is now reported as a refused key,
   like the 401 of the other providers. A refused Deepgram key is reported so too.
-- Save on the Providers page waits up to 10 seconds for the provider's answer
-  about a key that was just typed.
+- When a saved key is replaced on the Providers page, Save waits up to 10 seconds
+  for the provider's answer about the new one.
 - A provider that is only named `openrouter`, with an address of its own, is no
   longer asked about a new key at OpenRouter's path.
 
