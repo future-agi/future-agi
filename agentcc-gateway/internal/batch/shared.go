@@ -369,6 +369,13 @@ func (p *Processor) GetFor(batchID, orgID string) (*Batch, error) {
 		return nil, fmt.Errorf("%w: %w", ErrStateUnavailable, err)
 	}
 	if !found {
+		// A DiskStore gives a batch back to memory (keepInMemory): it can have
+		// done so since the look above.
+		if b, ok := p.Get(batchID); ok && b.OrgID == orgID {
+			if view, ok := b.settledView(); ok {
+				return view, nil
+			}
+		}
 		return nil, ErrNotFound
 	}
 	return sharedView(stored, orgID)

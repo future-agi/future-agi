@@ -295,6 +295,63 @@ func TestABatchThatDoesNotFitIsInMemoryOnly(t *testing.T) {
 	}
 }
 
+// leavingBatch is a batch that has ended, and whose end the disk does not take.
+func leavingBatch() *Batch {
+	now := time.Now()
+	return &Batch{ID: "batch-0123456789ab", OrgID: sharedOrg, Status: "completed", CompletedAt: &now, storedStatus: "processing"}
+}
+
+// loadHook calls before, then reads the disk.
+type loadHook struct {
+	*DiskStore
+	before func()
+}
+
+func (s loadHook) Load(ctx context.Context, id string) (StoredBatch, bool, error) {
+	s.before()
+	return s.DiskStore.Load(ctx, id)
+}
+
+// A read that did not find the batch settled in memory looks on the disk, which
+// it has left meanwhile.
+func TestAReadFindsABatchThatLeavesTheDisk(t *testing.T) {
+	p := startOnDisk(t, t.TempDir(), diskRoom, successHandler)
+	b := leavingBatch()
+	p.batches.Store(b.ID, b)
+	p.shared = loadHook{p.disk, func() { p.keepInMemory(b, errors.New("no room")) }}
+	if got, err := p.GetFor(b.ID, sharedOrg); err != nil || got.Status != "completed" {
+		t.Fatalf("get = %+v, %v", got, err)
+	}
+	if _, err := p.GetFor(b.ID, "another-org"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("another organization: %v, want ErrNotFound", err)
+	}
+}
+
+// A listing reads the disk first, then memory. It waits for a batch that is
+// between the two, and does not leave it out.
+func TestAListingWaitsForABatchThatLeavesTheDisk(t *testing.T) {
+	p := startOnDisk(t, t.TempDir(), diskRoom, successHandler)
+	b := leavingBatch()
+	p.disk.mu.Lock() // the removal from the disk takes long
+	left := make(chan struct{})
+	go func() {
+		defer close(left)
+		p.keepInMemory(b, errors.New("no room"))
+	}()
+	waitFor(t, "the batch to be held", func() bool {
+		if !b.mu.TryLock() {
+			return true
+		}
+		b.mu.Unlock()
+		return false
+	})
+	p.disk.mu.Unlock()
+	if _, ok := b.settledRow(func(string) bool { return true }); !ok {
+		t.Error("the listing leaves the batch out")
+	}
+	<-left
+}
+
 func TestOneOrganizationLeavesOthersRoom(t *testing.T) {
 	p := startOnDisk(t, t.TempDir(), 4*diskBlock, successHandler)
 	stored := func(org string) int {

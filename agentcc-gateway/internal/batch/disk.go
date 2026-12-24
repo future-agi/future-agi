@@ -42,9 +42,10 @@ func (p *Processor) admitToDisk(b *Batch) error {
 // off, whatever a client had read before.
 func (p *Processor) keepInMemory(b *Batch, reason error) {
 	slog.Warn("a batch is in memory only: a restart loses it", "batch_id", b.ID, "error", reason)
-	p.disk.Remove(b.ID)
+	// One step for a listing, which reads the store first and then waits for b.
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	p.disk.Remove(b.ID)
 	b.unstored = true
 	if b.CompletedAt != nil {
 		b.endsAt(*b.CompletedAt, p.retention)
