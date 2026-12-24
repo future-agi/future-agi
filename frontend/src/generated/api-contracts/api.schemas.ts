@@ -71776,7 +71776,7 @@ export interface DashboardWidgetExportApi {
   width?: number;
   /**
    * @minimum 1
-   * @maximum 100
+   * @maximum 10000
    */
   height?: number;
   query_config?: DashboardWidgetExportApiQueryConfig;
@@ -72949,7 +72949,7 @@ export interface DashboardQueryApiResponseApi {
 export type DashboardWidgetApiQueryConfig = { [key: string]: unknown };
 
 /**
- * Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, or distribution (a score histogram for a query_config with query_mode distribution).
+ * Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, distribution (a score histogram for a query_config with query_mode distribution), or topics.
  */
 export type DashboardWidgetApiChartConfig = { [key: string]: unknown };
 
@@ -72978,7 +72978,7 @@ export interface DashboardWidgetApi {
   height?: number;
   /** Saved query in the same shape as the dashboard query request: time_range and metrics are required once any metric is set, with optional workflow, project_ids, granularity, filters, and breakdowns. */
   query_config?: DashboardWidgetApiQueryConfig;
-  /** Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, or distribution (a score histogram for a query_config with query_mode distribution). */
+  /** Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, distribution (a score histogram for a query_config with query_mode distribution), or topics. */
   chart_config?: DashboardWidgetApiChartConfig;
   readonly created_by?: string;
   readonly created_at?: string;

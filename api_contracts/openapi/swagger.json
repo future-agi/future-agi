@@ -362882,7 +362882,7 @@
                     "title": "Height",
                     "type": "integer",
                     "default": 4,
-                    "maximum": 100,
+                    "maximum": 10000,
                     "minimum": 1
                 },
                 "query_config": {
@@ -364875,7 +364875,7 @@
                 },
                 "chart_config": {
                     "title": "Chart config",
-                    "description": "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, or distribution (a score histogram for a query_config with query_mode distribution).",
+                    "description": "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, distribution (a score histogram for a query_config with query_mode distribution), or topics.",
                     "type": "object"
                 },
                 "created_by": {

@@ -36,6 +36,7 @@ from tracer.services.clickhouse.v2.property_catalog.codec import (
     MAX_IDENTITY_COMPONENT_BYTES,
     validate_text,
 )
+from tracer.services.topics.dashboard_widget import CHART_TYPE as TOPICS_CHART_TYPE
 from tracer.utils.property_registry import (
     normalize_custom_attribute_source,
     parse_property_registry_id,
@@ -92,7 +93,11 @@ DASHBOARD_CHART_TYPES = (
     "table",
     "metric",
     "distribution",
+    TOPICS_CHART_TYPE,
 )
+# Widget heights are grid rows (legacy) or pixels (UI); the bound only keeps
+# them well inside the int4 column.
+DASHBOARD_WIDGET_MAX_HEIGHT = 10_000
 DASHBOARD_TIME_RANGE_PRESETS = (
     "30m",
     "6h",
@@ -437,8 +442,8 @@ class DashboardWidgetSerializer(serializers.ModelSerializer):
                 "help_text": (
                     "Chart presentation. chart_type must be one of line, "
                     "stacked_line, column, stacked_column, bar, stacked_bar, pie, "
-                    "table, metric, or distribution (a score histogram for a "
-                    "query_config with query_mode distribution)."
+                    "table, metric, distribution (a score histogram for a "
+                    "query_config with query_mode distribution), or topics."
                 ),
             },
         }
@@ -454,9 +459,11 @@ class DashboardWidgetSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("Width must be between 1 and 12.")
         return value
 
-    def validate_height(self, value):
-        if value < 1:
-            raise serializers.ValidationError("Height must be at least 1.")
+    def validate_height(self, value: int) -> int:
+        if value < 1 or value > DASHBOARD_WIDGET_MAX_HEIGHT:
+            raise serializers.ValidationError(
+                f"Height must be between 1 and {DASHBOARD_WIDGET_MAX_HEIGHT}."
+            )
         return value
 
     def validate_query_config(self, value):
@@ -1629,7 +1636,10 @@ class DashboardWidgetExportSerializer(StrictInputSerializer):
         required=False, default=12, min_value=1, max_value=12
     )
     height = serializers.IntegerField(
-        required=False, default=4, min_value=1, max_value=100
+        required=False,
+        default=4,
+        min_value=1,
+        max_value=DASHBOARD_WIDGET_MAX_HEIGHT,
     )
     query_config = serializers.JSONField(required=False, default=dict)
     chart_config = serializers.JSONField(required=False, default=dict)
