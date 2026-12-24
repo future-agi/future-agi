@@ -3,6 +3,7 @@ package credits
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -135,6 +136,9 @@ func (p *Plugin) hold(rc *models.RequestContext, model string, est admission.Est
 	}
 	if err != nil {
 		slog.Error("managed credits: reserve failed; refusing the managed request", "request_id", rc.RequestID, "org_id", org, "error", err)
+		if errors.Is(err, billing.ErrUnavailable) && !errors.Is(err, billing.ErrNotSent) {
+			p.unconfirmed(rc, org)
+		}
 		return nil, err
 	}
 	switch res.Status {
@@ -155,7 +159,7 @@ func (p *Plugin) hold(rc *models.RequestContext, model string, est admission.Est
 // finalizer that voids it on any exit path nothing settled it on.
 func (p *Plugin) held(rc *models.RequestContext, org string, est admission.Estimate, acct billing.Account) {
 	first := !rc.Billing.Reserved
-	rc.Billing.Reserved = true
+	rc.Billing.Reserved, rc.Billing.HoldUnconfirmed = true, false
 	rc.Billing.HoldMicros += est.Micros
 	rc.Billing.AttemptHoldMicros, rc.Billing.UnansweredMicros = est.Micros, est.UnansweredMicros
 	available := acct.AvailableMicros()
@@ -163,6 +167,22 @@ func (p *Plugin) held(rc *models.RequestContext, org string, est admission.Estim
 	if first {
 		rc.AddFinalizer(func() { p.voidOnExit(rc, org) })
 	}
+}
+
+// unconfirmed voids, when the request ends, a hold that the ledger may have
+// taken without the gateway hearing of it. Not at once: a void closes the
+// request's id, and a fallback hop may still hold on it. Such a hop's hold ends
+// both. Reserved stays false: nothing here says that the org pays for the call.
+func (p *Plugin) unconfirmed(rc *models.RequestContext, org string) {
+	if rc.Billing.Reserved || rc.Billing.HoldUnconfirmed || p.orgLedger.Ledger() == nil {
+		return
+	}
+	rc.Billing.HoldUnconfirmed = true
+	rc.AddFinalizer(func() {
+		if rc.Billing.HoldUnconfirmed {
+			p.void(rc, org, "hold_unconfirmed")
+		}
+	})
 }
 
 // primaryEstimate is the request's hold: the highest card in its endpoint

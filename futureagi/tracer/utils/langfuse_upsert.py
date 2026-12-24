@@ -684,6 +684,22 @@ def upsert_langfuse_trace(
             .order_by("created_at")
             .first()
         )
+        if trace is None and (
+            Trace.all_objects.using("default")
+            .filter(
+                project_id=project_id,
+                external_id=trace_data["external_id"],
+                deleted=True,
+            )
+            .exists()
+        ):
+            # The trace was deleted in this project. Its span ids still hold
+            # their primary keys, and a late event must not bring it back.
+            logger.info(
+                "langfuse_event_for_deleted_trace_skipped",
+                project_id=str(project_id),
+            )
+            return None, 0, 0
         if (
             trace is None
             and not write_root_span

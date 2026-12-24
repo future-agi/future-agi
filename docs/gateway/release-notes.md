@@ -215,6 +215,26 @@ Proof: `TestAFinishedBatchSaysUntilWhenItIsKept`, `TestARunningBatchHasNoExpiry`
 to do:** where Redis has little room, set the time back to `1h`. Use a new key for
 each batch that has to run.
 
+### Batch jobs in the console say how long results are kept, and why a batch ended
+
+- An ended job on Gateway settings > Batch jobs says until when its results can
+  be read. The Batch API card there has "Results kept", the time the gateway
+  keeps ended batches.
+- "Storage" is a sentence for each place, not only for memory: for Redis the card
+  showed the bare word.
+- A batch that the gateway ended early says why, for example that the gateway
+  stopped while it ran. One whose requests all failed says that. Before, both
+  read "Batch failed." and nothing else.
+- `GET /agentcc/gateways/{id}/config/` has `batch.result_retention_s`, and the
+  API contract of `get-batch` names `expires_at` and `error_code`, which the
+  gateway already sent.
+
+Proof: `BatchJobsTab.kept.test.jsx`,
+`test_config_read_passes_through_gateway_batch_settings`.
+
+**Who notices:** everyone who reads batch jobs in the console. **What to do:**
+nothing.
+
 ### Uploaded files and stored responses survive a restart without Redis
 
 - A gateway without Redis can keep files (`/v1/files`) and stored responses
@@ -734,6 +754,17 @@ Proof: `agentcc/tests/test_control_plane_values.py`.
 
 **Who notices:** a script that saves one of these values. **What to do:**
 correct the value that the message names.
+
+### Two edits of one key at the same time both stay
+
+- When one person changed the IP addresses of a gateway key while another
+  changed its metadata, both got an answer that their edit was saved, and the
+  stored key had only one of them. The key now has both. This happened through
+  the API only: Edit in the dashboard does not send metadata.
+
+Proof: `test_api_key_edits_at_one_moment.py`.
+
+**Who notices:** scripts that change keys. **What to do:** nothing.
 
 ### Provider lock and data policy: a call goes to a provider they allow
 
@@ -1865,6 +1896,42 @@ Proof: `TestLogFlusher_NetworkGoesOnWhileAFlushEncodes`,
 `TestEncodeLogs_WritesTheBytesOfOneMarshal`,
 `TestLogFlusher_FlushAfterAFailureDoesNotRest`.
 
+### Credits, budgets and rate limits use Redis again by themselves after an outage
+
+When Redis fails, the gateway stops calling it. About 15 seconds after the
+failure, the next call tries Redis again. A check that only asked whether Redis
+is back, such as a metrics scrape, could use up that try. A gateway with few
+calls could then stay without Redis although it was back: calls with an API key
+got 503. Without key authentication this also happened with steady traffic: rate
+limits and budgets counted on each gateway alone. Now only a call that goes to
+Redis uses the try.
+
+While Redis does not answer, the one call that tries it can wait for
+`redis.timeout` (2 seconds by default). The other calls do not wait.
+
+Proof: `TestStoreAloneRecoversFromAnOutage`,
+`TestOneCallerProbesAfterTheCooldown`,
+`TestARefusingStoreIsTreatedAsOneThatIsAway`.
+
+**Who notices:** operators of a gateway with Redis. **What to do:** nothing. If
+Redis came back without its data, calls on prepaid keys are still refused until
+the gateway restarts. That is the same as before.
+
+### A caller's own time limit no longer counts as a Redis failure
+
+When Redis fails, the gateway stops calling it for a while. A call to Redis that
+its own caller ended, because the client went away or its time limit passed, no
+longer counts as such a failure. A Redis that does not answer in time still does.
+
+When Redis does not answer, the gateway can now stop calling it a little later
+than before.
+
+Proof: `TestCommandEndedByItsCallerDoesNotCount`, `TestTheStoresOwnLimitCounts`,
+`TestSilentRedisOpensTheBreaker`,
+`TestProbeEndedByItsCallerStillClosesTheBreaker`.
+
+**Who notices:** operators of a gateway with Redis. **What to do:** nothing.
+
 ### Revoking a key holds when the gateway breaks the connection
 
 When the gateway closed or reset the connection in the middle of its answer,
@@ -2205,6 +2272,8 @@ now run one of your organization's own tools through the gateway.
   tool limits do not apply. Your organization's access rules, approvals and
   guardrails do. A tool of a catalog connector runs through that connector's
   own virtual server.
+- **A run does not count against a virtual server's tool call limits.** A limit
+  of 0 still refuses it, and each run is in the call log.
 - **Only organization Owners and Admins can run a tool.** Each run is in the
   audit log as `mcp_tool.run_started`, with the user, the server and the tool.
   The entry never holds the arguments or the result.
@@ -2214,8 +2283,9 @@ now run one of your organization's own tools through the gateway.
 - **An older gateway may not support this.** When the gateway cannot run a tool
   for one organization, the page says to update it, and no tool runs.
 
-Proof: `futureagi/agentcc/tests/test_mcp_tool_test_api.py` and
-`frontend/src/sections/gateway/mcp/playground/toolRun.test.tsx`.
+Proof: `futureagi/agentcc/tests/test_mcp_tool_test_api.py`,
+`frontend/src/sections/gateway/mcp/playground/toolRun.test.tsx` and, for the
+limits, `TestTryAToolRunsBesideToolLimits`.
 
 **Who notices:** an Owner or Admin who uses Try a tool, and a script that calls
 `POST /agentcc/gateways/{id}/test-mcp-tool/`: it had 400 for each call, and a
@@ -2501,6 +2571,34 @@ call. The first start after the
 upgrade does not use the saved price list of the earlier version. It uses the
 bundled list until the first refresh.
 
+### A call through a model alias is held once against a budget in the config file
+
+This is about hard budgets in the gateway's config file (`budgets:`) and chat
+calls that `routing` sends to another model than the one they name.
+
+- **The estimate of such a call is held once** against the total limit of each
+  org, team, user, key and tag budget. Before, it was held twice, so a call
+  needed twice its estimate left, and other calls had less room while it ran.
+- **The limits of both models are still checked.** The call is held against the
+  limit that its cost will be booked against.
+- **A model named with its provider,** as in `openai/gpt-4o`, is now held against
+  that model's limit while the call runs. Before, only its recorded cost counted.
+  With a hard per-model limit in the config file, two such calls at once near the
+  limit can now get a refusal where both passed before.
+- **The refusal names the model that the caller asked for** also when `routing`
+  gives the other model with its provider.
+
+Proof: `TestRoutedCallIsHeldOnceAgainstTheTotal`,
+`TestRoutedCallIsHeldToTheLimitsOfBothModels`,
+`TestRoutedCallIsHeldUnderTheModelItIsBookedUnder`,
+`TestNameWithProviderIsHeldAgainstTheModelsLimit`,
+`TestLimitHoldAndCostUseOneName`, `TestRoutedHoldIsGivenBackAtEveryEnd`,
+`TestRoutedRefusalDoesNotNameTheModelSent`,
+`TestRoutedCallsAtOnceStayInsideTheLimits`.
+
+**Who notices:** operators with `budgets:` in the config file, whose callers use
+a model alias or name the provider in the model. **What to do:** nothing.
+
 ### A budget that refuses a call for its estimate says so
 
 A budget with money left can refuse a call, because the estimated cost of the
@@ -2520,10 +2618,9 @@ cost $24.30 exceeds the $15.00 left`. Before, it named only the money spent.
 - The strict caps still give no amounts.
 - `error.cause` no longer says that the budget is used up when money is
   left.
-- When several limits in the config file refuse a call for one model, a limit
-  that is reached is named before one that only the estimate would pass. A call
-  through a model alias is checked for two models, and the first refusal is
-  given.
+- When several limits in the config file refuse a call, a limit that is reached
+  is named before one that only the estimate would pass. For a call through a
+  model alias this includes the limits of both models.
 - The status, the codes and `remedy_hint` stay as they are.
 
 Proof: `TestBudgetRefusalsOnTheEstimateSayWhy`,
@@ -2537,7 +2634,7 @@ Proof: `TestBudgetRefusalsOnTheEstimateSayWhy`,
 
 **Who notices:** callers whose request a budget refuses, and operators who read
 the budget webhook, the alert mail or the audit log. For budgets in the config
-file, when a reached limit and the estimate refuse the same call for one model,
+file, when a reached limit and the estimate refuse the same call,
 these now name the reached limit and its period. Before, they could name the
 other one. **What to do:** nothing, unless a client compares the text of
 `error.message`. Use `error.code` instead.
@@ -2702,6 +2799,30 @@ and `TestCreditStore_Redis_HoldOfAQuietKeyComesBack` and
 `agentcc-gateway/internal/redisstate/credits_test.go`, with the
 `TestCreditStore_Redis_DeadHold` and `TestCreditStore_Redis_SeedDuringACall` tests
 there.
+
+### A credit hold ends with its call when Redis's answer is lost
+
+A call on Future AGI credits holds its highest cost before it runs. Two faults
+kept too much of an organization's balance on hold, so other calls could get a
+402 with enough credits left:
+
+- Redis took the hold, but the gateway never got the answer. The call got its
+  503, as it still does, and the amount stayed on hold for up to 15 minutes
+  (`managed.hold_ttl`). It now comes back when the call ends. When Redis is still
+  away then, the gateway sends the release again until the hold ends by itself.
+  While 5,000 releases already wait, it does not queue one for a hold that may
+  not exist; such a hold ends by itself.
+- The connection broke while a fallback attempt took its hold. The hold was
+  taken twice until the call ended. It is now taken once.
+
+No call was charged too much: a charge always gave the whole hold back.
+
+Proof: `TestOrgHoldWithALostAnswerEndsWithItsCall`,
+`TestVoidThatFailsIsSentAgain`, `TestVoidWithoutAHold`,
+`TestFallbackHopSentTwiceIsHeldOnce`.
+
+**Who notices:** organizations on Future AGI credits, after a Redis fault.
+**What to do:** nothing.
 
 ### W4: your own MCP accounts
 
