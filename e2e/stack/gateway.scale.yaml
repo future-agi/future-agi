@@ -138,6 +138,10 @@ cache:
 logging:
   level: info
 
+prometheus:
+  enabled: true
+  path: "/-/metrics"
+
 guardrails:
   enabled: true
   fail_open: true

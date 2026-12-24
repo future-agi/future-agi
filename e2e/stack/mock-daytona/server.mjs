@@ -2,9 +2,9 @@ import http from 'node:http';
 import https from 'node:https';
 import { createHash, randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 const PORT = Number(process.env.PORT || 8080);
 const TOOLBOX = process.env.TOOLBOX_URL || `http://mock-daytona:${PORT}/toolbox`;
@@ -289,8 +289,96 @@ async function runScaleHarnessLifecycle(sandboxId, cmdEntry) {
   };
 
   try {
-    const scenarios = parseJobScenarios(job);
-    const artifactLevel = String(job.artifact_level || job.metadata?.artifact_level || 'traces');
+    let scenarios = parseJobScenarios(job);
+    const meta = job.metadata && typeof job.metadata === 'object' ? job.metadata : {};
+    const nonBuildMeta = Boolean(
+      meta.simulation_only
+      || meta.certify_only
+      || meta.adaptation
+      || meta.design
+      || meta.customization
+      || meta.benchmark_job,
+    );
+    const rawScenarioCount = Number(job.scenario_count);
+    let isBuildJob = false;
+    if (
+      scenarios.length === 0
+      && !nonBuildMeta
+      && cap.endpoints?.scenarios
+      && Number.isFinite(rawScenarioCount)
+      && rawScenarioCount > 0
+    ) {
+      isBuildJob = true;
+      const scenarioCount = Math.max(1, Math.floor(rawScenarioCount));
+      const personas = Array.from({ length: scenarioCount }, (_, idx) => ({
+        scenario_key: `scale-scenario-${idx + 1}`,
+        name: `Scale Scenario ${idx + 1}`,
+        role: 'customer',
+        situation: `Customer asks synthetic scale question ${idx + 1}.`,
+        outcome: 'Agent answers clearly and accurately.',
+      }));
+      const provResp = await postJson(cap.endpoints.scenarios, {
+        operation: 'provision',
+        name: `scale-build-${String(cap.job_id || sandboxId).slice(0, 8)}`,
+        modality: 'text',
+        description: 'Synthetic scale harness build',
+        agent_name: 'scale-agent',
+        personas,
+      });
+      const provBody = await provResp.json();
+      const provisioned = Array.isArray(provBody?.result?.scenarios) ? provBody.result.scenarios : [];
+      scenarios = provisioned
+        .map((sc) => ({
+          scenario_key: String(sc.scenario_key || '').trim(),
+          scenario_id: String(sc.scenario_id || '').trim(),
+        }))
+        .filter((sc) => sc.scenario_key && sc.scenario_id);
+      if (scenarios.length !== scenarioCount) {
+        throw new Error(`provision returned ${scenarios.length} scenarios, expected ${scenarioCount}`);
+      }
+      const box = sandboxes.get(sandboxId);
+      if (!box) return;
+      const contractDoc = {
+        schema_version: '1.0',
+        agent_name: 'scale-agent',
+        modality: 'text',
+        type: 'chat',
+        summary: 'Synthetic scale harness agent',
+      };
+      const scenarioDocs = personas.map((p) => ({
+        scenario_key: p.scenario_key,
+        name: p.name,
+        role: p.role,
+        situation: p.situation,
+        outcome: p.outcome,
+        instruction: p.situation,
+        tests: p.outcome,
+      }));
+      const bundleManifest = {
+        schema_version: 'futureagi.bundle.v2',
+        status: 'ready',
+        digest: canonicalDigest({ contract: contractDoc, scenarios: scenarioDocs }),
+      };
+      const contractBytes = Buffer.from(JSON.stringify(contractDoc), 'utf8');
+      const scenariosBytes = Buffer.from(JSON.stringify(scenarioDocs), 'utf8');
+      const bundleBytes = Buffer.from(JSON.stringify(bundleManifest), 'utf8');
+      const archiveEntries = {
+        'contract.json': contractBytes,
+        'scenarios.json': scenariosBytes,
+      };
+      for (const doc of scenarioDocs) {
+        archiveEntries[`scenarios/${doc.scenario_key}/scenario.json`] = Buffer.from(
+          JSON.stringify(doc),
+          'utf8',
+        );
+      }
+      box.files.set('/work/authoring/contract.json', contractBytes);
+      box.files.set('/work/bundle/manifest.json', bundleBytes);
+      box.files.set('/work/authoring/scenarios.json', scenariosBytes);
+      box.files.set('/work/suite-scenarios.json', scenariosBytes);
+      box.files.set('/tmp/authoring-rerun.tar.gz', tarGz(archiveEntries));
+    }
+    const artifactLevel = String(job.artifact_level || job.artifacts?.level || job.metadata?.artifact_level || 'traces');
     let seq = 1;
     const makeEvent = (stage, type, payload) => ({
       event_id: `evt_${cap.attempt_id.replace(/-/g, '').slice(0, 12)}_${seq}`,
@@ -324,52 +412,54 @@ async function runScaleHarnessLifecycle(sandboxId, cmdEntry) {
       await putArtifact('log', 'mock-daytona scale run completed\n', 'text/plain'),
     ];
 
-    for (const sc of scenarios) {
-      if (!sandboxes.has(sandboxId)) return;
-      let transcriptArtifactId = null;
-      if (artifactLevel !== 'metadata-only') {
-        const transcriptEntry = await putArtifact(
-          'transcript',
-          JSON.stringify([
-            { role: 'user', content: `Scale test prompt for ${sc.scenario_key}` },
-            { role: 'assistant', content: `Scale test response for ${sc.scenario_key}` },
-          ]),
-          'application/json',
-          sc.scenario_key,
-        );
-        manifestEntries.push(transcriptEntry);
-        transcriptArtifactId = transcriptEntry.artifact_id;
+    if (!isBuildJob) {
+      for (const sc of scenarios) {
+        if (!sandboxes.has(sandboxId)) return;
+        let transcriptArtifactId = null;
+        if (artifactLevel !== 'metadata-only') {
+          const transcriptEntry = await putArtifact(
+            'transcript',
+            JSON.stringify([
+              { role: 'user', content: `Scale test prompt for ${sc.scenario_key}` },
+              { role: 'assistant', content: `Scale test response for ${sc.scenario_key}` },
+            ]),
+            'application/json',
+            sc.scenario_key,
+          );
+          manifestEntries.push(transcriptEntry);
+          transcriptArtifactId = transcriptEntry.artifact_id;
+        }
+        const endedAt = new Date();
+        const startedAt = new Date(endedAt.getTime() - Math.max(10, delayMs));
+        const receiptUnsigned = {
+          schema_version: 'futureagi.harness-result.v1',
+          job_id: cap.job_id,
+          attempt_id: cap.attempt_id,
+          attempt_number: cap.attempt_number,
+          scenario_key: sc.scenario_key,
+          scenario_id: sc.scenario_id,
+          scenario_attempt: 1,
+          world_index: 0,
+          status: 'passed',
+          sub_goals: [],
+          evaluations: [],
+          call: {
+            started_at: startedAt.toISOString(),
+            ended_at: endedAt.toISOString(),
+            duration_ms: Math.max(10, endedAt.getTime() - startedAt.getTime()),
+            turns: 2,
+            transcript_artifact: transcriptArtifactId,
+            recording_artifacts: [],
+            stop_reason: 'completed',
+            script_completed: true,
+          },
+          failure: null,
+        };
+        await postJson(cap.endpoints.results, {
+          ...receiptUnsigned,
+          digest: canonicalDigest(receiptUnsigned),
+        });
       }
-      const endedAt = new Date();
-      const startedAt = new Date(endedAt.getTime() - Math.max(10, delayMs));
-      const receiptUnsigned = {
-        schema_version: 'futureagi.harness-result.v1',
-        job_id: cap.job_id,
-        attempt_id: cap.attempt_id,
-        attempt_number: cap.attempt_number,
-        scenario_key: sc.scenario_key,
-        scenario_id: sc.scenario_id,
-        scenario_attempt: 1,
-        world_index: 0,
-        status: 'passed',
-        sub_goals: [],
-        evaluations: [],
-        call: {
-          started_at: startedAt.toISOString(),
-          ended_at: endedAt.toISOString(),
-          duration_ms: Math.max(10, endedAt.getTime() - startedAt.getTime()),
-          turns: 2,
-          transcript_artifact: transcriptArtifactId,
-          recording_artifacts: [],
-          stop_reason: 'completed',
-          script_completed: true,
-        },
-        failure: null,
-      };
-      await postJson(cap.endpoints.results, {
-        ...receiptUnsigned,
-        digest: canonicalDigest(receiptUnsigned),
-      });
     }
 
     if (!sandboxes.has(sandboxId)) return;
@@ -448,10 +538,26 @@ async function receiveUpload(box, body, contentType) {
 
 // Pack only the constant fixture members below, never uploaded bytes, filenames or commands.
 function tarGz(files) {
+  const names = Object.keys(files);
+  for (const name of names) {
+    if (
+      !name
+      || name.startsWith('/')
+      || name.startsWith('-')
+      || name.includes('\\')
+      || name.split('/').includes('..')
+    ) {
+      throw new Error(`unsafe tar member name: ${name}`);
+    }
+  }
   const dir = mkdtempSync(join(tmpdir(), 'benchmark-output-'));
   try {
-    for (const [name, bytes] of Object.entries(files)) writeFileSync(join(dir, name), bytes);
-    return execFileSync('tar', ['-czf', '-', '-C', dir, ...Object.keys(files)]);
+    for (const [name, bytes] of Object.entries(files)) {
+      const target = join(dir, name);
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, bytes);
+    }
+    return execFileSync('tar', ['-czf', '-', '-C', dir, '--', ...names]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -909,6 +1015,15 @@ const server = http.createServer(async (req, res) => {
         }
       }
       return reply(res, 200, { exitCode: 0, result: '' });
+    }
+    if (SCALE_MODE && route === '/files/download' && req.method === 'GET') {
+      const dlPath = url.searchParams.get('path') || '';
+      const content = lookupFile(sandboxId, dlPath);
+      if (content === undefined) {
+        return reply(res, 404, { message: `no such file: ${dlPath}`, statusCode: 404, code: 'FILE_NOT_FOUND' });
+      }
+      res.writeHead(200, { 'content-type': 'application/octet-stream' });
+      return res.end(content);
     }
     if (route === '/files/bulk-download' && req.method === 'POST') {
       const { paths = [] } = JSON.parse((await readBody(req)).toString() || '{}');

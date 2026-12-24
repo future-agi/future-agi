@@ -1079,3 +1079,240 @@ test('Daytona default and SCALE_MODE=0 keep dev delete, single-file upload, and 
     assert.equal(headResp.exitCode, 0);
   }
 });
+
+test('Daytona scale mode provisions build jobs and exposes authoring snapshot archive', async (t) => {
+  const received = { scenarios: [], events: [], results: [], artifacts: [], manifests: [] };
+  const provisionedScenarioId = '99999999-9999-4999-8999-999999999999';
+  const provisionedRunTestId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const http = await import('node:http');
+  const platform = http.createServer(async (req, res) => {
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    const raw = Buffer.concat(chunks);
+    const body = req.method === 'PUT' ? raw : JSON.parse(raw.toString('utf8') || '{}');
+    if (req.url.endsWith('/scenarios/')) {
+      received.scenarios.push(body);
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        result: {
+          run_test_id: provisionedRunTestId,
+          scenarios: (body.personas || []).map((p) => ({
+            scenario_key: p.scenario_key,
+            scenario_id: provisionedScenarioId,
+          })),
+        },
+      }));
+      return;
+    }
+    if (req.url.endsWith('/events/')) received.events.push(body);
+    else if (req.url.endsWith('/results/')) received.results.push(body);
+    else if (req.url.endsWith('/artifacts/manifest/')) received.manifests.push(body);
+    else if (req.method === 'PUT') received.artifacts.push({ url: req.url, kind: req.headers['x-artifact-kind'] });
+    res.writeHead(req.method === 'PUT' ? 201 : 200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ accepted: true }));
+  });
+  platform.listen(0, '127.0.0.1');
+  await once(platform, 'listening');
+  t.after(() => platform.close());
+
+  const { base } = await startMockDaytona(t, {
+    MOCK_DAYTONA_SCALE_MODE: '1',
+    MOCK_DAYTONA_BOOT_MIN_MS: '0',
+    MOCK_DAYTONA_BOOT_MAX_MS: '0',
+    PLATFORM_URL: `http://127.0.0.1:${platform.address().port}`,
+  });
+
+  const post = async (path, data) => {
+    const resp = await fetch(base + path, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
+    });
+    assert.equal(resp.status, 200, await resp.clone().text());
+    return resp.json();
+  };
+
+  const jobId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  const attemptId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  const box = await post('/api/sandbox', { labels: { 'futureagi.job': jobId } });
+
+  const form = new FormData();
+  form.append('files[0].path', '/work/job.json');
+  form.append('files[0].file', new Blob([JSON.stringify({
+    schema_version: 'futureagi.harness-job.v1',
+    job_id: jobId,
+    scenario_count: 1,
+    artifacts: { level: 'metadata-only' },
+    metadata: { scale_journey: 'smoke' },
+  })]), 'job.json');
+  form.append('files[1].path', '/run/futureagi/capabilities.json');
+  form.append('files[1].file', new Blob([JSON.stringify({
+    schema_version: 'futureagi.attempt-capability.v1',
+    job_id: jobId,
+    attempt_id: attemptId,
+    attempt_number: 1,
+    fence: 'fence-build',
+    token: 'tok-build',
+    endpoints: {
+      events: `https://platform.e2e.invalid/simulate/api/harness/attempts/${attemptId}/events/`,
+      results: `https://platform.e2e.invalid/simulate/api/harness/attempts/${attemptId}/results/`,
+      artifacts: `https://platform.e2e.invalid/simulate/api/harness/attempts/${attemptId}/artifacts/`,
+      scenarios: `https://platform.e2e.invalid/simulate/api/harness/attempts/${attemptId}/scenarios/`,
+    },
+  })]), 'capabilities.json');
+  assert.equal((await fetch(`${base}/toolbox/${box.id}/files/bulk-upload`, { method: 'POST', body: form })).status, 200);
+
+  await post(`/toolbox/${box.id}/process/session`, { sessionId: 'alk-harness' });
+  const { cmdId } = await post(`/toolbox/${box.id}/process/session/alk-harness/exec`, {
+    command: 'python -m fi.alk.harness.hosted_entrypoint /work/job.json',
+    runAsync: true,
+  });
+
+  let cmdStatus;
+  for (let i = 0; i < 80; i++) {
+    cmdStatus = await (await fetch(`${base}/toolbox/${box.id}/process/session/alk-harness/command/${cmdId}`)).json();
+    if (cmdStatus.exitCode !== undefined) break;
+    await delay(25);
+  }
+  assert.equal(cmdStatus.exitCode, 0);
+
+  // Build must have provisioned 1 scenario, skipped unbegun call results, and uploaded metadata-only artifacts.
+  assert.equal(received.scenarios.length, 1);
+  assert.equal(received.scenarios[0].operation, 'provision');
+  assert.equal(received.scenarios[0].personas.length, 1);
+  assert.equal(received.results.length, 0);
+  const artifactKinds = new Set(received.artifacts.map((a) => a.kind));
+  assert.deepEqual(artifactKinds, new Set(['build', 'result', 'log']));
+
+  // Authoring progress files must be readable via cappedFileHeadResponse.
+  for (const path of [
+    '/work/authoring/contract.json',
+    '/work/bundle/manifest.json',
+    '/work/authoring/scenarios.json',
+    '/work/suite-scenarios.json',
+  ]) {
+    const headCmd = `test -f '${path}' || { echo futureagi-path-absent; exit 1;; }; head -c 65536 '${path}' >"$t"`;
+    const headResp = await post(`/toolbox/${box.id}/process/execute`, { command: headCmd });
+    assert.equal(headResp.exitCode, 0, `${path} must exist after build`);
+    const [, b64] = headResp.result.split('\n');
+    const parsed = JSON.parse(Buffer.from(b64, 'base64').toString('utf8'));
+    if (path.endsWith('scenarios.json')) {
+      assert.equal(Array.isArray(parsed) && parsed.length, 1, `${path} must hold 1 scenario`);
+    } else {
+      assert.equal(typeof parsed, 'object');
+    }
+  }
+
+  // Packed authoring archive must download via /files/download and contain contract + scenario file.
+  const dlResp = await fetch(`${base}/toolbox/${box.id}/files/download?path=${encodeURIComponent('/tmp/authoring-rerun.tar.gz')}`);
+  assert.equal(dlResp.status, 200);
+  const archiveBuf = Buffer.from(await dlResp.arrayBuffer());
+  const { execFileSync } = await import('node:child_process');
+  const members = execFileSync('tar', ['-tzf', '-'], { input: archiveBuf }).toString('utf8').trim().split('\n');
+  assert.ok(members.includes('contract.json'), `missing contract.json in ${members}`);
+  assert.ok(members.includes('scenarios.json'), `missing scenarios.json in ${members}`);
+  assert.ok(
+    members.some((m) => m.startsWith('scenarios/') && m.endsWith('/scenario.json')),
+    `missing scenarios/*/scenario.json in ${members}`,
+  );
+
+  // Absent paths return 404 FILE_NOT_FOUND in scale mode.
+  const missingDl = await fetch(`${base}/toolbox/${box.id}/files/download?path=${encodeURIComponent('/tmp/does-not-exist.tar.gz')}`);
+  assert.equal(missingDl.status, 404);
+  const missingBody = await missingDl.json();
+  assert.equal(missingBody.code, 'FILE_NOT_FOUND');
+
+  // Non-build jobs (e.g. simulation_only) must not invoke provision even with scenario_count > 0.
+  const simBox = await post('/api/sandbox', { labels: { 'futureagi.job': 'dddddddd-dddd-4ddd-8ddd-dddddddddddd' } });
+  const simForm = new FormData();
+  simForm.append('files[0].path', '/work/job.json');
+  simForm.append('files[0].file', new Blob([JSON.stringify({
+    schema_version: 'futureagi.harness-job.v1',
+    job_id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+    scenario_count: 1,
+    artifacts: { level: 'metadata-only' },
+    scenarios: [{ scenario_key: 'sim-1', scenario_id: provisionedScenarioId }],
+    metadata: { simulation_only: true },
+  })]), 'job.json');
+  simForm.append('files[1].path', '/run/futureagi/capabilities.json');
+  simForm.append('files[1].file', new Blob([JSON.stringify({
+    schema_version: 'futureagi.attempt-capability.v1',
+    job_id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+    attempt_id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
+    attempt_number: 1,
+    fence: 'fence-sim',
+    token: 'tok-sim',
+    endpoints: {
+      events: 'https://platform.e2e.invalid/simulate/api/harness/attempts/eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee/events/',
+      results: 'https://platform.e2e.invalid/simulate/api/harness/attempts/eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee/results/',
+      artifacts: 'https://platform.e2e.invalid/simulate/api/harness/attempts/eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee/artifacts/',
+      scenarios: 'https://platform.e2e.invalid/simulate/api/harness/attempts/eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee/scenarios/',
+    },
+  })]), 'capabilities.json');
+  assert.equal((await fetch(`${base}/toolbox/${simBox.id}/files/bulk-upload`, { method: 'POST', body: simForm })).status, 200);
+  await post(`/toolbox/${simBox.id}/process/session`, { sessionId: 'alk-harness' });
+  const simExec = await post(`/toolbox/${simBox.id}/process/session/alk-harness/exec`, {
+    command: 'python -m fi.alk.harness.hosted_entrypoint /work/job.json',
+    runAsync: true,
+  });
+  let simStatus;
+  for (let i = 0; i < 80; i++) {
+    simStatus = await (await fetch(`${base}/toolbox/${simBox.id}/process/session/alk-harness/command/${simExec.cmdId}`)).json();
+    if (simStatus.exitCode !== undefined) break;
+    await delay(25);
+  }
+  assert.equal(simStatus.exitCode, 0);
+  assert.equal(received.scenarios.length, 1, 'simulation_only job must not call provision');
+  assert.equal(received.results.length, 1);
+  assert.equal(received.results[0].call.transcript_artifact, null, 'artifacts.level=metadata-only must skip transcript');
+  assert.ok(!received.artifacts.some((a) => a.kind === 'transcript'));
+
+  // Non-build job with empty scenarios and simulation_only must also skip provision.
+  const emptySimBox = await post('/api/sandbox', { labels: { 'futureagi.job': 'ffffffff-ffff-4fff-8fff-ffffffffffff' } });
+  const emptySimForm = new FormData();
+  emptySimForm.append('files[0].path', '/work/job.json');
+  emptySimForm.append('files[0].file', new Blob([JSON.stringify({
+    schema_version: 'futureagi.harness-job.v1',
+    job_id: 'ffffffff-ffff-4fff-8fff-ffffffffffff',
+    scenario_count: 1,
+    metadata: { simulation_only: true },
+  })]), 'job.json');
+  emptySimForm.append('files[1].path', '/run/futureagi/capabilities.json');
+  emptySimForm.append('files[1].file', new Blob([JSON.stringify({
+    schema_version: 'futureagi.attempt-capability.v1',
+    job_id: 'ffffffff-ffff-4fff-8fff-ffffffffffff',
+    attempt_id: '11111111-1111-4111-8111-111111111112',
+    attempt_number: 1,
+    fence: 'fence-empty-sim',
+    token: 'tok-empty-sim',
+    endpoints: {
+      events: 'https://platform.e2e.invalid/simulate/api/harness/attempts/11111111-1111-4111-8111-111111111112/events/',
+      results: 'https://platform.e2e.invalid/simulate/api/harness/attempts/11111111-1111-4111-8111-111111111112/results/',
+      artifacts: 'https://platform.e2e.invalid/simulate/api/harness/attempts/11111111-1111-4111-8111-111111111112/artifacts/',
+      scenarios: 'https://platform.e2e.invalid/simulate/api/harness/attempts/11111111-1111-4111-8111-111111111112/scenarios/',
+    },
+  })]), 'capabilities.json');
+  assert.equal((await fetch(`${base}/toolbox/${emptySimBox.id}/files/bulk-upload`, { method: 'POST', body: emptySimForm })).status, 200);
+  await post(`/toolbox/${emptySimBox.id}/process/session`, { sessionId: 'alk-harness' });
+  const emptyExec = await post(`/toolbox/${emptySimBox.id}/process/session/alk-harness/exec`, {
+    command: 'python -m fi.alk.harness.hosted_entrypoint /work/job.json',
+    runAsync: true,
+  });
+  let emptyStatus;
+  for (let i = 0; i < 80; i++) {
+    emptyStatus = await (await fetch(`${base}/toolbox/${emptySimBox.id}/process/session/alk-harness/command/${emptyExec.cmdId}`)).json();
+    if (emptyStatus.exitCode !== undefined) break;
+    await delay(25);
+  }
+  assert.equal(emptyStatus.exitCode, 0);
+  assert.equal(received.scenarios.length, 1, 'empty simulation_only job must not call provision');
+
+  // Outside scale mode, GET /files/download must remain 404 (no route), even for a path present in FILES.
+  const devMock = await startMockDaytona(t, { MOCK_DAYTONA_SCALE_MODE: '0' });
+  const devBox = await (await fetch(`${devMock.base}/api/sandbox`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ labels: {} }),
+  })).json();
+  const devDl = await fetch(`${devMock.base}/toolbox/${devBox.id}/files/download?path=${encodeURIComponent('/work/reading/agents.json')}`);
+  assert.equal(devDl.status, 404);
+  const devDlBody = await devDl.json();
+  assert.notEqual(devDlBody.code, 'FILE_NOT_FOUND');
+  assert.match(devDlBody.message, /no route/);
+});

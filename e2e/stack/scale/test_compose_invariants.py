@@ -56,6 +56,9 @@ EXPECTED_PER_QUEUE_WORKERS = {
     "worker-agent-compass": "agent_compass",
     "worker-simulation-runner": "simulation_runner",
 }
+SCALE_EXTRA_WORKERS = {
+    "worker-webhooks": "webhooks",
+}
 
 EPHEMERAL_RUNTIME_TOKEN_VARS = frozenset(
     {
@@ -1002,6 +1005,7 @@ def test_merged_compose_has_no_ports_no_env_files_all_internal_networks_and_pref
         "backend",
         "worker-sql-workbench",
         *EXPECTED_PER_QUEUE_WORKERS,
+        *SCALE_EXTRA_WORKERS,
     ):
         py_env = merged["services"][py_svc].get("environment") or {}
         assert py_env.get("GPG_KEY") == "", (
@@ -1020,6 +1024,7 @@ def test_merged_compose_has_no_ports_no_env_files_all_internal_networks_and_pref
         "scale-omega-investigator",
         "worker-sql-workbench",
         *EXPECTED_PER_QUEUE_WORKERS,
+        *SCALE_EXTRA_WORKERS,
     ):
         deps = merged["services"][gated].get("depends_on") or {}
         assert (
@@ -1027,6 +1032,15 @@ def test_merged_compose_has_no_ports_no_env_files_all_internal_networks_and_pref
             and deps.get("scale-preflight", {}).get("condition")
             == "service_completed_successfully"
         ), f"service {gated} must wait for scale-preflight completion"
+
+    gw_merged = merged["services"]["agentcc-gateway"]
+    gw_env = gw_merged.get("environment") or {}
+    assert gw_env.get("AGENTCC_CONTROL_PLANE_URL") == "http://backend"
+    assert gw_env.get("AGENTCC_ADMIN_LISTEN_ADDR") == ""
+    assert any(
+        "gateway.scale.yaml:/app/config.yaml" in str(v)
+        for v in (gw_merged.get("volumes") or [])
+    )
 
 
 def test_all_distributed_per_queue_workers_are_enabled_and_exact_agg_matches_base() -> (
@@ -1091,6 +1105,34 @@ def test_all_distributed_per_queue_workers_are_enabled_and_exact_agg_matches_bas
         base_ea_env["TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASKS"]
     )
 
+    for name, queue in SCALE_EXTRA_WORKERS.items():
+        assert name in scale_services, f"scale overlay missing extra worker {name}"
+        svc = scale_services[name]
+        assert (
+            svc.get("image") == "futureagi/future-agi:${FUTURE_AGI_VERSION:-e2e-local}"
+        )
+        assert svc.get("cpuset") == "0-5"
+        env = svc["environment"]
+        assert env["SERVICE_TYPE"] == "temporal-worker"
+        assert env["TEMPORAL_WORKER_RELOAD"] == "false"
+        assert env["TEMPORAL_ALL_QUEUES"] == "false"
+        assert env["TEMPORAL_TASK_QUEUE"] == queue
+        assert env["TEMPORAL_HOST"] == "temporal:7233"
+        assert env["NO_STARTUP_DB_MUTATIONS"] == "true"
+        assert env["FI_WEBHOOKS_ENABLED"] == "false"
+        assert env["OTEL_ENABLED"] == "false"
+        assert env["USAGE_EVENTS_ENABLED"] == "false"
+        assert env["PGBOUNCER_HOST"] == "pgbouncer"
+        resolved_env = {
+            k: (
+                ""
+                if k in {"EE_LICENSE_KEY", "EE_LICENSE_PUBLIC_KEY"}
+                else sample_tokens.get(k, str(v))
+            )
+            for k, v in env.items()
+        }
+        assert preflight.audit_environ(resolved_env) == []
+
 
 def test_scale_overlay_uses_consistent_image_tags_and_no_literal_latest() -> None:
     env = _parse_scale_env()
@@ -1135,6 +1177,7 @@ def test_compose_sh_blocks_every_poisoned_compose_env_var(tmp_path: Path) -> Non
         "post-rollout-reconcile",
         "worker-sql-workbench",
         *EXPECTED_PER_QUEUE_WORKERS,
+        *SCALE_EXTRA_WORKERS,
     ):
         svc_env = scale_services[svc_name].get("environment") or {}
         for k, v in svc_env.items():
@@ -1247,6 +1290,7 @@ def test_compose_sh_blocks_every_poisoned_compose_env_var(tmp_path: Path) -> Non
         "backend",
         "worker-sql-workbench",
         *EXPECTED_PER_QUEUE_WORKERS,
+        *SCALE_EXTRA_WORKERS,
     ):
         py_env = rendered_services[py_svc].get("environment") or {}
         assert py_env.get("GPG_KEY") == "", (
@@ -1287,6 +1331,12 @@ def test_gateway_scale_yaml_routes_only_to_mock_llm_with_250_pool() -> None:
         "scale-stack-marker",
     ):
         assert required_model in seen_models
+
+    prom = doc.get("prometheus")
+    assert isinstance(prom, dict), "gateway.scale.yaml must enable prometheus metrics"
+    assert prom.get("enabled") is True
+    assert prom.get("path", "/-/metrics") == "/-/metrics"
+    assert preflight.audit_gateway_config(GATEWAY_SCALE_PATH) == []
 
 
 def test_scale_stack_marker_view_returns_404_unless_scale_flag_set(
