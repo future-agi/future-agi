@@ -1132,36 +1132,96 @@ answers 502 and the rest of the UI keeps working. Both upstreams take
 
 ### Required settings (`.env`)
 
-Compose refuses to start the overlay until each of these is set:
+Make the key files first. The script needs `openssl`, keeps every file that is
+already there, and prints the four `.env` lines that name them:
+
+```bash
+./services/omega-gateway/scripts/init-keys.sh
+```
+
+They are in `.futureagi-omega` in the checkout (mode `0700`, ignored by git and
+by image builds). Keep the folder private and in your backups. The files can
+stay mode `0600` whoever owns them: at each Compose `up` the one-shot
+`omega-keys-init` service copies each file into a volume of the one service
+that reads it, owned by that service's user, and only Future AGI gets the
+private key. After you change a file, run the Compose `up -d` command again,
+then the Compose `restart` command for `omega-gateway`, `omega-ee` and `app`
+(Standalone) or `backend worker worker-tasks-s` (Distributed).
+
+Give each path in full, or starting with `./` for one in the checkout. Compose
+reads `keys/issuer.pem` as the name of a volume and stops, and it stops at a path
+that leads through a file: then Future AGI does not start either.
+
+When a setting, or what one of the files holds, is wrong, Compose says that
+`omega-keys-init` did not complete, and only Omega stays off: Future AGI runs.
+On Distributed the installer and the updater wait for every service, so they
+report a failure then although Future AGI runs. The log of `omega-keys-init`
+names the setting to put right; a fault that only the gateway finds is in the
+log of `omega-gateway`. Until then the Omega services restart.
+
+If you ran an Omega gateway before `OMEGA_ISSUER_PRIVATE_KEY_PATH` existed:
+
+- With the `omega-ee` service of the overlay, run the script and put its four
+  lines in `.env`.
+- With an Omega EE of your own, keep your files. Set
+  `OMEGA_ISSUER_PRIVATE_KEY_PATH` to the private key that belongs to your JWKS
+  file and `OMEGA_SQUAD_DELEGATION_KEY_ID` to its name there. Signing settings
+  you already give Future AGI, in `.env` or in `docker-compose.override.yml`,
+  stay in force: they win over the defaults in `deploy/omega-app-defaults.env`.
+  If they are in a file that `docker-compose.override.yml` names as `env_file`,
+  remove every line for the same settings from `.env`, an empty one too: it
+  would win.
+- If you had made the `omega-ee` service of the overlay start with changes of
+  your own, its data is in a volume without a name. The service now uses
+  `omega_ee_data`, which was empty until then. Before you update, stop the
+  service and copy the data; `docker inspect` on its container shows the old
+  volume, mounted at `/data`:
+
+  ```bash
+  docker run --rm -v <old volume>:/from:ro -v <project>_omega_ee_data:/to alpine:3.21 cp -a /from/. /to/
+  ```
+
+Compose refuses to start the overlay until the first three are set:
 
 | Setting | What it is |
 | --- | --- |
-| `OMEGA_ASSERTION_JWKS_FILE` | Host path of the Omega issuer JWKS file the gateway checks assertions with. |
-| `OMEGA_HOST_EVENTS_SECRETS_FILE` | Host path of the host-events secrets file shared by `omega-gateway`, `omega-ee`, and Django (`app` in Standalone, staged to uid `10001` mode `0600` by `bin/start`, and `backend` in Distributed); `OMEGA_HOST_EVENTS_KEY_ID` / `OMEGA_GATEWAY_HOST_EVENTS_KEY_ID` picks the key (default `selfhost-1`). |
-| `OMEGA_GATEWAY_ROUTE_POLICY_FILE` | Host path of the gateway route policy file. |
+| `OMEGA_HOST_EVENTS_SECRETS_FILE` | Host path of the secrets file Future AGI, `omega-gateway` and Omega EE share. `OMEGA_GATEWAY_HOST_EVENTS_KEY_ID` picks the key in it, by its whole name (default `selfhost-1`). |
+| `OMEGA_ASSERTION_JWKS_FILE` | Host path of the public keys (JWKS) people's Omega sessions are checked with. |
+| `OMEGA_GATEWAY_ROUTE_POLICY_FILE` | Host path of the gateway route policy file; `services/omega-gateway/config/selfhost-route-policy.json` is the default one. |
+| `OMEGA_ISSUER_PRIVATE_KEY_PATH` | Host path of the private key Future AGI signs those sessions with. It has to be the other half of a key in the file above, named `OMEGA_SQUAD_DELEGATION_KEY_ID` there (default `selfhost-1`). Without it nobody can open Omega. |
+| `OMEGA_OS_API_KEY` | The operator key of the `omega-ee` service: a long random value, for example from `openssl rand -hex 32`. Without it the service does not start. Future AGI uses the same key for connector triggers. |
+
+These have a default that fits an install you open on `http://localhost:3000`:
+
+| Setting | What it is |
+| --- | --- |
+| `OMEGA_ALLOWED_ORIGINS` | The address people open Future AGI on, for example `https://futureagi.example.com` (default `http://localhost:${FRONTEND_PORT:-3000}`). On any other address the Console page says that Omega Console isn't reachable. |
+| `OMEGA_GATEWAY_LOCAL_HOSTS` | Machines the gateway may use plain `http` with, by name or IPv4 address, separated by commas. Needed only when `OMEGA_ALLOWED_ORIGINS` or `OMEGA_REMOTE_BASE_URL` is an `http://` address of another machine; the gateway does not start without it. |
+| `OMEGA_ASSERTION_ISSUER` | The name Future AGI signs sessions as (default `https://localhost/omega`). It has to start with `https://`; nothing is fetched from it. An Omega EE you run elsewhere has to trust the same name. |
+| `OMEGA_OS_ALLOWED_HOSTS` | The `host:port` names the `omega-ee` service answers to (default `omega-ee:8787,127.0.0.1:8787`). |
+| `OMEGA_EE_ARGS` | The model Console chats answer with: start options of the `omega-ee` service, such as `--backend openai --model <model>`. The service reads that provider's key (`OPENAI_API_KEY`) and address (`OPENAI_BASE_URL`) from `.env`; a server on this machine is `http://host.docker.internal:<port>/v1`. |
 | `OMEGA_CONSOLE_STATIC_DIR` | Host path of a locally built Omega Console (overrides the `omega_console_static` volume; use this until `omega-console-static` is published). |
 | `OMEGA_CONSOLE_STATIC_IMAGE` | Opt-in `omega-console-static` bundle image used by `--profile omega-console-bundle` (no image is published yet; defaults to local tag `futureagi/omega-console-static:local`; once published by Omega EE's `publish-ee-registry` workflow, set to `us-central1-docker.pkg.dev/futureagiprimary/omega-ee/omega-console-static:<version>` and pin by `@sha256:...` digest). |
 | `OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL` | Optional dedicated Django auth-revocation Redis URL for `omega-gateway` API-key assertion pooling (defaults to `redis://:${REDIS_PASSWORD:-local-dev-only-redis-password}@app:6379/0` in the Standalone Omega overlay alongside `REDIS_BIND=0.0.0.0` and the staged `app` host-events keyring, and `redis://redis:6379/0` in the Distributed Omega overlay alongside the shared `backend` host-events keyring; set `OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL=""` to disable pooling explicitly or set `rediss://...` to override with TLS/external Redis). |
-| `OMEGA_EE_IMAGE` | Opt-in `omega-ee` runtime image used by `--profile omega-ee` (and `./bin/install --with-omega`); defaults to local tag `futureagi/omega-ee:local` and starts with self-host sandbox env (`OMEGA_RELEASE_PROFILE=selfhost`, `OMEGA_WORKSPACE_SANDBOXES=1`, `OMEGA_CONTAINER_SANDBOX=1`, `OMEGA_WORKSPACE_SANDBOX_ALLOW_LOCAL=1`). |
+| `OMEGA_EE_IMAGE` | Opt-in `omega-ee` runtime image used by `--profile omega-ee` (and `./bin/install --with-omega`); defaults to local tag `futureagi/omega-ee:local`. It serves the Console. Sandboxes and Deployments are off in it, because it has no Docker engine: they need an Omega EE on a machine of its own ([Sandboxes on Omega EE](../INSTALLATION.md#sandboxes-on-omega-ee-optional)). |
 
-`./services/omega-gateway/scripts/init-selfhost.sh` writes a host-events
-secrets file (`mode 0600`), and
-`services/omega-gateway/config/selfhost-route-policy.json` is a default route
-policy. Because `omega-gateway` runs as `node` (uid `1000`) and rejects broader
-file modes, ensure `OMEGA_HOST_EVENTS_SECRETS_FILE` is readable by uid `1000`
-with mode `0600` or `0400` (`chown 1000` if created by another host user).
-
-The gateway runs with a read-only root filesystem, so the four files are
-bind-mounted read-only into `/etc/omega-gateway/` and `/srv/omega-console`.
+The gateway runs with a read-only root filesystem: the key files are in
+`/etc/omega-gateway/keys`, and the route policy and the Console files are
+mounted read-only at `/etc/omega-gateway/route-policy.json` and
+`/srv/omega-console`.
 The service defines a Docker `healthcheck` against
 `http://127.0.0.1:8088/healthz`. Set `OMEGA_REMOTE_BASE_URL` to your Omega EE
-endpoint (default `http://host.docker.internal:8787`).
+endpoint, without a `/` at the end (default `http://host.docker.internal:8787`).
+Future AGI tells the same address when a person is removed; those messages are
+signed, not encrypted, so give an Omega EE on another machine an `https://`
+address.
 
 No `omega-gateway` image is published yet. With `OMEGA_GATEWAY_IMAGE` unset,
 Compose builds the gateway from this checkout's `services/omega-gateway` and
 tags it `futureagi/omega-gateway:local` (add `--build` to `up` to rebuild after
-an update, and pass `--ignore-buildable` to the Compose `pull` command when the
-overlay is active so Compose does not try to pull the local tag). Set
+an update). The Compose `pull` command leaves an Omega image that is on this
+machine as it is; until the gateway is built once, pass it
+`--ignore-buildable`. Set
 `OMEGA_GATEWAY_IMAGE` to run an image you can pull instead (if pulling that tag
 fails, standard Compose `image` + `build` behaviour builds from
 `services/omega-gateway` under that tag).
