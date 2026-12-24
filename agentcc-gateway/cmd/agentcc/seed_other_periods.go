@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"log/slog"
 	"maps"
 	"time"
@@ -11,7 +10,7 @@ import (
 
 // errSpendOfAnotherPeriod is a spend summary for another day, week or month
 // than the gateway's current one, as when the period ended during the read.
-var errSpendOfAnotherPeriod = errors.New("spend sync: the summary is not for the current period")
+var errSpendOfAnotherPeriod = tenant.ErrSpendOfAnotherPeriod
 
 // lateOrgConfigWindow is how long the start-up seed waits for the config of an
 // org that has recorded spend, at the least: it also waits until the control

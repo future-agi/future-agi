@@ -31,12 +31,18 @@ const waitingOrg = "org-waiting-logs"
 // unreadable.
 func fourWaitingCalls(t *testing.T) (redis gatewayRedis, deliver, spoil func()) {
 	t.Helper()
+	return waitingCallsOf(t, time.Now().UTC())
+}
+
+// waitingCallsOf is fourWaitingCalls for calls that started then.
+func waitingCallsOf(t *testing.T, started time.Time) (redis gatewayRedis, deliver, spoil func()) {
+	t.Helper()
 	c, prefix := seedRedis(t)
 	redis = gatewayRedis{counters: redisstate.NewBudgetStore(c, prefix+"budget:"), logs: logspool.NewStore(c, prefix, "monthly", 0)}
 	var logs []json.RawMessage
 	for i := range 4 {
 		entry, _ := json.Marshal(map[string]any{
-			"request_id": fmt.Sprint("req-", i), "timestamp": time.Now().UTC(), "model": "m-1", "cost": 1,
+			"request_id": fmt.Sprint("req-", i), "timestamp": started, "model": "m-1", "cost": 1,
 			"metadata": map[string]string{"key_org_id": waitingOrg},
 		})
 		logs = append(logs, entry)
@@ -407,7 +413,7 @@ func TestAReadWaitsForNoLeaseWhenNoLogsWait(t *testing.T) {
 
 func TestThePauseLastsUntilTheLastReadEnds(t *testing.T) {
 	redis, _, _ := fourWaitingCalls(t)
-	waiting, ctx := newWaitingLogs(redis.logs, seedSpoolKey), context.Background()
+	waiting, ctx := newWaitingLogs(redis.logs, seedSpoolKey, 0), context.Background()
 	first, _ := waiting.pause(ctx, true)
 	second, _ := waiting.pause(ctx, true)
 	first()
@@ -424,7 +430,7 @@ func TestThePauseLastsUntilTheLastReadEnds(t *testing.T) {
 // but answers no read, must not keep the logs from it.
 func TestReadsLeaveTheDeliveriesTheirTurn(t *testing.T) {
 	redis, _, _ := fourWaitingCalls(t)
-	waiting := newWaitingLogs(redis.logs, seedSpoolKey)
+	waiting := newWaitingLogs(redis.logs, seedSpoolKey, 0)
 	waiting.pauses.turn, waiting.pauses.deliveries = 300*time.Millisecond, 200*time.Millisecond
 	ctx, stop := context.WithCancel(context.Background())
 	var reads sync.WaitGroup

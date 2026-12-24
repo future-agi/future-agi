@@ -238,7 +238,7 @@ func TestALogWhoseDeliveryIsNotAnsweredYetCountsOnce(t *testing.T) {
 				}
 				lease.Release(ctx)
 			})
-			if got := spendRead(t, newWaitingLogs(spool, key), holds, func() float64 { return 4 }); got != 4 {
+			if got := spendRead(t, newWaitingLogs(spool, key, 0), holds, func() float64 { return 4 }); got != 4 {
 				t.Errorf("spend = %v; want 4", got)
 			}
 		})
@@ -307,7 +307,7 @@ func spendRead(t *testing.T, waiting *waitingLogs, holds bool, read func() float
 // the answer does not come, and the log waits.
 func TestALogSentInVainDuringTheReadCountsOnce(t *testing.T) {
 	spool, _, _, key := newLogSpool(spoolConfig("http://127.0.0.1:1"), nil, "", openRoot(t, t.TempDir()))
-	waiting, id, reads := newWaitingLogs(spool, key), "", 0
+	waiting, id, reads := newWaitingLogs(spool, key, 0), "", 0
 	s := &sender{send: func(lease logspool.Lease) bool { return lease.Delivered(context.Background(), id) == nil }}
 	waiting.sender = s
 	got := recordedSpend(t, waiting, func() float64 {
@@ -326,7 +326,7 @@ func TestALogSentInVainDuringTheReadCountsOnce(t *testing.T) {
 func TestReadsDoNotWaitForAControlPlaneThatTakesNoLogs(t *testing.T) {
 	spool, _, _, key := newLogSpool(spoolConfig("http://127.0.0.1:1"), nil, "", openRoot(t, t.TempDir()))
 	unsureBatch(t, spool, key, "req-1", 1)
-	waiting := newWaitingLogs(spool, key)
+	waiting := newWaitingLogs(spool, key, 0)
 	s := &sender{send: func(logspool.Lease) bool { return false }}
 	waiting.sender = s
 	for range 3 {

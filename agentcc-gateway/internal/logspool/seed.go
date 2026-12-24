@@ -164,6 +164,18 @@ func (r *Raw) Delivered(before []string) bool {
 	})
 }
 
+// Oldest is when the first of r's requests started, now if there is none.
+func (r *Raw) Oldest(now time.Time) time.Time {
+	for _, lines := range r.lines {
+		for _, l := range lines {
+			if l.StartedAt.Before(now) {
+				now = l.StartedAt
+			}
+		}
+	}
+	return now
+}
+
 // Spend is X for the budget period that starts at periodStart: the lines of
 // requests that started in it, and the tombstones when they are that period's. A
 // request that two batches have counts once.
