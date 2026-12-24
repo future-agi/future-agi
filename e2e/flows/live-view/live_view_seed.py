@@ -1357,6 +1357,36 @@ def _inspect_t17_leaks(options: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _get_issue_job_baseline_run(options: dict[str, Any]) -> dict[str, Any]:
+    from simulate.models import AgentFixIssueJob
+    from simulate.selectors.live_epoch import live_epoch_url
+
+    issue_job = AgentFixIssueJob.no_workspace_objects.select_related(
+        "baseline_run__test_execution", "fix_run"
+    ).get(id=options["issue_job_id"])
+    baseline = issue_job.baseline_run
+    fix_run = issue_job.fix_run
+    test_execution = (
+        baseline.test_execution if baseline and baseline.test_execution_id else None
+    )
+    return {
+        "issueJobId": str(issue_job.id),
+        "jobId": str(baseline.id) if baseline else None,
+        "runTestId": (
+            str(test_execution.run_test_id)
+            if test_execution and test_execution.run_test_id
+            else None
+        ),
+        "testExecutionId": (
+            str(baseline.test_execution_id)
+            if baseline and baseline.test_execution_id
+            else None
+        ),
+        "fixRunId": str(fix_run.id) if fix_run else None,
+        "epochUrl": live_epoch_url(fix_run) if fix_run else None,
+    }
+
+
 def _set_job_external_tools(options: dict[str, Any]) -> dict[str, Any]:
     from simulate.models import HostedHarnessJob
 
@@ -1461,6 +1491,8 @@ def main() -> None:
         result = _settle_blocker_preflight(options)
     elif action == "inspect_t17_leaks":
         result = _inspect_t17_leaks(options)
+    elif action == "get_issue_job_baseline_run":
+        result = _get_issue_job_baseline_run(options)
     elif action == "set_job_external_tools":
         result = _set_job_external_tools(options)
     elif action == "inspect_run_receipts":
