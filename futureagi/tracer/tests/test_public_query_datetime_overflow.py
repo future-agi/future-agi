@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from tracer.services.public_query.errors import PublicQueryError
+from tracer.services.public_query.expression import PublicQueryError
 from tracer.services.public_query.translator import parse_datetime_value
 
 
