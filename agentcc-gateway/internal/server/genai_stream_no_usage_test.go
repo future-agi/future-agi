@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"strconv"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/anthropicfmt"
@@ -44,8 +45,9 @@ func TestGenAINativeStreamWithoutUsageMetadataEstimatesCost(t *testing.T) {
 
 	cp := costplugin.New(true, testModelDBPtr().Load, nil, nil)
 	cp.ProcessResponse(context.Background(), rc)
-	if rc.Cost <= 0 {
-		t.Fatalf("expected positive cost from estimated usage, got %v", rc.Cost)
+	cost, err := strconv.ParseFloat(rc.Metadata["cost"], 64)
+	if err != nil || cost <= 0 {
+		t.Fatalf("expected positive cost from estimated usage, got %q (err=%v)", rc.Metadata["cost"], err)
 	}
 
 	// Stream with no output and no usageMetadata still leaves rc.Response nil.
