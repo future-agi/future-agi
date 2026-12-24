@@ -18,6 +18,9 @@ type KeyShape struct {
 	In map[string]*KeyShape
 	// Each is the shape of the values that In does not name.
 	Each *KeyShape
+	// OnlyFields leaves the members that Fields does not name as they came,
+	// for an object whose other keys have a reader of their own.
+	OnlyFields bool
 }
 
 // contentPartShape is a part of a chat message's content.
@@ -27,12 +30,12 @@ var contentPartShape = &KeyShape{
 }
 
 // OneKeyPerField returns data, one valid JSON value, with no key repeated in any
-// object: of each key the last value stays. In data itself, or in the objects of
-// the list that it is, a field of shape also stays once whatever its spelling:
-// the last value under the plain spelling, or without one the last under a
-// spelling that encoding/json reads as the field, renamed to the plain one. The
-// other members keep their bytes and their order. data itself is returned when
-// there is nothing to change, and it is never changed in place.
+// object (see OnlyFields): of each key the last value stays. In data itself, or
+// in the objects of the list that it is, a field of shape also stays once
+// whatever its spelling: the last value under the plain spelling, or without one
+// the last under a spelling that encoding/json reads as the field, renamed to
+// the plain one. The other members keep their bytes and their order. data itself
+// is returned when there is nothing to change, and it is never changed in place.
 func OneKeyPerField(data []byte, shape *KeyShape) []byte {
 	var w keyWalk
 	end := w.value(data, 0, shape)
@@ -83,28 +86,43 @@ func (w *keyWalk) value(data []byte, pos int, s *KeyShape) int {
 	return pos + 1
 }
 
-// manyKeys is how many keys of one object are compared one by one.
-const manyKeys = 16
+const (
+	maxFields = 32 // the most that a KeyShape may name
+	manyKeys  = 16 // how many other keys of one object are compared one by one
+)
 
 func (w *keyWalk) object(data []byte, pos int, s *KeyShape) int {
 	first := len(w.members)
 	changed := false
-	var fields uint64         // the fields seen
+	var fields uint32         // the fields seen
+	var kept [maxFields]int32 // the member that is kept of each, counted from first
 	var byName map[string]int // the last member of each other key, when there are many
 	for pos = skipJSONWS(data, pos+1); pos < len(data) && data[pos] != '}'; pos = nextJSONMember(data, pos) {
 		m := keyMember{start: pos, keyEnd: skipJSONString(data, pos)}
 		m.name = jsonKeyName(data[pos:m.keyEnd])
 		m.field, m.spelled = s.field(m.name)
+		if m.field < 0 && s != nil && s.OnlyFields {
+			m.end = skipJSONValue(data, jsonMemberValue(data, m.keyEnd))
+			w.members, pos = append(w.members, m), m.end
+			continue
+		}
 		seen := w.members[first:]
 		before := -1 // the member that is kept of the same key so far
 		switch {
 		case m.field >= 0:
 			if fields&(1<<m.field) != 0 {
-				before = lastMember(seen, func(o *keyMember) bool { return !o.dropped && o.field == m.field })
+				before = int(kept[m.field])
 			}
 			fields |= 1 << m.field
+			if before < 0 || m.spelled || !seen[before].spelled {
+				kept[m.field] = int32(len(seen))
+			}
 		case len(seen) < manyKeys:
-			before = lastMember(seen, func(o *keyMember) bool { return o.field < 0 && bytes.Equal(o.name, m.name) })
+			for i := len(seen) - 1; i >= 0 && before < 0; i-- {
+				if seen[i].field < 0 && bytes.Equal(seen[i].name, m.name) {
+					before = i
+				}
+			}
 		default:
 			if byName == nil {
 				byName = make(map[string]int, 2*manyKeys)
@@ -137,16 +155,6 @@ func (w *keyWalk) object(data []byte, pos int, s *KeyShape) int {
 	}
 	w.members = w.members[:first]
 	return pos + 1
-}
-
-// lastMember is the last of members that is one asked for, -1 for none.
-func lastMember(members []keyMember, is func(*keyMember) bool) int {
-	for i := len(members) - 1; i >= 0; i-- {
-		if is(&members[i]) {
-			return i
-		}
-	}
-	return -1
 }
 
 // edit adds the changes to the members of one object, of which at least one is

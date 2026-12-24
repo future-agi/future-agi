@@ -17,7 +17,8 @@ var (
 	}
 
 	responsesShape = &models.KeyShape{
-		Fields: []string{"instructions", "input", "prompt", "tools"},
+		OnlyFields: true,
+		Fields:     []string{"instructions", "input", "prompt", "tools"},
 		In: map[string]*models.KeyShape{
 			"tools": toolShape,
 			"prompt": {
@@ -41,6 +42,7 @@ var (
 	// assistantsShape is every body of the Assistants and Vector Stores APIs:
 	// a field has the same meaning in each body that has it.
 	assistantsShape = &models.KeyShape{
+		OnlyFields: true,
 		Fields: []string{
 			"instructions", "additional_instructions", "messages", "additional_messages", "thread", "tool_outputs",
 			"role", "content", "query", "tools",
@@ -59,9 +61,9 @@ var (
 	}
 )
 
-// ResponsesOneKey is body, a Responses API body that is valid JSON, with no key
-// repeated and each field that a view reads written once
-// (models.OneKeyPerField).
+// ResponsesOneKey is body, a Responses API body that is valid JSON, with each
+// field that a view reads written once, and no key repeated in its value
+// (models.OneKeyPerField). The body's other fields stay as they came.
 func ResponsesOneKey(body []byte) []byte { return models.OneKeyPerField(body, responsesShape) }
 
 // AssistantsOneKey is ResponsesOneKey for a body of the Assistants or Vector

@@ -13,6 +13,7 @@ func TestOneKeyPerField(t *testing.T) {
 		"input": {Fields: []string{"content"}, In: map[string]*KeyShape{"content": contentPartShape}},
 	}}
 	open := &KeyShape{Each: contentPartShape}
+	only := &KeyShape{Fields: []string{"text"}, OnlyFields: true}
 	for _, tc := range []struct {
 		name     string
 		shape    *KeyShape
@@ -38,6 +39,7 @@ func TestOneKeyPerField(t *testing.T) {
 		{"long s", nested, `{"me\u017f\u017fages":[1],"messages":[2]}`, `{"messages":[2]}`},
 		{"in a list", nested, `{"input":[{"content":[{"text":"a","Text":"b"}]}],"n":1}`, `{"input":[{"content":[{"text":"a"}]}],"n":1}`},
 		{"in a dropped member", nested, `{"Input":[{"content":[{"text":"a","Text":"b"}]}],"input":"c"}`, `{"input":"c"}`},
+		{"only the fields", only, `{"n":0,"n":{"a":1,"a":2},"Text":"b","text":{"a":1,"a":2},"n":3}`, `{"n":0,"n":{"a":1,"a":2},"text":{"a":2},"n":3}`},
 		{"in every member", open, `{"a":{"Text":"a"},"b":"c"}`, `{"a":{"text":"a"},"b":"c"}`},
 	} {
 		in := []byte(tc.in)
@@ -84,14 +86,19 @@ func TestOneKeyPerFieldReadsTheSameEveryWay(t *testing.T) {
 	}
 }
 
-// The cost of a body does not depend on how deep its values are nested, and an
-// object with very many keys is read like one with a few.
+// The cost of a body does not depend on how deep its values are nested or how
+// often a key repeats, and an object with very many keys is read like one with a
+// few.
 func TestOneKeyPerFieldDeepAndWide(t *testing.T) {
 	const deep = 9000
 	in := strings.Repeat(`{"a":1,"a":`, deep) + `"` + strings.Repeat("x", 1<<20) + `"` + strings.Repeat("}", deep)
 	want := strings.ReplaceAll(in, `"a":1,`, "")
 	if got := string(OneKeyPerField([]byte(in), nil)); got != want {
 		t.Errorf("deep: got %d bytes, want %d", len(got), len(want))
+	}
+	in = `{"text":"a"` + strings.Repeat(`,"Text":"b","n":1`, 1<<18) + `}`
+	if got, want := string(OneKeyPerField([]byte(in), contentPartShape)), `{"text":"a","n":1}`; got != want {
+		t.Errorf("often: got %.60s, want %s", got, want)
 	}
 	var wide, last []string
 	for i := range 3 * manyKeys {

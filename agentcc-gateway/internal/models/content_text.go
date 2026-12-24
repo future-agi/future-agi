@@ -83,11 +83,9 @@ func RewriteContent(raw json.RawMessage, rewrite func(text string) string) (cont
 		if parts == nil && json.Unmarshal(raw, &parts) != nil {
 			return raw, false
 		}
-		part, err := SetPartText(parts[i], text)
-		if err != nil {
-			return raw, false
+		if part, err := SetPartText(parts[i], text); err == nil { // a part with a text is an object
+			parts[i] = part
 		}
-		parts[i] = part
 	}
 	if parts == nil {
 		return raw, false
