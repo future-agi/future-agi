@@ -6,6 +6,7 @@ import ErrorFeedAlerts from "../ErrorFeedAlerts";
 const alertMocks = vi.hoisted(() => ({
   canWrite: true,
   rules: [] as Array<Record<string, unknown>>,
+  channels: { data: { channels: [] } } as Record<string, unknown>,
   saveMutate: vi.fn(),
   deleteMutate: vi.fn(),
   testMutate: vi.fn(),
@@ -44,7 +45,7 @@ vi.mock("src/api/integrations", () => ({
     isLoading: false,
     isError: false,
   }),
-  useSlackChannels: () => ({ data: { channels: [] } }),
+  useSlackChannels: () => alertMocks.channels,
 }));
 
 const DRAFT_KEY = "error-feed-slack-alert-draft-v1";
@@ -349,5 +350,104 @@ describe("ErrorFeedAlerts Viewer role gating", () => {
       screen.getByRole("button", { name: "Delete Checkout spike" }),
     );
     expect(alertMocks.deleteMutate).toHaveBeenCalledWith("rule-1");
+  });
+});
+
+describe("Editing a Slack Error Feed alert rule (unit)", () => {
+  const slackRule = {
+    id: "rule-1",
+    name: "Late channel rule",
+    enabled: true,
+    project_id: null,
+    trigger_type: "new_issue",
+    filters: {},
+    slack_enabled: true,
+    slack_connection_id: "slack-1",
+    slack_channel_id: "C999",
+    slack_channel_name: "alerts-late",
+    email_enabled: false,
+    email_recipients: [],
+    cooldown_seconds: 900,
+  };
+
+  beforeEach(() => {
+    sessionStorage.clear();
+    window.history.replaceState({}, "", ALERTS_PATH);
+    mockUseErrorFeedAlerts.mockReset();
+    alertMocks.canWrite = true;
+    alertMocks.rules = [slackRule];
+    alertMocks.saveMutate.mockReset();
+  });
+
+  afterEach(() => {
+    cleanup();
+    alertMocks.rules = [];
+    alertMocks.channels = { data: { channels: [] } };
+    window.history.replaceState({}, "", "/");
+  });
+
+  const renameAndSave = () => {
+    renderPage();
+    fireEvent.click(
+      screen.getByRole("button", { name: `Edit ${slackRule.name}` }),
+    );
+    fireEvent.change(screen.getByRole("textbox", { name: "Rule name" }), {
+      target: { value: "Renamed rule" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+  };
+
+  it("saves an unchanged channel that is not in the loaded channel page", () => {
+    alertMocks.channels ={ data: { channels: [{ id: "C001", name: "general" }] } };
+
+    renameAndSave();
+
+    expect(alertMocks.saveMutate).toHaveBeenCalledTimes(1);
+    expect(alertMocks.saveMutate.mock.calls[0][0]).toMatchObject({
+      id: "rule-1",
+      name: "Renamed rule",
+      slack_enabled: true,
+      slack_connection_id: "slack-1",
+      slack_channel_id: "C999",
+    });
+    expect(
+      screen.queryByText("Choose an available Slack channel."),
+    ).not.toBeInTheDocument();
+  });
+
+  it("saves an unchanged channel when the channel list fails to load", () => {
+    alertMocks.channels ={ data: undefined, isError: true, refetch: vi.fn() };
+
+    renameAndSave();
+
+    expect(alertMocks.saveMutate).toHaveBeenCalledTimes(1);
+    expect(alertMocks.saveMutate.mock.calls[0][0]).toMatchObject({
+      slack_connection_id: "slack-1",
+      slack_channel_id: "C999",
+    });
+    expect(
+      screen.queryByText(/Could not verify the Slack channel/),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows the server's channel error under the Channel field", () => {
+    alertMocks.channels ={ data: { channels: [{ id: "C001", name: "general" }] } };
+    alertMocks.saveMutate.mockImplementation((_body, options) =>
+      options.onError({
+        response: {
+          data: {
+            attr: "slack_channel_id",
+            detail: "Slack channel is unavailable.",
+          },
+        },
+      }),
+    );
+
+    renameAndSave();
+
+    expect(alertMocks.saveMutate).toHaveBeenCalledTimes(1);
+    expect(
+      screen.getByRole("combobox", { name: "Channel" }),
+    ).toHaveAccessibleDescription("Slack channel is unavailable.");
   });
 });
