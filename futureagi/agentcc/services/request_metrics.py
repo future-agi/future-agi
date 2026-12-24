@@ -42,6 +42,14 @@ _COUNTERS = (
 )
 
 
+def settles_request(entry) -> bool:
+    """Whether an entry is the late usage and cost of a request logged before.
+
+    It has that request's ID, and is not one more request.
+    """
+    return isinstance(entry, dict) and entry.get("settles_request") is True
+
+
 def first_sighting(org, entries):
     """The entries not counted before, by request id.
 
@@ -57,6 +65,8 @@ def first_sighting(org, entries):
             kept.append(entry)
             continue
         key = f"agentcc:unstored-request:{org.id}:{request_id}"
+        if settles_request(entry):
+            key += ":late-cost"
         try:
             if not cache.add(key, 1, timeout=SEEN_REQUEST_TTL_SECONDS):
                 continue
@@ -112,8 +122,11 @@ def summarize(entries, *, parse_datetime, compute_cost, key_id_of):
             status_code = _int(entry.get("status_code"))
             cost_val = Decimal(str(compute_cost(entry) or 0))
             row = totals[key]
-            row["request_count"] += 1
-            row["unpriced_request_count"] += int(_is_unpriced_entry(entry, cost_val))
+            late = settles_request(entry)  # its request is counted, as unpriced
+            row["request_count"] += int(not late)
+            row["unpriced_request_count"] += int(
+                _is_unpriced_entry(entry, cost_val)
+            ) - int(late)
             row["error_count"] += int(
                 (bool(entry.get("is_error", False)) or status_code >= 400)
                 and status_code != 499
@@ -127,7 +140,7 @@ def summarize(entries, *, parse_datetime, compute_cost, key_id_of):
             )
             row["total_tokens"] += _int(entry.get("total_tokens"))
             row["cost"] += cost_val
-            row["latency_ms_sum"] += _int(entry.get("latency_ms"))
+            row["latency_ms_sum"] += 0 if late else _int(entry.get("latency_ms"))
         except Exception:  # noqa: BLE001 - isolate malformed entries so valid batch items still count
             logger.exception(
                 "failed_to_count_unstored_request",
