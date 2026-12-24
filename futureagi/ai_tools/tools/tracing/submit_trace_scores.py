@@ -238,7 +238,7 @@ class SubmitTraceScoresTool(BaseTool):
         )
 
         # Done derives from the TraceErrorAnalysis row above; release the marker.
-        deep_analysis_state.clear(str(params.trace_id))
+        deep_analysis_state.clear(str(params.trace_id), project_id=str(project.id))
 
         # Trigger embedding ingestion for this trace's errors
         try:

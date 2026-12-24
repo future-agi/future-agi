@@ -141,9 +141,13 @@ func (h *Handlers) relaySpeech(w http.ResponseWriter, r *http.Request, vendor, p
 	var session *speech.Session
 	var upstream *websocket.Conn
 	var speechPolicy *guardrails.RealtimePolicy
-	dialCtx, cancel := context.WithTimeout(r.Context(), speechDialTimeout)
-	defer cancel()
-	err := h.engine.Process(dialCtx, rc, func(ctx context.Context, rc *models.RequestContext) error {
+	// Bound the plugin pipeline (and any shared Redis budget hold) by
+	// speechMaxSession rather than the HTTP request timeout middleware or
+	// the 10-second vendor dial timeout; apply speechDialTimeout only to the
+	// upstream WebSocket dial itself.
+	sessionCtx, sessionCancel := context.WithTimeout(context.WithoutCancel(r.Context()), speechMaxSession)
+	defer sessionCancel()
+	err := h.engine.Process(sessionCtx, rc, func(ctx context.Context, rc *models.RequestContext) error {
 		relayer, providerID, isOrgProvider, err := h.resolveSpeechRelayProvider(ctx, rc, orgID, orgCfg, vendor)
 		if err != nil {
 			return err
@@ -193,7 +197,9 @@ func (h *Handlers) relaySpeech(w http.ResponseWriter, r *http.Request, vendor, p
 			return &models.APIError{Status: http.StatusForbidden, Type: models.ErrTypeGuardrail,
 				Code: "realtime_guardrail_unsupported", Message: "configured blocking guardrails cannot inspect this speech protocol; use a supported text direction"}
 		}
-		conn, resp, err := speechDialerFor(openedSession).DialContext(ctx, openedSession.URL, openedSession.Header)
+		dialCtx, dialCancel := context.WithTimeout(r.Context(), speechDialTimeout)
+		defer dialCancel()
+		conn, resp, err := speechDialerFor(openedSession).DialContext(dialCtx, openedSession.URL, openedSession.Header)
 		if err != nil {
 			return speechDialErrorFor(rc, resp, err, isOrgProvider)
 		}

@@ -2,6 +2,7 @@ package budget
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -60,5 +61,51 @@ func TestCapQuoteRefusesAFunctionCallInTheHistory(t *testing.T) {
 		if e := QualifyCapChat(rc, nil, 500, 256); e == nil {
 			t.Errorf("%s: the request was quoted", name)
 		}
+	}
+}
+
+func TestCapReadsTheStepsThePromptCanReach(t *testing.T) {
+	good := models.PriceCard{Prompt: 1e-6, Completion: 2e-6, Source: models.PriceSourceCatalog}
+	stepped := func(step models.PriceStep) models.PriceCard {
+		c := good
+		c.Steps = &models.PriceSteps{List: []models.PriceStep{step}}
+		return c
+	}
+	dear, unbounded := models.PriceCard{Prompt: 2e-6, Completion: 4e-6}, models.PriceCard{Prompt: 2e-6, Completion: 4e-6, Reasoning: 5e-6}
+	unknown := good
+	unknown.UnknownPrice = true
+	ownKey := stepped(models.PriceStep{MinPromptTokens: 2000, Card: unbounded}) // between the tokens and the bytes of long
+	credits := ownKey
+	ownKey.OwnKey = true
+	long := `"` + strings.Repeat("word ", 1000) + `"`
+	for _, tc := range []struct {
+		name, content string
+		card          models.PriceCard
+		allowed       bool
+	}{
+		{"unknown price", `"hi"`, unknown, false},
+		{"good step", long, stepped(models.PriceStep{MinPromptTokens: 1000, Card: dear}), true},
+		{"unbounded step", long, stepped(models.PriceStep{MinPromptTokens: 1000, Card: unbounded}), false},
+		{"unbounded step out of reach", `"hi"`, stepped(models.PriceStep{MinPromptTokens: 1000, Card: unbounded}), true},
+		{"unbounded step, credits count the bytes", long, credits, false},
+		{"unbounded step, an own key counts the tokens", long, ownKey, true},
+		{"unbounded step at night", `"hi"`, stepped(models.PriceStep{UTCStart: 100, UTCEnd: 500, Card: unbounded}), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rc := capMoneyRequest(t, "org", "key-a", false)
+			rc.Request.Messages[0].Content = json.RawMessage(tc.content)
+			rc.Billing.EndpointSet = []models.EndpointRef{{Price: tc.card}}
+			if e := QualifyCapChat(rc, nil, 500, 256); (e == nil) != tc.allowed {
+				t.Fatalf("qualification=%v allowed=%v", e, tc.allowed)
+			}
+			if tc.name == "good step" {
+				quote := RequestAdmission(rc).quoteMicros
+				rc.Billing.EndpointSet[0].Price = dear
+				rc.Billing.EndpointSet[0].Price.Source = models.PriceSourceCatalog
+				if e := QualifyCapChat(rc, nil, 500, 256); e != nil || RequestAdmission(rc).quoteMicros != quote {
+					t.Errorf("quoted %d, want the step's %d (%v)", quote, RequestAdmission(rc).quoteMicros, e)
+				}
+			}
+		})
 	}
 }

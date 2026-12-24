@@ -81,6 +81,10 @@ type Handlers struct {
 
 	// Model metadata database (shared atomic pointer for hot-reload).
 	modelDB *atomic.Pointer[modeldb.ModelDB]
+	// modelDBMu makes each refreshModelDB read its inputs, build and publish
+	// before the next one starts, so the newest inputs are published last.
+	// Requests load modelDB and never take it.
+	modelDBMu sync.Mutex
 
 	// Per-org multi-tenant support.
 	tenantStore      *tenant.Store
@@ -520,7 +524,7 @@ func (h *Handlers) ReloadRouting(cfg *config.Config, registry *providers.Registr
 	} else if h.modelDB != nil {
 		overrides := ConvertModelOverrides(cfg.ModelDatabase.Overrides)
 		h.modelOverrides.Store(&overrides)
-		h.modelDB.Store(BuildModelDB(overrides, h.catalog))
+		h.refreshModelDB(h.catalog.Load)
 	}
 
 	// Swap in the conditional router (nil when the file has no routes).
@@ -1740,7 +1744,7 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 		h.failChat(w, rc, h.routeRefusal(ctx, rc, errMultipleChoicesUnsupported(rc.Provider)))
 		return
 	}
-	if apiErr := capbudget.QualifyCapChat(rc, h.Deps().Prices, int(math.Round(h.managedMarkupPercent*100)), 4096); apiErr != nil {
+	if apiErr := capbudget.QualifyCapChat(rc, h.capPrices(rc), int(math.Round(h.managedMarkupPercent*100)), 4096); apiErr != nil {
 		h.failChat(w, rc, h.routeRefusal(ctx, rc, apiErr))
 		return
 	}

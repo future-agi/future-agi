@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor, fireEvent } from "src/utils/test-utils";
+import { act, render, screen, waitFor, fireEvent } from "src/utils/test-utils";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 const mockGet = vi.fn();
@@ -186,6 +186,203 @@ describe("AutoReloadSettingsCard", () => {
         /Automatic reload was turned off because your card was declined/i,
       ),
     ).toBeInTheDocument();
+  });
+
+  const showSettings = async (settings) => {
+    mockGet.mockResolvedValue({
+      data: { result: { ...MOCK_AUTO_RELOAD_OFF.data.result, ...settings } },
+    });
+    const { default: AutoReloadSettingsCard } = await import(
+      "../AutoReloadSettingsCard"
+    );
+    renderWithQuery(<AutoReloadSettingsCard />);
+    await screen.findByText("Automatic Credit Reload");
+  };
+
+  it("says that a removed card turned auto-reload off", async () => {
+    await showSettings({ last_failure_reason: "payment_method_removed" });
+
+    expect(
+      screen.getByText(/because the card it charged was removed/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/declined/i)).not.toBeInTheDocument();
+  });
+
+  it("asks for a card when the removed one was the last", async () => {
+    await showSettings({
+      last_failure_reason: "payment_method_removed",
+      has_payment_method: false,
+      default_payment_method_id: null,
+    });
+
+    expect(screen.getByText(/Add a card, then turn it on/)).toBeInTheDocument();
+    expect(screen.queryByText(/your default card/)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    [15, 1],
+    [3, 0],
+  ])("level %i gets %i advice it can follow", async (level, advice) => {
+    org.level = level;
+    await showSettings({
+      enabled: true,
+      threshold_usd: 5,
+      amount_usd: 25,
+      reload_payment_method: { id: "pm_earlier", last4: "5555" },
+      idle_reason: "consent_actor_not_admin",
+    });
+
+    expect(
+      screen.getByText(/because the person who agreed to it is no longer/),
+    ).toBeInTheDocument();
+    expect(screen.queryAllByText(/below and save/)).toHaveLength(advice);
+    expect(
+      screen.queryAllByText(/card ending in 5555, which is not your default/),
+    ).toHaveLength(advice);
+  });
+
+  it("names the card a running reload charges and its daily limits", async () => {
+    await showSettings({
+      enabled: true,
+      threshold_usd: 5,
+      amount_usd: 25,
+      daily_count_cap: 3,
+      daily_amount_cap_usd: 75,
+      reload_payment_method: {
+        id: "pm_card_4242",
+        brand: "visa",
+        last4: "4242",
+      },
+    });
+
+    expect(
+      screen.getByText(
+        "Charges your card ending in 4242. At most 3 reloads and $75.00 a day.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/not your default card/i),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByLabelText("Authorize automatic credit reload"),
+    ).toBeChecked();
+  });
+
+  it("asks for a new agreement before the new default card is charged", async () => {
+    mockPut.mockResolvedValue(MOCK_AUTO_RELOAD_OFF);
+    await showSettings({
+      enabled: true,
+      threshold_usd: 5,
+      amount_usd: 25,
+      default_payment_method_id: "pm_card_5555",
+      reload_payment_method: { id: "pm_card_4242", last4: "4242" },
+    });
+
+    expect(
+      screen.getByText(/next change you save moves automatic reload to your/i),
+    ).toBeInTheDocument();
+    const save = screen.getByRole("button", {
+      name: /Save auto-reload settings/i,
+    });
+    fireEvent.click(save);
+    expect(
+      await screen.findByText(/Accept the automatic reload authorization/i),
+    ).toBeInTheDocument();
+    expect(mockPut).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByLabelText("Authorize automatic credit reload"));
+    fireEvent.click(save);
+    await waitFor(() =>
+      expect(mockPut).toHaveBeenCalledWith(
+        "/usage/v2/auto-reload/",
+        expect.objectContaining({ payment_method_id: "pm_card_5555" }),
+      ),
+    );
+  });
+
+  // "Set default" on the same page reads the settings again.
+  const showThenChangeDefaultCard = async (settings, edit) => {
+    const answer = (more) => ({
+      data: {
+        result: { ...MOCK_AUTO_RELOAD_OFF.data.result, ...settings, ...more },
+      },
+    });
+    mockGet.mockResolvedValue(answer({}));
+    const { default: AutoReloadSettingsCard } = await import(
+      "../AutoReloadSettingsCard"
+    );
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={qc}>
+        <AutoReloadSettingsCard />
+      </QueryClientProvider>,
+    );
+    const toggle = await screen.findByLabelText(
+      "Enable automatic credit reload",
+    );
+    edit(toggle);
+    mockGet.mockResolvedValue(
+      answer({ default_payment_method_id: "pm_card_5555" }),
+    );
+    await act(() => qc.invalidateQueries({ queryKey: ["v2-auto-reload"] }));
+    await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(2));
+    return toggle;
+  };
+  const RELOAD_ON = {
+    enabled: true,
+    threshold_usd: 5,
+    amount_usd: 25,
+    reload_payment_method: { id: "pm_card_4242", last4: "4242" },
+  };
+  const amount = () => screen.getByLabelText("Auto-reload amount (USD)");
+  const authorization = () =>
+    screen.getByLabelText("Authorize automatic credit reload");
+
+  it.each([
+    ["a first set-up", {}],
+    ["a reload that is on", RELOAD_ON],
+  ])(
+    "keeps what was typed for %s when the default card changes, and asks to agree again",
+    async (_name, settings) => {
+      const toggle = await showThenChangeDefaultCard(settings, (control) => {
+        if (!settings.enabled) fireEvent.click(control);
+        fireEvent.change(amount(), { target: { value: "70" } });
+        if (!settings.enabled) fireEvent.click(authorization());
+        expect(authorization()).toBeChecked();
+      });
+
+      await waitFor(() => expect(authorization()).not.toBeChecked());
+      expect(toggle).toBeChecked();
+      expect(amount()).toHaveValue(70);
+    },
+  );
+
+  it("does not switch back on what somebody is about to turn off", async () => {
+    const toggle = await showThenChangeDefaultCard(RELOAD_ON, (control) =>
+      fireEvent.click(control),
+    );
+
+    expect(toggle).not.toBeChecked();
+  });
+
+  it("says when a reload that is on charges nothing, and asks to agree again", async () => {
+    await showSettings({
+      enabled: true,
+      threshold_usd: 5,
+      amount_usd: 25,
+      idle_reason: "consent_actor_not_admin",
+      reload_payment_method: { id: "pm_card_4242", last4: "4242" },
+    });
+
+    expect(
+      screen.getByText(/on but adds nothing because the person who agreed/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Charges your card/i)).not.toBeInTheDocument();
+    expect(
+      screen.getByLabelText("Authorize automatic credit reload"),
+    ).not.toBeChecked();
   });
 
   it("shows no failure notice when auto-reload has not failed", async () => {
