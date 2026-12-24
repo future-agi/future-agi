@@ -757,6 +757,8 @@ class WhyCompareResultSerializer(serializers.Serializer):
     # Tests reweighted_effect when balance.balanced is False, else effect.
     p = serializers.FloatField(allow_null=True)
     share = serializers.FloatField(allow_null=True)
+    # The same share on the days after the first one both groups ran.
+    later_share = serializers.FloatField(allow_null=True)
     balance = WhyBalanceSerializer()
     reweighted_effect = serializers.FloatField(allow_null=True)
     also_moved = WhyAlsoMovedSerializer(many=True)

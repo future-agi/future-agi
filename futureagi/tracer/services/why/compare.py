@@ -464,8 +464,9 @@ def side_sets(kind, rows, sums) -> dict:
 
 
 def compare(project, metric, start, end, candidate, balance_on, run=None) -> dict:
-    """``{with, without, effect, p, share, balance, reweighted_effect,
-    also_moved, interaction_grid, sides, days, unit, skipped_session_rows}``.
+    """``{with, without, effect, p, share, later_share, balance,
+    reweighted_effect, also_moved, interaction_grid, sides, days, unit,
+    skipped_session_rows}``.
 
     ``candidate`` is ``{kind, value}``, plus ``peers`` for a prompt version
     (the other versions of its template). Each side's ``value`` is the mean
@@ -474,7 +475,9 @@ def compare(project, metric, start, end, candidate, balance_on, run=None) -> dic
     in the metric's points inside each day, weighted by the with group's
     items, and ``share`` the with group's items over all the metric's items
     on the same days, in or out of either group: ``effect * share`` is the
-    change's part of the whole metric. ``reweighted_effect`` is the gap
+    change's part of the whole metric. ``later_share`` is the same share over
+    the days after the first of them (``_later_share``), what a change that
+    took over from another went on to hold. ``reweighted_effect`` is the gap
     inside each day and level of the balance dimensions; it is None when
     balance is not checked.
 
@@ -527,6 +530,19 @@ def compare(project, metric, start, end, candidate, balance_on, run=None) -> dic
     return found
 
 
+def _later_share(rows, first: str) -> float | None:
+    """The with group's items over all the metric's items on the days after
+    ``first``, the first one on which both groups ran. A change that reached
+    every session at 18:00 holds a quarter of that day and all of the later
+    ones. None with no later day read."""
+    later = [row for row in rows if _day(row) > first]
+    whole = sum(float(row["m_sum"]) for row in later)
+    if not whole:
+        return None
+    held = sum(float(row["m_sum"]) for row in later if row["member"] and row["had"])
+    return held / whole
+
+
 def summarise(metric, rows, kind, dims) -> dict:
     """``compare``'s result, but ``skipped_session_rows``, from cells already
     read: each row one cell of a UTC ``day``, ``had`` (whether its items ran
@@ -547,6 +563,7 @@ def summarise(metric, rows, kind, dims) -> dict:
     effect: float | None = None
     p: float | None = None
     share: float | None = None
+    later_share: float | None = None
     balance: dict = {"dimension": [], "balanced": None}
     reweighted: float | None = None
     also_moved: list[dict] = []
@@ -561,6 +578,7 @@ def summarise(metric, rows, kind, dims) -> dict:
         effect = by_day["gap"] if by_day else None
         whole = sum(float(row["m_sum"]) for row in rows if _day(row) in days)
         share = sums[True]["m_sum"] / whole
+        later_share = _later_share(rows, min(days))
         if dims:
             checked = [_dimension(dimension, kept) for dimension in dims]
             balanced = _balanced(checked, sums[True]["traces"], sums[False]["traces"])
@@ -584,6 +602,7 @@ def summarise(metric, rows, kind, dims) -> dict:
         "effect": effect,
         "p": p,
         "share": share,
+        "later_share": later_share,
         "balance": balance,
         "reweighted_effect": reweighted,
         "also_moved": also_moved,

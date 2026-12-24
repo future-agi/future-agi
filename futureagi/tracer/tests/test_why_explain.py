@@ -791,6 +791,25 @@ def test_a_handful_with_no_gap_or_a_small_one_the_other_way_rule_nothing_out(eff
     assert read(28.0, delta=0) == explain.NOT_IT
 
 
+def test_a_change_that_never_held_enough_of_the_metric_is_ruled_out():
+    """The widest gap the comparison leaves room for counts only for the part
+    of the metric the change can hold: three sessions in ten that ran a
+    version can't have moved half of it, however wide the range. One that
+    went on to reach every session, whatever share of the first day it had,
+    still can."""
+
+    def read(later_share):
+        cmp = compared(-5.0, p=0.4, share=0.3, later_share=later_share)
+        cmp["with"]["ci"] = cmp["without"]["ci"] = 10.0
+        found = explain.explain(change(-27.0), sources(), [PROMPT], {PROMPT["id"]: cmp})
+        return states(found)["prompt"]
+
+    assert read(0.3) == explain.NOT_IT
+    assert read(1.0) == explain.NOT_TESTED
+    # Not read how much it went on to hold.
+    assert read(None) == explain.NOT_TESTED
+
+
 def test_a_comparison_with_a_non_finite_p_or_gap_is_not_checked():
     # Nor is one with no sessions on a side.
     empty_sides = (

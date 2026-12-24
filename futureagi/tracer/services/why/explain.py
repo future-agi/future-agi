@@ -339,46 +339,72 @@ def _gap(cmp: dict | None) -> float | None:
     return gap if math.isfinite(gap) else None
 
 
-def _weight(cmp: dict) -> float:
+def _fraction(value) -> float | None:
+    """A share from 0 to 1, or None: NaN and infinities fail the range check,
+    so they read as missing too."""
+    if isinstance(value, int | float) and not isinstance(value, bool):
+        if 0.0 <= value <= 1.0:
+            return float(value)
+    return None
+
+
+def _weight(cmp: dict, event: dict | None = None) -> float:
     """How much of the metric the with group holds: the comparison's
     ``share`` of all the metric's items on the same days when it is a number
     from 0 to 1, otherwise the with group's share of both groups' sessions.
     The fallback overstates a change that only part of the traffic could
     have: a prompt version's without group holds only the template's other
-    versions."""
-    share = cmp.get("share")
-    # NaN and infinities fail the range check, so they read as missing too.
-    if isinstance(share, int | float) and not isinstance(share, bool):
-        if 0.0 <= share <= 1.0:
-            return float(share)
+    versions.
+
+    A model that took another's place (``diff.replaces``) holds what it held
+    on the days after the switch (``later_share``): on the one day both ran,
+    its share says only at what hour the switch fell."""
+    if ((event or {}).get("diff") or {}).get("replaces"):
+        later = _fraction(cmp.get("later_share"))
+        if later is not None:
+            return later
+    share = _fraction(cmp.get("share"))
+    if share is not None:
+        return share
     n_with, n_without = (float(side["n"]) for side in _sides(cmp))
     return n_with / (n_with + n_without)
 
 
-def _leaves_room(cmp: dict, gap: float, delta: float) -> bool:
+def _at_most(cmp: dict, event: dict | None = None) -> float:
+    """The most of the metric a change can hold, for ruling it out: what
+    ``_weight`` gives it, or the share it went on to hold where that is more,
+    all of it when that was not read. A version that reached every session
+    late in the day may hold a fifth of that day and all of the later ones."""
+    later = _fraction(cmp.get("later_share"))
+    return max(_weight(cmp, event), 1.0 if later is None else later)
+
+
+def _leaves_room(cmp: dict, gap: float, delta: float, event=None) -> bool:
     """Whether the gap read may still hide one as large as a cause's: taken
     the way the metric moved, with the two sides' own ranges (``ci``) on top,
-    it reaches CAUSE_SHARE of the change. A few sessions side by side, as on
+    times the most of the metric the change can hold (``_at_most``), it
+    reaches CAUSE_SHARE of the move. A few sessions side by side, as on
     the day one model took over from another, can read no gap, or a small one
     the other way, by chance alone, so they say too little to rule it out.
     Nothing is left open when the metric did not move."""
     halves = [float(s["ci"]) for s in _sides(cmp) if _finite(s.get("ci"))]
     if not delta or len(halves) < len(SIDES):
         return False
-    toward = math.copysign(1.0, delta) * gap
-    return toward + math.hypot(*halves) >= CAUSE_SHARE * abs(delta)
+    widest = math.copysign(1.0, delta) * gap + math.hypot(*halves)
+    return widest * _at_most(cmp, event) >= CAUSE_SHARE * abs(delta)
 
 
-def _read(cmp: dict | None, delta: float) -> str:
+def _read(cmp: dict | None, delta: float, event: dict | None = None) -> str:
     """PARTLY when the comparison separates the groups the way the metric
-    moved, NOT_IT when it rules the change out, otherwise NOT_TESTED."""
+    moved, NOT_IT when it rules the change (``event``) out, otherwise
+    NOT_TESTED."""
     gap = _gap(cmp)
     if cmp is None or gap is None:
         return NOT_TESTED
     same_way, p = gap * delta > 0, float(cmp["p"])
     if same_way and p < SAME_DAYS_ALPHA:
         return PARTLY
-    if (same_way and p < RULE_OUT_ALPHA) or _leaves_room(cmp, gap, delta):
+    if (same_way and p < RULE_OUT_ALPHA) or _leaves_room(cmp, gap, delta, event):
         return NOT_TESTED
     return NOT_IT
 
@@ -500,13 +526,13 @@ def _decide(
     # however the events came in.
     for event in sorted(fits, key=_order):
         cmp = comparisons.get(event["id"])
-        roles[event["id"]] = _read(cmp, delta)
+        roles[event["id"]] = _read(cmp, delta, event)
         gap = _gap(cmp)
         if roles[event["id"]] == PARTLY and cmp is not None and gap is not None:
             # The gap between the groups times the with group's share of the
             # metric. A gap is only set when both sides have sessions, so the
             # fallback never divides by zero.
-            part = gap * _weight(cmp)
+            part = gap * _weight(cmp, event)
             if part:
                 parts[event["id"]] = part
             else:
@@ -1250,8 +1276,10 @@ def explain(
     ``comparisons`` maps an event id to its same-days comparison. A change
     that separates the groups explains its gap times the comparison's
     ``share`` of the metric; without a usable ``share``, the with group's
-    share of both groups' sessions stands in. A part of zero (a ``share`` of
-    0) explains none of the change, so that change is ``not_it``.
+    share of both groups' sessions stands in. A model that took another's
+    place is weighed by ``later_share``, what it held once it had. A part of
+    zero (a ``share`` of 0) explains none of the change, so that change is
+    ``not_it``.
 
     ``bucket`` is ``hour`` or ``day``; ``metric`` names the metric in the text;
     ``latest``, the last value, is read against the normal band when there is
@@ -1336,7 +1364,7 @@ def explain(
             for event in events:
                 if event["id"] in roles:
                     continue
-                if _read(comparisons.get(event["id"]), delta) == NOT_IT:
+                if _read(comparisons.get(event["id"]), delta, event) == NOT_IT:
                     roles[event["id"]] = NOT_IT
                 elif shipped_at(event) >= late:
                     roles[event["id"]] = AFTER

@@ -33,7 +33,7 @@ from tracer.models.project import Project
 from tracer.services.clickhouse.query_builders.eval_metrics import PASS_FAIL, SCORE
 from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
 from tracer.services.clickhouse.v2.query_builders import why_compare as sql
-from tracer.services.why import compare, events
+from tracer.services.why import compare, events, explain, lanes
 from tracer.views.why import (
     WhyCompareResponseSerializer,
     WhyCompareResultSerializer,
@@ -275,6 +275,50 @@ def test_the_share_counts_every_item_of_the_metric_on_the_same_days():
     assert result["without"]["n"] == 10 and result["without"]["value"] == 90.0
     # 10 items had the change, out of 10 + 10 + 20 on that day.
     assert result["share"] == pytest.approx(0.25)
+    # None of the later day's items did.
+    assert result["later_share"] == 0.0
+
+
+@pytest.mark.parametrize("hour", [1, 18])
+def test_a_model_that_took_over_is_credited_the_same_whatever_the_hour(hour):
+    """A model took another's place on one day of a busy project, and 62% of
+    sessions passing became 89%. What it explains is what it held from then
+    on, not the part of that one day left after the switch."""
+    per_hour = 100
+    had, left = per_hour * (24 - hour), per_hour * hour
+    cells = [
+        cell(DAY1, True, round(0.89 * had), had - round(0.89 * had)),
+        cell(DAY1, False, round(0.62 * left), left - round(0.62 * left)),
+        cell(DAY2, True, 2136, 264),
+        # Sessions that name no model.
+        cell(DAY2, False, 25, 25, member=False),
+    ]
+    found, _ = run_compare(cells)
+    assert found["share"] == pytest.approx((24 - hour) / 24)
+    assert found["later_share"] == pytest.approx(2400 / 2450)
+
+    at = START + timedelta(hours=hour)
+    switch = lanes.event("model", "b", at, "a → b", "from spans", "b")
+    switch["diff"] = {"replaces": "a", "model": "b"}
+    moved = {
+        "onset": {"t": at, "direction": "up", "delta": 27.0, "p": 1e-6},
+        "segments": [
+            {"start": at - timedelta(days=7), "end": at, "mean": 62.0},
+            {"start": at, "end": at + timedelta(days=1), "mean": 89.0},
+        ],
+        "normal_band": {"lo": None, "hi": None, "method": "none"},
+        "is_noise": False,
+    }
+    sources = lanes.source_states({"model": "from spans"})
+    result = explain.explain(moved, sources, [switch], {switch["id"]: found}, unit="%")
+    assert result["cause_event_id"] == switch["id"]
+    [part] = [step for step in result["waterfall"] if step["kind"] == "step"]
+    assert part["d"] == pytest.approx(26.5, abs=0.2)
+    # A change that took no other's place keeps its share of the same days.
+    switch["diff"] = None
+    result = explain.explain(moved, sources, [switch], {switch["id"]: found}, unit="%")
+    [part] = [step for step in result["waterfall"] if step["kind"] == "step"]
+    assert part["d"] == pytest.approx(27 * (24 - hour) / 24, abs=0.3)
 
 
 def test_session_rows_are_counted_but_left_out_of_the_groups_and_the_whole():
