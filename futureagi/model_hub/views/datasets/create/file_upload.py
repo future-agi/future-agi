@@ -776,7 +776,10 @@ def process_media_uploads(dataset_id):
             ],
         ).order_by("id")
 
-        total_cells = cells_query.count()
+        # Read the ids once: batch workers change cell status while we dispatch,
+        # so re-slicing the status-filtered query by offset would skip cells.
+        cell_ids = list(cells_query.values_list("id", flat=True))
+        total_cells = len(cell_ids)
 
         if total_cells == 0:
             logger.info(f"No media cells to process for dataset {dataset_id}")
@@ -799,10 +802,7 @@ def process_media_uploads(dataset_id):
         batch_tasks = []
 
         for i in range(0, total_cells, batch_size):
-            # Get cell IDs for this batch
-            batch_cell_ids = list(
-                cells_query.values_list("id", flat=True)[i : i + batch_size]
-            )
+            batch_cell_ids = cell_ids[i : i + batch_size]
 
             if batch_cell_ids:
                 # Fire batch processing task

@@ -338,6 +338,9 @@ def purge_expired_request_logs(
 
     Considers every organization that has either an ``AgentccOrgConfig`` or an
     active ``OrganizationRetentionPolicy`` for ``gateway_logs``.
+
+    Continues past an org that errors and raises ``RetentionPurgeError`` at the
+    end if any org failed.
     """
     from agentcc.models import AgentccOrgConfig
 
@@ -376,21 +379,30 @@ def purge_expired_request_logs(
 
     org_ids = sorted(set(privacy_by_org) | set(policy_by_org) | set(entitlement_by_org))
     results: dict[str, dict[str, int]] = {}
+    failed_orgs: list[str] = []
     for org_id in org_ids:
-        effective_days = resolve_org_gateway_log_retention_days(
-            org_id,
-            privacy=privacy_by_org.get(org_id),
-            now=current_time,
-            policy_row=policy_by_org.get(org_id),
-            entitlement_days=entitlement_by_org.get(org_id),
+        try:
+            effective_days = resolve_org_gateway_log_retention_days(
+                org_id,
+                privacy=privacy_by_org.get(org_id),
+                now=current_time,
+                policy_row=policy_by_org.get(org_id),
+                entitlement_days=entitlement_by_org.get(org_id),
+            )
+            if effective_days is None:
+                continue
+            cutoff = current_time - timedelta(days=effective_days)
+            deleted = _delete_expired_request_logs_for_org(
+                org_id, cutoff, batch_size=batch_size
+            )
+            results[org_id] = {"request_logs": deleted}
+        except Exception:  # noqa: BLE001 - isolate per-org failures
+            logger.exception("agentcc_retention_purge_failed", org_id=org_id)
+            failed_orgs.append(org_id)
+    if failed_orgs:
+        raise RetentionPurgeError(
+            f"Retention purge failed for {len(failed_orgs)} org(s)"
         )
-        if effective_days is None:
-            continue
-        cutoff = current_time - timedelta(days=effective_days)
-        deleted = _delete_expired_request_logs_for_org(
-            org_id, cutoff, batch_size=batch_size
-        )
-        results[org_id] = {"request_logs": deleted}
     return results
 
 

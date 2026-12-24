@@ -861,7 +861,17 @@ def ingest_request_logs(logs):
             logger.warning("log_ingestion_quarantined", log_count=quarantined)
         if key_only:
             logger.warning("log_ingestion_key_only_batch", log_count=key_only)
-        ingested += sum(_ingest_org_logs(org, entries) for org, entries in batches)
+        # One org's failure must not abandon the orgs after it. The batch still
+        # fails afterwards so the gateway resends it; saved rows are skipped.
+        failure = None
+        for org, entries in batches:
+            try:
+                ingested += _ingest_org_logs(org, entries)
+            except Exception as exc:  # noqa: BLE001 - re-raised after the other orgs
+                logger.exception("org_log_ingestion_failed", org_id=str(org.id))
+                failure = failure or exc
+        if failure:
+            raise failure
 
     if tool_calls:
         from agentcc.services.mcp_tool_call_ingestion import ingest as ingest_tool_calls
