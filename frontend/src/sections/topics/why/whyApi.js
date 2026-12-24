@@ -5191,8 +5191,10 @@ export function topicMeasureOptions(catalog, { report = false } = {}) {
  * The body that asks a topic's explanation again, shaped as Topics starts
  * one: the topic's measure over the saved window and bucket. `measureId`
  * and `topicId` ask about another measure, or another topic of the same
- * lens. A comparison around a release keeps that release and asks with one
- * side's length, as explanationRequest does; `markerId` picks a release,
+ * lens. Two stretches of days set against each other stay so, with the days
+ * between them left out where the page left them out (`split_at`,
+ * `before_end`). A comparison around a release keeps that release and asks
+ * with one side's length, as explanationRequest does; `markerId` picks a release,
  * and `auto` asks the saved window again with the change found in the
  * series. A live topic asked inside filters keeps them through
  * `filters_from`: the server copies them from this explanation, so their
@@ -5244,6 +5246,12 @@ export function topicExplanationRequest(
     explanation?.id !== null
   ) {
     body.filters_from = String(explanation.id);
+  }
+  // The days set against each other stay, unless what moved the number is
+  // asked instead ("When it started") or a release is.
+  if (!release && !auto && !runId && isText(request.split_at)) {
+    body.split_at = request.split_at;
+    if (isText(request.before_end)) body.before_end = request.before_end;
   }
   return body;
 }

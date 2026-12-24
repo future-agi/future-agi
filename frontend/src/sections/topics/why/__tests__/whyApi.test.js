@@ -896,6 +896,43 @@ describe("A topic's explanation asked again", () => {
     });
   });
 
+  it("keeps the two stretches of days a topic's page set against each other", () => {
+    // Yesterday against the same day last week; a month against the last.
+    const day = {
+      start: "2026-12-11T00:00:00+00:00",
+      before_end: "2026-12-12T00:00:00+00:00",
+      split_at: "2026-12-18T00:00:00+00:00",
+      end: "2026-12-19T00:00:00+00:00",
+      bucket: "hour",
+    };
+    const month = {
+      start: "2026-10-20T00:00:00+00:00",
+      split_at: "2026-11-19T00:00:00+00:00",
+      end: "2026-12-19T00:00:00+00:00",
+      bucket: "day",
+    };
+    for (const asked of [day, month]) {
+      const { start, end, bucket, ...days } = asked;
+      const saved = topicExplanation();
+      Object.assign(saved.request, days, { window: { start, end, bucket } });
+      for (const other of [
+        { measureId: "escalation_rate" },
+        { topicId: "a" },
+        { allTopics: true },
+      ]) {
+        const body = topicExplanationRequest(saved, other);
+        expect(body).toMatchObject(asked);
+        expect("before_end" in body).toBe("before_end" in asked);
+      }
+      // "When it started", or around a release: a question of its own.
+      for (const other of [{ auto: true }, { markerId: "m1" }]) {
+        const body = topicExplanationRequest(saved, other);
+        expect(body).not.toHaveProperty("split_at");
+        expect(body).not.toHaveProperty("before_end");
+      }
+    }
+  });
+
   it("asks the same measure of another topic, and keeps a report's run", () => {
     const body = topicExplanationRequest(
       topicExplanation({ metric: { run_id: "r1" } }),
