@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useId } from "react";
 import PropTypes from "prop-types";
 import Button from "@mui/material/Button";
 import DialogActions from "@mui/material/DialogActions";
@@ -80,6 +80,7 @@ export default function ActionDialog({ kind, deployment, onClose }) {
   const noDowntime = useOmegaPart(OMEGA_PART.DEPLOY_NO_DOWNTIME);
   const copy = describe(kind, deployment);
   const expectedRevision = deployment.liveRevision;
+  const bodyId = useId();
 
   const action = useDeploymentAction(deployment, kind, {
     onSuccess: () => {
@@ -101,6 +102,7 @@ export default function ActionDialog({ kind, deployment, onClose }) {
       onClose={action.isPending ? undefined : onClose}
       maxWidth="xs"
       fullWidth
+      aria-describedby={bodyId}
     >
       <DialogTitle sx={{ typography: "m1", fontWeight: 600 }}>
         {copy.title}
@@ -108,7 +110,7 @@ export default function ActionDialog({ kind, deployment, onClose }) {
       <DialogContent
         sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}
       >
-        <Typography typography="s1" color="text.secondary">
+        <Typography id={bodyId} typography="s1" color="text.secondary">
           {copy.body}
           {kind === "redeploy" && (
             <>
