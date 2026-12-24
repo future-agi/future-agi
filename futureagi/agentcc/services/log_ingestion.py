@@ -1531,6 +1531,12 @@ def _meter_requests(org, *, entries, stored_bytes, storage_mode):
             storage_mode=storage_mode,
             rows=len(entries),
         )
+        if any(_refused_by_usage_limit(e) for e in entries):
+            # The gateway reads limits that expire after an hour, and only
+            # counted usage renews them. An organization that is refused has none.
+            from ee.usage.services.metering import publish_quotas_for_org
+
+            publish_quotas_for_org(str(org.id))
     except Exception:  # noqa: BLE001 - metering failure must not break log ingestion
         logger.warning(
             "gateway_usage_metering_failed",

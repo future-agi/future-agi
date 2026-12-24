@@ -71,10 +71,12 @@ def counted(storage_mode):
     with (
         patch("ee.usage.deployment.DeploymentMode.is_oss", return_value=False),
         patch("ee.usage.services.emitter.emit") as emit,
+        patch("ee.usage.services.metering.publish_quotas_for_org") as publish,
     ):
 
         def take_in(entries):
             emit.reset_mock()
+            publish.reset_mock()
             ingest_request_logs(entries)
             return [
                 call.args[0].amount
@@ -82,6 +84,7 @@ def counted(storage_mode):
                 if call.args[0].event_type == BillingEventType.GATEWAY_REQUEST
             ]
 
+        take_in.limits_renewed_for = lambda: [c.args[0] for c in publish.call_args_list]
         yield take_in
 
 
@@ -112,6 +115,20 @@ def test_a_batch_of_refused_requests_counts_nothing(counted, organization):
     batch = [_refused(organization, f"only-{n}", "usage_paused") for n in range(5)]
 
     assert counted(batch) == []
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("code", ["usage_paused", "quota_exceeded"])
+def test_a_refused_request_renews_the_limits_the_gateway_reads(
+    counted, organization, code
+):
+    """They expire after an hour, and the organization has no counted usage that
+    would renew them. The gateway must not go on without the real ones."""
+    counted([_refused(organization, f"late-{n}", code) for n in range(3)])
+    assert counted.limits_renewed_for() == [str(organization.id)]
+
+    counted([_entry(organization, "answered later")])
+    assert counted.limits_renewed_for() == []
 
 
 @pytest.mark.integration
