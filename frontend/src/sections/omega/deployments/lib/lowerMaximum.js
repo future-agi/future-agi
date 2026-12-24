@@ -10,22 +10,45 @@ export const holdsConversations = (error) =>
 export const cannotBeAsked = (error) =>
   error?.status === 400 && error.code === "validation";
 
-const count = (value) => (Number.isSafeInteger(value) && value > 0 ? value : 0);
+const isCount = (value) => Number.isSafeInteger(value) && value >= 0;
 
 const counted = (n, one) =>
   n ? `${n.toLocaleString("en-US")} ${one}${n === 1 ? "" : "s"}` : "";
 
-/** The question for a maximum of `to` instead of `from`; `detail` holds the server's numbers. */
+/** What is out of reach until the maximum is raised again; "" when nothing is. */
+function storedSentence({ conversations, runs }, from, to) {
+  const known = isCount(conversations) && isCount(runs);
+  if (known && conversations + runs === 0) return "";
+  const what = known
+    ? [counted(conversations, "conversation"), counted(runs, "run")]
+        .filter(Boolean)
+        .join(" and ")
+    : "Conversations and runs";
+  const single = known && conversations + runs === 1;
+  const are = single ? "is" : "are";
+  return `${what} ${known ? are : "may be"} stored on replicas that will be switched off. ${single ? "It" : "They"} cannot be opened while the maximum is ${to}. Nothing stored is deleted: set the maximum back to ${from} to open ${single ? "it" : "them"} again.`;
+}
+
+/** What does not come back: `calls` is null when the server cannot tell. */
+function callsSentence({ calls }) {
+  if (calls === null)
+    return "Calls that are being answered there now can be cut off.";
+  if (!isCount(calls) || calls === 0) return "";
+  return `${counted(calls, "call")} ${calls === 1 ? "is" : "are"} being answered there now and can be cut off.`;
+}
+
+/**
+ * The question for a maximum of `to` instead of `from`. `detail` holds the
+ * server's numbers for the replicas that would be switched off:
+ * `{ conversations, runs, calls }`, null for what it does not know.
+ */
 export function lowerMaximumQuestion({ name, from, to, detail }) {
-  const conversations = count(detail?.conversations);
-  const runs = count(detail?.runs);
-  const kept =
-    [counted(conversations, "conversation"), counted(runs, "run")]
-      .filter(Boolean)
-      .join(" and ") || "Conversations and runs";
-  const single = conversations + runs === 1;
+  const numbers = detail ?? {};
+  const stored = storedSentence(numbers, from, to);
+  const calls = callsSentence(numbers);
+  const off = `Replicas above ${to} will be switched off.`;
   return {
     title: `Lower the maximum of ${name} to ${to} ${to === 1 ? "replica" : "replicas"}?`,
-    description: `${kept} ${single ? "is" : "are"} stored on replicas that will be switched off. ${single ? "It" : "They"} cannot be opened while the maximum is ${to}. Nothing is deleted: set the maximum back to ${from} to open ${single ? "it" : "them"} again.`,
+    description: [stored || off, calls].filter(Boolean).join(" "),
   };
 }

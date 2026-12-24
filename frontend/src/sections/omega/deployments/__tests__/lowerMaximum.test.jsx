@@ -99,7 +99,7 @@ describe("a lower maximum number of replicas", () => {
       "Lower the maximum of greeter to 1 replica?",
     );
     expect(dialog).toHaveTextContent(
-      "28 conversations and 22 runs are stored on replicas that will be switched off. They cannot be opened while the maximum is 1. Nothing is deleted: set the maximum back to 3 to open them again.",
+      "28 conversations and 22 runs are stored on replicas that will be switched off. They cannot be opened while the maximum is 1. Nothing stored is deleted: set the maximum back to 3 to open them again.",
     );
     expect(sent.map((s) => s.body)).toEqual([
       { min: 0, max: 1, expectedGeneration: 7, keepConversations: true },
@@ -135,7 +135,7 @@ describe("a lower maximum number of replicas", () => {
 
     await save();
     expect(await question()).toHaveTextContent(
-      "1 run is stored on replicas that will be switched off. It cannot be opened while the maximum is 1. Nothing is deleted: set the maximum back to 3 to open it again.",
+      "1 run is stored on replicas that will be switched off. It cannot be opened while the maximum is 1. Nothing stored is deleted: set the maximum back to 3 to open it again.",
     );
     expect(sent[1].body.keepConversations).toBe(true);
     expect(sent[1].key).not.toBe(sent[0].key);
@@ -290,10 +290,38 @@ describe("the words of the question", () => {
     );
     for (const detail of [undefined, null, {}, { conversations: "many" }])
       expect(words(detail).description).toMatch(
-        /^Conversations and runs are stored .* They cannot/,
+        /^Conversations and runs may be stored .* to open them again\.$/,
       );
     expect(words(HOLDS, 2).title).toBe(
       "Lower the maximum of greeter to 2 replicas?",
+    );
+  });
+});
+
+describe("calls that are being answered on those replicas", () => {
+  const words = (detail) =>
+    lowerMaximumQuestion({ name: "greeter", from: 3, to: 1, detail })
+      .description;
+
+  it("says that they can be cut off, after what can be opened again", () => {
+    expect(words({ ...HOLDS, calls: 2 })).toMatch(
+      /^28 conversations and 22 runs are stored .* to open them again\. 2 calls are being answered there now and can be cut off\.$/,
+    );
+    expect(words({ ...HOLDS, calls: 0 })).not.toMatch(/call/);
+  });
+
+  it("does not speak of conversations when only a call is there", () => {
+    expect(words({ conversations: 0, runs: 0, calls: 1 })).toBe(
+      "Replicas above 1 will be switched off. 1 call is being answered there now and can be cut off.",
+    );
+  });
+
+  it("claims nothing the server does not know", () => {
+    expect(words({ conversations: 0, runs: 0, calls: null })).toBe(
+      "Replicas above 1 will be switched off. Calls that are being answered there now can be cut off.",
+    );
+    expect(words({ conversations: null, runs: null, calls: 0 })).toBe(
+      "Conversations and runs may be stored on replicas that will be switched off. They cannot be opened while the maximum is 1. Nothing stored is deleted: set the maximum back to 3 to open them again.",
     );
   });
 });
