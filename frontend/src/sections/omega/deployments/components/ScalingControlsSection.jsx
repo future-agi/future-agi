@@ -11,6 +11,7 @@ import Typography from "@mui/material/Typography";
 import LoadingButton from "@mui/lab/LoadingButton";
 import { alpha } from "@mui/material/styles";
 
+import { replicaFilesNote } from "../lib/replicaFiles";
 import {
   DEFAULT_UNKNOWN_DEPLOYMENT_PLAN,
   clampReplicaCountToCap,
@@ -22,6 +23,7 @@ import {
   replicaCapOf,
   scalingProblems,
 } from "../lib/scalingTracing";
+import { noWayBack } from "../lib/lowerMaximum";
 
 function Card({ testId, children }) {
   return (
@@ -95,6 +97,7 @@ function maxReplicasHint(
  * `grandfatheredMaxReplicas` it tells limits that stay as they are from changed
  * ones, which must fit what the server allows.
  * `refusal` is why the server did not take the maximum in the box.
+ * `replicaFiles` is what the server says about files (lib/replicaFiles.js).
  */
 export default function ScalingControlsSection({
   value,
@@ -105,6 +108,7 @@ export default function ScalingControlsSection({
   usualMaxReplicas = undefined,
   grandfatheredMaxReplicas = undefined,
   savedMinReplicas = undefined,
+  replicaFiles = undefined,
   problems: externalProblems,
   onSave,
   saving = false,
@@ -148,6 +152,10 @@ export default function ScalingControlsSection({
       existingMinReplicas: savedMinReplicas,
     });
   const isScaleToZero = (current.minReplicas ?? scaling.minReplicas) === 0;
+  const maximum = current.maxReplicas ?? scaling.maxReplicas;
+  const lowered = maximum >= 1 && maximum < grandfatheredMaxReplicas;
+  const filesNote = replicaFilesNote(maximum, replicaFiles);
+  const closed = noWayBack(replicaCap, grandfatheredMaxReplicas);
 
   const update = (patch) => {
     const next = { ...scaling, ...current, ...patch };
@@ -285,6 +293,27 @@ export default function ScalingControlsSection({
         />
       </Box>
 
+      {lowered && (
+        <Typography
+          typography="s3"
+          color="text.secondary"
+          data-testid="scaling-lower-note"
+        >
+          Replicas above {maximum} will be switched off. Conversations and runs
+          stored on them cannot be opened while they are off.
+          {closed ? ` ${closed}.` : ""}
+        </Typography>
+      )}
+      {filesNote && (
+        <Typography
+          typography="s3"
+          color="text.secondary"
+          data-testid="scaling-own-disk-note"
+        >
+          {filesNote}
+        </Typography>
+      )}
+
       {scaleMissing && (
         <Typography
           typography="s3"
@@ -352,6 +381,7 @@ ScalingControlsSection.propTypes = {
   usualMaxReplicas: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
   grandfatheredMaxReplicas: PropTypes.number,
   savedMinReplicas: PropTypes.number,
+  replicaFiles: PropTypes.shape({ note: PropTypes.string }),
   problems: PropTypes.object,
   onSave: PropTypes.func,
   saving: PropTypes.bool,
