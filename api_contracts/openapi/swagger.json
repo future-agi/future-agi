@@ -98556,6 +98556,10 @@
                             "properties": {
                                 "note": {
                                     "type": "string"
+                                },
+                                "restoreEntries": {
+                                    "description": "Bring back the entries that this suspension removed, as they were",
+                                    "type": "boolean"
                                 }
                             }
                         }

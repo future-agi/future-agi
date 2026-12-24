@@ -1882,6 +1882,9 @@ paths:
               properties:
                 note:
                   type: string
+                restoreEntries:
+                  type: boolean
+                  description: Bring back the entries that this suspension removed, as they were
               required:
                 - note
   /omega-hub/v1/review/audit:
