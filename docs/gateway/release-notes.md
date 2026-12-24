@@ -2083,6 +2083,39 @@ does one whose only account belongs to another person or needs a new sign-in.
 **Who notices:** a client that handled this 404 or 403. **What to do:** wait for
 the time in `Retry-After`, then send the request again.
 
+### A rate limit on one model no longer rests the whole connected account
+
+A provider's 429 for one model now rests only that model on the account. The
+account's other models stay in use. Before, all of them waited.
+
+- **The whole account still rests** when the 429 has the code or type
+  `insufficient_quota`, `quota_exceeded` or `usage_limit_reached`, or when the
+  provider answers a 5xx or 529. A Codex account whose plan is used up rests as a
+  whole too; a Codex limit of one model rests that model.
+- **The times are as before:** `Retry-After`, or 15 seconds that double with each
+  failure in a row, at most 5 minutes. They double for each model on its own; rate
+  limits of single models no longer lengthen a rest of the whole account. A success
+  of a model ends only the rest of that model, and that of the whole account.
+- **With two or more accounts,** an account on which a model rests is tried after
+  the accounts without a rest.
+- **Account status:** an account on which only a model rests shows as active,
+  not as cooling. The pool's model list counts it as cooling for that model.
+- **A short wait when something else can serve the next request.** If another
+  account, a provider key of the organization or Future AGI credits take the model
+  while it rests, the account's 429 now says `Retry-After: 1`. Before, it gave the
+  account's own wait time. On the routes that pass the Anthropic or Gemini format
+  through, the 429 had no `Retry-After`, and still has none when nothing else can
+  serve the next request. A 429 on `/v1/messages/count_tokens` never has one, and
+  does not rest the model.
+
+**Who notices:** an organization with one connected account, a provider limit that
+all its models share, and credits or a provider key that serve them after the
+account. Before, the second model went there while the account rested. Now it is
+tried on the account first, so each model can answer one 429. A provider key of
+the organization that lists the model, or that is for the account's own provider,
+is still used before the account. **What to do:** wait for the time in
+`Retry-After`, then send the request again.
+
 ### Connected accounts and the organization's rules
 
 A caller's request goes to a connected account only when the organization's
