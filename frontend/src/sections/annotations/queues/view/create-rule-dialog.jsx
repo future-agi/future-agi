@@ -92,6 +92,10 @@ import RuleDestinationFields, {
 
 const activeFilterButtonBg = (theme) => alpha(theme.palette.primary.main, 0.12);
 
+const getAgentOptionLabel = (agent) => agent?.agent_name || agent?.name || "";
+const isSameOptionById = (option, value) => option?.id === value?.id;
+const passThroughFilterOptions = (options) => options;
+
 export function RuleScopePicker({
   sourceType,
   scope,
@@ -252,7 +256,7 @@ export function RuleScopePicker({
         value={
           projects.find((project) => project.id === effectiveProjectId) || null
         }
-        isOptionEqualToValue={(option, value) => option?.id === value?.id}
+        isOptionEqualToValue={isSameOptionById}
         onChange={(_, project) => {
           onInteraction?.();
           setScope((prev) => ({
@@ -287,15 +291,15 @@ export function RuleScopePicker({
       <Autocomplete
         size="small"
         options={agentOptions}
-        filterOptions={(options) => options}
+        filterOptions={passThroughFilterOptions}
         loading={agentBusy}
         disabled={isQueueScoped}
         noOptionsText={
           agentBusy ? "Loading agent definitions..." : "No agent definitions"
         }
-        getOptionLabel={(agent) => agent?.agent_name || agent?.name || ""}
+        getOptionLabel={getAgentOptionLabel}
         value={resolvedAgentValue}
-        isOptionEqualToValue={(option, value) => option?.id === value?.id}
+        isOptionEqualToValue={isSameOptionById}
         onInputChange={(_, newInputValue, reason) => {
           if (reason === "input") {
             setAgentSearchInput(newInputValue);
