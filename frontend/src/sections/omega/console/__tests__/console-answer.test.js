@@ -75,6 +75,22 @@ describe("explainConsoleNoHello", () => {
     });
   });
 
+  it.each([
+    ["answers", { status: 200 }],
+    ["fails", { status: 502 }],
+  ])(
+    "keeps a page that came while the address was asked, when it %s",
+    async (_name, init) => {
+      const frame = { ...NO_PAGE_YET };
+      const fetchImpl = vi.fn(async () => {
+        frame.contentDocument = CONSOLE_PAGE.contentDocument;
+        return new Response(CONSOLE, init);
+      });
+      const wait = { loaded: false, frame, waitedMs: CONSOLE_EMPTY_LIMIT_MS };
+      expect(await explain(wait, fetchImpl)).toBe(STILL_LOADING);
+    },
+  );
+
   it("knows the Console's own page in the frame without asking, and names the slow line in the end", async () => {
     const fetchImpl = answering("Unauthorized", { status: 401 });
     const wait = { frame: CONSOLE_PAGE };

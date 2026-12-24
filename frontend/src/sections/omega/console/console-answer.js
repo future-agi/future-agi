@@ -137,15 +137,19 @@ export async function explainConsoleNoHello(
   // A Console on this computer (a dev server): the browser's own permission
   // for local pages comes first, and the shared diagnosis knows it.
   if (isLoopbackOrigin(consoleOrigin(src, origin), origin)) return undefined;
-  const holds =
+  const look = () =>
     consoleOrigin(src, origin) === origin
       ? frameHolds(frame, consoleFolder(src, origin), loaded)
       : null;
+  const holds = look();
   if (holds === HOLDS.failed)
     return loadedAgain ? DIAGNOSIS.tooSlow : LOAD_AGAIN;
   if (holds === HOLDS.console)
     return waitedMs < CONSOLE_LOAD_LIMIT_MS ? STILL_LOADING : DIAGNOSIS.tooSlow;
   const answer = await ask(src, { origin, fetchImpl });
+  // The question takes seconds. The Console's page may have come meanwhile, and
+  // it is not thrown away for one that is asked for again.
+  if (look() === HOLDS.console) return STILL_LOADING;
   if (answer === ANSWER.other) return undefined;
   // The Console is there, and this frame will never hold it as it is.
   if (holds === HOLDS.other && answer === ANSWER.console)
