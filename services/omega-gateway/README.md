@@ -201,7 +201,9 @@ that draw on a gateway rate class, and `triggerSignature` the ids that may take 
 signatures. Self-hosted installs can point `OMEGA_GATEWAY_ROUTE_POLICY_FILE` at the shipped
 default policy `services/omega-gateway/config/selfhost-route-policy.json` (which maps each
 Omega EE route family explicitly to its product with no catch-all `/workspace` rule) and generate
-a `0600` `omega-host-events-secrets/v1` file with `services/omega-gateway/scripts/init-selfhost.sh`.
+a `0600` `omega-host-events-secrets/v1` file with `services/omega-gateway/scripts/init-selfhost.sh`
+(`init-keys.sh` beside it makes that file, the issuer key pair and the `.env` lines the Compose
+overlays need).
 Without a valid policy file the gateway loads no manifest and serves no Console route.
 
 The tests use a synthetic manifest and policy with made-up routes (`test/fixtures/`) and a fake

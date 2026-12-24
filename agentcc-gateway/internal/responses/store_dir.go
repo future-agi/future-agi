@@ -146,6 +146,12 @@ func (s *Store) saveOrKeepInMemory(key storeKey) {
 	if err == nil {
 		return
 	}
+	if errors.Is(err, statedir.ErrOwnerRemoved) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		delete(s.responses, key)
+		return
+	}
 	b := s.dir
 	b.unsavedMu.Lock()
 	defer b.unsavedMu.Unlock()

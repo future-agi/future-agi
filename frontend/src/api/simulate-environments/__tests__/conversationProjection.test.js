@@ -5,6 +5,7 @@ import {
   conversationWaiting,
   conversationStopping,
   POST_BUILD_CHECK_LINE,
+  FIX_VARIATIONS_LINE,
 } from "../conversationProjection";
 
 const msg = (over = {}) => ({
@@ -780,6 +781,63 @@ describe("projectConversation", () => {
     expect(turns[0].steps.map((s) => [s.kind, s.text, s.check])).toEqual([
       ["nudge-line", POST_BUILD_CHECK_LINE, true],
       ["note", "All tools answer.", undefined],
+    ]);
+  });
+
+  it("opens epoch variations as the builder's line, not a user bubble, and keeps other user messages", () => {
+    const turns = projectConversation({
+      messages: [
+        msg({
+          message_id: "u0",
+          role: "user",
+          kind: "message",
+          content: "plain-user-text",
+          state: "completed",
+          payload: { command_kind: "user_message" },
+          sequence: 1,
+        }),
+        msg({
+          message_id: "e1",
+          role: "user",
+          kind: "message",
+          content: "evidence-text",
+          state: "completed",
+          payload: {
+            command_kind: "user_message",
+            from_platform: true,
+            _origin: "evidence",
+          },
+          created_at: "2026-09-22T10:00:01Z",
+          sequence: 2,
+        }),
+        msg({
+          message_id: "f1",
+          role: "user",
+          kind: "message",
+          content: "",
+          state: "delivered",
+          payload: { command_kind: "fix_variations", from_platform: true },
+          created_at: "2026-09-22T10:00:02Z",
+          sequence: 3,
+        }),
+        msg({
+          message_id: "a1",
+          content: "Wrote 6 variations.",
+          created_at: "2026-09-22T10:00:05Z",
+          sequence: 4,
+        }),
+      ],
+      events: [],
+    });
+
+    expect(
+      turns.filter((turn) => turn.role === "user").map((t) => t.text),
+    ).toEqual(["plain-user-text", "evidence-text"]);
+    const builder = turns[turns.length - 1];
+    expect(builder.role).toBe("builder");
+    expect(builder.steps.map((s) => [s.kind, s.text, s.statusLine])).toEqual([
+      ["nudge-line", FIX_VARIATIONS_LINE, FIX_VARIATIONS_LINE],
+      ["note", "Wrote 6 variations.", undefined],
     ]);
   });
 
