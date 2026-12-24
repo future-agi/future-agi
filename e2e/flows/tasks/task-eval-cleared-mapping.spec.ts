@@ -39,7 +39,7 @@ test('TASK-E2E-002: a variable mapping cleared in a task evaluation stays empty 
     steps: [
       'seed an observe project with one trace and a user-built agent evaluation that takes input and output and reads span context',
       'sign in through the page, open Tasks from the sidebar, press Create task, pick the project and add the evaluation',
-      'see input and output filled in, clear input, then search for a span attribute and pick it for output',
+      'see input and output filled in, delete input one character at a time, then search for a span attribute and pick it for output',
       'add the evaluation with input empty',
       'open the evaluation again, see input still empty, change output and update the evaluation',
     ],
@@ -157,9 +157,14 @@ test('TASK-E2E-002: a variable mapping cleared in a task evaluation stays empty 
   await test.step('clear input and map output: input stays empty', async () => {
     await expect(box(INPUT)).toHaveValue(INPUT, { timeout: UI_READY });
     await expect(box(OUTPUT)).toHaveValue(OUTPUT, { timeout: UI_READY });
+    // One character at a time, as a person does. Clicking selects the text; the arrow puts the caret at
+    // its end. Deleting the last character is what used to bring the whole name back.
     await box(INPUT).click();
-    await page.keyboard.press('ControlOrMeta+a');
-    await page.keyboard.press('Backspace');
+    await page.keyboard.press('ArrowRight');
+    for (let left = INPUT.length - 1; left >= 0; left -= 1) {
+      await page.keyboard.press('Backspace');
+      await expect(box(INPUT)).toHaveValue(INPUT.slice(0, left));
+    }
     // Tab leaves the box and closes its list, which can cover the row below.
     await page.keyboard.press('Tab');
     await mapTo(OUTPUT, firstAttribute);
