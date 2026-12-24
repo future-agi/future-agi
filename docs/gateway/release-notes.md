@@ -1072,6 +1072,24 @@ Proof: `agentcc/tests/test_analytics_chart_window.py`,
 no `granularity` a bucket is one hour, so the longest window is about 83
 days. **What to do:** pass `granularity=day` for a longer window.
 
+### A connector's own key goes into the credential vault
+
+- A key that you type when you add a connector from the catalog is kept in the MCP
+  credential vault, like every other MCP key. The org config keeps only a reference.
+  This holds for a key in a header or in the URL, and for a key of several parts.
+- When you remove the connector, its key is revoked. The answer of
+  `DELETE /agentcc/connectors/apps/<app>/add/` names it in `revoked_credentials`.
+- Without a usable `INTEGRATION_ENCRYPTION_KEY`, an add with a key answers 400 and
+  nothing is saved.
+- `python manage.py agentcc_mcp_migrate_secrets --apply` also moves the keys of
+  connectors that an org config already holds.
+
+Proof: `agentcc/tests/test_connector_key_vault.py`.
+
+**Who notices:** admins who add a connector with their own key. **What to do:**
+nothing for a new connector. For a key that an org config already holds, follow the
+steps in the next section, or remove the connector and add it again.
+
 ### An MCP server's token that you save in the console goes into the credential vault
 
 - `update-mcp-server`, which the console's server dialog uses, stores a new

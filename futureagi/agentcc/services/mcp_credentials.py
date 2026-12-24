@@ -54,7 +54,7 @@ import re
 import uuid
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -421,6 +421,32 @@ def new_secret(kind, value, header_name=None, *, placement=None, name=None) -> S
             "header_name must be an HTTP header name the gateway does not set itself"
         )
     return Secret(str(kind), value, header_name)
+
+
+def secret_from_form(form: dict[str, Any]) -> Secret:
+    """The checked ``Secret`` of an MCPCredentialSecret, which
+    ``Secret.push_form`` writes. Raises ``MCPCredentialError`` for one the
+    vault cannot hold."""
+    placement = form.get("in") or HEADER
+    secret = new_secret(
+        form.get("type"),
+        form.get("value"),
+        form.get("header"),
+        placement=placement,
+        name=form.get("name"),
+    )
+    parts = form.get("parts") or []
+    if not parts:
+        return secret
+    if placement != HEADER or not all(
+        isinstance(part, dict) and (part.get("in") or HEADER) == HEADER
+        for part in parts
+    ):
+        raise MCPCredentialError("a credential of several parts goes in headers only")
+    others = [
+        new_secret(Kind.API_KEY, part.get("value"), part.get("name")) for part in parts
+    ]
+    return replace(secret, parts=tuple((o.header_name, o.value) for o in others))
 
 
 def _placed_secret(kind, value, header_name, placement, name) -> Secret:
@@ -1964,7 +1990,10 @@ def legacy_secret(entry) -> Secret | None:
     credential = entry.get("credential")
     secret = credential.get("secret") if isinstance(credential, dict) else None
     if isinstance(secret, dict):
-        return _usable(secret.get("type"), secret.get("value"), secret.get("header"))
+        try:
+            return secret_from_form(secret)
+        except MCPCredentialError:
+            return None
     auth = entry.get("auth")
     if not isinstance(auth, dict):
         return None

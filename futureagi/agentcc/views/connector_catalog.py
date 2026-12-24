@@ -29,6 +29,7 @@ from rest_framework.views import APIView
 
 from accounts.permissions import RefusesSupportSession
 from agentcc.contracts.gateway_admin import MCPServerOrgConfig
+from agentcc.models.mcp_credential import AgentccMCPCredential
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.org_config_defaults import (
     default_cost_tracking_config,
@@ -40,6 +41,7 @@ from agentcc.services import connector_catalog_parts as catalog_parts_svc
 from agentcc.services import connector_virtual_bundles as virtual_bundles
 from agentcc.services import managed_connector_catalog as managed_catalog
 from agentcc.services import mcp_credential_placement as cred_placement
+from agentcc.services import mcp_credentials
 from agentcc.services.config_push import (
     OrgConfigRejected,
     lock_org_payload,
@@ -57,6 +59,9 @@ from agentcc.services.connector_oauth_readiness import (
     installed_client_groups_fingerprint,
 )
 from agentcc.services.gateway_client import GatewayClientError, get_gateway_client
+from agentcc.services.org_config_writer import lock_org
+from integrations.services.credentials import EncryptionKeyNotConfigured
+from model_hub.utils.credential_encryption import log_credential_write_refused
 from tfc.constants.levels import Level
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.general_methods import GeneralMethods
@@ -1079,6 +1084,19 @@ def _build_byok_credential_secret(
     return secret_obj
 
 
+def _vault_secret(secret: dict[str, Any], catalog_ref: str) -> mcp_credentials.Secret:
+    """``secret`` as the credential vault holds it. Raises
+    ``_CredentialPlacementError`` for one the vault refuses."""
+    try:
+        checked = mcp_credentials.secret_from_form(secret)
+        mcp_credentials.refuse_pasted_prefix(checked, {"catalog_ref": catalog_ref})
+    except mcp_credentials.MCPCredentialError as exc:
+        raise _CredentialPlacementError(
+            f"credential: {exc}", code="invalid_credential_placement"
+        ) from None
+    return checked
+
+
 def _persist_org_mcp_server(
     org,
     *,
@@ -1086,11 +1104,14 @@ def _persist_org_mcp_server(
     server_entry: dict[str, Any],
     actor,
     change_description: str,
+    credential: mcp_credentials.Secret | None = None,
 ) -> tuple[AgentccOrgConfig, bool]:
     """Atomically write ``mcp.servers[server_id]`` to a new active
     ``AgentccOrgConfig`` version, validate against the gateway contract, and
-    push it to the gateway. Refuses duplicate ``server_id`` entries."""
+    push it to the gateway. ``credential`` goes into the credential vault in
+    the same transaction. Refuses duplicate ``server_id`` entries."""
     with transaction.atomic():
+        lock_org(org.pk)
         lock_org_payload(org.id)
         active_config = (
             AgentccOrgConfig.no_workspace_objects.select_for_update()
@@ -1190,6 +1211,21 @@ def _persist_org_mcp_server(
         vservers["default"] = default_vs
         mcp_cfg["virtual_servers"] = vservers
         new_config.mcp = mcp_cfg
+        if credential is not None:
+            # An active one of this id is left by a removed server.
+            mcp_credentials.revoke_server_credentials(
+                org, server_id, scope=AgentccMCPCredential.Scope.SHARED
+            )
+            row = mcp_credentials.store(
+                org,
+                server_id,
+                credential,
+                actor=actor,
+                origin=mcp_credentials.origin_of(server_entry["url"]),
+            )
+            mcp_credentials.set_reference(
+                new_config, server_id, row, AgentccMCPCredential.Status.ACTIVE
+            )
         validate_org_config(new_config)
         new_config.save()
 
@@ -1203,9 +1239,10 @@ def _remove_org_mcp_servers(
     canonical_app_id: str,
     raw_app_id: str,
     actor,
-) -> tuple[AgentccOrgConfig, bool, list[str], list[str]]:
+) -> tuple[AgentccOrgConfig, bool, list[str], list[str], list[str]]:
     """Atomically remove all MCP servers belonging to ``canonical_app_id`` (and
-    their virtual-server memberships), validate the new version, and push it."""
+    their virtual-server memberships), revoke their saved credentials,
+    validate the new version, and push it."""
     canonical_server_id = _SERVER_ID_CLEAN_RE.sub("-", canonical_app_id.lower()).strip(
         "-_"
     )
@@ -1214,6 +1251,7 @@ def _remove_org_mcp_servers(
     ref_prefixes = tuple(f"{aid}/" for aid in {canonical_app_id, raw_app_id} if aid)
 
     with transaction.atomic():
+        lock_org(org.pk)
         lock_org_payload(org.id)
         active_config = (
             AgentccOrgConfig.no_workspace_objects.select_for_update()
@@ -1241,6 +1279,11 @@ def _remove_org_mcp_servers(
         if not removed_servers:
             raise _ConnectorNotConnectedError(canonical_app_id)
 
+        revoked = [
+            str(pk)
+            for sid in removed_servers
+            for pk in mcp_credentials.revoke_server_credentials(org, sid)
+        ]
         removed_set = set(removed_servers)
         mcp_cfg["servers"] = servers
 
@@ -1303,7 +1346,7 @@ def _remove_org_mcp_servers(
         new_config.save()
 
     synced = bool(push_org_config(str(org.id), new_config))
-    return new_config, synced, removed_servers, removed_vservers
+    return new_config, synced, removed_servers, removed_vservers, revoked
 
 
 class ConnectorAddRequestSerializer(serializers.Serializer):
@@ -1485,6 +1528,7 @@ class ConnectorAddView(_ConnectorCatalogBaseView):
 
         part_values = dict(data.get("part_values") or {})
         byok_secret: dict[str, Any] | None = None
+        credential: mcp_credentials.Secret | None = None
         if not is_managed:
             try:
                 byok_secret = _build_byok_credential_secret(
@@ -1496,6 +1540,8 @@ class ConnectorAddView(_ConnectorCatalogBaseView):
                     supplied_cred_parts=supplied_cred_parts,
                     part_values=part_values,
                 )
+                if byok_secret is not None:
+                    credential = _vault_secret(byok_secret, catalog_ref)
             except _CredentialPlacementError as exc:
                 return self.gm.custom_error_response(
                     drf_status.HTTP_400_BAD_REQUEST,
@@ -1557,13 +1603,10 @@ class ConnectorAddView(_ConnectorCatalogBaseView):
         else:
             if part_values:
                 server_entry["part_values"] = part_values
-            if byok_secret is not None:
-                server_entry["credential"] = {
-                    "mode": "shared",
-                    "state": "active",
-                    "secret": byok_secret,
-                }
-            elif managed_catalog.normalized_auth_mode(provider) == "api_key":
+            if (
+                credential is None
+                and managed_catalog.normalized_auth_mode(provider) == "api_key"
+            ):
                 server_entry["credential"] = {
                     "mode": "shared",
                     "state": "needs_reauth",
@@ -1576,6 +1619,7 @@ class ConnectorAddView(_ConnectorCatalogBaseView):
                 server_entry=server_entry,
                 actor=request.user,
                 change_description=f"Add connector {canonical_app_id}/{provider_id}",
+                credential=credential,
             )
         except _DuplicateConnectorServerError as exc:
             return self.gm.custom_error_response(
@@ -1585,6 +1629,10 @@ class ConnectorAddView(_ConnectorCatalogBaseView):
             )
         except OrgConfigRejected as exc:
             return self.gm.bad_request(str(exc))
+        except EncryptionKeyNotConfigured as exc:
+            return self.gm.bad_request(
+                log_credential_write_refused(exc, endpoint="connector_add")
+            )
 
         payload = {
             "server_id": server_id,
@@ -1617,7 +1665,7 @@ class ConnectorAddView(_ConnectorCatalogBaseView):
         canonical_app_id = str(raw_app["id"]) if raw_app is not None else app_id
 
         try:
-            new_config, synced, removed_servers, removed_vservers = (
+            new_config, synced, removed_servers, removed_vservers, revoked = (
                 _remove_org_mcp_servers(
                     org,
                     canonical_app_id=canonical_app_id,
@@ -1635,7 +1683,7 @@ class ConnectorAddView(_ConnectorCatalogBaseView):
                 "app": canonical_app_id,
                 "removed_servers": removed_servers,
                 "removed_virtual_servers": removed_vservers,
-                "revoked_credentials": [],
+                "revoked_credentials": revoked,
                 "version": new_config.version,
                 "gateway_synced": synced,
             }
