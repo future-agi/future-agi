@@ -2,7 +2,9 @@ package server
 
 import (
 	"bytes"
+	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -10,7 +12,9 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
+	authplugin "github.com/futureagi/agentcc-gateway/internal/plugins/auth"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
+	"github.com/futureagi/agentcc-gateway/internal/routing"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
@@ -159,18 +163,20 @@ func TestChatCompletion_OrgModelTimeoutApplies(t *testing.T) {
 func TestModelTimeoutCoversTheModelNamedWithItsProvider(t *testing.T) {
 	registry, err := providers.NewRegistry(&config.Config{Providers: map[string]config.ProviderConfig{
 		"platform": {BaseURL: "http://127.0.0.1:1", APIKey: "k", APIFormat: "openai", Models: []string{"gpt-4o"}},
+		"deepseek": {BaseURL: "http://127.0.0.1:1", APIKey: "k", APIFormat: "openai", Models: []string{"writer"}},
+		"hub":      {BaseURL: "http://127.0.0.1:1", APIKey: "k", APIFormat: "openai", Models: []string{"platform/special"}},
 	}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	h := &Handlers{registry: registry, defaultTimeout: time.Minute}
-	node := map[string]time.Duration{"gpt-4o": 2 * time.Minute}
+	node := map[string]time.Duration{"gpt-4o": 2 * time.Minute, "reader": 3 * time.Minute}
 	h.modelTimeouts.Store(&node)
 	org := func(timeouts map[string]string) *tenant.OrgConfig {
 		return &tenant.OrgConfig{
 			Providers: map[string]*tenant.ProviderConfig{
-				"own":    {Enabled: true, APIKey: "k", Models: []string{"writer", "gpt-4o"}},
-				"router": {Enabled: true, APIKey: "k", Models: []string{"deepseek/writer"}},
+				"own":    {Enabled: true, APIKey: "k", Models: []string{"writer", "gpt-4o", "reader"}},
+				"router": {Enabled: true, APIKey: "k", Models: []string{"deepseek/writer", "deepseek/reader", "mistral/writer"}},
 			},
 			Routing: &tenant.RoutingConfig{ModelTimeouts: timeouts},
 		}
@@ -186,9 +192,13 @@ func TestModelTimeoutCoversTheModelNamedWithItsProvider(t *testing.T) {
 		{"the gateway's provider", "platform/gpt-4o", map[string]string{"gpt-4o": "15m"}, 15 * time.Minute},
 		{"the whole id wins", "own/writer", map[string]string{"writer": "15m", "own/writer": "5m"}, 5 * time.Minute},
 		{"a bad value under the whole id leaves the plain name's", "own/writer", map[string]string{"writer": "15m", "own/writer": "soon"}, 15 * time.Minute},
-		{"a model whose own name has a slash is another model", "deepseek/writer", map[string]string{"writer": "15m"}, time.Minute},
+		{"a model whose own name has a slash is another model", "mistral/writer", map[string]string{"writer": "15m"}, time.Minute},
+		{"also when the gateway has a provider of that name", "deepseek/writer", map[string]string{"writer": "15m"}, time.Minute},
+		{"also for config.yaml's timeout", "deepseek/reader", nil, time.Minute},
+		{"also when another provider of the gateway lists the whole name", "platform/special", map[string]string{"special": "15m"}, time.Minute},
 		{"such a model named with its provider", "router/deepseek/writer", map[string]string{"deepseek/writer": "15m"}, 15 * time.Minute},
 		{"config.yaml's timeout, when the org has none", "platform/gpt-4o", nil, 2 * time.Minute},
+		{"config.yaml's timeout for the org's provider", "own/reader", nil, 3 * time.Minute},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			rc := models.AcquireRequestContext()
@@ -204,5 +214,90 @@ func TestModelTimeoutCoversTheModelNamedWithItsProvider(t *testing.T) {
 				t.Errorf("one attempt's timeout = %v (configured %v), want %v", got, configured, tt.want)
 			}
 		})
+	}
+}
+
+// Which timeout really ends a call: the one of the model that the caller, or the
+// fallback chain, asked for. The provider answers after 400 ms.
+func TestAttemptRunsToTheTimeoutOfTheModelItWasAskedFor(t *testing.T) {
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body bytes.Buffer
+		_, _ = body.ReadFrom(r.Body)
+		if strings.Contains(body.String(), "broken") {
+			http.Error(w, `{"error":{"message":"down"}}`, http.StatusBadGateway)
+			return
+		}
+		select {
+		case <-time.After(400 * time.Millisecond):
+		case <-r.Context().Done():
+			return
+		}
+		if strings.Contains(body.String(), `"stream":true`) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = w.Write([]byte("data: {\"id\":\"c\",\"object\":\"chat.completion.chunk\",\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"c","object":"chat.completion","model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`))
+	}))
+	defer slow.Close()
+
+	for _, tt := range []struct {
+		name, model string
+		timeouts    map[string]string
+		failover    bool
+		want        int
+	}{
+		{"the plain name's covers the whole id", "own/writer", map[string]string{"writer": "50ms"}, false, http.StatusGatewayTimeout},
+		{"a longer one for the whole id wins", "own/writer", map[string]string{"writer": "50ms", "own/writer": "5s"}, false, http.StatusOK},
+		{"also with failover on", "own/writer", map[string]string{"writer": "50ms", "own/writer": "5s"}, true, http.StatusOK},
+		{"a shorter one for the whole id wins", "own/writer", map[string]string{"writer": "5s", "own/writer": "50ms"}, false, http.StatusGatewayTimeout},
+		{"the plain name keeps its own", "writer", map[string]string{"writer": "50ms", "own/writer": "5s"}, false, http.StatusGatewayTimeout},
+		{"a name on the org's router is not cut", "openai/writer", map[string]string{"writer": "50ms"}, false, http.StatusOK},
+		{"a fallback asked for by its whole id", "broken", map[string]string{"writer": "50ms", "own/writer": "5s"}, false, http.StatusOK},
+	} {
+		for _, stream := range []string{"false", "true"} {
+			t.Run(tt.name+" stream="+stream, func(t *testing.T) {
+				store := tenant.NewStore()
+				orgCfg := &tenant.OrgConfig{
+					Providers: map[string]*tenant.ProviderConfig{
+						"own":    {Enabled: true, APIKey: "k", APIFormat: "openai", Models: []string{"writer", "broken"}},
+						"router": {Enabled: true, APIKey: "k", APIFormat: "openai", Models: []string{"openai/writer"}},
+					},
+					Routing: &tenant.RoutingConfig{
+						ModelTimeouts:   tt.timeouts,
+						FallbackEnabled: true,
+						ModelFallbacks:  map[string][]string{"broken": {"own/writer"}},
+					},
+				}
+				if tt.failover {
+					orgCfg.Routing.Failover = &tenant.FailoverConfig{Enabled: true, MaxAttempts: 2}
+				}
+				store.Set(orgTimeoutOrgID, orgCfg)
+				cache := providers.NewOrgProviderCache(map[string]config.ProviderConfig{
+					"own":    {BaseURL: slow.URL + "/v1", APIFormat: "openai"},
+					"router": {BaseURL: slow.URL + "/v1", APIFormat: "openai"},
+				}, false)
+				cfg := config.DefaultConfig()
+				cfg.Providers["openai"] = config.ProviderConfig{BaseURL: "http://127.0.0.1:1", APIKey: "k", APIFormat: "openai", Models: []string{"writer"}}
+				registry, err := providers.NewRegistry(cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				keys := authpkg.NewKeyStore(config.AuthConfig{Enabled: true, Keys: orgTimeoutKeys()})
+				h := NewHandlers(registry, pipeline.NewEngine(authplugin.New(keys, true)), 1<<20, 20*time.Second, 30*time.Second,
+					nil, nil, nil,
+					routing.NewHealthMonitor(routing.NewLatencyTracker(0.2), routing.NewCircuitBreakerRegistry(config.CircuitBreakerConfig{}, nil)),
+					nil, nil, nil, nil, config.StreamingGuardrailConfig{}, nil, store, cache, keys)
+				req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions",
+					strings.NewReader(`{"model":"`+tt.model+`","stream":`+stream+`,"messages":[{"role":"user","content":"hi"}]}`))
+				req.Header.Set("Authorization", "Bearer "+orgTimeoutKey)
+				rec := httptest.NewRecorder()
+				h.ChatCompletion(rec, req)
+				if rec.Code != tt.want {
+					t.Errorf("status = %d, want %d; body=%s", rec.Code, tt.want, rec.Body.String())
+				}
+			})
+		}
 	}
 }

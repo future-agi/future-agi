@@ -22,11 +22,11 @@ from django.utils import timezone
 
 from omega_hub.models import EmailOutbox, EmailOutboxStatus, Entry, Submission, Version
 from omega_hub.services import bundle_locks, storage, storage_provision
+from omega_hub.services.moderation import REMOVED_DAYS
 
 logger = structlog.get_logger(__name__)
 
 RAW_DAYS = 30
-REMOVED_DAYS = 90
 OUTBOX_DAYS = 90
 NOT_KEPT = (
     Submission.Status.CHECKS_FAILED,

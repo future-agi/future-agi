@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
@@ -237,29 +238,52 @@ func (h *Handlers) startAttempt(ctx context.Context, rc *models.RequestContext, 
 
 // holdAttemptBudget holds the attempt's cost against the org's budgets in place
 // of the one before it. With no room the attempt is recorded as skipped, and
-// the refusal is kept for a request that sends no other (attemptLimitError). A
-// 429 stays: with room for that attempt a retry is served, whatever refused
-// the next one.
+// the refusal is kept for a request that sends no other (attemptLimitError).
+// budget_throttled stays: with room for that attempt a retry is served,
+// whatever refused the next one. model is empty for a target that is sent the
+// model the request names.
 func (h *Handlers) holdAttemptBudget(ctx context.Context, rc *models.RequestContext, kind models.AttemptKind, providerID, model string) error {
 	refusal := h.engine.HoldAttempt(ctx, rc, kind, providerID, model)
 	if refusal == nil {
 		return nil
 	}
-	if kept := rc.BudgetHopRefusal; kept == nil || kept.Status != http.StatusTooManyRequests {
+	if kept := rc.BudgetHopRefusal; kept == nil || kept.Code != "budget_throttled" {
 		rc.BudgetHopRefusal = refusal
 	}
-	h.recordSkippedHop(rc, kind, models.ReasonSkippedBudget, providerID, model)
+	h.recordSkippedHop(rc, kind, models.ReasonSkippedBudget, providerID, cmp.Or(model, rc.Model))
 	return routing.SkipHop(nil, models.ReasonSkippedBudget)
 }
 
 // budgetHopError is the error of a run that sent nothing because the org's
 // budgets had no room for it: the budget's own refusal, also when the run
-// skipped other targets that may not serve the call. Any other error is
-// returned as it is.
+// skipped other targets that may not serve the call or that credits do not
+// cover. Any other error is returned as it is.
 func budgetHopError(rc *models.RequestContext, err error) error {
-	reason, prev, skipped := routing.SkippedHop(err)
-	if skipped && prev == nil && rc.BudgetHopRefusal != nil && (reason == models.ReasonSkippedBudget || reason == models.ReasonPolicy) {
+	if noBudgetRoom(rc, err) {
 		return rc.BudgetHopRefusal
+	}
+	return err
+}
+
+// noBudgetRoom reports whether err ends a run that budgetHopError answers with
+// the budget's refusal.
+func noBudgetRoom(rc *models.RequestContext, err error) bool {
+	reason, prev, skipped := routing.SkippedHop(err)
+	if !skipped || prev != nil || rc.BudgetHopRefusal == nil {
+		return false
+	}
+	switch reason {
+	case models.ReasonSkippedBudget, models.ReasonSkippedInsufficientCredits, models.ReasonPolicy:
+		return true
+	}
+	return false
+}
+
+// noRoomAs429 is err as the status lists that allow a model fallback judge it: a
+// run that no target had budget room for is the 429 it would end in.
+func noRoomAs429(rc *models.RequestContext, err error) error {
+	if noBudgetRoom(rc, err) {
+		return &models.APIError{Status: http.StatusTooManyRequests}
 	}
 	return err
 }
@@ -382,14 +406,15 @@ func (r *attemptRun) feedsHealth(outcome models.AttemptOutcome, class models.Err
 // against it, so a model timeout above the ceiling must read as the ceiling:
 // the request is cut there, and that cut is the node's own time.
 func (h *Handlers) nodeTimeout(model string) time.Duration {
-	return h.clampTimeout(h.nodeModelTimeout(model))
+	return h.clampTimeout(h.nodeModelTimeout(nil, model))
 }
 
 // nodeModelTimeout is nodeTimeout before the ceiling: the config.yaml model
 // timeout, else the server default. Only an async job, which writes no
-// synchronous response, runs to it unclamped (requestTimeout).
-func (h *Handlers) nodeModelTimeout(model string) time.Duration {
-	if d, ok := h.configModelTimeout(model); ok {
+// synchronous response, runs to it unclamped (requestTimeout). orgCfg is the
+// request's org, nil for a call that no provider of the org serves.
+func (h *Handlers) nodeModelTimeout(orgCfg *tenant.OrgConfig, model string) time.Duration {
+	if d, ok := h.configModelTimeout(orgCfg, model); ok {
 		return d
 	}
 	return h.defaultTimeout
@@ -398,7 +423,7 @@ func (h *Handlers) nodeModelTimeout(model string) time.Duration {
 // configModelTimeout is the config.yaml timeout of model: of the id as the
 // request names it, else of the model without its provider
 // (orgModelTimeoutFor holds the same rule for an org).
-func (h *Handlers) configModelTimeout(model string) (time.Duration, bool) {
+func (h *Handlers) configModelTimeout(orgCfg *tenant.OrgConfig, model string) (time.Duration, bool) {
 	mt := h.modelTimeouts.Load()
 	if mt == nil {
 		return 0, false
@@ -406,7 +431,7 @@ func (h *Handlers) configModelTimeout(model string) (time.Duration, bool) {
 	if d := (*mt)[model]; d > 0 {
 		return d, true
 	}
-	d := (*mt)[h.modelWithoutProvider(nil, model)]
+	d := (*mt)[h.modelWithoutProvider(orgCfg, model)]
 	return d, d > 0
 }
 

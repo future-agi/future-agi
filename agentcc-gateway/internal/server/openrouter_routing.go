@@ -154,7 +154,7 @@ func (h *Handlers) resolveModelTimeoutFor(orgCfg *tenant.OrgConfig, model string
 	}
 	d, ok := h.orgModelTimeoutFor(orgCfg, model)
 	if !ok {
-		d, ok = h.configModelTimeout(model)
+		d, ok = h.configModelTimeout(orgCfg, model)
 	}
 	if ok && maxCeiling > 0 && d > maxCeiling {
 		d = maxCeiling
@@ -182,13 +182,15 @@ func (h *Handlers) resolveOuterRequestTimeout(rc *models.RequestContext, r *http
 	return outer, primary
 }
 
-// withModelAttemptTimeout derives a per-attempt context bounded by model's
-// configured model_timeouts entry (if any). Explicit caller timeout headers
+// withModelAttemptTimeout derives a per-attempt context bounded by the
+// model_timeouts entry (if any) of asked, the id the request or its fallback
+// chain names, else of model, the one the attempt sends. asked is "" for an
+// attempt at another provider than the one it was routed to. Explicit caller timeout headers
 // take precedence over per-model timeouts and are already enforced on
 // parentCtx, so they are never tightened here. Async jobs run past
 // server.max_request_timeout up to async.max_job_timeout (already enforced on
 // parentCtx), so their per-model timeout is not clamped to h.maxTimeout.
-func (h *Handlers) withModelAttemptTimeout(parentCtx context.Context, rc *models.RequestContext, orgCfg *tenant.OrgConfig, model string) (context.Context, context.CancelFunc, bool) {
+func (h *Handlers) withModelAttemptTimeout(parentCtx context.Context, rc *models.RequestContext, orgCfg *tenant.OrgConfig, asked, model string) (context.Context, context.CancelFunc, bool) {
 	if rc != nil && len(rc.RequestHeaders) > 0 {
 		if _, hasHeader := middleware.RequestTimeoutHeader(&http.Request{Header: rc.RequestHeaders}); hasHeader {
 			return parentCtx, func() {}, false
@@ -198,7 +200,10 @@ func (h *Handlers) withModelAttemptTimeout(parentCtx context.Context, rc *models
 	if isAsyncJobContext(parentCtx) {
 		ceiling = 0
 	}
-	d, ok := h.resolveModelTimeoutFor(orgCfg, model, ceiling)
+	d, ok := h.resolveModelTimeoutFor(orgCfg, asked, ceiling)
+	if !ok {
+		d, ok = h.resolveModelTimeoutFor(orgCfg, model, ceiling)
+	}
 	if !ok || d <= 0 {
 		return parentCtx, func() {}, false
 	}

@@ -23,6 +23,7 @@ import {
   useRemoveSharedLinkAccess,
 } from "src/api/shared-links";
 import useDialogGeneration from "./useDialogGeneration";
+import { createGuardKey } from "./createGuard";
 import useShareLink from "./useShareLink";
 import useShareAccess from "./useShareAccess";
 import useShareExpiry, {
@@ -131,7 +132,13 @@ const normalizedEmail = (email) => email.trim().toLowerCase();
 
 /* ── ShareDialog ──────────────────────────────── */
 
-const TracerShareDialog = ({ open, onClose, resourceType, resourceId }) => {
+const TracerShareDialog = ({
+  open,
+  onClose,
+  resourceType,
+  resourceId,
+  projectId,
+}) => {
   const [emailInput, setEmailInput] = useState("");
   const [pendingInvite, setPendingInvite] = useState(null);
   const [removingId, setRemovingId] = useState(null);
@@ -140,9 +147,19 @@ const TracerShareDialog = ({ open, onClose, resourceType, resourceId }) => {
 
   const generation = useDialogGeneration(
     open,
-    `${resourceType ?? ""}|${resourceId ?? ""}`,
+    createGuardKey(
+      resourceType ?? "",
+      resourceId ?? "",
+      resourceType === "trace" ? projectId : undefined,
+    ),
   );
-  const link = useShareLink({ open, resourceType, resourceId, generation });
+  const link = useShareLink({
+    open,
+    resourceType,
+    resourceId,
+    projectId,
+    generation,
+  });
   const access = useShareAccess({
     shareLink: link.shareLink,
     linksUpdatedAt: link.linksUpdatedAt,
@@ -935,6 +952,7 @@ TracerShareDialog.propTypes = {
   onClose: PropTypes.func.isRequired,
   resourceType: PropTypes.string.isRequired,
   resourceId: PropTypes.string.isRequired,
+  projectId: PropTypes.string,
 };
 
 // A caller that manages its own link (linkState) gets the plain frame; resources
@@ -944,6 +962,7 @@ const ShareDialog = ({
   onClose,
   resourceType,
   resourceId,
+  projectId,
   linkState,
   title,
   subtitle,
@@ -975,6 +994,7 @@ const ShareDialog = ({
       onClose={onClose}
       resourceType={resourceType}
       resourceId={resourceId}
+      projectId={projectId}
     />
   );
 };
@@ -984,6 +1004,7 @@ ShareDialog.propTypes = {
   onClose: PropTypes.func.isRequired,
   resourceType: PropTypes.string,
   resourceId: PropTypes.string,
+  projectId: PropTypes.string,
   linkState: PropTypes.shape({
     url: PropTypes.string,
     loading: PropTypes.bool,
