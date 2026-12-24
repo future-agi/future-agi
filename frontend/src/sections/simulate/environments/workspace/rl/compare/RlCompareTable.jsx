@@ -13,6 +13,7 @@ import { RL_COMPARE_COPY, pct } from "../rl.constants";
 const COPY = RL_COMPARE_COPY;
 const RUN_W = 132;
 const NAME_W = 240;
+const PINNED_PR = 6;
 const GAP = 12;
 const EDGE = 16;
 const bar = { bgcolor: "divider" };
@@ -29,13 +30,14 @@ const headSx = {
 
 const gridOf = (count) => ({
   display: "grid",
-  gridTemplateColumns: `minmax(${EDGE + NAME_W}px, 1fr) repeat(${count}, ${RUN_W}px)`,
+  gridTemplateColumns: `minmax(${EDGE + NAME_W + PINNED_PR}px, 1fr) repeat(${count}, ${RUN_W}px)`,
   columnGap: `${GAP}px`,
   alignItems: "center",
   pr: `${EDGE}px`,
   minWidth: "min-content",
 });
-const fitWidth = (count) => EDGE + NAME_W + count * (GAP + RUN_W) + EDGE;
+const fitWidth = (count) =>
+  EDGE + NAME_W + PINNED_PR + count * (GAP + RUN_W) + EDGE;
 
 const SCROLLER_SX = {
   overflowX: "auto",
@@ -55,7 +57,7 @@ const pinnedNameSx = (count, py) => ({
   pl: `${EDGE}px`,
   [`@container rl-compare (max-width: ${fitWidth(count) - 1}px)`]: {
     ...pinnedEdgeSx,
-    pr: 1,
+    pr: `${PINNED_PR}px`,
   },
 });
 
