@@ -36,7 +36,8 @@ func (p *Plugin) priceModality(rc *models.RequestContext, a *models.Attempt) (us
 
 // imageCost is the images served times one image's price: the injected
 // card's per-image price when it comes from the catalog or a price card, else
-// the model database's price for the requested size and quality.
+// the model database's price for the requested size and quality. A listing that
+// has only a price per token of an image leaves it to the gateway's own table.
 func (p *Plugin) imageCost(rc *models.RequestContext, a *models.Attempt) (float64, models.CostSource, bool) {
 	if vendor := p.reportedVendor(rc); vendor != "" && rc.ImageResponse != nil {
 		if extra := rc.ImageResponse.ReportedCostExtra(); len(extra) > 0 {
@@ -67,10 +68,14 @@ func (p *Plugin) imageCost(rc *models.RequestContext, a *models.Attempt) (float6
 	}
 	n = max(n, 1)
 	pr := p.pricer()
+	db := pr.modelDB()
 	if card, ok := pr.injected(a.Provider, a.Model, endpointID(rc, a)); ok && card.Source != models.PriceSourceModelDB && card.Image > 0 {
-		return float64(n) * card.Image, costSourceOf(card.Source), true
+		if !card.ImagePerToken {
+			return float64(n) * card.Image, costSourceOf(card.Source), true
+		}
+		db = db.WithoutManaged()
 	}
-	if price, ok := pr.modelDB().ImagePrice(a.Model, size, quality); ok {
+	if price, ok := db.ImagePrice(a.Model, size, quality); ok {
 		return float64(n) * price, models.CostSourceModelDB, true
 	}
 	return 0, models.CostSourceUnpriced, false

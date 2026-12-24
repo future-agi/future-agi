@@ -16,6 +16,7 @@ import { newIdempotencyKey } from "../../api/idempotency";
 import { isBusy, liveRevisionOf } from "../../lib/format";
 import {
   CopyableValue,
+  DangerButton,
   FeedbackBanners,
   MONO_FONT,
   RoleReadOnlyNotice,
@@ -23,6 +24,36 @@ import {
   errorText,
   isFeatureUnavailable,
 } from "./SettingsPrimitives";
+
+/** What a row is called, there and in the question before it goes. */
+const cronName = (job) => `${job.schedule} · ${job.method} ${job.path}`;
+/** What the server can send to: `[{ kind, channels | recipients }]`. */
+const targetOf = (targetKinds, kind) =>
+  Array.isArray(targetKinds)
+    ? targetKinds.find((target) => target?.kind === kind)
+    : undefined;
+
+/** Where it goes and for what: two rules can be for the same events. */
+function notificationName(rule, targetKinds) {
+  const events = (rule.events || []).join(", ");
+  if (rule.kind === "slack") {
+    const channel = targetOf(targetKinds, "slack")?.channels?.find(
+      ({ id }) => id === rule.slackChannelId,
+    );
+    const where = channel ? `#${channel.name}` : rule.slackChannelId;
+    return `Slack${where ? ` ${where}` : ""}: ${events}`;
+  }
+  if (rule.kind === "email") {
+    const people = targetOf(targetKinds, "email")?.recipients;
+    const who = (rule.memberAccountIds || []).map(
+      (id) =>
+        people?.find(({ accountId }) => accountId === id)?.email ?? id,
+    );
+    return `Email${who.length ? ` to ${who.join(", ")}` : ""}: ${events}`;
+  }
+  const subscription = rule.notificationSubscriptionId;
+  return `Webhook${subscription ? ` ${subscription}` : ""}: ${events}`;
+}
 
 function CronJobsCard({ deployment, canManage }) {
   const api = useDeploymentsApi();
@@ -189,7 +220,7 @@ function CronJobsCard({ deployment, canManage }) {
                   >
                     <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
                       <Typography typography="s2" sx={{ fontFamily: MONO_FONT, fontWeight: 600 }}>
-                        {job.schedule} · {job.method} {job.path}
+                        {cronName(job)}
                       </Typography>
                       <Chip
                         size="small"
@@ -234,16 +265,15 @@ function CronJobsCard({ deployment, canManage }) {
                           >
                             Run now
                           </Button>
-                          <Button
-                            size="small"
-                            variant="outlined"
-                            color="error"
+                          <DangerButton
+                            title="Delete this cron job?"
+                            description={`${cronName(job)} runs no more, and the list of its past runs is deleted with it.`}
                             disabled={pending}
-                            onClick={() => handleDelete(job.id)}
-                            data-testid={`cron-delete-${job.id}`}
+                            onConfirm={() => handleDelete(job.id)}
+                            testId={`cron-delete-${job.id}`}
                           >
                             Delete
-                          </Button>
+                          </DangerButton>
                         </>
                       ) : null}
                     </Box>
@@ -449,12 +479,14 @@ function DeployHooksCard({ deployment, canManage }) {
             label={`Trigger URL for ${createdHook.name}`}
             value={createdHook.url}
             testId="deploy-hook-url-reveal"
+            secret
           />
           {createdHook.token ? (
             <CopyableValue
               label="Bearer token (shown once)"
               value={createdHook.token}
               testId="deploy-hook-token-reveal"
+              secret
             />
           ) : null}
         </Box>
@@ -499,26 +531,25 @@ function DeployHooksCard({ deployment, canManage }) {
                   </Box>
                   {canManage ? (
                     <Box sx={{ display: "flex", gap: 1 }}>
-                      <Button
-                        size="small"
-                        variant="outlined"
+                      <DangerButton
+                        title={`Make a new token for the deploy hook ${h.name}?`}
+                        description="The current token stops at once. Whatever calls the hook with it can start no deploy until you give it the new one. The address stays the same."
                         color="inherit"
                         disabled={pending}
-                        onClick={() => handleRotate(h.id)}
-                        data-testid={`deploy-hook-rotate-${h.id}`}
+                        onConfirm={() => handleRotate(h.id)}
+                        testId={`deploy-hook-rotate-${h.id}`}
                       >
                         Rotate
-                      </Button>
-                      <Button
-                        size="small"
-                        variant="outlined"
-                        color="error"
+                      </DangerButton>
+                      <DangerButton
+                        title={`Revoke the deploy hook ${h.name}?`}
+                        description="Whatever calls its address can no longer start a deploy. A new hook gets another address and token."
                         disabled={pending}
-                        onClick={() => handleRevoke(h.id)}
-                        data-testid={`deploy-hook-revoke-${h.id}`}
+                        onConfirm={() => handleRevoke(h.id)}
+                        testId={`deploy-hook-revoke-${h.id}`}
                       >
                         Revoke
-                      </Button>
+                      </DangerButton>
                     </Box>
                   ) : null}
                 </Box>
@@ -708,7 +739,7 @@ RunWebhooksAndNoticesCard.propTypes = {
 function DeploymentNotificationsCard({ deployment, canManage }) {
   const api = useDeploymentsApi();
   const [rules, setRules] = useState([]);
-  const [targetKinds, setTargetKinds] = useState({});
+  const [targetKinds, setTargetKinds] = useState([]);
   const [unavailable, setUnavailable] = useState(false);
   const [kind, setKind] = useState("webhook");
   const [targetId, setTargetId] = useState("");
@@ -722,7 +753,7 @@ function DeploymentNotificationsCard({ deployment, canManage }) {
     try {
       const res = await api.listNotifications(deployment.id);
       setRules(Array.isArray(res?.rules) ? res.rules : []);
-      setTargetKinds(res?.targetKinds || {});
+      setTargetKinds(res?.targetKinds || []);
       setUnavailable(false);
     } catch (err) {
       if (isFeatureUnavailable(err)) setUnavailable(true);
@@ -788,6 +819,8 @@ function DeploymentNotificationsCard({ deployment, canManage }) {
     }
   };
 
+  const slackChannels = targetOf(targetKinds, "slack")?.channels ?? [];
+
   return (
     <SettingsCard
       title="Deployment notifications"
@@ -822,20 +855,22 @@ function DeploymentNotificationsCard({ deployment, canManage }) {
                     flexWrap: "wrap",
                   }}
                 >
-                  <Typography typography="s2">
-                    {(r.kind || "webhook")}: {(r.events || []).join(", ")}
+                  <Typography
+                    typography="s2"
+                    sx={{ minWidth: 0, overflowWrap: "anywhere" }}
+                  >
+                    {notificationName(r, targetKinds)}
                   </Typography>
                   {canManage ? (
-                    <Button
-                      size="small"
-                      variant="outlined"
-                      color="error"
+                    <DangerButton
+                      title="Remove this notification?"
+                      description={`${notificationName(r, targetKinds)}. Nobody is told about these events through it any more.`}
                       disabled={pending}
-                      onClick={() => handleDelete(r.id)}
-                      data-testid={`notification-delete-${r.id}`}
+                      onConfirm={() => handleDelete(r.id)}
+                      testId={`notification-delete-${r.id}`}
                     >
                       Remove
-                    </Button>
+                    </DangerButton>
                   ) : null}
                 </Box>
               ))}
@@ -881,13 +916,10 @@ function DeploymentNotificationsCard({ deployment, canManage }) {
                   inputProps={{ "data-testid": "notification-target-input" }}
                 />
               </Box>
-              {Array.isArray(targetKinds?.slack?.channels) &&
-              targetKinds.slack.channels.length > 0 ? (
+              {slackChannels.length > 0 ? (
                 <Typography typography="s3" color="text.secondary">
                   Slack channels:{" "}
-                  {targetKinds.slack.channels
-                    .map((c) => `${c.name} (${c.id})`)
-                    .join(", ")}
+                  {slackChannels.map((c) => `${c.name} (${c.id})`).join(", ")}
                 </Typography>
               ) : null}
               <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>

@@ -10,8 +10,13 @@ import { readManagedRefusal } from "../utils/managedRefusals";
 // (test-playground-stream/): the same request, answered as server-sent
 // events while the model writes (agentcc/services/playground_stream.py).
 
-// A model's first answer can take longer than the app-wide request timeout.
-const TEST_TIMEOUT_MS = 90000;
+// The longest wait without any news from the model. The gateway ends a request
+// after 5 minutes at the latest, and the server a few seconds later
+// (gateway_client.py, TEST_ANSWER_TIMEOUT). Both say why, so the page waits
+// longer than both.
+const TEST_SILENCE_MS = 320000;
+const SILENT_MESSAGE =
+  "Nothing came from the gateway for 5 minutes, so this page stopped waiting.";
 
 // A deployment without delegated calls refuses the test with this 409 code
 // before any gateway call (agentcc/services/delegated_availability.py). The
@@ -64,12 +69,18 @@ function withManagedRefusal(result) {
 }
 
 export async function sendGatewayTest(gatewayId, body) {
-  const { data } = await axios.post(
-    endpoints.gateway.testPlayground(gatewayId),
-    body,
-    { timeout: TEST_TIMEOUT_MS },
-  );
-  return withManagedRefusal(data?.result || data);
+  try {
+    const { data } = await axios.post(
+      endpoints.gateway.testPlayground(gatewayId),
+      body,
+      { timeout: TEST_SILENCE_MS },
+    );
+    return withManagedRefusal(data?.result || data);
+  } catch (error) {
+    // Still a transport error: whether the model answered is not known.
+    if (error?.code === "ECONNABORTED") error.message = SILENT_MESSAGE;
+    throw error;
+  }
 }
 
 /**
@@ -105,21 +116,59 @@ export function parseEvents(text) {
 /**
  * The streamed test. `onEvents(events)` gets every event read so far each
  * time more arrives; the promise resolves with all of them. `signal` stops
- * the request (the server then revokes its key).
+ * the request (the server then revokes its key). There is no limit on the
+ * whole answer, only on the time without a new piece of it.
  */
 export async function streamGatewayTest(gatewayId, body, { onEvents, signal }) {
-  const { data } = await axios.post(
-    endpoints.gateway.testPlaygroundStream(gatewayId),
-    body,
-    {
-      timeout: TEST_TIMEOUT_MS,
-      signal,
-      // The browser's request keeps what has arrived in responseText.
-      onDownloadProgress: (progress) => {
-        const text = progress?.event?.target?.responseText;
-        if (typeof text === "string") onEvents?.(parseEvents(text));
+  const request = new AbortController();
+  const stop = () => request.abort();
+  if (signal?.aborted) stop();
+  signal?.addEventListener("abort", stop, { once: true });
+  let silent = false;
+  let timer;
+  const restartClock = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      silent = true;
+      stop();
+    }, TEST_SILENCE_MS);
+  };
+  // The browser hands over the whole text each time. Only its new part is read.
+  const events = [];
+  let read = 0;
+  const readNew = (text) => {
+    const end = text.lastIndexOf("\n\n") + 2;
+    if (end <= Math.max(read, 1)) return;
+    events.push(...parseEvents(text.slice(read, end)));
+    read = end;
+  };
+
+  restartClock();
+  try {
+    const { data } = await axios.post(
+      endpoints.gateway.testPlaygroundStream(gatewayId),
+      body,
+      {
+        // The clock above, not a limit on the whole answer.
+        timeout: 0,
+        signal: request.signal,
+        // The browser's request keeps what has arrived in responseText.
+        onDownloadProgress: (progress) => {
+          restartClock();
+          const text = progress?.event?.target?.responseText;
+          if (typeof text !== "string") return;
+          readNew(text);
+          onEvents?.(events);
+        },
       },
-    },
-  );
-  return parseEvents(typeof data === "string" ? data : "");
+    );
+    if (typeof data === "string") readNew(data);
+    return events;
+  } catch (error) {
+    if (silent) throw new Error(SILENT_MESSAGE);
+    throw error;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", stop);
+  }
 }

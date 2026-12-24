@@ -7,9 +7,10 @@
 // development stack: every URL and origin must be loopback, and the listener
 // binds 127.0.0.1 only.
 // Local-container mode (OMEGA_GATEWAY_MODE=local-container) is for self-hosted
-// Docker/Compose deployments: it binds HOST (default 0.0.0.0), admits HTTP to
-// loopback, host.docker.internal, or hosts explicitly listed in
-// OMEGA_GATEWAY_LOCAL_HOSTS, and still requires a JWKS file and route policy.
+// Docker/Compose deployments: it binds HOST (default 0.0.0.0), admits HTTPS to
+// any host and HTTP to loopback, host.docker.internal, or hosts explicitly
+// listed in OMEGA_GATEWAY_LOCAL_HOSTS, and still requires a JWKS file and route
+// policy.
 import fs from "node:fs";
 import { parsePublicKeys } from "./assertion.mjs";
 import { DEFAULT_PROBE_CIDRS, parseTrustedProxies } from "./client-ip.mjs";
@@ -75,9 +76,9 @@ function checkServiceUrl(name, value, mode, localHosts = parseLocalHosts("")) {
   if (mode === "local-container") {
     if (url.protocol !== "http:" && url.protocol !== "https:")
       throw new Error(`${name} must use http or https`);
-    if (!isLocalContainerHost(hostname, localHosts))
+    if (url.protocol === "http:" && !isLocalContainerHost(hostname, localHosts))
       throw new Error(
-        `${name} must be loopback, host.docker.internal, or listed in OMEGA_GATEWAY_LOCAL_HOSTS in local-container mode`,
+        `${name} must use https, or its host must be loopback, host.docker.internal, or listed in OMEGA_GATEWAY_LOCAL_HOSTS in local-container mode`,
       );
     return url;
   }
@@ -129,9 +130,12 @@ export function parseAllowedOrigins(
           throw new Error(
             `OMEGA_ALLOWED_ORIGINS must use http or https: ${origin}`,
           );
-        if (!isLocalContainerHost(hostname, localHosts))
+        if (
+          url.protocol === "http:" &&
+          !isLocalContainerHost(hostname, localHosts)
+        )
           throw new Error(
-            `OMEGA_ALLOWED_ORIGINS must be loopback, host.docker.internal, or listed in OMEGA_GATEWAY_LOCAL_HOSTS in local-container mode: ${origin}`,
+            `OMEGA_ALLOWED_ORIGINS must use https, or its host must be loopback, host.docker.internal, or listed in OMEGA_GATEWAY_LOCAL_HOSTS in local-container mode: ${origin}`,
           );
         return url.origin;
       }
