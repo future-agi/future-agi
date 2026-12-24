@@ -356,10 +356,18 @@ export default function BudgetManager() {
       setDialogOpen(false);
       enqueueSnackbar("Budget updated", { variant: "success" });
     },
-    onError: (error) =>
+    onError: (error, { data }) => {
+      // It may be stored although no answer came, so these fields count as
+      // changed from now on, also with the value the form was opened with.
+      setOpenedBudget((opened) => ({
+        ...opened,
+        ...Object.fromEntries(Object.keys(data).map((field) => [field, null])),
+      }));
+      readAgain();
       enqueueSnackbar(refusalText(error, "Failed to update budget"), {
         variant: "error",
-      }),
+      });
+    },
     meta: { errorHandled: true },
   });
 
