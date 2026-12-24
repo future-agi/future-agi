@@ -497,6 +497,72 @@ describe("AccountPoolsPanel & ConnectedAccountsPage (Vorflux OAuth-Only)", () =>
     );
   });
 
+  // What GET /agentcc/account-pools answers while the gateway does not
+  // (account_pool_persistence.list_persisted_accounts): no status, quota,
+  // policy or health.
+  it("says that a saved copy is not the live state of the accounts", async () => {
+    const saved = {
+      id: "s1",
+      provider: "anthropic",
+      label: "Saved Claude",
+      auth_type: "oauth2",
+      scope: "workspace_pool",
+      owner_user_id: "u1",
+      models: [],
+      user_models: [],
+      discovered_models: [],
+      models_verified: true,
+      models_status: "verified",
+      paused: false,
+      oauth_provider: "anthropic",
+      priority: 0,
+      weight: 1,
+      daily_token_cap: 5000,
+      monthly_usd_cap: 0,
+      needs_reconnect: false,
+      created_at: "2026-12-01T10:00:00+00:00",
+    };
+    api.get.mockImplementation((url) =>
+      Promise.resolve({
+        data: url.endsWith("/models")
+          ? { object: "list", models: [], data: [] }
+          : {
+              accounts: [saved, { ...saved, id: "s2", needs_reconnect: true }],
+              oauth_client_configs: [],
+              source: "persisted",
+            },
+      }),
+    );
+    render(
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <ThemeProvider theme={faTestTheme("light")}>
+          <AccountPoolsPanel canEdit />
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByTestId("pool-health-badge-s1")).toHaveTextContent(
+      "Status unknown",
+    );
+    expect(screen.getByTestId("pool-health-badge-s2")).toHaveTextContent(
+      "Re-auth needed",
+    );
+    expect(screen.getByTestId("pool-saved-copy-notice")).toBeInTheDocument();
+    expect(screen.queryByText(/cache hit/)).toBeNull();
+    expect(screen.getAllByText("Usage unknown")).toHaveLength(2);
+    expect(screen.getAllByText("5,000 tokens/day")).toHaveLength(2);
+  });
+
+  it("shows no saved-copy notice for the gateway's own answer", async () => {
+    setupPanel();
+    expect(await screen.findByText("Claude Max #1")).toBeInTheDocument();
+    expect(screen.queryByTestId("pool-saved-copy-notice")).toBeNull();
+  });
+
   it("permits personal connect & self-management when canEdit is false while locking workspace-pool controls", async () => {
     mockApis();
     render(

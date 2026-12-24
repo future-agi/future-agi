@@ -25,6 +25,7 @@ import { enqueueSnackbar } from "notistack";
 import { ClosableDialog } from "src/components/custom-dialog";
 import Iconify from "src/components/iconify";
 import { HOST_API } from "src/config-global";
+import { replayBlockProps } from "src/utils/replay-block";
 import {
   OAUTH_SUBSCRIPTION_PROVIDERS,
   oauthProviderMetaFor,
@@ -955,6 +956,7 @@ export default function AddPoolAccountDialog({
                     : "After signing into OpenAI, your browser will redirect to localhost:1455 — copy that full URL from the address bar and paste it here."}
                 </Typography>
                 <TextField
+                  {...replayBlockProps()}
                   size="small"
                   label={
                     isClaudeProvider

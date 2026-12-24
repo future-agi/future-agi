@@ -33,3 +33,11 @@ on self-hosted deployments when Off).
 Setting `AGENTCC_SIEM_EXPORT_ENABLED=true` queues exports for the saved
 destinations (`agentcc.services.siem_delivery`) but does not send them. The
 command `agentcc_siem_deliver` sends what is due, and no schedule runs it.
+
+Organization Owners and Admins manage destinations. Members and Viewers can read
+them; the API gives them a destination's URL without its path.
+
+A saved HEC token or OTLP/HTTP auth header value is only sent to the URL it was
+saved for. To change the URL of such a destination, send the token or value
+again in the same request; a URL on its own is refused with 400
+`secret_required`. A webhook keeps its signing secret when its URL changes.

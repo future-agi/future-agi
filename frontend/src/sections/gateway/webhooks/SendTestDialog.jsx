@@ -10,6 +10,7 @@ import {
   TextField,
 } from "@mui/material";
 import { ClosableDialog } from "src/components/custom-dialog";
+import { replayBlockProps } from "src/utils/replay-block";
 
 import { GATEWAY_MONO } from "../utils/fonts";
 
@@ -59,6 +60,7 @@ export default function SendTestDialog({
           autoFocus
           helperText={webhook?.url}
           FormHelperTextProps={{
+            ...replayBlockProps(),
             sx: { fontFamily: GATEWAY_MONO, overflowWrap: "anywhere", mx: 0 },
           }}
         >

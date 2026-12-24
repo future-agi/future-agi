@@ -83,6 +83,43 @@ describe("Timeline of a log written before log entry v2", () => {
   });
 });
 
+// AgentccRequestLogDetailSerializer (futureagi/agentcc/serializers/
+// request_log.py) sends no attempts, attempt_count or generation_id for any
+// row, so their absence says nothing about one request.
+describe("Timeline of a log whose answer has no attempts field", () => {
+  const served = (overrides) => ({
+    started_at: T0,
+    latency_ms: 420,
+    status_code: 200,
+    is_error: false,
+    error_message: "",
+    cache_hit: false,
+    fallback_used: false,
+    guardrail_results: null,
+    ...overrides,
+  });
+
+  it("does not report missing attempt details on every request", () => {
+    for (const log of [
+      served(),
+      served({ status_code: 502, is_error: true, error_message: "upstream" }),
+    ]) {
+      const { events } = buildTimeline(log);
+      expect(events.map((e) => e.kind)).toEqual(["received", "response"]);
+      expect(events[1].detail).toBe("");
+    }
+  });
+
+  it("still says when the gateway cache answered", () => {
+    const { events } = buildTimeline(served({ cache_hit: true }));
+    expect(events.map((e) => e.kind)).toEqual([
+      "received",
+      "cache",
+      "response",
+    ]);
+  });
+});
+
 describe("Timeline of a log entry v2 row", () => {
   it("keeps the attempt count the gateway recorded", () => {
     const { events } = buildTimeline(

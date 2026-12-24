@@ -15,6 +15,7 @@ import {
 } from "@mui/material";
 import { ClosableDialog } from "src/components/custom-dialog";
 import { enqueueSnackbar } from "notistack";
+import { replayBlockProps } from "src/utils/replay-block";
 import {
   useUpdateAlertChannel,
   useUpdateConfig,
@@ -263,7 +264,9 @@ const CreateChannelDialog = ({
             ))}
           </TextField>
           {type !== "log" && (
+            // The URL and the header values can hold a token: not in replay.
             <TextField
+              {...replayBlockProps()}
               label="URL / Endpoint"
               fullWidth
               required={!savedUrl}
@@ -303,6 +306,7 @@ const CreateChannelDialog = ({
                     sx={{ flex: 1 }}
                   />
                   <TextField
+                    {...replayBlockProps()}
                     label="Value"
                     size="small"
                     value={header.value}

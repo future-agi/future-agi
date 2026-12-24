@@ -992,6 +992,14 @@ export default function AccountPoolsPanel({
         </Alert>
       )}
 
+      {payload?.source === "persisted" && accounts.length > 0 && (
+        <Alert severity="warning" data-testid="pool-saved-copy-notice">
+          The gateway did not report these accounts. This is the saved list:
+          their status and usage, the balancing method and the fallback are not
+          known right now.
+        </Alert>
+      )}
+
       {/* Zone 1: Connected Subscriptions (Grouped by Provider, Multi-Account First) */}
       <Stack spacing={1.5} data-testid="connected-subscriptions-zone">
         <Stack

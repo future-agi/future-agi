@@ -111,9 +111,13 @@ func (g *SecretsGuardrail) Check(ctx context.Context, input *guardrails.CheckInp
 
 	rem := g.effectiveRemediation(input)
 	var detections []secretMatch
+	unwritten := false
 	// Post-stage checks inspect both sides without changing an already sent request.
 	if rem != RemediationBlock && input.Request != nil && input.Response == nil {
 		detections = g.remediateRequestMessages(ctx, input.Request.Messages, rem)
+		rest := g.unwrittenMatches(ctx, input, rem)
+		unwritten = len(rest) > 0
+		detections = append(detections, rest...)
 	} else {
 		text := extractAllText(ctx, input)
 		if text == "" {
@@ -151,9 +155,10 @@ func (g *SecretsGuardrail) Check(ctx context.Context, input *guardrails.CheckInp
 	}
 
 	return &guardrails.CheckResult{
-		Pass:    false,
-		Score:   score,
-		Message: msg,
+		Pass:      false,
+		Score:     score,
+		Message:   msg,
+		Unwritten: unwritten,
 		Details: map[string]interface{}{
 			"secrets_found": len(detections),
 			"detections":    detailList,
@@ -247,6 +252,13 @@ func appendRequestText(ctx context.Context, parts *[]string, req *models.ChatCom
 		}
 		appendMessageText(parts, req.Messages[i])
 	}
+	appendRequestFields(parts, req)
+}
+
+// appendRequestFields adds the text of the request's fields other than its
+// messages: tool definitions, stop, the response format's schema and the
+// fields the gateway passes on as they are.
+func appendRequestFields(parts *[]string, req *models.ChatCompletionRequest) {
 	for _, t := range req.Tools {
 		if t.Function.Name != "" {
 			*parts = append(*parts, t.Function.Name)

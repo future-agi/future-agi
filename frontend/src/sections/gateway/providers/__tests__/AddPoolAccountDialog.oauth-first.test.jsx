@@ -311,6 +311,10 @@ describe("AddPoolAccountDialog (Vorflux OAuth-Only 2-Step Modal)", () => {
       ).toHaveTextContent("Complete Claude Sign-In");
 
       const pasteInput = screen.getByTestId("pool-oauth-callback-url-input");
+      // Session replay keeps only an empty box for the sign-in code.
+      expect(
+        pasteInput.closest("[data-sentry-block].ph-no-capture"),
+      ).not.toBeNull();
       fireEvent.change(pasteInput, {
         target: { value: "claude_code_99#wrong-state" },
       });

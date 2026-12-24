@@ -624,21 +624,31 @@ export default function BudgetRBACSection() {
   const gridRows = useMemo(
     () =>
       rows.map((row) => {
+        // Below Admin the server answers with the reader's own spend only
+        // (agentcc/views/spend_summary.py), never the organization's.
         const spent =
-          row.group === "org"
+          row.group === "org" && canEdit
             ? spend.data?.[row.period]?.total_spend
             : undefined;
         return {
           ...row,
           spend: typeof spent === "number" ? spent : null,
           spendLoading: row.group === "org" && spend.isLoading && !spent,
-          spendFailed: row.group === "org" && spend.isError,
+          spendFailed: row.group === "org" && (spend.isError || !canEdit),
           amountsWrapped: wrappedRows.has(row.id),
           savedAtMs: savedAtMs(row.entry),
           budgetsOn,
         };
       }),
-    [rows, spend.data, spend.isLoading, spend.isError, budgetsOn, wrappedRows],
+    [
+      rows,
+      spend.data,
+      spend.isLoading,
+      spend.isError,
+      budgetsOn,
+      wrappedRows,
+      canEdit,
+    ],
   );
   const hasOrgLevel = rows.some((row) => row.group === "org");
   const hasOtherLevel = rows.some((row) => row.group !== "org");
@@ -906,6 +916,8 @@ export default function BudgetRBACSection() {
                 request logs. The gateway checks each limit against its own
                 count of this spend, which can be lower than the bar after a
                 gateway restart or a change of the budget&apos;s period.
+                {!canEdit &&
+                  " Only an organization Owner or Admin sees this spend."}
               </Typography>
             )}
             {hasOtherLevel && (

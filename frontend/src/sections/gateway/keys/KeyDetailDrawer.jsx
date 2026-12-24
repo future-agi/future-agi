@@ -20,14 +20,11 @@ import { RouterLink } from "src/routes/components";
 
 import { GatewayDetailDrawer, GatewayStatusChip } from "../components/frame";
 import GatewayAdminOnly from "../components/GatewayAdminOnly";
+import WhyDisabled from "../components/WhyDisabled";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
 import { useApiKeyDetail } from "./hooks/useApiKeys";
 import SecretRotationSection from "./SecretRotationSection";
-import {
-  CONFIG_KEY_ROTATE_REASON,
-  canRotateSecret,
-  isConfigKey,
-} from "./secretRotation";
+import { canRotateSecret, rotateSecretRefusal } from "./secretRotation";
 import { useAnalyticsOverview } from "../analytics/hooks/useAnalyticsOverview";
 import { useAnalyticsUsage } from "../analytics/hooks/useAnalyticsUsage";
 import { rangeWindow } from "../analytics/analyticsRange";
@@ -288,9 +285,9 @@ const KeyDetailDrawer = ({
     ["active", "pending", "failed"].includes(effectiveStatus) &&
     !revokedLocally;
   const metadataRows = metadataRowsFor(keyData?.metadata);
-  // Secret rotation (TH-14033): who may revoke the key may rotate its secret
-  // and end its grace period.
-  const rotatable = live && canRotateSecret(keyData, canRevoke);
+  // Secret rotation (TH-14033): who may revoke the key may end its grace
+  // period and, unless it belongs to another person, rotate its secret.
+  const rotatable = live && canRotateSecret(keyData, canRevoke, userId);
   const logsHref = `${paths.dashboard.gateway.logs}?api_key_id=${encodeURIComponent(
     keyData?.gatewayKeyId || keyId || "",
   )}`;
@@ -336,17 +333,16 @@ const KeyDetailDrawer = ({
               </GatewayAdminOnly>
             )}
             {live && canRevoke(keyData) && (
-              <Button
-                variant="outlined"
-                startIcon={<FaIcon name="reload" />}
-                onClick={() => rotatable && onRotateSecret?.(keyData)}
-                disabled={!rotatable}
-                title={
-                  isConfigKey(keyData) ? CONFIG_KEY_ROTATE_REASON : undefined
-                }
-              >
-                Rotate secret
-              </Button>
+              <WhyDisabled reason={rotateSecretRefusal(keyData, userId)}>
+                <Button
+                  variant="outlined"
+                  startIcon={<FaIcon name="reload" />}
+                  onClick={() => rotatable && onRotateSecret?.(keyData)}
+                  disabled={!rotatable}
+                >
+                  Rotate secret
+                </Button>
+              </WhyDisabled>
             )}
             <GatewayAdminOnly allowed={canRevoke(keyData)}>
               <Button

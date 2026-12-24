@@ -46,7 +46,8 @@ def is_connector(entry: Any) -> bool:
 def serves_org(virtual_server: Any) -> bool:
     """Whether the gateway may serve this virtual server at /mcp."""
     access = _mapping(_mapping(virtual_server).get("access"))
-    return access.get("default_for_org") is True
+    # Settings are stored as they were sent; the gateway accepts both spellings.
+    return access.get("default_for_org", access.get("defaultForOrg")) is True
 
 
 def default_members(mcp: Any) -> list[str] | None:
@@ -187,7 +188,9 @@ def _set_aside(held: Mapping[str, Any], mcp: Mapping[str, Any]) -> dict[str, Any
     kept = {**held, "members": by_hand if _access_default(mcp) == "allow" else []}
     if _has_other_default(mcp):
         access = held["access"].items()
-        kept["access"] = {k: v for k, v in access if k != "default_for_org"}
+        kept["access"] = {
+            k: v for k, v in access if k not in ("default_for_org", "defaultForOrg")
+        }
     elif _access_default(mcp) == "allow":
         # Its last connector left. An admin's own description would hide that it
         # follows the servers (_outlives_connectors), so that one goes.
@@ -263,7 +266,7 @@ def _fits_default(member: str, virtual_servers: Mapping[str, Any]) -> bool:
     access = _mapping(policy.get("access"))
     return not (
         any(access.get(key) for key in ("keys", "agents", "users"))
-        or any(policy.get(key) for key in ("budgets", "step_profiles"))
+        or any(policy.get(key) for key in ("budgets", "step_profiles", "stepProfiles"))
     )
 
 

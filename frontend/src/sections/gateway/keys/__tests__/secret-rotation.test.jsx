@@ -9,9 +9,11 @@ import {
   CONFIG_KEY_ROTATE_REASON,
   DEFAULT_GRACE_PERIOD,
   GRACE_PERIOD_OPTIONS,
+  OTHER_PERSON_ROTATE_REASON,
   canRotateSecret,
   isConfigKey,
   previousSecretActive,
+  rotateSecretRefusal,
 } from "../secretRotation";
 
 const state = vi.hoisted(() => ({
@@ -77,6 +79,20 @@ describe("secretRotation helpers", () => {
     expect(isConfigKey(configKey)).toBe(true);
     expect(canRotateSecret(configKey, allow)).toBe(false);
     expect(CONFIG_KEY_ROTATE_REASON).toMatch(/config\.yaml/);
+    expect(rotateSecretRefusal(configKey, "me")).toBe(CONFIG_KEY_ROTATE_REASON);
+  });
+
+  it("keeps another person's key for them, and says so", () => {
+    const allow = () => true;
+    const theirs = { ...KEY, user: "someone-else" };
+    expect(canRotateSecret(theirs, allow, "me")).toBe(false);
+    expect(rotateSecretRefusal(theirs, "me")).toBe(OTHER_PERSON_ROTATE_REASON);
+
+    for (const user of ["me", null, undefined]) {
+      const key = { ...KEY, user };
+      expect(canRotateSecret(key, allow, "me")).toBe(true);
+      expect(rotateSecretRefusal(key, "me")).toBeNull();
+    }
   });
 
   it("reads whether the previous secret still works", () => {
@@ -131,6 +147,11 @@ describe("RotateSecretDialog", () => {
     );
     expect(screen.getByTestId("rotated-secret")).toHaveTextContent(
       "sk-agentcc-new-secret-value",
+    );
+    // Session replay keeps only an empty box for the secret.
+    expect(screen.getByTestId("rotated-secret")).toHaveClass("ph-no-capture");
+    expect(screen.getByTestId("rotated-secret")).toHaveAttribute(
+      "data-sentry-block",
     );
     expect(screen.getByText(/It will not be shown again/)).toBeInTheDocument();
     expect(screen.getByTestId("rotated-previous-until")).toHaveTextContent(

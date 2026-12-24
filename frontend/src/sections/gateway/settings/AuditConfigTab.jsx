@@ -25,6 +25,7 @@ import {
   CAPABILITY,
   useOptionalFeatureDenied,
 } from "src/hooks/useCapabilities";
+import { replayBlockProps } from "src/utils/replay-block";
 
 const SEVERITIES = [
   { value: "info", label: "Info" },
@@ -261,6 +262,7 @@ const AuditConfigTab = ({ audit, onChange }) => {
 
                     {sink.type === "webhook" && (
                       <TextField
+                        {...replayBlockProps()}
                         size="small"
                         label="Webhook URL"
                         value={sink.url || ""}
@@ -300,6 +302,7 @@ const AuditConfigTab = ({ audit, onChange }) => {
                           sx={{ mb: 0.5 }}
                         >
                           <Chip
+                            {...replayBlockProps()}
                             label={`${key}: ${val}`}
                             size="small"
                             variant="outlined"
@@ -316,6 +319,7 @@ const AuditConfigTab = ({ audit, onChange }) => {
                           sx={{ width: 150 }}
                         />
                         <TextField
+                          {...replayBlockProps()}
                           size="small"
                           placeholder="Value"
                           value={newHeaderValue}

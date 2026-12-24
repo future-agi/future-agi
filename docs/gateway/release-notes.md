@@ -714,8 +714,8 @@ encrypted write path.
 **U14. A rule that rewrites the request refuses it when it does not finish,
 and only logs in async mode.** A rule in the config file, or an
 organization's check, that rewrites the request (`pii-detection` with
-`remediation` `mask`, `redact` or `hash`, or the action `mask`) and times
-out or fails now refuses the request with 403 `remediation_unavailable`,
+`remediation` `mask`, `redact` or `hash`, or the action `mask`, or a check
+with the action `redact`) and times out or fails now refuses the request with 403 `remediation_unavailable`,
 with `guardrails.fail_open` on (the default) or off (C39). Raise the rule's
 `timeout` (or `guardrails.default_timeout`) if requests are refused this
 way. Such a rule in `mode: async` never rewrites the request: it only logs
@@ -1606,6 +1606,26 @@ stored action shows it, disabled, as "runs as Log", and a save that changes
 nothing keeps it. Which checks take which actions is in
 `api_contracts/gateway/guardrail-check-actions.json`, which the gateway's
 test and the console's test both read.
+
+`pii-detection`, `secret-detection` and `keyword-blocklist` also take the
+action `redact`, as an organization's check, in a key policy and as a rule in
+the config file. What the check matches above its threshold is replaced with
+`[REDACTED:<type>]` in every text of the messages it reads: the content, each
+text part, and the arguments of tool calls, which stay JSON (C36). A private
+key is replaced as a whole. The request goes on only with the rewrite: it is
+refused before the provider is called, with `fail_open` on or off, when the
+check times out or fails, when the gateway cannot read the request, and when
+the match is where the gateway does not rewrite, such as a tool definition
+that holds a secret or a text file sent inline to Gemini. Such a file in a
+character set other than UTF-8 goes out as it came. In a list of checks of which one redacts,
+`secret-detection` and then `pii-detection` run before the others, so each
+reads a value whole; a key policy still reads the request as the
+organization's checks left it. None of the three checks reads reasoning text,
+or the refusal of a message on `/v1/chat/completions`, and only
+`secret-detection` reads names, image URLs and tool definitions, as under the
+other actions. A speech session forwards its frames as they came, so there a
+text the check would rewrite is refused, and under an organization's check a
+transcription session, whose audio the gateway cannot read, is not opened.
 
 **C35. A check on the request reads every other API's input.** Before, a
 check on the request (an organization's check that runs before the
@@ -4155,10 +4175,12 @@ period: at once on the gateway replica that gets the change, and within a
 minute on the others. The key keeps its ID, owner, tags, limits, expiry and
 spend. "Rotate secret" still lets you choose a grace period. An API client can
 do the same with `rotates_key_id` and `revoke_rotated_key: true` on
-`POST /agentcc/api-keys/`. A key's Expiry was dropped when the key was created
-and refused when it was edited. It is now saved and enforced; a changed or
-removed expiry applies within a minute. A key that has already expired cannot
-be used again. The expiry of an Omega EE agent key or deployment grant can
+`POST /agentcc/api-keys/`. Only the person a key belongs to can rotate it. An
+organization Owner or Admin can also rotate a key that belongs to no one, and
+can still change and revoke every key. A key's Expiry was dropped when the key
+was created and refused when it was edited. It is now saved and enforced; a
+changed or removed expiry applies within a minute. A key that has already
+expired cannot be used again. The expiry of an Omega EE agent key or deployment grant can
 only be moved earlier. Keys that Rotate added in an earlier release stay
 active and are listed under the same name. Your apps still use the oldest of
 them, because the secret of a newer one was never shown: revoke only the newer

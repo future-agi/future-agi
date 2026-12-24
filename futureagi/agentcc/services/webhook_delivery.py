@@ -49,6 +49,47 @@ def fixed_webhook_error(exc: Exception) -> str:
     return "webhook_delivery_error"
 
 
+# What a delivered request event keeps for an organization that stores no
+# gateway logs.
+_UNSTORED_EVENT_FIELDS = ("event", "request_id")
+
+
+class _EventSaver:
+    """Saves an event after a delivery attempt.
+
+    An organization whose gateway log storage is off gets its webhooks, but the
+    details of its requests are kept only until they are delivered: the event
+    then keeps its type, the request ID, its status and its times. An event that
+    could not be delivered keeps them, since it can be sent again from the
+    console.
+    """
+
+    def __init__(self):
+        self._stores_logs = {}
+
+    def save(self, event, update_fields):
+        if (
+            event.status == AgentccWebhookEvent.DELIVERED
+            and isinstance(event.payload, dict)
+            and "request_id" in event.payload
+            and not self._org_stores_logs(event.organization_id)
+        ):
+            event.payload = {
+                field: event.payload[field]
+                for field in _UNSTORED_EVENT_FIELDS
+                if field in event.payload
+            }
+            update_fields = [*update_fields, "payload"]
+        event.save(update_fields=update_fields)
+
+    def _org_stores_logs(self, org_id):
+        if org_id not in self._stores_logs:
+            from agentcc.services.config_push import resolve_org_log_storage_mode
+
+            self._stores_logs[org_id] = resolve_org_log_storage_mode(org_id) != "off"
+        return self._stores_logs[org_id]
+
+
 def deliver_webhook_events(event_ids=None, org_id=None, limit=100):
     now = timezone.now()
     queryset = AgentccWebhookEvent.no_workspace_objects.filter(
@@ -64,13 +105,14 @@ def deliver_webhook_events(event_ids=None, org_id=None, limit=100):
     all_events = list(queryset.select_related("webhook")[:limit])
     delivered = 0
     failed = 0
+    events = _EventSaver()
 
     for event in all_events:
         webhook = event.webhook
         if not webhook or not webhook.is_active or webhook.deleted:
             event.status = AgentccWebhookEvent.DEAD_LETTER
             event.last_error = "Webhook is inactive or deleted"
-            event.save(update_fields=["status", "last_error", "updated_at"])
+            events.save(event, ["status", "last_error", "updated_at"])
             continue
 
         try:
@@ -84,15 +126,16 @@ def deliver_webhook_events(event_ids=None, org_id=None, limit=100):
             else:
                 backoff = timedelta(minutes=2**event.attempts)
                 event.next_retry_at = timezone.now() + backoff
-            event.save(
-                update_fields=[
+            events.save(
+                event,
+                [
                     "status",
                     "last_attempt_at",
                     "attempts",
                     "last_error",
                     "next_retry_at",
                     "updated_at",
-                ]
+                ],
             )
             failed += 1
             continue
@@ -130,8 +173,9 @@ def deliver_webhook_events(event_ids=None, org_id=None, limit=100):
                 event.status = AgentccWebhookEvent.DELIVERED
                 event.last_error = ""
                 event.next_retry_at = None
-                event.save(
-                    update_fields=[
+                events.save(
+                    event,
+                    [
                         "status",
                         "last_response_code",
                         "last_attempt_at",
@@ -139,7 +183,7 @@ def deliver_webhook_events(event_ids=None, org_id=None, limit=100):
                         "last_error",
                         "next_retry_at",
                         "updated_at",
-                    ]
+                    ],
                 )
                 delivered += 1
             else:
@@ -151,8 +195,9 @@ def deliver_webhook_events(event_ids=None, org_id=None, limit=100):
                     event.status = AgentccWebhookEvent.PENDING
                     backoff = timedelta(seconds=30 * (2 ** (event.attempts - 1)))
                     event.next_retry_at = timezone.now() + backoff
-                event.save(
-                    update_fields=[
+                events.save(
+                    event,
+                    [
                         "status",
                         "last_response_code",
                         "last_attempt_at",
@@ -160,7 +205,7 @@ def deliver_webhook_events(event_ids=None, org_id=None, limit=100):
                         "last_error",
                         "next_retry_at",
                         "updated_at",
-                    ]
+                    ],
                 )
                 failed += 1
 
@@ -175,15 +220,16 @@ def deliver_webhook_events(event_ids=None, org_id=None, limit=100):
                 event.status = AgentccWebhookEvent.PENDING
                 backoff = timedelta(seconds=30 * (2 ** (event.attempts - 1)))
                 event.next_retry_at = timezone.now() + backoff
-            event.save(
-                update_fields=[
+            events.save(
+                event,
+                [
                     "status",
                     "last_attempt_at",
                     "attempts",
                     "last_error",
                     "next_retry_at",
                     "updated_at",
-                ]
+                ],
             )
             failed += 1
         except Exception as e:

@@ -15,6 +15,7 @@ from agentcc.services.config_push import _build_payload
 from agentcc.services.connector_virtual_bundles import (
     GROUP_PRINCIPAL_PREFIX,
     can_teammate_access_bundle,
+    expand_virtual_server_group_access,
     extract_allowed_groups,
     normalize_allowed_groups,
     sync_virtual_bundle_group_access,
@@ -83,11 +84,15 @@ def test_group_access_allows_member_and_denies_non_member_while_keeping_compat()
     assert can_teammate_access_bundle(bundle, user_id="user_direct")
 
     # Organization-default and unrestricted bundles allow every org caller.
-    assert can_teammate_access_bundle(
-        {"members": ["github"], "access": {"default_for_org": True}},
-        user_id="user_anyone",
-        user_group_ids=[],
-    )
+    for default in ("default_for_org", "defaultForOrg"):
+        assert can_teammate_access_bundle(
+            {
+                "members": ["github"],
+                "access": {default: True, "users": ["user_direct"]},
+            },
+            user_id="user_anyone",
+            user_group_ids=[],
+        )
     assert can_teammate_access_bundle(
         {"members": ["github"]},
         user_id="user_anyone",
@@ -371,6 +376,28 @@ class TestVirtualBundleGroupAccessEndToEnd:
         assert cfg.mcp["virtual_servers"]["eng"]["access"]["users"] == [
             "direct-user-1",
             f"{GROUP_PRINCIPAL_PREFIX}{ws_eng.id}",
+        ]
+
+    @pytest.mark.parametrize("section", ["virtual_servers", "virtualServers"])
+    @pytest.mark.parametrize("users", ["user_ids", "userIds"])
+    def test_groups_are_expanded_in_every_spelling_the_gateway_accepts(
+        self, user, section, users
+    ):
+        org = user.organization
+        ws_eng = Workspace.objects.create(name="Spelling Eng", organization=org)
+        alice, _, _ = _create_member_client(
+            org, f"spelling-alice-{org.id}@example.com", ws_eng
+        )
+        group = f"{GROUP_PRINCIPAL_PREFIX}{ws_eng.id}"
+        rule = {"match": {users: [group]}, "deny": ["github/delete_repo"]}
+        mcp = {section: {"eng": {"access": {"users": [group], "rules": [rule]}}}}
+
+        access = expand_virtual_server_group_access(org.id, mcp)[section]["eng"][
+            "access"
+        ]
+        assert access["users"] == [group, str(alice.id)]
+        assert access["rules"] == [
+            {"match": {users: [group, str(alice.id)]}, "deny": ["github/delete_repo"]}
         ]
 
     @patch("agentcc.services.gateway_client.GatewayClient._request")

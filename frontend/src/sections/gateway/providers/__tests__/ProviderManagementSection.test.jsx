@@ -221,8 +221,8 @@ describe("Providers page", () => {
     expect(screen.getByRole("button", { name: "Edit provider openai" })).toBeEnabled();
     const row = screen.getAllByTestId("ag-row")[0];
     expect(within(row).getByText("Unknown")).toBeInTheDocument();
-    // Requests, latency, error rate and recent failures: no figure.
-    expect(within(row).getAllByText("—")).toHaveLength(4);
+    // Requests, latency and error rate: no figure.
+    expect(within(row).getAllByText("—")).toHaveLength(3);
     expect(within(row).queryByText("391")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Try again" }));
     expect(refetch).toHaveBeenCalledOnce();
@@ -238,8 +238,8 @@ describe("Providers page", () => {
     state.healthQuery = { isPending: true };
     const { unmount } = renderPage();
     expect(screen.getByText("Loading provider statistics…")).toBeInTheDocument();
-    // Requests, latency, error rate and recent failures: no figure.
-    expect(within(screen.getAllByTestId("ag-row")[0]).getAllByText("—")).toHaveLength(4);
+    // Requests, latency and error rate: no figure.
+    expect(within(screen.getAllByTestId("ag-row")[0]).getAllByText("—")).toHaveLength(3);
     unmount();
     state.healthQuery = {};
     state.health = { providers: [{ id: "openai", request_count: 0, status: "healthy" }] };

@@ -114,10 +114,6 @@ export function buildProviderRows(config, orgConfig, providerHealth) {
       avgLatencyMs:
         requests > 0 ? num(s.avg_latency ?? s.avg_latency_ms) : null,
       errorRate: requests > 0 ? num(s.error_rate) : null,
-      // The org's own calls of the last 5 minutes and how many failed; null
-      // when the read gave no figure.
-      recentCalls: num(s.recent_calls),
-      recentFailures: num(s.recent_failures),
       status,
       statusReason: typeof s.status_reason === "string" ? s.status_reason : "",
       config: cfg,
@@ -145,15 +141,6 @@ export function formatErrorRate(rate) {
 
 export function formatCount(value) {
   return num(value)?.toLocaleString("en-US") ?? DASH;
-}
-
-// "3 of 8 calls" failed in the last 5 minutes; "None" when none failed,
-// "No calls" when there was no call, and "—" when the read gave no figure.
-export function formatRecentFailures(failures, calls) {
-  if (calls == null || failures == null) return DASH;
-  if (calls === 0) return "No calls";
-  if (failures === 0) return "None";
-  return `${formatCount(failures)} of ${formatCount(calls)} calls`;
 }
 
 export function formatSeconds(value) {

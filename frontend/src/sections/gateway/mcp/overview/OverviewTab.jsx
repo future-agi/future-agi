@@ -96,6 +96,21 @@ export default function OverviewTab({ gatewayId }) {
   const { data: status, isLoading: statusLoading } = statusQuery;
   const statusError =
     statusQuery.isError || status?.reason === "gateway_unreachable";
+  const noToolCount = (row) => getMCPServerToolCount(row) == null;
+  // So are they when the gateway reported on no saved server: each row is
+  // then {id, status: "configured"} alone.
+  const countsUnknown =
+    statusError ||
+    (status?.enabled === true &&
+      status.servers?.length > 0 &&
+      status.servers.every((row) => noToolCount(row) && !row.server_id));
+  // A server each person signs in to has no tool count (gateway_admin/mcp.py),
+  // so a total of 0 beside one says nothing.
+  const toolsUnknown =
+    countsUnknown ||
+    (status?.enabled === true &&
+      !Number(status.tools) &&
+      Boolean(status.servers?.some(noToolCount)));
   const hostedDeployment = isHostedDeployment({
     status,
     gatewayHosted: hosted,
@@ -158,7 +173,7 @@ export default function OverviewTab({ gatewayId }) {
   const configUnavailable = configError && !config;
   const serversValue = configUnavailable
     ? "Unavailable"
-    : statusError
+    : countsUnknown
       ? COUNT_UNKNOWN
       : `${healthy} of ${serverIds.length}`;
   const goTab = (slug, extra = "") =>
@@ -227,16 +242,18 @@ export default function OverviewTab({ gatewayId }) {
           <StatTile
             label="Servers"
             value={serversValue}
-            note={configError || statusError ? "Refresh needed" : "healthy"}
+            note={configError || countsUnknown ? "Refresh needed" : "healthy"}
             loading={configLoading || statusLoading}
           />
           <StatTile
             label="Tools"
-            value={statusError ? COUNT_UNKNOWN : Number(status?.tools || 0)}
+            value={toolsUnknown ? COUNT_UNKNOWN : Number(status?.tools || 0)}
             note={
-              statusError
+              countsUnknown
                 ? "Refresh needed"
-                : `${plural(status?.resources, "resource")}, ${plural(status?.prompts, "prompt")}`
+                : toolsUnknown
+                  ? "Each person signs in"
+                  : `${plural(status?.resources, "resource")}, ${plural(status?.prompts, "prompt")}`
             }
             loading={statusLoading}
           />
@@ -354,7 +371,7 @@ export default function OverviewTab({ gatewayId }) {
                       color="text.secondary"
                       sx={{ overflowWrap: "anywhere" }}
                     >
-                      {`${urlHost(configured[id]?.url)}${row ? ` · ${getMCPServerToolCount(row)} tools` : ""}`}
+                      {`${urlHost(configured[id]?.url)}${getMCPServerToolCount(row) == null ? "" : ` · ${plural(getMCPServerToolCount(row), "tool")}`}`}
                     </Typography>
                     {row?.last_error && (
                       <Typography

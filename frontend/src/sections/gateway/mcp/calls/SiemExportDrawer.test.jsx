@@ -1,6 +1,6 @@
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 
 import { renderMcp } from "../testing/renderMcp";
 import SiemExportDrawer from "./SiemExportDrawer";
@@ -120,6 +120,41 @@ describe("SiemExportDrawer", () => {
     );
   });
 
+  it.each([
+    [
+      "a saved value",
+      { auth_header: "Authorization", has_secret: true },
+      "Leave blank to keep the current value. Enter it again to change the URL.",
+    ],
+    [
+      "no saved value",
+      { auth_header: "", has_secret: false, secret_hint: "" },
+      "Write-only.",
+    ],
+  ])(
+    "explains the auth header value of a collector with %s",
+    async (_, saved, hint) => {
+      routeGets({
+        destinations: [
+          destination({
+            name: "Collector",
+            kind: "otlp_http",
+            url: "https://otel.example.test",
+            ...saved,
+          }),
+        ],
+      });
+      renderMcp(<SiemExportDrawer open onClose={() => {}} />);
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Edit Collector" }),
+      );
+      const editor = screen.getByRole("dialog", { name: "Edit destination" });
+      expect(
+        within(editor).getByLabelText("Auth header value"),
+      ).toHaveAccessibleDescription(hint);
+    },
+  );
+
   it("adds a webhook and shows its signing secret once", async () => {
     routeGets({ destinations: [] });
     const secret = "whsec_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
@@ -135,6 +170,11 @@ describe("SiemExportDrawer", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "Webhook URL" }), {
       target: { value: "https://siem.example.test/hooks" },
     });
+    expect(
+      screen
+        .getByRole("textbox", { name: "Webhook URL" })
+        .closest("[data-sentry-block].ph-no-capture"),
+    ).not.toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Add destination" }));
     await waitFor(() =>
       expect(api.post).toHaveBeenCalledWith(DESTINATIONS, {
@@ -145,6 +185,10 @@ describe("SiemExportDrawer", () => {
       }),
     );
     expect(await screen.findByText(secret)).toBeInTheDocument();
+    // Session replay keeps only an empty box for the secret.
+    expect(
+      screen.getByText(secret).closest("[data-sentry-block].ph-no-capture"),
+    ).not.toBeNull();
     expect(screen.getByText(/it is not shown again/)).toBeInTheDocument();
   });
 
@@ -165,6 +209,24 @@ describe("SiemExportDrawer", () => {
         {},
       ),
     );
+  });
+
+  // src/utils/axios rejects with the answer's body and statusCode, without a
+  // `response`; a bare Axios error carries `response`.
+  it("tells a member the same when the app's axios layer rejects", async () => {
+    api.get.mockRejectedValue({
+      status: false,
+      code: "permission_denied",
+      message: "refused",
+      result: "refused",
+      statusCode: 403,
+    });
+    renderMcp(<SiemExportDrawer open onClose={() => {}} />);
+    expect(
+      await screen.findByText(
+        "Only an organization Owner or Admin can manage SIEM export.",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("tells a member only an owner or admin manages export", async () => {

@@ -21,6 +21,7 @@ from rest_framework.test import APIClient
 from accounts.models import Organization, User
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace, WorkspaceMembership
+from accounts.tests._api_key_tenant import add_user, make_key, make_organization
 from agentcc.models import (
     AgentccAPIKey,
     AgentccOrgConfig,
@@ -42,6 +43,7 @@ from agentcc.services.managed_tool_price_rates import (
 )
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
+from tfc.middleware.workspace_context import clear_workspace_context
 
 
 def _make_org_and_workspace(suffix: str) -> tuple[Organization, Workspace]:
@@ -636,6 +638,43 @@ def test_workspace_member_cannot_read_another_workspace_usage_or_settings(monkey
     assert other_settings.status_code == 404
     assert "evt-ws-b-only" not in other_usage.content.decode()
     assert str(ws_b.pk) not in other_settings.content.decode()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "key_type, other_workspace_status", [("user", 404), ("system", 200)]
+)
+def test_a_workspace_key_reads_and_sets_only_its_own_workspace(
+    key_type, other_workspace_status
+):
+    """A key of one workspace acts there, whoever owns it. The organization's
+    system key acts for every workspace."""
+    org = make_organization()
+    owner = add_user(org, level=Level.OWNER)
+    key = make_key(org, owner, key_type=key_type, user=owner)
+    other = Workspace.no_workspace_objects.create(
+        name="Other workspace", organization=org, created_by=owner, is_active=True
+    )
+    client = APIClient()
+    client.credentials(HTTP_X_API_KEY=key.api_key, HTTP_X_SECRET_KEY=key.secret_key)
+
+    def statuses(workspace_id):
+        settings_url = f"/agentcc/managed-tools/settings/?workspace={workspace_id}"
+        try:
+            return [
+                client.get(
+                    f"/agentcc/managed-tools/usage/?workspace={workspace_id}"
+                ).status_code,
+                client.get(settings_url).status_code,
+                client.put(
+                    settings_url, {"workspace_override": False}, format="json"
+                ).status_code,
+            ]
+        finally:
+            clear_workspace_context()
+
+    assert statuses(other.pk) == [other_workspace_status] * 3
+    assert statuses(key.workspace_id) == [200, 200, 200]
 
 
 @pytest.mark.django_db

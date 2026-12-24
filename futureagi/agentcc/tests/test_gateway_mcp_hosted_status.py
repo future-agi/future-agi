@@ -125,6 +125,10 @@ def _call_mcp_status(*, org_enabled: bool, gw_caps: dict):
             "agentcc.views.gateway.probe_gateway_runtime_capabilities",
             return_value=gw_caps,
         ),
+        patch(
+            "agentcc.views.gateway.gateway_mcp_admin.get_status",
+            side_effect=GatewayClientError("no status in this test"),
+        ),
     ):
         resp = view.mcp_status(_fake_request(), pk="default")
     assert resp.status_code == 200

@@ -19,6 +19,7 @@ from agentcc.services.gateway_admin import mcp_probe
 from agentcc.services.mcp_default_server import (
     DEFAULT_DESCRIPTION,
     with_connector_policies,
+    with_default_server,
 )
 from agentcc.views import connector_catalog as catalog_views
 from agentcc.views import gateway as gateway_views
@@ -171,7 +172,8 @@ def _served_at_mcp(mcp):
     """The members the gateway serves at /mcp (MCPDefaultVirtualServer): the
     org's default virtual server, else what was added by hand, if allowed."""
     for _, entry in sorted((mcp.get("virtual_servers") or {}).items()):
-        if (entry.get("access") or {}).get("default_for_org"):
+        access = entry.get("access") or {}
+        if access.get("default_for_org", access.get("defaultForOrg")):
             return entry["members"]
     if (mcp.get("access") or {}).get("default") != "allow":
         return []
@@ -604,8 +606,11 @@ def test_a_whole_config_cannot_drop_an_app(org, owner, pushed, probe, live):
     assert _mcp(org) == before
 
 
-def test_a_default_the_admin_set_is_left_alone(org, owner, pushed, probe, live):
-    desk = {"members": ["internal"], "access": {"default_for_org": True}}
+@pytest.mark.parametrize("default", ["default_for_org", "defaultForOrg"])
+def test_a_default_the_admin_set_is_left_alone(
+    org, owner, pushed, probe, live, default
+):
+    desk = {"members": ["internal"], "access": {default: True}}
     _seed(
         org,
         {
@@ -773,6 +778,20 @@ def _pushed_default(own, **default):
     return pushed["virtual_servers"]["default"]
 
 
+@pytest.mark.parametrize("default", ["default_for_org", "defaultForOrg"])
+def test_a_configured_default_gives_way_in_either_spelling(default):
+    rules = [{"match": {}, "deny": ["internal/drop"]}]
+    before = {
+        **_org_mcp({}, access={default: True, "rules": rules}),
+        "access": {"default": "allow"},
+    }
+    desk = {"members": ["internal"], "access": {default: True}}
+    after = {**before, "virtual_servers": {**before["virtual_servers"], "desk": desk}}
+    stored = with_default_server(after, before)["virtual_servers"]
+    assert stored["desk"] == desk
+    assert stored["default"] == {"members": ["internal"], "access": {"rules": rules}}
+
+
 def test_denied_and_excluded_tools_stay_so_at_mcp():
     default = _pushed_default(
         {
@@ -834,6 +853,8 @@ def test_approvals_are_never_weaker_at_mcp(own, shared, expected):
         {"access": {"keys": ["key-1"]}},
         {"access": {"users": ["group:1"]}},
         {"budgets": {"rpm_per_key": 5}},
+        {"step_profiles": {"act": {"include": ["docs/read"]}}},
+        {"stepProfiles": {"act": {"include": ["docs/read"]}}},
     ],
 )
 def test_a_limit_mcp_cannot_express_keeps_the_connector_at_its_own_address(own):

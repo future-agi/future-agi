@@ -217,6 +217,21 @@ describe("CreateChannelDialog edit mode", () => {
     });
   });
 
+  it("keeps the URL and the header values out of session replay", () => {
+    open();
+    for (const field of [
+      screen.getByLabelText(/URL/),
+      ...screen.getAllByLabelText("Value"),
+    ]) {
+      expect(field.closest("[data-sentry-block].ph-no-capture")).not.toBeNull();
+    }
+    expect(
+      screen
+        .getByLabelText(/Channel name/)
+        .closest("[data-sentry-block], .ph-no-capture"),
+    ).toBeNull();
+  });
+
   it("prefills a URL that holds no credential", () => {
     open({ name: "plain", type: "webhook", url: "https://example.com/hook" });
     expect(screen.getByLabelText(/URL/)).toHaveValue(

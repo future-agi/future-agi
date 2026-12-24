@@ -477,6 +477,9 @@ export default function UnifiedMcpHubPanels({
     const activeSub = CALLS_SUB_TABS.some((t) => t.id === sub)
       ? sub
       : "analytics";
+    // While the export is off every SIEM route answers 404. A failed background
+    // read keeps the last answer, so an open drawer and its form stay.
+    const siemExport = mcpStatus?.features?.siem_export === true;
     return (
       <Box
         data-testid="hub-panel-calls"
@@ -497,14 +500,16 @@ export default function UnifiedMcpHubPanels({
             value={activeSub}
             onChange={onSubChange}
           />
-          <Button
-            size="small"
-            variant="outlined"
-            startIcon={<GatewayIcon name="download" size={14} />}
-            onClick={() => setSiemOpen(true)}
-          >
-            SIEM export
-          </Button>
+          {siemExport && (
+            <Button
+              size="small"
+              variant="outlined"
+              startIcon={<GatewayIcon name="download" size={14} />}
+              onClick={() => setSiemOpen(true)}
+            >
+              SIEM export
+            </Button>
+          )}
         </Box>
         {activeSub === "analytics" ? (
           <McpAnalyticsDashboard
@@ -519,7 +524,10 @@ export default function UnifiedMcpHubPanels({
             <ToolCallsTab {...tabProps} />
           </>
         )}
-        <SiemExportDrawer open={siemOpen} onClose={() => setSiemOpen(false)} />
+        <SiemExportDrawer
+          open={siemOpen && siemExport}
+          onClose={() => setSiemOpen(false)}
+        />
       </Box>
     );
   }

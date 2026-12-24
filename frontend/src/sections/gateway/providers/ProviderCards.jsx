@@ -24,7 +24,6 @@ import {
   formatCount,
   formatErrorRate,
   formatLatency,
-  formatRecentFailures,
   PROVIDER_STATUS,
 } from "./provider-rows";
 
@@ -167,7 +166,6 @@ export default function ProviderCards({
             .join(" · "),
           `Shared: ${SHARED_BYOK_SURFACES.join(" · ")}`,
           `${formatCount(p.requests)} requests · ${formatLatency(p.avgLatencyMs)} · ${formatErrorRate(p.errorRate)} errors`,
-          `Recent failures (5 min): ${formatRecentFailures(p.recentFailures, p.recentCalls)}`,
         ];
       }}
       renderStatus={(p) => {

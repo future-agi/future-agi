@@ -142,6 +142,9 @@ func (e *Engine) run(ctx context.Context, stage Stage, rules []resolvedRule, inp
 		return result
 	}
 
+	if stage == StagePre {
+		rules = valueRulesFirst(rules, p, rp)
+	}
 	for _, rule := range rules {
 		effectiveAction, effectiveThreshold, skip := effectiveRule(rule, p, rp)
 		if skip {
@@ -161,6 +164,9 @@ func (e *Engine) run(ctx context.Context, stage Stage, rules []resolvedRule, inp
 		if rule.mode == "async" {
 			e.runAsync(ctx, rule, in)
 			continue
+		}
+		if stage == StagePre {
+			rule.guardrail = redacting(rule.guardrail, effectiveAction, effectiveThreshold)
 		}
 
 		// Sync execution with per-guardrail timeout. On the request, a rule
@@ -299,18 +305,18 @@ func (e *Engine) BlockingPre(p *policy.Policy, rp policy.RequestPolicy) []string
 }
 
 // RewritingPre names the pre-stage rules that would rewrite a request
-// (RequestRewriter: pii-detection's mask, redact or hash) under the key's
-// policy p and the request's X-Guardrail-Policy rp: every rule that runs on
-// the request and rewrites what it reads, sync or async, whatever its
-// action. A rule the key's policy disables does not run, and no rule runs
-// when rp is disabled.
+// (RequestRewriter: pii-detection's mask, redact or hash, or a rule whose
+// action is redact) under the key's policy p and the request's
+// X-Guardrail-Policy rp: every rule that runs on the request and rewrites
+// what it reads, sync or async. A rule the key's policy disables does not
+// run, and no rule runs when rp is disabled.
 func (e *Engine) RewritingPre(p *policy.Policy, rp policy.RequestPolicy) []string {
 	if e == nil || rp == policy.RequestPolicyDisabled {
 		return nil
 	}
 	var names []string
 	for _, rule := range e.preGuardrails {
-		if _, _, skip := effectiveRule(rule, p, rp); !skip && rewritesRequest(rule.guardrail) {
+		if action, threshold, skip := effectiveRule(rule, p, rp); !skip && rewritesRequest(redacting(rule.guardrail, action, threshold)) {
 			names = append(names, rule.guardrail.Name())
 		}
 	}

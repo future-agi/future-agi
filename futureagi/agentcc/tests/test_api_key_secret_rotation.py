@@ -604,7 +604,7 @@ def test_detail_reports_unknown_previous_secret_usage_when_log_storage_off(
 def test_a_viewer_cannot_rotate_or_end_a_grace_period(
     mock_bridge, organization, workspace
 ):
-    """Rotation takes the same permissions as revoke."""
+    """A Viewer can neither rotate a secret nor end a grace period."""
     from agentcc.tests.test_api_key_writer_permissions import _make_user
     from tfc.constants.levels import Level
     from tfc.constants.roles import OrganizationRoles

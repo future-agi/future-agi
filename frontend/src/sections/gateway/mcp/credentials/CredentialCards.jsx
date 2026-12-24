@@ -136,9 +136,9 @@ export default function CredentialCards({ rows, context, formatDate }) {
           </span>,
           row.last_used_at ? (
             <span key="used">Last used {when(row.last_used_at)}</span>
-          ) : (
+          ) : row.kind === "oauth" ? (
             "Never used"
-          ),
+          ) : null, // The use of a token or an API key is not recorded.
         ]}
         renderStatus={(row) => {
           const status = statusOf(row.status);

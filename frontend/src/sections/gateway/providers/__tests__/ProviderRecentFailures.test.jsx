@@ -1,24 +1,20 @@
-// On the Providers list, "Recent failures (5 min)" shows the organization's
-// own calls to each provider in the last 5 minutes and how many failed, from
-// the providers read. It claims no circuit breaker state.
+// The providers read (futureagi/agentcc/views/gateway.py, `providers`) sends
+// each provider's figures of the last 24 hours and nothing about the last 5
+// minutes, so neither the table nor the phone cards may offer such a figure.
 import React from "react";
 import { describe, it, expect, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "src/utils/test-utils";
+import { render, screen } from "src/utils/test-utils";
 
+import ProviderCards from "../ProviderCards";
 import ProviderList from "../ProviderList";
 import { buildProviderRows } from "../provider-rows";
-import { lastGrid } from "./grid-mock";
 
 vi.mock("ag-grid-react", async () => await import("./grid-mock"));
 vi.mock("../AddProviderDialog", () => ({ default: () => null }));
 vi.mock("src/contexts/OrganizationContext", () => ({
   useOrganization: () => ({ orgLevel: 8 }),
 }));
-
-const HEADER = "Recent failures (5 min)";
-const TOOLTIP =
-  "Your organization's own calls to this provider in the last 5 minutes.";
 
 const CONFIG = {
   providers: {
@@ -31,7 +27,8 @@ const CONFIG = {
   },
 };
 
-const health = (overrides) => ({
+// Every key of one entry of the providers read.
+const HEALTH = {
   providers: [
     {
       id: "openai",
@@ -39,74 +36,59 @@ const health = (overrides) => ({
       status: "healthy",
       healthy: true,
       circuit_state: "n/a",
-      pushed: true,
-      status_reason: "0.0% of 40 requests failed in 24 h (healthy under 10%)",
+      display_name: "OpenAI",
+      base_url: "https://api.openai.com/v1",
+      api_format: "openai",
+      models: ["gpt-4o"],
       request_count: 40,
       avg_latency: 812.5,
-      error_rate: 0,
-      ...overrides,
+      error_rate: 2.5,
     },
   ],
-});
+};
 
-function renderList(overrides) {
+const rows = () => buildProviderRows(CONFIG, null, HEALTH);
+
+function renderUi(ui) {
   return render(
-    <QueryClientProvider client={new QueryClient()}>
-      <ProviderList
-        rows={buildProviderRows(CONFIG, null, health(overrides))}
-        gatewayId="gw-1"
-        canWrite
-      />
-    </QueryClientProvider>,
+    <QueryClientProvider client={new QueryClient()}>{ui}</QueryClientProvider>,
   );
 }
 
-// The cell under the Recent failures header in the provider's row.
-function recentCell() {
-  const headers = screen.getAllByRole("columnheader");
-  const index = headers.findIndex((th) => th.textContent === HEADER);
-  expect(index).toBeGreaterThanOrEqual(0);
-  return within(screen.getByTestId("ag-row")).getAllByRole("cell")[index];
-}
-
-describe("Recent failures (5 min) on the Providers list", () => {
-  it("shows how many of the recent calls failed", () => {
-    renderList({ recent_calls: 8, recent_failures: 3 });
-    expect(recentCell()).toHaveTextContent(/^3 of 8 calls$/);
-  });
-
-  it('reads "None" when no recent call failed', () => {
-    renderList({ recent_calls: 8, recent_failures: 0 });
-    expect(recentCell()).toHaveTextContent(/^None$/);
-  });
-
-  it('reads "No calls" when there was no recent call', () => {
-    renderList({ recent_calls: 0, recent_failures: 0 });
-    expect(recentCell()).toHaveTextContent(/^No calls$/);
-  });
-
-  it("shows no figure when the read gave none", () => {
-    renderList({});
-    expect(recentCell()).toHaveTextContent(/^—$/);
-  });
-
-  it("says whose calls and over what time, and names no breaker", () => {
-    renderList({ recent_calls: 8, recent_failures: 3 });
-    const column = lastGrid.props.columnDefs.find(
-      (col) => col.headerName === HEADER,
-    );
-    expect(column.headerTooltip).toBe(TOOLTIP);
-    // The Status (24 h) column stays as it is.
+describe("Figures of a provider", () => {
+  it("the table has a column for each figure the read sends, and no other", () => {
+    renderUi(<ProviderList rows={rows()} gatewayId="gw-1" canWrite />);
     expect(
-      screen.getByRole("columnheader", { name: "Status (24 h)" }),
-    ).toBeInTheDocument();
-    const words = /circuit breaker|\bclosed\b|\bopen\b|half-open/i;
-    lastGrid.props.columnDefs.forEach((col) => {
-      const text = `${col.headerName} ${col.headerTooltip || ""}`;
-      expect(text).not.toMatch(words);
-    });
-    expect(screen.getByTestId("ag-grid")).not.toHaveTextContent(
-      /circuit breaker|half-open/i,
+      screen.getAllByRole("columnheader").map((th) => th.textContent),
+    ).toEqual([
+      "Provider",
+      "Status (24 h)",
+      "Endpoint",
+      "Format",
+      "Models",
+      "Requests (24 h)",
+      "Avg latency",
+      "Error rate",
+      "",
+    ]);
+    const cells = screen.getAllByRole("cell").map((td) => td.textContent);
+    expect(cells.slice(5, 8)).toEqual(["40", "813 ms", "2.5%"]);
+    expect(screen.getByTestId("ag-row")).not.toHaveTextContent("—");
+  });
+
+  it("the phone card names no figure it does not have", () => {
+    renderUi(
+      <ProviderCards
+        rows={rows()}
+        canWrite
+        onOpen={vi.fn()}
+        onEdit={vi.fn()}
+        onRemove={vi.fn()}
+      />,
     );
+    expect(
+      screen.getByText("40 requests · 813 ms · 2.5% errors"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Recent failures/)).toBeNull();
   });
 });

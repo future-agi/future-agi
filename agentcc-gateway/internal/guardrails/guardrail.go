@@ -119,7 +119,7 @@ type CheckInput struct {
 	// parts, generationConfig, safetySettings, and non-standard roles) scanned
 	// alongside Request by secret detection without replacing pass-through
 	// remediation or tool views.
-	InspectionRequest *models.ChatCompletionRequest `json:"inspection_request,omitempty"`
+	InspectionRequest *models.ChatCompletionRequest  `json:"inspection_request,omitempty"`
 	Response          *models.ChatCompletionResponse // nil for pre-stage
 	Metadata          map[string]string
 
@@ -154,6 +154,10 @@ type CheckResult struct {
 	// FailureAdmitted records an unavailable check admitted by explicit policy.
 	FailureAdmitted bool `json:"-"`
 	InputRewritten  bool `json:"-"` // a remediator actually changed checked content
+	// Unwritten says that a check which rewrites the request matched in a part
+	// of it that it reads but cannot rewrite. The action redact refuses such a
+	// request; under any other action it is a match like the others.
+	Unwritten bool `json:"-"`
 	// RealtimeErr marks a verdict envelope that realtime checks refuse as
 	// unavailable. Chat checks keep the decoded verdict and ignore it.
 	RealtimeErr error                  `json:"-"`

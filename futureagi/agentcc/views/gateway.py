@@ -3280,8 +3280,10 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
 
     # --- MCP ---
 
-    # The gateway MCP registry belongs to the operator and contains startup
-    # servers only. A matching server ID does not establish tenant ownership.
+    # The gateway's unscoped MCP registry belongs to the operator and contains
+    # startup servers only. A matching server ID does not establish tenant
+    # ownership, so health and counts come from its status for the caller's
+    # organization, for the organization's saved servers alone.
     @swagger_auto_schema(
         responses={
             200: GatewayMCPStatusResponseSerializer,
@@ -3337,6 +3339,12 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             payload["gateway_triggers_enabled"] = caps["triggers_enabled"]
         elif profile == "hosted":
             payload["gateway_triggers_enabled"] = False
+        # An organization or a gateway with MCP off, or one that just did not
+        # answer, has nothing live to add to the saved servers.
+        saved = _mcp_servers(cfg)
+        if payload["enabled"] and saved and "reason" not in payload:
+            org_id = str(self._current_org(request).id)
+            payload.update(gateway_mcp_admin.live_counts(org_id, saved))
         return self._gm.success_response(payload)
 
     @swagger_auto_schema(

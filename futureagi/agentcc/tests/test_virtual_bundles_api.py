@@ -151,6 +151,37 @@ class TestVirtualBundlesAPI:
         assert update_resp.json()["result"]["mode"] == "direct"
         assert update_resp.json()["result"]["version"] == 3
 
+    @pytest.mark.parametrize("default", ["default_for_org", "defaultForOrg"])
+    @patch("agentcc.services.gateway_client.GatewayClient._request")
+    def test_a_bundle_saved_again_stays_the_organization_default(
+        self, gateway_request, auth_client, user, default
+    ):
+        config = self._seed_connected_org(user.organization)
+        config.mcp["virtual_servers"]["ops-bundle"] = {
+            "members": ["linear"],
+            "mode": "direct",
+            "access": {default: True},
+        }
+        config.save()
+
+        resp = auth_client.post(
+            VIRTUAL_BUNDLES_URL,
+            {
+                "slug": "ops-bundle",
+                "title": "Ops Bundle",
+                "connectors": ["linear", "slack"],
+                "mode": "direct",
+            },
+            format="json",
+        )
+        assert resp.status_code == 200, resp.json()
+        active = AgentccOrgConfig.no_workspace_objects.get(
+            organization=user.organization, is_active=True, deleted=False
+        )
+        stored_vs = active.mcp["virtual_servers"]["ops-bundle"]
+        assert stored_vs["members"] == ["linear", "slack"]
+        assert stored_vs["access"] == {"default_for_org": True}
+
     @patch("agentcc.services.gateway_client.GatewayClient._request")
     def test_save_reports_gateway_synced_false_when_push_fails(
         self, gateway_request, auth_client, user
@@ -294,6 +325,27 @@ class TestVirtualBundlesAPI:
             )
             assert refused.status_code == 400
             assert refused.json()["code"] == "mcp_virtual_servers_disabled"
+
+    def test_a_section_in_the_other_spelling_is_left_to_its_admin(
+        self, auth_client, user
+    ):
+        config = self._seed_connected_org(user.organization)
+        config.mcp["virtualServers"] = config.mcp.pop("virtual_servers")
+        config.save()
+        before = config.mcp
+
+        refused = auth_client.post(
+            VIRTUAL_BUNDLES_URL,
+            {"slug": "ops-bundle", "connectors": ["linear"]},
+            format="json",
+        )
+        assert refused.status_code == 409
+        assert refused.json()["code"] == "connector_mcp_config_spelling"
+        active = AgentccOrgConfig.no_workspace_objects.get(
+            organization=user.organization, is_active=True, deleted=False
+        )
+        assert active.version == 1
+        assert active.mcp == before
 
     def test_conflicts_permissions_and_cross_org_workspace_isolation(
         self, auth_client, user

@@ -80,6 +80,15 @@ function TimeCell({ value }) {
 
 TimeCell.propTypes = { value: PropTypes.string };
 
+// The vault records the use of a sign-in account only, so an empty date of a
+// token or an API key does not mean that nobody uses it.
+function LastUsedCell({ value, data }) {
+  const fallback = data?.kind === "oauth" ? undefined : "Not recorded";
+  return <EventTime value={value} fallback={fallback} />;
+}
+
+LastUsedCell.propTypes = { value: PropTypes.string, data: PropTypes.object };
+
 function ActionsCell({ data, context }) {
   if (data.kind === "oauth") {
     const personal = data.scope === "user";
@@ -267,7 +276,7 @@ function EnabledCredentialsTab({ gatewayId, catalogEnabled }) {
         headerName: "Last used",
         colId: "used",
         field: "last_used_at",
-        cellRenderer: TimeCell,
+        cellRenderer: LastUsedCell,
         cellStyle: DATE_CELL_STYLE,
         minWidth: DATE_MIN_WIDTH,
       },

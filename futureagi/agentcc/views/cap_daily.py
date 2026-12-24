@@ -7,7 +7,7 @@ from rest_framework.views import APIView
 
 from accounts.authentication import APIKeyAuthentication
 from accounts.models.organization import Organization
-from agentcc.permissions import IsAdminToken
+from agentcc.permissions import IsAdminToken, is_gateway_admin
 from agentcc.serializers.cap_contract import (
     CapDailyQuerySerializer,
     CapDailyResponseSerializer,
@@ -19,6 +19,7 @@ from agentcc.services.cap_daily_reader import (
     parse_day,
     read_cap_daily,
 )
+from tfc.permissions.rbac import _is_workspace_bound_key
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.general_methods import GeneralMethods
 
@@ -42,16 +43,14 @@ class _AdminTokenOrSessionAuthentication(APIKeyAuthentication):
         return None
 
 
-class _OrganizationSession(BasePermission):
-    """A signed-in console user acting on an organization they belong to."""
+class _OrganizationAdmin(BasePermission):
+    """An Owner or Admin reading the counters of the whole organization.
+
+    An API key of one workspace acts only in that workspace, whoever owns it.
+    """
 
     def has_permission(self, request, view):
-        user = getattr(request, "user", None)
-        return bool(
-            user is not None
-            and user.is_authenticated
-            and getattr(request, "organization", None) is not None
-        )
+        return is_gateway_admin(request) and not _is_workspace_bound_key(request)
 
 
 class CapDailyView(APIView):
@@ -59,13 +58,13 @@ class CapDailyView(APIView):
 
     GET /agentcc/caps/daily/?day=YYYY-MM-DD
 
-    A signed-in user reads their own organization; the gateway admin token
+    An Owner or Admin reads their own organization; the gateway admin token
     names the organization with ``organization_id``. A gateway that cannot
     answer returns 503 ``cap_state_unavailable``, never zeros.
     """
 
     authentication_classes = [_AdminTokenOrSessionAuthentication]
-    permission_classes = [IsAdminToken | _OrganizationSession]
+    permission_classes = [IsAdminToken | _OrganizationAdmin]
     renderer_classes = [JSONRenderer]
     _gm = GeneralMethods()
 

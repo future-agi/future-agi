@@ -7,6 +7,10 @@ found) and the limit that refused it, if one did (meter/outcome.go's
 budget, rate-limit and credit classes, and the call-depth guard).
 """
 
+import hashlib
+
+from agentcc.models import AgentccMCPApproval
+
 LIMIT_CLASSES = {
     "budget": "budget",
     "rate_limited": "rate_limit",
@@ -82,8 +86,19 @@ def outcomes(row, approvals):
 def approvals_for(organization, rows):
     """Return an org-scoped map of approval references to audit rows.
 
-    Returns an empty mapping until the approval audit model is wired; callers
-    still emit the stored ``approval_id`` reference with ``status: None``.
+    A reference without a row of this organization is left out; callers then
+    emit the stored ``approval_id`` with ``status: None``.
     """
-    _ = organization, rows
-    return {}
+    refs = {row.approval_id for row in rows if row.approval_id}
+    if organization is None or not refs:
+        return {}
+    # A call stores a reference over 64 characters as its sha256 already
+    # (mcp_tool_call_ingestion._approval_reference): the row's digest itself.
+    by_digest = {hashlib.sha256(ref.encode()).hexdigest(): ref for ref in refs}
+    by_digest.update({ref: ref for ref in refs if len(ref) == 64})
+    return {
+        by_digest[found.approval_digest]: found
+        for found in AgentccMCPApproval.objects.filter(
+            organization=organization, approval_digest__in=list(by_digest)
+        )
+    }

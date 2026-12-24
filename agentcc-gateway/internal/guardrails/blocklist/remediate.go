@@ -3,11 +3,9 @@ package blocklist
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"fmt"
 	"math"
 	"regexp"
-	"sort"
 	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
@@ -83,91 +81,37 @@ func (g *BlocklistGuardrail) effectiveRemediation(input *guardrails.CheckInput) 
 	return RemediationBlock
 }
 
+// remediateRequestMessages rewrites the matches in each message's content
+// and in the arguments of the tool calls it makes (guardrails.RewriteMessage),
+// and returns the patterns that matched and the matches. Each match's
+// offsets are in the text it was found in.
 func (g *BlocklistGuardrail) remediateRequestMessages(ctx context.Context, messages []models.Message, rem Remediation) ([]string, []MatchSpan) {
 	matchedIdx := make([]bool, len(g.patterns))
 	var spans []MatchSpan
+	find := func(text string) []guardrails.TextEdit {
+		found := g.detectSpans(ctx, text, rem, matchedIdx)
+		spans = append(spans, found...)
+		edits := make([]guardrails.TextEdit, len(found))
+		for i, m := range found {
+			edits[i] = guardrails.TextEdit{Start: m.Start, End: m.End, Token: m.Redacted}
+		}
+		return edits
+	}
 	for i := range messages {
-		select {
-		case <-ctx.Done():
-			return collectMatchedPatterns(g.patterns, matchedIdx), spans
-		default:
+		if ctx.Err() != nil {
+			break
 		}
-		updated, foundSpans, mutated := g.remediateMessageContent(ctx, messages[i].Content, rem, matchedIdx)
-		if len(foundSpans) > 0 {
-			spans = append(spans, foundSpans...)
-		}
-		if mutated {
-			messages[i].Content = updated
-		}
+		guardrails.RewriteMessage(ctx, &messages[i], find)
 	}
 	return collectMatchedPatterns(g.patterns, matchedIdx), spans
 }
 
-func (g *BlocklistGuardrail) remediateMessageContent(ctx context.Context, raw json.RawMessage, rem Remediation, matchedIdx []bool) (json.RawMessage, []MatchSpan, bool) {
-	if len(raw) == 0 {
-		return raw, nil, false
-	}
-
-	var s string
-	if err := json.Unmarshal(raw, &s); err == nil {
-		if s == "" {
-			return raw, nil, false
-		}
-		replaced, spans := g.detectAndReplaceText(ctx, s, rem, matchedIdx)
-		if len(spans) == 0 || replaced == s {
-			return raw, spans, false
-		}
-		updated, err := json.Marshal(replaced)
-		if err != nil {
-			return raw, spans, false
-		}
-		return updated, spans, true
-	}
-
-	var parts []map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &parts); err == nil {
-		var all []MatchSpan
-		mutated := false
-		for i, part := range parts {
-			var kind string
-			if json.Unmarshal(part["type"], &kind) != nil || kind != "text" {
-				continue
-			}
-			var partText string
-			if json.Unmarshal(part["text"], &partText) != nil || partText == "" {
-				continue
-			}
-			replaced, spans := g.detectAndReplaceText(ctx, partText, rem, matchedIdx)
-			if len(spans) > 0 {
-				all = append(all, spans...)
-			}
-			if len(spans) == 0 || replaced == partText {
-				continue
-			}
-			if updatedText, err := json.Marshal(replaced); err == nil {
-				parts[i]["text"] = updatedText
-				mutated = true
-			}
-		}
-		if !mutated {
-			return raw, all, false
-		}
-		updated, err := json.Marshal(parts)
-		if err != nil {
-			return raw, all, false
-		}
-		return updated, all, true
-	}
-
-	return raw, nil, false
-}
-
-func (g *BlocklistGuardrail) detectAndReplaceText(ctx context.Context, text string, rem Remediation, matchedIdx []bool) (string, []MatchSpan) {
+func (g *BlocklistGuardrail) detectSpans(ctx context.Context, text string, rem Remediation, matchedIdx []bool) []MatchSpan {
 	var spans []MatchSpan
 	for idx, p := range g.patterns {
 		select {
 		case <-ctx.Done():
-			return applySpanReplacements(text, spans), spans
+			return spans
 		default:
 		}
 		indices := p.regex.FindAllStringIndex(text, -1)
@@ -187,10 +131,7 @@ func (g *BlocklistGuardrail) detectAndReplaceText(ctx context.Context, text stri
 			})
 		}
 	}
-	if len(spans) == 0 {
-		return text, nil
-	}
-	return applySpanReplacements(text, spans), spans
+	return spans
 }
 
 func collectMatchedPatterns(patterns []blocklistPattern, matchedIdx []bool) []string {
@@ -201,60 +142,6 @@ func collectMatchedPatterns(patterns []blocklistPattern, matchedIdx []bool) []st
 		}
 	}
 	return matched
-}
-
-// applySpanReplacements replaces all matched byte spans in text in a single
-// left-to-right pass after merging overlapping intervals so overlapping
-// keywords or custom regexes never panic or leave partial fragments behind.
-func applySpanReplacements(text string, matches []MatchSpan) string {
-	type span struct {
-		start       int
-		end         int
-		replacement string
-	}
-	spans := make([]span, 0, len(matches))
-	for _, m := range matches {
-		if m.Start < 0 || m.End <= m.Start || m.End > len(text) {
-			continue
-		}
-		spans = append(spans, span{
-			start:       m.Start,
-			end:         m.End,
-			replacement: m.Redacted,
-		})
-	}
-	if len(spans) == 0 {
-		return text
-	}
-	sort.Slice(spans, func(i, j int) bool {
-		if spans[i].start != spans[j].start {
-			return spans[i].start < spans[j].start
-		}
-		if spans[i].end != spans[j].end {
-			return spans[i].end > spans[j].end
-		}
-		return spans[i].replacement < spans[j].replacement
-	})
-	merged := make([]span, 0, len(spans))
-	for _, s := range spans {
-		if n := len(merged); n > 0 && s.start < merged[n-1].end {
-			if s.end > merged[n-1].end {
-				merged[n-1].end = s.end
-			}
-			continue
-		}
-		merged = append(merged, s)
-	}
-	var b strings.Builder
-	b.Grow(len(text))
-	pos := 0
-	for _, s := range merged {
-		b.WriteString(text[pos:s.start])
-		b.WriteString(s.replacement)
-		pos = s.end
-	}
-	b.WriteString(text[pos:])
-	return b.String()
 }
 
 func buildRedactedResult(matched []string, spans []MatchSpan, maxMatches int) *guardrails.CheckResult {

@@ -250,6 +250,22 @@ def test_ee_agent_key_scope_middleware_refuses_django_routes(gateway, settings):
     assert resp.status_code == 403
     assert b"key_scope_denied" in resp.content
 
+    # The audit row of a refused review link names its route, not its token.
+    review_token = "s7" * 20
+    review_req = rf.get(
+        f"/model-hub/review-links/{review_token}/",
+        HTTP_AUTHORIZATION=f"Bearer {raw_key}",
+    )
+    assert mw(review_req).status_code == 403
+    audited = [
+        str(row.metadata)
+        for row in AuditLog.objects.filter(
+            organization=org, action=policy.AUDIT_AGENT_KEY_SCOPE_REFUSED
+        )
+    ]
+    assert any("/model-hub/review-links/[token]/" in row for row in audited)
+    assert not any(review_token in row for row in audited)
+
     # Non-agent request passes through untouched.
     plain_req = rf.get("/api/v1/projects/")
     assert mw(plain_req).status_code == 200

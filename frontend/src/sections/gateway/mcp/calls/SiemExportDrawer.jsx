@@ -104,7 +104,10 @@ DeadLetter.propTypes = {
 
 export default function SiemExportDrawer({ open, onClose }) {
   const destinations = useSiemDestinations(open);
-  const forbidden = destinations.error?.response?.status === 403;
+  // src/utils/axios rejects with statusCode and no `response`.
+  const forbidden =
+    (destinations.error?.statusCode ?? destinations.error?.response?.status) ===
+    403;
   const deliveries = useSiemDeliveries(
     open && !forbidden && destinations.isSuccess,
   );

@@ -128,3 +128,38 @@ def test_overview_p95_trend_is_none_when_previous_period_was_unstored(user):
 
     assert kpis["p95_latency_ms"]["value"] == 250.0
     assert kpis["p95_latency_ms"]["trend"] is None
+
+
+@pytest.mark.django_db
+def test_overview_counts_cache_hits_of_stored_and_unstored_requests(user):
+    now = timezone.now().replace(second=0, microsecond=0)
+    AgentccRequestMetricBucket.no_workspace_objects.create(
+        organization=user.organization,
+        bucket_start=now - timedelta(minutes=5),
+        api_key_id="key-1",
+        model="gpt-4o",
+        provider="openai",
+        request_count=99_999,
+        cache_hit_count=33_332,
+    )
+    AgentccRequestLog.no_workspace_objects.create(
+        organization=user.organization,
+        request_id="req-cached-1",
+        model="gpt-4o",
+        provider="openai",
+        started_at=now - timedelta(minutes=5),
+        latency_ms=2,
+        status_code=200,
+        cache_hit=True,
+    )
+
+    kpis = get_overview_kpis(
+        AgentccRequestLog.no_workspace_objects.filter(organization=user.organization),
+        now - timedelta(hours=1),
+        now + timedelta(minutes=1),
+        metric_buckets=_buckets_qs(user.organization),
+    )
+
+    # The rate is rounded; 33.33% of 100,000 requests would read 33,330.
+    assert kpis["cache_hit_rate"]["value"] == 33.33
+    assert kpis["cache_hits"]["value"] == 33_333

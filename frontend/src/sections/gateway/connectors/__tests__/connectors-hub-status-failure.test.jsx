@@ -151,6 +151,17 @@ beforeEach(() => {
     if (String(url).includes("/config/")) {
       return { data: { status: true, result: gwConfig.current } };
     }
+    // futureagi/agentcc/views/siem.py
+    if (String(url).includes("/siem/")) {
+      return {
+        data: {
+          status: true,
+          result: String(url).includes("/deliveries/")
+            ? { deliveries: [] }
+            : { export_available: true, can_manage: true, destinations: [] },
+        },
+      };
+    }
     if (String(url).includes("/connector-catalog/")) {
       return {
         data: {
@@ -169,6 +180,26 @@ afterEach(() => {
 });
 
 describe("Connectors & MCP on Cloud while a status check fails", () => {
+  it("keeps a new SIEM destination and its text when a status request is lost", async () => {
+    gwStatus.current = {
+      ...MCP_ON,
+      features: { ...features, siem_export: true },
+    };
+    renderHub("/dashboard/gateway/connectors?hub=calls");
+    fireEvent.click(await screen.findByRole("button", { name: "SIEM export" }));
+    fireEvent.change(await screen.findByLabelText("Webhook URL"), {
+      target: { value: "https://siem.example.test/hooks" },
+    });
+
+    await nextCheckAnswers(REJECTED);
+    // Longer than the drawer takes to close.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 600)));
+
+    expect(screen.getByLabelText("Webhook URL")).toHaveValue(
+      "https://siem.example.test/hooks",
+    );
+  });
+
   it.each([
     ["the gateway cannot be reached", UNREACHABLE],
     ["the hosted backend fails closed", UNREACHABLE_HOSTED],

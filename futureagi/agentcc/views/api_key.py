@@ -229,7 +229,7 @@ class AgentccAPIKeyViewSet(
             api_key = self.get_queryset().get(
                 pk=serializer.validated_data["rotates_key_id"]
             )
-            if refusal := self._refuse_key_change(request, api_key):
+            if refusal := self._refuse_rotation(request, api_key):
                 return refusal
             api_key, raw_key, gateway_failed = auth_bridge.rotate_key_secret(
                 api_key, grace=grace
@@ -277,6 +277,22 @@ class AgentccAPIKeyViewSet(
                 "key's limits."
             )
         return None
+
+    def _refuse_rotation(self, request, api_key):
+        """Return a 403 response when the caller may not rotate ``api_key``.
+
+        A key acts as the person it belongs to, so only that person gets a new
+        secret for it. A key that belongs to no one is rotated by an
+        organization Owner or Admin, who can also revoke every key.
+        """
+        if refusal := self._refuse_key_change(request, api_key):
+            return refusal
+        if api_key.user_id is None or api_key.user_id == request.user.pk:
+            return None
+        return self._gm.forbidden_response(
+            "Only the person this key belongs to can rotate its secret. You can "
+            "revoke the key and create a new one."
+        )
 
     def update(self, request, *args, **kwargs):
         return self.partial_update(request, *args, **kwargs)
@@ -415,7 +431,7 @@ class AgentccAPIKeyViewSet(
         """
         try:
             api_key = self.get_object()
-            if refusal := self._refuse_key_change(request, api_key):
+            if refusal := self._refuse_rotation(request, api_key):
                 return refusal
             grace = request.validated_data["grace_period"]
             api_key, raw_key, gateway_failed = auth_bridge.rotate_key_secret(

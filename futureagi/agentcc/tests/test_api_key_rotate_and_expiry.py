@@ -16,6 +16,7 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from rest_framework import status
 
+from accounts.models import OrgApiKey
 from accounts.models.audit_log import AuditAction, AuditLog
 from accounts.models.organization import Organization
 from agentcc.contracts.gateway_admin import CreateKeyRequest, ImportKeysRequest
@@ -28,7 +29,7 @@ from agentcc.tests.test_api_key_writer_permissions import _make_user
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import clear_workspace_context
-from tfc.tests.sign_in import password_sign_in
+from tfc.tests.sign_in import SignedInClient, password_sign_in
 
 pytestmark = [pytest.mark.integration, pytest.mark.api, pytest.mark.django_db]
 
@@ -317,6 +318,115 @@ def test_a_member_rotates_only_their_own_key(user, workspace, gateway):
     own.refresh_from_db()
     assert own.key_hash == _sha(rotated.json()["result"]["key"])
     assert own.allowed_models == ["openai/gpt-4o"]
+
+
+ROTATE_COMMANDS = ["rotate", "rotate-secret"]
+
+
+def _rotate(client, key, command):
+    """The two ways to give a key a new secret."""
+    if command == "rotate":
+        return client.post(API_KEYS_URL, _rotate_body(key), format="json")
+    return client.post(
+        f"{API_KEYS_URL}{key.id}/rotate-secret/",
+        {"grace_period": "24h"},
+        format="json",
+    )
+
+
+@pytest.mark.parametrize("command", ROTATE_COMMANDS)
+def test_a_new_secret_goes_only_to_the_person_the_key_belongs_to(
+    auth_client, user, workspace, gateway, command
+):
+    organization = user.organization
+    member = _member(organization, workspace)
+    key = _make_key(organization, user=member)
+
+    # An organization Owner, who may change and revoke the key.
+    refused = _rotate(auth_client, key, command)
+
+    assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.content
+    assert refused.json()["result"] == (
+        "Only the person this key belongs to can rotate its secret. You can "
+        "revoke the key and create a new one."
+    )
+    gateway.import_keys.assert_not_called()
+    key.refresh_from_db()
+    assert key.key_hash == OLD_HASH
+    assert key.previous_key_expires_at is None
+    assert not AuditLog.objects.filter(
+        target_id=key.id, action=AuditAction.GATEWAY_KEY_SECRET_ROTATED
+    ).exists()
+
+    rotated = _rotate(password_sign_in(member, workspace), key, command)
+    assert rotated.status_code in (200, 201), rotated.content
+    key.refresh_from_db()
+    assert key.key_hash == _sha(rotated.json()["result"]["key"])
+
+
+@pytest.mark.parametrize("command", ROTATE_COMMANDS)
+def test_an_owner_rotates_their_own_key_and_a_key_that_belongs_to_no_one(
+    auth_client, user, gateway, command
+):
+    for key_user in (user, None):
+        key = _make_key(user.organization, user=key_user)
+        rotated = _rotate(auth_client, key, command)
+        assert rotated.status_code in (200, 201), (key_user, rotated.content)
+        key.refresh_from_db()
+        assert key.key_hash == _sha(rotated.json()["result"]["key"])
+
+
+@pytest.mark.parametrize("command", ROTATE_COMMANDS)
+def test_an_api_client_rotates_its_own_keys_and_keys_that_belong_to_no_one(
+    organization, user, workspace, gateway, command
+):
+    org_api_key = OrgApiKey.no_workspace_objects.create(
+        name="rotation-job",
+        organization=organization,
+        workspace=workspace,
+        type="user",
+        user=user,
+        enabled=True,
+    )
+    client = SignedInClient()
+    client.credentials(
+        HTTP_X_API_KEY=org_api_key.api_key,
+        HTTP_X_SECRET_KEY=org_api_key.secret_key,
+    )
+    created = client.post(API_KEYS_URL, {"name": "nightly-job"}, format="json")
+    assert created.status_code == status.HTTP_201_CREATED, created.content
+    own = AgentccAPIKey.no_workspace_objects.get(pk=created.json()["result"]["id"])
+
+    for key in (own, _make_key(organization)):
+        rotated = _rotate(client, key, command)
+        assert rotated.status_code in (200, 201), rotated.content
+        key.refresh_from_db()
+        assert key.key_hash == _sha(rotated.json()["result"]["key"])
+
+
+def test_an_owner_still_changes_and_revokes_a_members_key(
+    auth_client, user, workspace, gateway
+):
+    member = _member(user.organization, workspace)
+    key = _make_key(
+        user.organization,
+        user=member,
+        previous_key_hash=_sha("older"),
+        previous_key_expires_at=timezone.now() + timedelta(days=5),
+        secret_rotated_at=timezone.now(),
+    )
+    url = f"{API_KEYS_URL}{key.id}/"
+
+    renamed = auth_client.patch(url, {"name": "renamed"}, format="json")
+    assert renamed.status_code == status.HTTP_200_OK, renamed.content
+    ended = auth_client.post(f"{url}end-grace-period/")
+    assert ended.status_code == status.HTTP_200_OK, ended.content
+    revoked = auth_client.post(f"{url}revoke/")
+    assert revoked.status_code == status.HTTP_200_OK, revoked.content
+
+    gateway.revoke_key.assert_called_once_with(key.gateway_key_id)
+    key.refresh_from_db()
+    assert (key.name, key.status) == ("renamed", AgentccAPIKey.REVOKED)
 
 
 def test_a_viewer_cannot_rotate(organization, user, workspace, gateway):

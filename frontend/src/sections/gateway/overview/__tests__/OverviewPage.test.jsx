@@ -573,6 +573,19 @@ describe("AI Gateway overview", () => {
     expect(kpis.getByText("12.8%")).toBeInTheDocument();
   });
 
+  // The figures of get_overview_kpis (futureagi/agentcc/services/analytics.py).
+  it("says how many requests came from the cache under the hit rate", () => {
+    state.overview = {
+      ...state.overview,
+      cache_hit_rate: { value: 20.98, trend: 0.0 },
+      cache_hits: { value: 1124, trend: 0.0 },
+    };
+    renderPage();
+    const kpis = within(screen.getByTestId("overview-kpis"));
+    expect(kpis.getByText("21.0%")).toBeInTheDocument();
+    expect(kpis.getByText("1,124 cached")).toBeInTheDocument();
+  });
+
   // Each figure opens the Analytics view it sums up: Requests the usage view,
   // Cost, Avg latency and Error rate their own tabs.
   it.each([

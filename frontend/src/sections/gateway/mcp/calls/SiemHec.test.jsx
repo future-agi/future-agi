@@ -119,6 +119,59 @@ describe("HEC destination journey", () => {
     );
   });
 
+  it("asks for the token again when the URL changes and saves both together", async () => {
+    routes();
+    const reason = "Enter the token or the auth header value again.";
+    api.patch.mockRejectedValueOnce({ response: { data: { result: reason } } });
+    renderMcp(<SiemExportDrawer open onClose={() => {}} />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Edit Security collector" }),
+    );
+    const editor = screen.getByRole("dialog", { name: "Edit destination" });
+    const token = within(editor).getByLabelText("HEC token");
+    expect(token).toHaveAccessibleDescription(
+      /Enter a token to change the URL/,
+    );
+    const save = async () => {
+      fireEvent.click(
+        within(editor).getByRole("button", { name: "Save changes" }),
+      );
+      const confirm = await screen.findByRole("dialog", {
+        name: "Save changes to Security collector?",
+      });
+      fireEvent.click(
+        within(confirm).getByRole("button", { name: "Save changes" }),
+      );
+    };
+    const url = "https://new-sink.example.test/services/collector/event";
+    fireEvent.change(within(editor).getByLabelText("HEC URL"), {
+      target: { value: url },
+    });
+    await save();
+    expect(await within(editor).findByRole("alert")).toHaveTextContent(reason);
+    expect(within(editor).getByLabelText("HEC URL")).toHaveValue(url);
+
+    api.patch.mockResolvedValue({ data: { result: { ...row, url } } });
+    const credential = ["synthetic", "hec", "credential"].join("-");
+    fireEvent.change(token, { target: { value: credential } });
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("dialog", {
+          name: "Save changes to Security collector?",
+        }),
+      ).not.toBeInTheDocument(),
+    );
+    await save();
+    await waitFor(() =>
+      expect(api.patch).toHaveBeenLastCalledWith(BASE + row.id + "/", {
+        name: row.name,
+        url,
+        streams: ["audit_events"],
+        token: credential,
+      }),
+    );
+  });
+
   it("requires confirmation before deletion", async () => {
     routes();
     api.delete.mockResolvedValue({ data: { result: { deleted: true } } });

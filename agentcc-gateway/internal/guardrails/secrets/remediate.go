@@ -3,9 +3,8 @@ package secrets
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"fmt"
-	"sort"
+	"regexp"
 	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
@@ -74,9 +73,17 @@ func (g *SecretsGuardrail) detectSpans(ctx context.Context, text string, rem Rem
 		default:
 		}
 		matches := d.pattern.FindAllStringIndex(text, -1)
+		keyEnd := 0 // where the private key rewritten last ends
 		for _, m := range matches {
 			if m[1] <= m[0] {
 				continue
+			}
+			if rem != RemediationBlock && d.secretType == privateKeyType {
+				if m[0] < keyEnd {
+					continue // in that key, which is rewritten whole
+				}
+				m[1] = privateKeyEnd(text, m[1])
+				keyEnd = m[1]
 			}
 			val := text[m[0]:m[1]]
 			displayed := redact(val)
@@ -94,142 +101,102 @@ func (g *SecretsGuardrail) detectSpans(ctx context.Context, text string, rem Rem
 	return detections
 }
 
+// privateKeyType's pattern matches the line a private key starts with, which
+// is enough to report one. To rewrite one takes the whole key.
+const privateKeyType = "private_key"
+
+var privateKeyLastLine = regexp.MustCompile(`-----END\s+(?:(?:RSA|EC|DSA|OPENSSH|PGP|ENCRYPTED)\s+)?PRIVATE\s+KEY(?:\s+BLOCK)?-----`)
+
+// privateKeyEnd is where the private key whose first line ends at from in
+// text ends: after its last line, or where text does when the last line is
+// missing.
+func privateKeyEnd(text string, from int) int {
+	if last := privateKeyLastLine.FindStringIndex(text[from:]); last != nil {
+		return from + last[1]
+	}
+	return len(text)
+}
+
+// remediateRequestMessages rewrites the secrets in each message's content
+// and in the arguments of the tool calls it makes (guardrails.RewriteMessage),
+// and returns them. Each match's offsets are in the text it was found in.
 func (g *SecretsGuardrail) remediateRequestMessages(ctx context.Context, messages []models.Message, rem Remediation) []secretMatch {
 	var all []secretMatch
+	find := func(text string) []guardrails.TextEdit {
+		found := g.detectSpans(ctx, text, rem)
+		all = append(all, found...)
+		edits := make([]guardrails.TextEdit, len(found))
+		for i, m := range found {
+			edits[i] = guardrails.TextEdit{Start: m.Start, End: m.End, Token: m.Redacted}
+		}
+		return edits
+	}
 	for i := range messages {
-		select {
-		case <-ctx.Done():
+		if ctx.Err() != nil {
 			return all
-		default:
 		}
-		updated, found, mutated := g.remediateMessageContent(ctx, messages[i].Content, rem)
-		if len(found) > 0 {
-			all = append(all, found...)
+		if i > 0 {
+			all = append(all, g.remediateAnswer(ctx, messages[i-1], &messages[i], rem)...)
 		}
-		if mutated {
-			messages[i].Content = updated
-		}
+		guardrails.RewriteMessage(ctx, &messages[i], find)
 	}
 	return all
 }
 
-func (g *SecretsGuardrail) remediateMessageContent(ctx context.Context, raw json.RawMessage, rem Remediation) (json.RawMessage, []secretMatch, bool) {
-	if len(raw) == 0 {
-		return raw, nil, false
+// remediateAnswer rewrites the value at the start of m's text that the end of
+// the message before it asks for ("password:"), and returns it: the check
+// reads the texts of a request one after the other.
+func (g *SecretsGuardrail) remediateAnswer(ctx context.Context, before models.Message, m *models.Message, rem Remediation) []secretMatch {
+	asked, _ := guardrails.ContentText(before.Content)
+	asked = strings.TrimSpace(asked)
+	if !strings.HasSuffix(asked, ":") && !strings.HasSuffix(asked, "=") {
+		return nil
 	}
-
-	var s string
-	if err := json.Unmarshal(raw, &s); err == nil {
-		if s == "" {
-			return raw, nil, false
-		}
-		ms := g.detectSpans(ctx, s, rem)
-		if len(ms) == 0 {
-			return raw, nil, false
-		}
-		replaced := applySpanReplacements(s, ms)
-		if replaced == s {
-			return raw, ms, false
-		}
-		updated, err := json.Marshal(replaced)
-		if err != nil {
-			return raw, ms, false
-		}
-		return updated, ms, true
+	if len(asked) > maxKeywordBytes {
+		asked = asked[len(asked)-maxKeywordBytes:]
 	}
-
-	var parts []map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &parts); err == nil {
-		var all []secretMatch
-		mutated := false
-		for i, part := range parts {
-			var kind string
-			if json.Unmarshal(part["type"], &kind) != nil || kind != "text" {
-				continue
-			}
-			var partText string
-			if json.Unmarshal(part["text"], &partText) != nil || partText == "" {
-				continue
-			}
-			ms := g.detectSpans(ctx, partText, rem)
-			if len(ms) == 0 {
-				continue
-			}
-			all = append(all, ms...)
-			replaced := applySpanReplacements(partText, ms)
-			if replaced == partText {
-				continue
-			}
-			if updatedText, err := json.Marshal(replaced); err == nil {
-				parts[i]["text"] = updatedText
-				mutated = true
+	var found []secretMatch
+	content, changed := guardrails.RewriteContent(m.Content, func(text string) []guardrails.TextEdit {
+		var edits []guardrails.TextEdit
+		start := len(asked) + len(" ")
+		for _, s := range g.detectSpans(ctx, asked+" "+text, rem) {
+			if s.Start < len(asked) && s.End > start {
+				found = append(found, s)
+				edits = append(edits, guardrails.TextEdit{Start: 0, End: s.End - start, Token: s.Redacted})
 			}
 		}
-		if !mutated {
-			return raw, all, false
-		}
-		updated, err := json.Marshal(parts)
-		if err != nil {
-			return raw, all, false
-		}
-		return updated, all, true
+		return edits
+	})
+	if changed {
+		m.Content = content
 	}
-
-	return raw, nil, false
+	return found
 }
 
-// applySpanReplacements replaces all matched byte spans in text in a single
-// left-to-right pass after merging overlapping intervals so overlapping
-// detectors never panic or leave partial secret fragments behind.
-func applySpanReplacements(text string, matches []secretMatch) string {
-	type span struct {
-		start       int
-		end         int
-		secretType  string
-		replacement string
-	}
-	spans := make([]span, 0, len(matches))
-	for _, m := range matches {
-		if m.Start < 0 || m.End <= m.Start || m.End > len(text) {
-			continue
+// maxKeywordBytes is how much of the end of a text remediateAnswer reads for
+// the keyword of a value: more than any keyword of the patterns.
+const maxKeywordBytes = 64
+
+// unwrittenMatches is the secrets in what the check reads of the request but
+// does not rewrite, once remediateRequestMessages has rewritten the rest:
+// names, image URLs, strings a message's text holds as escaped JSON, and the
+// request's fields other than its messages (appendRequestFields).
+func (g *SecretsGuardrail) unwrittenMatches(ctx context.Context, input *guardrails.CheckInput, rem Remediation) []secretMatch {
+	var parts []string
+	for _, m := range input.Request.Messages {
+		appendContentText(&parts, m.Content)
+		parts = append(parts, m.Name)
+		for _, call := range m.ToolCalls {
+			parts = append(parts, call.Function.Name)
 		}
-		spans = append(spans, span{
-			start:       m.Start,
-			end:         m.End,
-			secretType:  m.SecretType,
-			replacement: m.Redacted,
-		})
 	}
-	if len(spans) == 0 {
-		return text
+	appendRequestFields(&parts, input.Request)
+	if input.InspectionRequest != nil && input.InspectionRequest != input.Request {
+		appendRequestFields(&parts, input.InspectionRequest)
 	}
-	sort.Slice(spans, func(i, j int) bool {
-		if spans[i].start != spans[j].start {
-			return spans[i].start < spans[j].start
-		}
-		if spans[i].end != spans[j].end {
-			return spans[i].end > spans[j].end
-		}
-		return spans[i].secretType < spans[j].secretType
-	})
-	merged := make([]span, 0, len(spans))
-	for _, s := range spans {
-		if n := len(merged); n > 0 && s.start < merged[n-1].end {
-			if s.end > merged[n-1].end {
-				merged[n-1].end = s.end
-			}
-			continue
-		}
-		merged = append(merged, s)
+	var found []secretMatch
+	for _, part := range parts {
+		found = append(found, g.detectSpans(ctx, part, rem)...)
 	}
-	var b strings.Builder
-	b.Grow(len(text))
-	pos := 0
-	for _, s := range merged {
-		b.WriteString(text[pos:s.start])
-		b.WriteString(s.replacement)
-		pos = s.end
-	}
-	b.WriteString(text[pos:])
-	return b.String()
+	return found
 }

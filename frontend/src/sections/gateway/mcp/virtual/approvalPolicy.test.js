@@ -18,6 +18,21 @@ describe("approval policy preserves explicit user choice", () => {
     };
     expect(approvalPatch(approvalForm(policy))).toEqual(policy);
   });
+  // A saved bundle keeps this policy (agentcc connector_virtual_bundles.py);
+  // without an expiry the gateway uses 900 seconds.
+  it("keeps the approval for writes of a saved bundle and the gateway's expiry", () => {
+    const form = approvalForm({ require: "write", validity: "once" });
+    expect(approvalPatch({ ...form, validity: "ttl" })).toEqual({
+      require: "write",
+      tools: [],
+      validity: "ttl",
+      ttl_seconds: 900,
+    });
+  });
+  it("keeps an expiry that was saved", () => {
+    const policy = { require: "write", validity: "once", ttl_seconds: 300 };
+    expect(approvalPatch(approvalForm(policy)).ttl_seconds).toBe(300);
+  });
   it.each(["0", "86401", "1.5", "NaN"])("rejects invalid expiry %s", (ttl) => {
     expect(() =>
       approvalPatch({

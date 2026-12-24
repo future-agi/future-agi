@@ -30,6 +30,7 @@ import {
   isAlertDuration,
 } from "../constants/alerting";
 import SecretField, { isMaskedSecret } from "../components/SecretField";
+import { replayBlockProps } from "src/utils/replay-block";
 
 const CONDITIONS = [
   { value: ">=", label: ">=" },
@@ -216,6 +217,7 @@ const AlertingConfigTab = ({ alerting, onChange }) => {
                       />
                     ) : (
                       <TextField
+                        {...replayBlockProps()}
                         size="small"
                         label="URL"
                         value={ch.url || ""}

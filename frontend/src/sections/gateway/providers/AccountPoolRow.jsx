@@ -79,6 +79,15 @@ function getLiveHealth(account) {
         "The gateway renews it with the next request if the provider allows it. Select Refresh to renew it now.",
     };
   }
+  // The gateway gives every account a status; a row without one is the saved
+  // copy (agentcc/views/account_pools.py, source "persisted").
+  if (!account?.status) {
+    return {
+      label: "Status unknown",
+      color: "default",
+      detail: "The gateway has not reported this account's status.",
+    };
+  }
   return {
     label: "Active · Auto-refresh",
     color: "success",
@@ -142,6 +151,22 @@ function QuotaAndCacheCell({ account }) {
     capParts.push(`$${Number(account.monthly_usd_cap).toLocaleString()}/month`);
   }
   const capsSummary = capParts.join(" · ");
+
+  // Only the saved copy of an account comes without a status and a quota.
+  if (!account.status && !account.quota) {
+    return (
+      <Stack sx={{ minWidth: 168 }}>
+        <Typography variant="s3" color="text.secondary">
+          Usage unknown
+        </Typography>
+        {capsSummary && (
+          <Typography variant="s3" color="text.secondary">
+            {capsSummary}
+          </Typography>
+        )}
+      </Stack>
+    );
+  }
 
   return (
     <Box sx={{ minWidth: 168 }}>

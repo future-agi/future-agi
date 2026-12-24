@@ -515,6 +515,12 @@ def get_overview_kpis(queryset, period_start, period_end, metric_buckets=None):
             "value": round(cache_hit_rate, 2),
             "trend": _compute_trend(cache_hit_rate, prev_cache_hit_rate),
         },
+        "cache_hits": {
+            "value": current["cache_hit_count"],
+            "trend": _compute_trend(
+                current["cache_hit_count"], prev["cache_hit_count"]
+            ),
+        },
         "p95_latency_ms": {
             "value": round(p95_latency, 2) if p95_latency is not None else None,
             "trend": (

@@ -299,11 +299,27 @@ describe("ToolCallsTab", () => {
     expect(await screen.findByText("No tool calls match")).toBeInTheDocument();
   });
 
-  it.each([undefined, 503, 404])(
+  // src/utils/axios rejects with the answer's body and statusCode, without a
+  // `response`; a bare Axios error carries `response`.
+  it.each([
+    [undefined, { response: { status: undefined } }],
+    [503, { message: "Unavailable", statusCode: 503 }],
+    [404, { response: { status: 404 } }],
+    [
+      404,
+      {
+        status: false,
+        code: "not_found",
+        message: "Tool call not found",
+        result: "Tool call not found",
+        statusCode: 404,
+      },
+    ],
+  ])(
     "does not report unrecorded bodies after detail read failure (%s)",
-    async (status) => {
+    async (status, detailError) => {
       const calls = () => ({ next: null, results: [demoToolCall()] });
-      routeGets({ calls, detailError: { response: { status } } });
+      routeGets({ calls, detailError });
       renderMcp(<ToolCallsTab gatewayId="gw-1" />);
       fireEvent.click(await screen.findByRole("row"));
       const drawer = await screen.findByRole("dialog");

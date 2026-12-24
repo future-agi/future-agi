@@ -49,7 +49,6 @@ import {
   formatCount,
   formatErrorRate,
   formatLatency,
-  formatRecentFailures,
   matchesProviderSearch,
   PROVIDER_STATUS,
   providerStatusRule,
@@ -491,16 +490,6 @@ export default function ProviderList({
         valueFormatter: ({ value }) => formatErrorRate(value),
         ...NUMERIC,
         minWidth: 78,
-      },
-      {
-        colId: "recentFailures",
-        headerName: "Recent failures (5 min)",
-        headerTooltip:
-          "Your organization's own calls to this provider in the last 5 minutes.",
-        valueGetter: ({ data }) =>
-          formatRecentFailures(data?.recentFailures, data?.recentCalls),
-        minWidth: 108,
-        flex: 1,
       },
       {
         colId: "actions",

@@ -27,11 +27,23 @@ export function isConfigKey(key) {
   return key?.source === "config";
 }
 
-// Who may revoke a key may rotate its secret; only an active key is rotated.
-export function canRotateSecret(key, canRevoke) {
+// The server's refusal (agentcc/views/api_key.py), shown before it is asked.
+export const OTHER_PERSON_ROTATE_REASON =
+  "Only the person this key belongs to can rotate its secret. You can revoke the key and create a new one.";
+
+// Why the signed-in user cannot rotate this key's secret here, or null. A key
+// that belongs to no one (`user` is empty) is rotated by whoever may revoke it.
+export function rotateSecretRefusal(key, userId) {
+  if (isConfigKey(key)) return CONFIG_KEY_ROTATE_REASON;
+  return key?.user && key.user !== userId ? OTHER_PERSON_ROTATE_REASON : null;
+}
+
+// Who may revoke a key may rotate its secret, unless it belongs to another
+// person; only an active key is rotated.
+export function canRotateSecret(key, canRevoke, userId) {
   return Boolean(
     key?.status === "active" &&
-      !isConfigKey(key) &&
+      !rotateSecretRefusal(key, userId) &&
       typeof canRevoke === "function" &&
       canRevoke(key),
   );

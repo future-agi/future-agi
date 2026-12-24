@@ -500,7 +500,10 @@ function EnabledToolCallDrawer({
             refused={refused}
             detailLoading={isLoading}
             detailUnavailable={isError || !detail}
-            detailMissing={isError && error?.response?.status === 404}
+            detailMissing={
+              // src/utils/axios rejects with statusCode and no `response`.
+              isError && (error?.statusCode ?? error?.response?.status) === 404
+            }
             detailFetching={isFetching}
             retryDetail={() => refetch()}
             virtualServers={virtualServers}

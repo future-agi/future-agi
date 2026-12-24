@@ -22,8 +22,10 @@ vi.mock("ag-grid-react", async () => {
   return { AgGridReact: MockAgGrid };
 });
 
-const { api } = vi.hoisted(() => ({
+const { api, siem } = vi.hoisted(() => ({
   api: { get: vi.fn(), post: vi.fn(), delete: vi.fn() },
+  // The deployment's SIEM switch, as mcp-status reports it (off by default).
+  siem: { on: false },
 }));
 
 vi.mock("src/contexts/OrganizationContext", () => ({
@@ -109,7 +111,22 @@ beforeEach(() => {
               catalog: true,
               tool_call_explorer: true,
               tool_call_download: true,
+              siem_export: siem.on,
             },
+          },
+        },
+      };
+    }
+    // While the export is off the server knows no SIEM route.
+    if (u.includes("/siem/")) {
+      if (!siem.on) throw { message: "Something went wrong", statusCode: 404 };
+      return {
+        data: {
+          status: true,
+          result: {
+            export_available: true,
+            can_manage: true,
+            destinations: [],
           },
         },
       };
@@ -165,6 +182,26 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   client.clear();
+  siem.on = false;
+});
+
+describe("Unified hub Calls: SIEM export", () => {
+  it("has no SIEM export button while the deployment keeps the export off", async () => {
+    renderHub("/dashboard/gateway/connectors?hub=calls");
+    expect(
+      await screen.findByTestId("mcp-analytics-dashboard"),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "SIEM export" })).toBeNull();
+  });
+
+  it("opens the export when the deployment has it on", async () => {
+    siem.on = true;
+    renderHub("/dashboard/gateway/connectors?hub=calls");
+    await userEvent.click(
+      await screen.findByRole("button", { name: "SIEM export" }),
+    );
+    expect(await screen.findByText("No destinations yet.")).toBeInTheDocument();
+  });
 });
 
 describe("Unified hub Calls / Call Log deep-link routing", () => {

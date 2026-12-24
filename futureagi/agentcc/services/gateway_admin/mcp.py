@@ -16,9 +16,9 @@ PROMPTS_PATH = "/-/mcp/prompts"
 TEST_PATH = "/-/mcp/test"
 
 
-def get_status(org_id: str) -> dict[str, object]:
+def get_status(org_id: str, timeout: float | None = None) -> dict[str, object]:
     """Return the gateway's MCP status body for ``org_id``."""
-    body = _get(STATUS_PATH, org_id)
+    body = _call("GET", STATUS_PATH, params={"org_id": org_id}, timeout=timeout)
     if not isinstance(body, dict):
         raise GatewayClientError(f"{STATUS_PATH} returned a {type(body).__name__}")
     servers = body.get("servers") or []
@@ -30,6 +30,58 @@ def get_status(org_id: str) -> dict[str, object]:
 def is_org_scoped_status(status: dict[str, object]) -> bool:
     """Return True when the status payload reports org-scoped MCP state."""
     return "org_enabled" in status
+
+
+# Credential modes in which each person or end user signs in on their own.
+_PER_PERSON_MODES = ("per_user", "vendor_end_user")
+
+
+def live_counts(org_id: str, servers: dict[str, object]) -> dict[str, object]:
+    """The gateway's health and counts of the org's saved ``servers``.
+
+    ``{servers, tools, resources, prompts}`` in the shape mcp-status answers,
+    or {} when the gateway gives no answer for this organization. A server the
+    gateway does not list (one that is off) stays "configured", with no tool.
+    """
+    try:
+        # mcp-status reads the gateway's config first (10 s at most) and the
+        # console waits 15 s for both.
+        status = get_status(org_id, timeout=4.0)
+    except GatewayClientError:
+        return {}
+    if not is_org_scoped_status(status):
+        return {}
+    live = {_server_id(row): row for row in cast("list[dict]", status["servers"])}
+    rows = [_live_row(sid, saved, live.get(sid)) for sid, saved in servers.items()]
+    counts = [row.get("tool_count") for row in rows]
+    return {
+        "servers": rows,
+        # The gateway's own total also counts managed servers, which no list
+        # in the console shows.
+        "tools": sum(count for count in counts if isinstance(count, int)),
+        "resources": status.get("resources") or 0,
+        "prompts": status.get("prompts") or 0,
+    }
+
+
+def _live_row(
+    server_id: str, saved: object, live: dict[str, object] | None
+) -> dict[str, object]:
+    row = {"id": server_id, "status": "configured", **(live or {"tool_count": 0})}
+    credential = saved.get("credential") if isinstance(saved, dict) else None
+    mode = credential.get("mode") if isinstance(credential, dict) else None
+    if row.get("healthy") is False and not row.get("last_error"):
+        # Not connected is a failure only for a server that was connected
+        # before: one never refreshed is not known yet, and one where each
+        # person signs in is idle between calls (views/connector_catalog reads
+        # it the same way).
+        if not row.get("last_refreshed_at") or mode in _PER_PERSON_MODES:
+            del row["healthy"]
+    if live and mode == "per_user" and not row.get("tool_count"):
+        # The gateway keeps the tools behind a person's own sign-in out of its
+        # status (tenancy/personal_catalog.go): 0 means not known, not none.
+        row.pop("tool_count", None)
+    return row
 
 
 def list_tools(org_id: str) -> list[dict[str, object]]:
@@ -105,14 +157,16 @@ def _call(
     *,
     params: dict[str, str] | None = None,
     json: dict[str, object] | None = None,
+    timeout: float | None = None,
 ) -> object:
     client = GatewayClient(
         base_url=gateway_client.AGENTCC_GATEWAY_INTERNAL_URL,
         admin_token=gateway_client.AGENTCC_ADMIN_TOKEN,
         admin_base_url=gateway_client.AGENTCC_ADMIN_URL or None,
     )
+    limit = {} if timeout is None else {"timeout": timeout}
     try:
-        return client._request(method, path, params=params, json_body=json)
+        return client._request(method, path, params=params, json_body=json, **limit)
     except httpx.HTTPError as exc:
         raise GatewayClientError(f"{path} transport error: {exc}") from exc
     except ValueError as exc:
