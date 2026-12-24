@@ -593,7 +593,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 		sentSecret := sentToken(httpReq)
 
 		logToolPolicyDrops(req)
-		resp, err := p.httpClient.Do(httpReq)
+		resp, err := common.DoStream(p.httpClient, httpReq)
 		if err != nil {
 			if common.TimedOut(ctx, err) {
 				errs <- models.ErrGatewayTimeout("gemini: request timed out")
@@ -749,7 +749,7 @@ func (p *Provider) StreamGenerateContent(ctx context.Context, model string, reqB
 	p.setNativeGenAIHeaders(httpReq, headers)
 	sentSecret := sentToken(httpReq)
 
-	resp, err := p.httpClient.Do(httpReq)
+	resp, err := common.DoStream(p.httpClient, httpReq)
 	if err != nil {
 		p.releaseSemaphore()
 		if common.TimedOut(ctx, err) {
