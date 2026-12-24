@@ -22,7 +22,7 @@ from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.general_methods import GeneralMethods
 from tracer.models.trace_error_analysis import TraceErrorGroup
-from tracer.queries.feed import priority_to_severity, trace_judge
+from tracer.queries.feed import eval_issue_rows_q, priority_to_severity, trace_judge
 from tracer.services.feed_recording_gate import (
     RecordingLookupUnavailable,
     TraceEvidenceUnavailable,
@@ -170,9 +170,11 @@ def _build_issue_description(
     # Eval clusters have no deep analysis; the evaluator's reasoning for the
     # sampled trace is the per-trace context worth shipping instead. Only the
     # issue's own project's eval rows are read: the same trace id can carry
-    # eval rows from another organization.
+    # eval rows from another organization. An eval issue quotes its own eval.
     try:
-        judge_reason, judge_score = trace_judge(str(trace_id), cluster.project_id)
+        judge_reason, judge_score = trace_judge(
+            str(trace_id), cluster.project_id, rows_q=eval_issue_rows_q(cluster)
+        )
     except Exception:
         logger.warning("trace_judge_failed", exc_info=True)
         judge_reason, judge_score = None, None

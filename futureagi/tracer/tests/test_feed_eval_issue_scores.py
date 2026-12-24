@@ -11,6 +11,7 @@ from unittest.mock import patch
 import pytest
 from django.utils import timezone
 
+from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.observation_span import EvalLogger, EvalTargetType
 from tracer.models.trace_error_analysis import (
     ClusterSource,
@@ -22,7 +23,14 @@ from tracer.queries import feed
 pytestmark = pytest.mark.django_db
 
 
-def _eval(cfg, span, score, *, target_type=EvalTargetType.TRACE):
+def _eval(
+    cfg,
+    span,
+    score,
+    *,
+    target_type=EvalTargetType.TRACE,
+    explanation="the agent repeated the question",
+):
     # Trace-target rows carry the root span too; EvalLogger.save() enforces it.
     return EvalLogger.objects.create(
         trace=span.trace,
@@ -30,7 +38,7 @@ def _eval(cfg, span, score, *, target_type=EvalTargetType.TRACE):
         custom_eval_config=cfg,
         target_type=target_type,
         output_float=score,
-        eval_explanation="the agent repeated the question",
+        eval_explanation=explanation,
         # Distinct per row: two live evals on one (task, unit, config) collide
         # on the live work-item unique index.
         eval_task_id=f"et-{EvalLogger.objects.count() + 1}",
@@ -203,3 +211,133 @@ def test_score_chart_keeps_a_member_that_joined_in_the_window_with_an_old_eval(
     )
 
     assert [t.current for t in trends] == [pytest.approx(0.4)]
+
+
+# --- The judge card quotes the issue's own eval -----------------------------
+
+
+def _overview_cards(cluster):
+    with (
+        patch.object(feed, "_fetch_events_over_time", return_value=[]),
+        patch.object(
+            feed, "_fetch_pattern_summary", return_value=feed.PatternSummary()
+        ),
+        patch.object(feed, "_fetch_success_trace_pass_reel", return_value=[]),
+        patch.object(feed, "_cluster_highlight_terms", return_value=[]),
+    ):
+        overview = feed.get_overview(cluster.cluster_id, [str(cluster.project_id)])
+    return overview.representative_traces
+
+
+def _issue(project, trace, cluster_id, *, source, eval_config=None, member=None):
+    cluster = TraceErrorGroup.objects.create(
+        project=project,
+        cluster_id=cluster_id,
+        error_type="eval" if source == ClusterSource.EVAL else "scanner",
+        issue_group=eval_config.name if eval_config else "Tool Failures",
+        source=source,
+        eval_target_type=EvalTargetType.TRACE if eval_config else None,
+        eval_config=eval_config,
+    )
+    ErrorClusterTraces.objects.create(cluster=cluster, trace=trace, eval_logger=member)
+    return cluster
+
+
+@pytest.fixture
+def config_b(project, custom_eval_config):
+    return CustomEvalConfig.objects.create(
+        name="Tone",
+        project=project,
+        eval_template=custom_eval_config.eval_template,
+        config={"threshold": 0.8},
+        mapping={"input": "input", "output": "output"},
+        filters={},
+    )
+
+
+@pytest.fixture
+def two_evals_on_one_trace(observation_span, custom_eval_config, config_b):
+    """Eval A fails the trace at 0.4; eval B fails it lower, at 0.1."""
+    a_row = _eval(custom_eval_config, observation_span, 0.4, explanation="A-reason")
+    _eval(config_b, observation_span, 0.1, explanation="B-reason")
+    return a_row
+
+
+def test_overview_judge_reason_is_the_issue_eval(
+    project, trace, custom_eval_config, two_evals_on_one_trace, no_clickhouse
+):
+    cluster = _issue(
+        project,
+        trace,
+        "E-JUDGE-1",
+        source=ClusterSource.EVAL,
+        eval_config=custom_eval_config,
+        member=two_evals_on_one_trace,
+    )
+
+    [card] = _overview_cards(cluster)
+
+    assert card.evidence.judge_reason == "A-reason"
+    assert card.evidence.score == pytest.approx(0.4)
+    assert card.evidence.score == card.summary.eval_score
+
+
+def test_overview_judge_ignores_the_issue_eval_at_another_unit(
+    project, trace, observation_span, custom_eval_config, no_clickhouse
+):
+    failing = _eval(
+        custom_eval_config, observation_span, 0.4, explanation="A-trace-reason"
+    )
+    _eval(
+        custom_eval_config,
+        observation_span,
+        0.2,
+        target_type=EvalTargetType.SPAN,
+        explanation="A-span-reason",
+    )
+    cluster = _issue(
+        project,
+        trace,
+        "E-JUDGE-2",
+        source=ClusterSource.EVAL,
+        eval_config=custom_eval_config,
+        member=failing,
+    )
+
+    [card] = _overview_cards(cluster)
+
+    assert card.evidence.judge_reason == "A-trace-reason"
+    assert card.evidence.score == pytest.approx(0.4)
+    assert card.evidence.score == card.summary.eval_score
+
+
+def test_scanner_issue_judge_keeps_lowest_eval(
+    project, trace, two_evals_on_one_trace, no_clickhouse
+):
+    cluster = _issue(project, trace, "S-JUDGE-1", source=ClusterSource.SCANNER)
+
+    [card] = _overview_cards(cluster)
+
+    assert card.evidence.judge_reason == "B-reason"
+
+
+def test_trace_judges_batch_filters_to_the_issue_rows(
+    project, trace, custom_eval_config, two_evals_on_one_trace
+):
+    cluster = _issue(
+        project,
+        trace,
+        "E-JUDGE-3",
+        source=ClusterSource.EVAL,
+        eval_config=custom_eval_config,
+        member=two_evals_on_one_trace,
+    )
+    tid = str(trace.id)
+
+    scoped = feed._trace_judges_batch(
+        [tid], project_id=str(project.id), rows_q=feed.eval_issue_rows_q(cluster)
+    )
+    unscoped = feed._trace_judges_batch([tid], project_id=str(project.id))
+
+    assert scoped[tid] == ("A-reason", pytest.approx(0.4))
+    assert unscoped[tid] == ("B-reason", pytest.approx(0.1))
