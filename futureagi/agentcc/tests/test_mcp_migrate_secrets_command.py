@@ -16,9 +16,11 @@ from accounts.models import Organization
 from agentcc.models.mcp_credential import AgentccMCPCredential
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.services import mcp_credentials as vault
+from agentcc.services.connector_catalog_parts import CatalogParts, Declared
 
 COMMAND = "agentcc_mcp_migrate_secrets"
 TOKEN = "synthetic-migrate-value-0001"
+OLD_TOKEN = "synthetic-migrate-value-0000"
 SERVER = {"url": "https://tools.example.test/mcp", "transport": "http"}
 NEW_PATH = {**SERVER, "url": "https://tools.example.test/v2/mcp"}
 OTHER = {**SERVER, "url": "https://other.example.test/mcp"}
@@ -278,3 +280,130 @@ def test_an_org_with_a_value_that_does_not_fit_does_not_stop_the_others():
     assert not AgentccMCPCredential.objects.filter(organization=first).exists()
     assert "credential" in _mcp(second)["servers"]["tools"]
     assert "too long" in _run("--apply", org=str(first.pk))[1]
+
+
+def _connector(ref, **secret):
+    held = {"type": "api_key", "in": "header", "value": TOKEN, **secret}
+    credential = {"mode": "shared", "state": "active", "secret": held}
+    return {**SERVER, "catalog_ref": ref, "credential": credential}
+
+
+@pytest.fixture
+def catalog():
+    part = Declared("header", "X-Tool-Key", True)
+    parts = CatalogParts({("tool", "key"): ("1.0.0", (part,))})
+    with patch.object(vault, "_connector_catalog_parts", return_value=parts):
+        yield
+
+
+def test_a_connector_key_moves_to_the_vault(catalog, pushes):
+    server = _connector("tool/key@1.0.0", name="X-Tool-Key")
+    org = _org("connector", (AFTER, _servers(tool=server)))
+    assert "(1 active, 0 revoked)" in _run()[1]
+    ok, text = _run("--apply")
+    assert ok, "the command failed"
+    row = AgentccMCPCredential.objects.get(organization=org)
+    assert (row.status, row.header_name) == ("active", "X-Tool-Key")
+    assert _mcp(org)["servers"]["tool"]["credential"] == {
+        "mode": "shared",
+        "credential_id": str(row.pk),
+        "state": "active",
+    }
+    assert pushes.call_count == 1
+    assert (TOKEN in text + json.dumps(_state(), default=str)) is False
+
+
+def test_an_older_connector_key_is_kept_revoked_and_not_sent(catalog, pushes):
+    old = _connector("tool/key@1.0.0", name="X-Tool-Key", value=OLD_TOKEN)
+    new = _connector("tool/key@1.0.0", name="X-Tool-Key")
+    org = _org(
+        "older key",
+        (AFTER, _servers(tool=old, gone=old)),
+        (AFTER, _servers(tool=new)),
+    )
+    assert "(1 active, 1 revoked)" in _run()[1]
+    assert _run("--apply")[0]
+    rows = AgentccMCPCredential.objects.filter(organization=org)
+    # One credential for each server; the active version's key wins.
+    assert dict(rows.values_list("server_id", "status")) == {
+        "tool": "active",
+        "gone": "revoked",
+    }
+    assert rows.count() == 2
+    kept = vault.decrypt_token(rows.get(server_id="tool").encrypted_secret)
+    assert (kept == TOKEN) is True
+    assert list(_mcp(org)["servers"]) == ["tool"]
+    text = json.dumps(_state(), default=str)
+    assert (TOKEN in text or OLD_TOKEN in text) is False
+
+
+def test_an_unreadable_catalog_moves_no_connector_key(pushes):
+    held = _connector("tool/key@1.0.0", name="X-Tool-Key")
+    first = _org("connector", (AFTER, _servers(tool=held)))
+    second = _org("own server", (AFTER, _servers(tools=WITH_TOKEN)))
+    with patch.object(vault, "_connector_catalog_parts", return_value=None):
+        ok, text = _run("--apply")
+    assert not ok and f"org {first.pk}: not migrated" in text
+    assert (_mcp(first)["servers"]["tool"] == held) is True
+    assert not AgentccMCPCredential.objects.filter(organization=first).exists()
+    assert _mcp(second)["servers"]["tools"]["credential"]["state"] == "active"
+
+
+def test_a_push_the_gateway_did_not_take_is_shown(pushes):
+    org = _org("not taken", (AFTER, _servers(tools=WITH_TOKEN)))
+    pushes.return_value = False
+    ok, text = _run("--apply")
+    assert ok
+    assert f"org {org.pk}: v2 is saved, but the gateway did not take it" in text
+
+
+def test_a_connector_from_after_the_vault_opens_no_access(catalog):
+    server = _connector("tool/key@1.0.0", name="X-Tool-Key")
+    org = _org("newer", (AFTER, _servers(tool=server)))
+    assert ", set mcp.access.default=allow" not in _run()[1]
+    assert _run("--apply")[0]
+    assert "access" not in _mcp(org)
+    assert _mcp(org)["servers"]["tool"]["credential"]["credential_id"]
+
+
+def test_a_second_apply_changes_nothing_for_a_connector(catalog, pushes):
+    _org(
+        "again",
+        (AFTER, _servers(tool=_connector("tool/key@1.0.0", name="X-Tool-Key"))),
+    )
+    assert _run("--apply")[0]
+    first, pushed = _state(), pushes.call_count
+    assert "Nothing to migrate." in _run()[1]
+    assert _run("--apply")[0]
+    assert (_state() == first) is True
+    assert pushes.call_count == pushed == 1
+    assert _run("--check")[0]
+
+
+@pytest.mark.parametrize(
+    "server",
+    [
+        _connector("tool/key@2.0.0", name="X-Tool-Key"),
+        _connector("tool/key@1.0.0", name="X-Old-Key"),
+        _connector("gone/key@1.0.0", name="X-Tool-Key"),
+    ],
+    ids=["another major version", "another header", "no longer in the catalog"],
+)
+def test_a_key_the_gateway_would_refuse_is_kept_revoked(catalog, server):
+    org = _org("changed", (AFTER, _servers(tool=server, tools=WITH_TOKEN)))
+    refused = (
+        "1 of the active config's secret(s) stored revoked, because the gateway "
+        "would refuse them there: enter those keys again"
+    )
+    dry = _run()[1]
+    assert "(1 active, 1 revoked)" in dry and refused in dry
+    ok, text = _run("--apply")
+    assert ok and refused in text
+    rows = AgentccMCPCredential.objects.filter(organization=org)
+    assert dict(rows.values_list("server_id", "status")) == {
+        "tool": "revoked",
+        "tools": "active",
+    }
+    assert _mcp(org)["servers"]["tool"]["credential"]["state"] == "revoked"
+    assert _run("--check")[0]
+    assert (TOKEN in dry + text) is False

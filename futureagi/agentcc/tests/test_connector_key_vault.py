@@ -39,6 +39,52 @@ def add(auth_client, tmp_path, monkeypatch, django_capture_on_commit_callbacks):
     return post
 
 
+def _part(name, prefix="", where="header"):
+    return {"in": where, "name": name, "prefix": prefix, "secret": True}
+
+
+HEADERS = {
+    "bearer": [_part("Authorization", "Bearer ")],
+    "prefix": [_part("Authorization", "Token ")],
+    "header": [_part("X-Tool-Key")],
+    "parts": [_part("X-Tool-Key"), _part("X-Tool-App")],
+}
+
+
+@pytest.fixture
+def add_header(auth_client, tmp_path, monkeypatch, django_capture_on_commit_callbacks):
+    """Add an app of ``HEADERS``, whose provider takes its key in headers."""
+    path = _configure_test_catalog(tmp_path, monkeypatch)
+    provider = {
+        "id": "key",
+        "version": "1.0.0",
+        "kind": "vendor_mcp",
+        "transport": {"kind": "http", "url": "https://tools.example.com/mcp"},
+        "lifecycle": {"status": "active"},
+    }
+    apps = [
+        {
+            "id": app,
+            "name": app,
+            "providers": [
+                {**provider, "auth": {"kind": "api_key", "credentialParts": parts}}
+            ],
+        }
+        for app, parts in HEADERS.items()
+    ]
+    path.write_text(json.dumps({**json.loads(path.read_text()), "apps": apps}))
+
+    def post(app, **body):
+        with django_capture_on_commit_callbacks(execute=True):
+            return auth_client.post(
+                f"/agentcc/connectors/apps/{app}/add/",
+                {"provider": "key", **body},
+                format="json",
+            )
+
+    return post
+
+
 @pytest.fixture
 def remove(auth_client, django_capture_on_commit_callbacks):
     def delete():
@@ -89,6 +135,72 @@ def test_a_key_goes_into_the_vault_and_to_the_gateway(add, gateway, user):  # no
     assert _pushed(gateway)["revision"] == row.grant_revision
     seen = _stored(user) + row.encrypted_secret + response.content.decode() + str(logs)
     assert (KEY in seen) is False
+
+
+@pytest.mark.parametrize(
+    ("app", "body", "sent"),
+    [
+        (
+            "bearer",
+            {"credential": {"value": KEY}},
+            {"type": "bearer", "header": "Authorization", "value": KEY},
+        ),
+        (
+            "prefix",
+            {"credential": {"value": KEY}},
+            {"type": "api_key", "header": "Authorization", "value": KEY},
+        ),
+        (
+            "header",
+            {"credential": {"value": KEY}},
+            {"type": "api_key", "header": "X-Tool-Key", "value": KEY},
+        ),
+        (
+            "parts",
+            {"credential_parts": {"X-Tool-Key": KEY, "X-Tool-App": OTHER}},
+            {
+                "type": "api_key",
+                "header": "X-Tool-Key",
+                "value": KEY,
+                "parts": [{"in": "header", "name": "X-Tool-App", "value": OTHER}],
+            },
+        ),
+    ],
+    ids=list(HEADERS),
+)
+def test_a_key_in_a_header_reaches_the_gateway(
+    add_header,
+    gateway,  # noqa: F811
+    user,
+    app,
+    body,
+    sent,
+):
+    response = add_header(app, **body)
+    assert response.status_code == 201, response.content
+    pushed = gateway.configs[-1]["mcp"]["servers"][app]["credential"]["secret"]
+    shape = {k: v for k, v in pushed.items() if k not in ("value", "parts")}
+    assert shape == {k: v for k, v in sent.items() if k not in ("value", "parts")}
+    assert (pushed == sent) is True
+    stored = _stored(user) + _credentials(user).get().encrypted_secret
+    assert (KEY in stored or OTHER in stored) is False
+
+
+@pytest.mark.parametrize(("app", "prefix"), [("bearer", "Bearer"), ("prefix", "Token")])
+def test_a_key_pasted_with_its_prefix_is_refused(
+    add_header,
+    gateway,  # noqa: F811
+    user,
+    app,
+    prefix,
+):
+    response = add_header(app, credential={"value": f"{prefix} {KEY}"})
+    assert response.status_code == 400
+    assert response.json()["code"] == "invalid_credential_placement"
+    assert f'Paste the key alone, without "{prefix}".' in response.json()["message"]
+    assert (KEY in response.content.decode()) is False
+    assert not _credentials(user).exists()
+    assert gateway.configs == []
 
 
 def test_a_removed_connector_takes_its_key_with_it(add, remove, gateway, user):  # noqa: F811
@@ -233,6 +345,8 @@ def test_the_vault_gives_back_each_placement(form):
         {"in": "query", "name": "key"},
         {"parts": [{"in": "query", "name": "key", "value": OTHER}]},
         {"parts": ["text"]},
+        {"parts": 1},
+        {"header": 1},
         {"parts": [{"in": "header", "name": "X-Pass", "value": ""}]},
     ],
 )

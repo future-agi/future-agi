@@ -916,6 +916,17 @@ def _declared_credential_parts(
     return tuple(declared)
 
 
+def _provider_catalog(
+    canonical_app_id: str, provider: dict[str, Any]
+) -> catalog_parts_svc.CatalogParts:
+    """The declared credential parts of this one provider."""
+    key = (canonical_app_id, str(provider.get("id") or ""))
+    version = str(provider.get("version") or "1.0.0").strip() or "1.0.0"
+    return catalog_parts_svc.CatalogParts(
+        {key: (version, _declared_credential_parts(provider))}
+    )
+
+
 def _build_byok_credential_secret(
     canonical_app_id: str,
     provider: dict[str, Any],
@@ -1057,18 +1068,13 @@ def _build_byok_credential_secret(
                 "value": raw_value,
             }
 
-    version = str(provider.get("version") or "1.0.0").strip() or "1.0.0"
-    provider_id = str(provider.get("id") or "")
     if declared:
-        single_catalog = catalog_parts_svc.CatalogParts(
-            {(canonical_app_id, provider_id): (version, declared)}
-        )
         problem = cred_placement.check_catalog_secret(
             resolved_url,
             secret_obj,
             "",
             catalog_ref,
-            single_catalog,
+            _provider_catalog(canonical_app_id, provider),
             part_values or None,
         )
     else:
@@ -1084,17 +1090,22 @@ def _build_byok_credential_secret(
     return secret_obj
 
 
-def _vault_secret(secret: dict[str, Any], catalog_ref: str) -> mcp_credentials.Secret:
+def _vault_secret(
+    secret: dict[str, Any], catalog_ref: str, catalog: catalog_parts_svc.CatalogParts
+) -> mcp_credentials.Secret:
     """``secret`` as the credential vault holds it. Raises
     ``_CredentialPlacementError`` for one the vault refuses."""
     try:
         checked = mcp_credentials.secret_from_form(secret)
-        mcp_credentials.refuse_pasted_prefix(checked, {"catalog_ref": catalog_ref})
     except mcp_credentials.MCPCredentialError as exc:
-        raise _CredentialPlacementError(
-            f"credential: {exc}", code="invalid_credential_placement"
-        ) from None
-    return checked
+        problem = str(exc)
+    else:
+        problem = mcp_credentials.pasted_prefix_problem(checked, catalog_ref, catalog)
+        if problem is None:
+            return checked
+    raise _CredentialPlacementError(
+        f"credential: {problem}", code="invalid_credential_placement"
+    )
 
 
 def _persist_org_mcp_server(
@@ -1541,7 +1552,11 @@ class ConnectorAddView(_ConnectorCatalogBaseView):
                     part_values=part_values,
                 )
                 if byok_secret is not None:
-                    credential = _vault_secret(byok_secret, catalog_ref)
+                    credential = _vault_secret(
+                        byok_secret,
+                        catalog_ref,
+                        _provider_catalog(canonical_app_id, provider),
+                    )
             except _CredentialPlacementError as exc:
                 return self.gm.custom_error_response(
                     drf_status.HTTP_400_BAD_REQUEST,

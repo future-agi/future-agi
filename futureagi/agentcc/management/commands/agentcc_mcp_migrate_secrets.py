@@ -32,14 +32,17 @@ gateway never sent. Per org, under its config lock:
   state active); an active one no config sends (a save disconnected it) is
   revoked, as create() does, and never bound to an entry. Otherwise the
   active version's secret is stored, else the newest version's, bound to the
-  origin of the URL its server has in that version. Only a
-  secret the active version's own entry holds
-  (one the gateway sends today) becomes an active credential; a server whose
-  only usable secret is in older versions (it was removed, or the active
-  entry's auth was removed or is one the gateway never sent) gets a revoked
-  one, as remove-mcp-server leaves it. Older values a newer one superseded,
-  and values the gateway never sent (``auth`` of type none, an api_key with
-  no header), are removed and counted, not stored.
+  origin of the URL its server has in that version. Only a secret the active
+  version's own entry holds becomes an active credential (one the gateway
+  sent, or a connector's own key, which a push leaves out until it is in the
+  vault); a server whose only usable secret is in older versions (it was
+  removed, or the active entry's auth was removed or is one the gateway never
+  sent) gets a revoked one, as remove-mcp-server leaves it. So does a secret of
+  the active version that the gateway would refuse for its server, with every
+  push of that org (``vault.unplaceable``): it is counted, and the server needs
+  its key again. Older values a newer one superseded, and values the gateway
+  never sent (``auth`` of type none, an api_key with no header), are removed
+  and counted, not stored.
 - Each entry that held a usable secret gets a reference to its server's
   credential in place of the secret (``credential {mode, credential_id,
   state}``, ``state`` the credential's status); an entry whose secret was
@@ -80,7 +83,11 @@ from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.services import mcp_credentials as vault
 from agentcc.services.config_push import OrgConfigRejected, lock_org_payload
 from agentcc.services.org_config_secrets import clear_mcp_secrets
-from agentcc.services.org_config_writer import lock_org, write_config_version_with
+from agentcc.services.org_config_writer import (
+    GATEWAY_SYNC_FAILED,
+    lock_org,
+    write_config_version_with,
+)
 
 Status = vault.Status
 DESCRIPTION = "Move MCP secrets into the MCP credential vault"
@@ -320,6 +327,7 @@ class Command(BaseCommand):
                     else ""
                 )
                 + (", set mcp.access.default=allow" if access else "")
+                + _refused_text(plan)
             )
         self.stdout.write(
             f"Orgs that had MCP servers before the vault: {opened + stated + gone} "
@@ -374,6 +382,7 @@ class Command(BaseCommand):
                 else ""
             )
             + (f", active config now v{written}" if written else "")
+            + _refused_text(plan)
         )
 
     def _rewrite_active(self, org, active, plan):
@@ -393,7 +402,7 @@ class Command(BaseCommand):
         try:
             # The command writes the vault's references (M14's write guard).
             with vault.vault_write():
-                config, _ = write_config_version_with(
+                config, warnings = write_config_version_with(
                     org, updater, description=DESCRIPTION
                 )
         except OrgConfigRejected as e:
@@ -405,6 +414,11 @@ class Command(BaseCommand):
                 f"v{active.version} is rewritten in place"
             )
             return None
+        if any(warning["code"] == GATEWAY_SYNC_FAILED for warning in warnings):
+            self.stderr.write(
+                f"org {org.pk}: v{config.version} is saved, but the gateway did not "
+                "take it; its next sync reads it again"
+            )
         return config.version
 
 
@@ -428,6 +442,7 @@ class _Plan:
         self.credentials = {}  # key -> AgentccMCPCredential
         self.stored = []
         self.revoked = []  # ids of active credentials no config pushed
+        self.refused = 0  # secrets of the active version the gateway would refuse
         self.dropped = 0
 
     def collect(self, mcp, *, active=False):
@@ -439,7 +454,9 @@ class _Plan:
             elif key not in self.secrets:
                 self.secrets[key] = secret
                 self.origins[key] = vault.origin_of(vault.configured_url(mcp, key))
-                if active:
+                if active and vault.unplaceable(mcp, key, secret):
+                    self.refused += 1
+                elif active:
                     self.live.add(key)
             elif secret != self.secrets[key]:
                 self.dropped += 1
@@ -551,6 +568,15 @@ class _Plan:
             "credential_id": str(credential.pk),
             "state": credential.status,
         }
+
+
+def _refused_text(plan):
+    if not plan.refused:
+        return ""
+    return (
+        f"; {plan.refused} of the active config's secret(s) stored revoked, because "
+        "the gateway would refuse them there: enter those keys again"
+    )
 
 
 class _Preview(NamedTuple):

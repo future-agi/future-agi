@@ -428,6 +428,9 @@ def secret_from_form(form: dict[str, Any]) -> Secret:
     ``Secret.push_form`` writes. Raises ``MCPCredentialError`` for one the
     vault cannot hold."""
     placement = form.get("in") or HEADER
+    parts = form.get("parts") or []
+    if not isinstance(form.get("header") or "", str) or not isinstance(parts, list):
+        raise MCPCredentialError("header must be a text and parts a list")
     secret = new_secret(
         form.get("type"),
         form.get("value"),
@@ -435,7 +438,6 @@ def secret_from_form(form: dict[str, Any]) -> Secret:
         placement=placement,
         name=form.get("name"),
     )
-    parts = form.get("parts") or []
     if not parts:
         return secret
     if placement != HEADER or not all(
@@ -1024,6 +1026,25 @@ def pasted_prefix_problem(secret: Secret, catalog_ref, catalog) -> str | None:
     if prefix and secret.value.lower().startswith(prefix.lower()):
         return f'Paste the key alone, without "{prefix.strip()}".'
     return None
+
+
+def unplaceable(mcp: dict[str, Any], server_id: str, secret: Secret) -> bool:
+    """Whether the gateway would refuse ``secret`` for the server ``server_id``
+    of the mcp section ``mcp``, and with it the whole config: its url or its
+    catalog record does not take a key there. Raises ``MCPCredentialError``
+    when the catalog cannot be read: that says nothing about the key."""
+    entry = _server_entries(mcp).get(server_id) or {}
+    catalog_ref, catalog = _server_catalog_ref(entry), _connector_catalog_parts()
+    if catalog_ref and catalog is None:
+        raise MCPCredentialError("the connector catalog could not be read")
+    problem = pushed_placement_problem(
+        secret.push_form(),
+        configured_url(mcp, server_id),
+        catalog_ref=catalog_ref,
+        catalog=catalog,
+        part_values=entry.get("part_values"),
+    )
+    return problem is not None
 
 
 def refuse_pasted_prefix(secret: Secret, entry) -> None:

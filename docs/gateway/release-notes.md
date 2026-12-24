@@ -1156,9 +1156,12 @@ days. **What to do:** pass `granularity=day` for a longer window.
 - Without a usable `INTEGRATION_ENCRYPTION_KEY`, an add with a key answers 400 and
   nothing is saved.
 - `python manage.py agentcc_mcp_migrate_secrets --apply` also moves the keys of
-  connectors that an org config already holds.
+  connectors that an org config already holds. A key that the connector's present
+  catalog record does not take is stored revoked, and the run prints how many:
+  enter those keys again.
 
-Proof: `agentcc/tests/test_connector_key_vault.py`.
+Proof: `agentcc/tests/test_connector_key_vault.py`,
+`agentcc/tests/test_mcp_migrate_secrets_command.py`.
 
 **Who notices:** admins who add a connector with their own key. **What to do:**
 nothing for a new connector. For a key that an org config already holds, follow the
