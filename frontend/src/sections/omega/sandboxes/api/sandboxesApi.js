@@ -1242,13 +1242,14 @@ function attachAuthProxyMeta(body) {
      * Run one command as an SSE stream. Never resumable: re-sending the POST
      * would run the command a second time.
      */
-    exec: (id, input, { onEvent, onState, signal } = {}) =>
+    exec: (id, input, { onEvent, onState, onAlive, signal } = {}) =>
       openOmegaStream(sandboxRoutes.exec(id), {
         method: "POST",
         json: input,
         resumable: false,
         onEvent,
         onState,
+        onAlive,
         signal,
         ...(omegaFetch !== sharedOmegaFetch ? { omegaFetch } : {}),
       }),
