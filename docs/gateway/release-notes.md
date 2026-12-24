@@ -1472,6 +1472,24 @@ Proof: `TestAccountPoolCooldownIsOnlyForTheAccountsOwnFailure`,
 `TestCallerDeadlineOnRequestStoresDoesNotOpenTheSharedBreaker`,
 `TestHungRedisOpensTheBreakerForRequestStores`.
 
+### A cut stream on `/v1/completions` is counted
+
+- A stream on `/v1/completions` that ends before the provider has sent its usage
+  is now counted on an estimate, as one on chat is: of the prompt, and of the text
+  that had arrived. That is a stream that a timeout or a lost connection cuts, and
+  one that its caller leaves. The request log marks it `usage_estimated`. Before,
+  it was recorded with 0 tokens and no cost, and no budget counted it.
+- The same holds for a provider that sends no usage at all. A caller that asked
+  for usage gets the estimate at the end of the stream.
+
+Proof: `TestStreamCutShortIsPricedFromItsOutput`,
+`TestStreamItsCallerLeavesIsPricedFromItsOutput`,
+`TestStreamWithoutUsageIsPricedFromItsOutput`.
+
+**Who notices:** organizations whose clients stream from `/v1/completions` and
+often stop early: their usage and spend go up, to what was already sent.
+**What to do:** nothing. Check the budget of a key that does this often.
+
 ### Provider failures name their cause class
 
 A provider failure's client error carries `error.metadata.error_class` of

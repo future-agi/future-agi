@@ -538,8 +538,16 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 	}
 	sseWriter.WriteHeaders()
 
-	// Track last usage from stream chunks for post-plugin cost/credits tracking.
-	var lastUsage *models.Usage
+	// Track the usage the upstream reports for post-plugin cost/credits
+	// tracking, and what was received, for a stream that ends before it.
+	var lastUsage, provisionalUsage *models.Usage
+	var streamed streamedOutput
+	streamAttemptID := latestStreamAttempt(rc)
+	// Whether the upstream closed its stream itself, and whether the client
+	// stopped taking it.
+	var upstreamEnded, clientWriteFailed bool
+	// The usage the request is billed on, once the stream has ended.
+	var metered *models.Usage
 	// The stream's id and created, for the final usage chunk.
 	var streamID string
 	var streamCreated int64
@@ -553,19 +561,29 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 
 	// finalizeStream populates rc.Response with accumulated usage and runs
 	// post-plugins (cost, credits, logging). Must be called before every return.
-	// It returns the usage the client sees, the one billed (nil when the
-	// upstream sent none).
+	// It returns the usage the client sees, the one billed: the upstream's, or,
+	// as on a chat stream, the estimate when the upstream sent none
+	// (meteredStreamUsage; nil when neither is known).
 	finalizeStream := func(detach bool) *models.Usage {
+		reported := lastUsage
+		if reported == nil {
+			reported = provisionalUsage
+		}
+		bindStreamEvidence(rc, streamAttemptID, streamed.generation, reported)
+		metered = h.meteredStreamUsage(ctx, rc, streamAttemptID, reported, &streamed, upstreamEnded, clientWriteFailed)
 		rc.Response = &models.ChatCompletionResponse{
-			Object: "chat.completion",
-			Model:  rc.ResolvedModel,
-			Usage:  lastUsage,
+			ID:               streamID,
+			Object:           "chat.completion",
+			Created:          streamCreated,
+			Model:            rc.ResolvedModel,
+			Usage:            metered,
+			UpstreamProvider: streamed.provider,
 		}
 		capture.applyTo(rc.Response)
 		held.beforeChecks(rc, capture.complete())
 		h.engine.RunPostPlugins(checksContext(ctx, held, detach), rc)
 		h.recordAccountPoolOutcome(ctx, rc, nil)
-		return billedUsage(rc, lastUsage)
+		return billedUsage(rc, metered)
 	}
 
 	// writeChunk writes a chat chunk to the client as a legacy completion
@@ -579,7 +597,11 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 			)
 			return nil
 		}
-		return sseWriter.WriteRaw(data)
+		if err := sseWriter.WriteRaw(data); err != nil {
+			clientWriteFailed = true
+			return err
+		}
+		return nil
 	}
 	// For a client that did not ask for usage, each choice's finish chunk
 	// waits for the upstream's end and goes out with the billed usage
@@ -630,11 +652,15 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 		}
 		// Meter upstream usage but send only billed usage, on the final usage
 		// chunk or held finish chunk, according to the client's request.
+		if chunk.ProvisionalUsage != nil {
+			provisionalUsage = models.MergeUsage(provisionalUsage, chunk.ProvisionalUsage)
+		}
 		if chunk.Usage != nil {
-			lastUsage = chunk.Usage
+			lastUsage = models.MergeUsage(lastUsage, chunk.Usage)
 			chunk.Usage = nil
 		}
 		capture.observe(chunk)
+		streamed.observe(chunk)
 		if !clientGetsStreamChunk(chunk) {
 			return nil
 		}
@@ -667,6 +693,10 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 		lease.Complete(ctx, outcome.err)
 		h.recordProviderOutcome(ctx, provider, firstChunkLatency, outcome.err)
 		apiErr := outcome.apiError(ctx)
+		if apiErr != nil && apiErr.BillingEvidence != nil {
+			streamed.generation.Observe(apiErr.BillingEvidence.Generation)
+			lastUsage = models.MergeUsage(lastUsage, apiErr.BillingEvidence.Usage)
+		}
 		if apiErr == nil {
 			finalizeStream(ctx.Err() != nil)
 			return
@@ -748,6 +778,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 				// stream with the guardrail's error event.
 				lease.Complete(ctx, nil)
 				h.recordProviderOutcome(ctx, provider, firstChunkLatency, nil)
+				upstreamEnded = true
 				usage := finalizeStream(false)
 				// A held stream whose answer is refused carries only the
 				// guardrail's error event, then the usage chunk when the
@@ -762,7 +793,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 				// metadata, gets it once, right before [DONE], with empty
 				// choices (OpenAI's streaming contract).
 				if wantsFinalStreamChunk(rc) {
-					final := models.CompletionStreamChunkFromChat(*h.buildStreamingMetadataChunk(rc, streamID, streamCreated, lastUsage))
+					final := models.CompletionStreamChunkFromChat(*h.buildStreamingMetadataChunk(rc, streamID, streamCreated, metered))
 					if data, err := json.Marshal(final); err == nil {
 						if err := sseWriter.WriteRaw(data); err != nil {
 							slog.Warn("error writing final completion usage chunk",
