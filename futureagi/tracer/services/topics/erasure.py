@@ -256,10 +256,15 @@ def erase_project(project_id) -> int:
     # The hours these rows were counted in are marked by the tables' triggers,
     # and counted again on their schedule.
     facts = TopicSessionFact._base_manager.filter(project_id=project_id)
+    # Oldest first, as the index on a project's starts gives them: their ids
+    # are random, so in id order each batch would pass every other project's
+    # readings again, under the lock. Readings of the same hours also go
+    # together, so each hour is marked once or twice, not in every batch.
+    oldest = facts.order_by("started_at", "pk").values_list("pk", flat=True)
     while True:
         with transaction.atomic():
             _lock_off(project_id)
-            ids = list(facts.order_by("pk").values_list("pk", flat=True)[:CHUNK])
+            ids = list(oldest[:CHUNK])
             for model in (TopicMapPoint, TopicAssignment):
                 erased += model._base_manager.filter(fact_id__in=ids).delete()[0]
             erased += facts.filter(pk__in=ids).only("pk").delete()[0]
