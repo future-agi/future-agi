@@ -280,7 +280,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 		httpReq.Header.Set("Accept", "text/event-stream")
 		p.setAuth(httpReq)
 
-		resp, err := p.httpClient.Do(httpReq)
+		resp, err := common.DoStream(p.httpClient, httpReq)
 		if err != nil {
 			if common.TimedOut(ctx, err) {
 				errs <- models.ErrGatewayTimeout("provider request timed out")
@@ -343,14 +343,8 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 				if (c.Delta.Content != nil && *c.Delta.Content != "") ||
 					(c.Delta.Refusal != nil && *c.Delta.Refusal != "") ||
 					(c.Delta.ReasoningContent != nil && *c.Delta.ReasoningContent != "") ||
-					len(c.Delta.Images) > 0 {
+					len(c.Delta.Images) > 0 || c.Delta.CallBytes() > 0 {
 					sawOutput = true
-				}
-				for _, tc := range c.Delta.ToolCalls {
-					if tc.Function != nil && (tc.Function.Name != "" || tc.Function.Arguments != "") {
-						sawOutput = true
-						break
-					}
 				}
 			}
 
@@ -532,7 +526,7 @@ func (p *Provider) CreateSpeech(ctx context.Context, req *models.SpeechRequest) 
 	httpReq.Header.Set("Content-Type", "application/json")
 	p.setAuth(httpReq)
 
-	resp, err := p.httpClient.Do(httpReq)
+	resp, err := common.DoStream(p.httpClient, httpReq)
 	if err != nil {
 		p.releaseSemaphore()
 		if common.TimedOut(ctx, err) {

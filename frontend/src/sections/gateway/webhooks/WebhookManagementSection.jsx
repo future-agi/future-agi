@@ -37,7 +37,10 @@ import {
   GatewayGrid,
   GatewayPageFrame,
 } from "../components/frame";
-import { migrateColumnState } from "../components/frame/column-state";
+import {
+  migrateColumnState,
+  withoutWidthsAndPins,
+} from "../components/frame/column-state";
 import ConfirmDialog from "../components/ConfirmDialog";
 import GatewayAdminOnly from "../components/GatewayAdminOnly";
 import StackedRowCards from "../components/StackedRowCards";
@@ -56,6 +59,7 @@ import EventTime from "../components/EventTime";
 import { EVENT_TIME_CELL_STYLE } from "../utils/eventTime";
 import CreateEditWebhookDialog from "./CreateEditWebhookDialog";
 import WebhookEventLog from "./WebhookEventLog";
+import LogStorageOffNotice from "./LogStorageOffNotice";
 import SendTestDialog from "./SendTestDialog";
 import { webhookFieldRefusals } from "./webhookErrors";
 import {
@@ -85,15 +89,6 @@ const ROW_HEIGHT = 56;
 // actions stay on screen.
 const LAYOUT_KEY = "gateway-webhooks-v2";
 const OLD_LAYOUT_KEY = "gateway-webhooks";
-const DROPPED_KEYS = new Set(["width", "flex", "pinned"]);
-const carriedLayout = (state) =>
-  state
-    .filter((col) => col && typeof col === "object")
-    .map((col) =>
-      Object.fromEntries(
-        Object.entries(col).filter(([key]) => !DROPPED_KEYS.has(key)),
-      ),
-    );
 
 const STATUS_ROLE = {
   healthy: "success",
@@ -113,7 +108,10 @@ Cell.propTypes = { children: PropTypes.node };
 
 function NameCell({ data }) {
   return (
-    <Box sx={{ lineHeight: 1.2, py: 0.75, minWidth: 0 }}>
+    <Stack
+      justifyContent="center"
+      sx={{ height: 1, lineHeight: 1.2, minWidth: 0 }}
+    >
       <Typography typography="s1" noWrap title={data.name}>
         {data.name}
       </Typography>
@@ -127,7 +125,7 @@ function NameCell({ data }) {
           {data.description}
         </Typography>
       )}
-    </Box>
+    </Stack>
   );
 }
 NameCell.propTypes = { data: PropTypes.object };
@@ -523,6 +521,8 @@ function CardActions({ data, context }) {
 }
 CardActions.propTypes = { data: PropTypes.object, context: PropTypes.object };
 
+const alwaysRedraw = () => false;
+
 // A fixed width, no flex: a pinned column that flexes takes a share of the
 // whole grid and pushes the other columns into a sideways scroll.
 const fixed = (width) => ({ width, minWidth: width, flex: 0 });
@@ -539,6 +539,7 @@ const COLUMNS = [
     headerName: "Webhook",
     minWidth: 122,
     flex: 1.1,
+    equals: alwaysRedraw,
     cellRenderer: NameCell,
   },
   {
@@ -651,7 +652,9 @@ const appOwns = (err) =>
 // every delivery to them, with each failed delivery's retry state.
 export default function WebhookManagementSection() {
   // Before the grid reads its saved layout (on grid ready).
-  useState(() => migrateColumnState(OLD_LAYOUT_KEY, LAYOUT_KEY, carriedLayout));
+  useState(() =>
+    migrateColumnState(OLD_LAYOUT_KEY, LAYOUT_KEY, withoutWidthsAndPins),
+  );
   const { tab } = useParams();
   // Below 640px the rows are stacked cards (shell contract section 5).
   const theme = useTheme();
@@ -1345,6 +1348,7 @@ export default function WebhookManagementSection() {
           : createButton
       }
     >
+      <LogStorageOffNotice />
       <CustomTabs
         value={onDeliveries ? 1 : 0}
         onChange={(_, next) => {
