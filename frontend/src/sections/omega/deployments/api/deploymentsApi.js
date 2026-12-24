@@ -377,9 +377,15 @@ export function createDeploymentsApi({
         headers: keyed(idempotencyKey),
       });
     },
-    rotateToken: (id, { idempotencyKey }) =>
+    /**
+     * -> detail with the new `accessToken`, once. `overlapSeconds` says how
+     * long the replaced token still works at a public address (0: it stops at
+     * once); left out, EE keeps it for a day.
+     */
+    rotateToken: (id, { overlapSeconds, idempotencyKey }) =>
       omegaJson(deploymentRoutes.token(id), {
         method: "POST",
+        ...(overlapSeconds === undefined ? {} : { json: { overlapSeconds } }),
         headers: keyed(idempotencyKey),
       }),
     /**

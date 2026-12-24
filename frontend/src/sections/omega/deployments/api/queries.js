@@ -4,6 +4,7 @@ import { useWorkspace } from "src/contexts/WorkspaceContext";
 import { OMEGA_STATE, OmegaError } from "src/sections/omega/shared";
 
 import { accessTokenSession, keepAccessToken } from "../lib/accessTokens";
+import { useTokenOwner } from "../lib/useAccessToken";
 import { isBusy } from "../lib/format";
 import { isRateLimited, rateLimitDelay } from "../lib/rateLimit";
 import { useDeploymentsApi } from "./DeploymentsApiContext";
@@ -139,9 +140,10 @@ export function useDeploymentList(options = {}) {
   });
 }
 
-export function useDeployment(id) {
+export function useDeployment(id, options = {}) {
   const api = useDeploymentsApi();
   const scope = useScope();
+  const owner = useTokenOwner();
   const valid = DEPLOYMENT_ID.test(id || "");
   return useQuery({
     queryKey: deploymentKeys.one(scope, id),
@@ -152,11 +154,12 @@ export function useDeployment(id) {
       const session = accessTokenSession();
       return api
         .get(id)
-        .then((detail) => keepAccessToken(detail, undefined, session));
+        .then((detail) => keepAccessToken(detail, owner, session));
     },
     enabled: Boolean(id),
     refetchInterval: detailPollInterval,
     retry: retryRead,
+    ...options,
   });
 }
 
@@ -210,14 +213,15 @@ export function useCredentials(enabled = true) {
 export function useDeploymentMutation(run, options = {}) {
   const api = useDeploymentsApi();
   const scope = useScope();
+  const owner = useTokenOwner();
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (variables) => {
-      // A reply that lands after sign-out keeps no token (accessTokens.js).
+      // The token is kept for who asked, and not after sign-out (accessTokens.js).
       const session = accessTokenSession();
       const result = await run(api, variables);
       return result && typeof result === "object" && "schemaVersion" in result
-        ? keepAccessToken(result, undefined, session)
+        ? keepAccessToken(result, owner, session)
         : result;
     },
     retry: false,

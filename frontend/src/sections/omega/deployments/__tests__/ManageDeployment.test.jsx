@@ -1,21 +1,51 @@
 import React from "react";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { OMEGA_STATE, OmegaError } from "src/sections/omega/shared";
+import {
+  REPLAY_BLOCK_ATTRIBUTE,
+  REPLAY_BLOCK_SELECTOR,
+} from "src/utils/replay-block";
+import { REPLAY_BLOCK_CLASS } from "src/utils/sessionReplayPolicy";
+
 import DeploymentDetailPage from "../DeploymentDetailPage";
 import DeploymentsListPage from "../DeploymentsListPage";
+import AccessTokenNotice from "../components/AccessTokenNotice";
 import { headerOf } from "../detail/actions/__tests__/actionFixtures";
 import {
+  forgetAllAccessTokens,
+  heldAccessToken,
+  keepAccessToken,
+  markAccessTokenSaved,
+  resetAccessTokensForTests,
+} from "../lib/accessTokens";
+import { DeployTracker } from "../new/DeployStep";
+import {
   ID,
+  TOKEN_OWNER,
+  clearSignIn,
   detailView,
+  fakeApi,
   realApi,
   renderDeployments,
+  signInAs,
   summaryOf,
 } from "./helpers";
 import { session, workspace } from "./session-mock";
 
-const auth = vi.hoisted(() => ({ role: "Owner" }));
+const auth = vi.hoisted(() => ({
+  role: "Owner",
+  user: { id: "user-1" },
+  authenticated: true,
+}));
 vi.mock("src/auth/hooks/use-auth-context", () => ({
   useSafeAuthContext: () => auth,
 }));
@@ -28,6 +58,11 @@ vi.mock("src/sections/omega/shared", async (importOriginal) => ({
 }));
 
 const DETAIL = `/dashboard/deployments/${ID}`;
+const PUBLIC = {
+  url: "https://greeter.agents.example.com",
+  urlReach: "network",
+  urlNote: null,
+};
 const minutesAgo = (n) => new Date(Date.now() - n * 60_000).toISOString();
 const paused = (overrides = {}) =>
   detailView({ suspended: { at: minutesAgo(5) }, ...overrides });
@@ -82,24 +117,42 @@ const openDetail = (api, tab = "") =>
     route: `${DETAIL}${tab && `/${tab}`}`,
   });
 
+const SLOW = { timeout: 5000 };
+
+/** The confirm button, once the dialog has read the deployment. */
+async function ready(dialog) {
+  const button = within(dialog).getByTestId("confirm-token");
+  await waitFor(() => expect(button).toBeEnabled());
+  return button;
+}
+
 async function choose(kind) {
   await userEvent.click(await screen.findByTestId("manage-menu"));
   await userEvent.click(await screen.findByTestId(`manage-${kind}`));
   return screen.findByRole("dialog");
 }
 
+const leaving = () => {
+  const event = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(event);
+  return event.defaultPrevented;
+};
+
 beforeEach(() => {
   auth.role = "Owner";
+  signInAs();
   Object.assign(session, { state: "ready", code: null, message: null });
 });
 
 afterEach(() => {
+  resetAccessTokensForTests();
+  clearSignIn();
   vi.unstubAllGlobals();
 });
 
 describe("Pause and start again", () => {
   it.each(["", "logs", "revisions", "runs", "settings"])(
-    "offers pause, restart and delete on the tab '%s'",
+    "offers pause, restart, a new token and delete on the tab '%s'",
     async (tab) => {
       const { api } = engine(detailView());
       openDetail(api, tab);
@@ -109,7 +162,7 @@ describe("Pause and start again", () => {
         within(menu)
           .getAllByRole("menuitem")
           .map((item) => item.textContent),
-      ).toEqual(["Pause", "Restart", "Delete"]);
+      ).toEqual(["Pause", "Restart", "New access token", "Delete"]);
       expect(within(menu).getByTestId("manage-pause")).not.toHaveAttribute(
         "aria-disabled",
       );
@@ -308,7 +361,7 @@ describe("Pause and start again", () => {
       detailView({ status: "building", liveRevision: null, url: null }),
     );
     openDetail(api, "settings");
-    for (const kind of ["pause", "restart", "delete"]) {
+    for (const kind of ["pause", "restart", "token", "delete"]) {
       const button = await screen.findByTestId(`action-${kind}`);
       expect(button).toBeDisabled();
       expect(button).toHaveAccessibleDescription(
@@ -455,5 +508,418 @@ describe("Delete", () => {
     await userEvent.click(within(dialog).getByTestId("confirm-delete"));
     await waitFor(() => expect(state.writes).toHaveLength(2));
     expect(state.writes[1].key).not.toBe(state.writes[0].key);
+  });
+});
+
+describe("Access token", () => {
+  const minted = (s) => [202, { ...s.detail, accessToken: "new-token" }];
+
+  it("makes a new one, says the old one stops at once, and shows it", async () => {
+    keepAccessToken({ id: ID, accessToken: "old-token" }, TOKEN_OWNER);
+    const { api, state } = engine(detailView(), { "access-token": minted });
+    openDetail(api);
+    const dialog = await choose("token");
+    expect(dialog).toHaveTextContent("The current token stops working at once");
+    expect(within(dialog).queryByTestId("keep-old-token")).toBeNull();
+    await userEvent.click(await ready(dialog));
+    const field = await within(dialog).findByTestId("access-token");
+    await userEvent.click(within(field).getByRole("button", { name: "Show" }));
+    expect(field).toHaveTextContent("new-token");
+    expect(state.writes[0]).toMatchObject({
+      verb: "access-token",
+      body: { overlapSeconds: 0 },
+    });
+    // Not copied yet, so it stays on the page when the dialog closes.
+    await userEvent.click(within(dialog).getByTestId("token-done"));
+    expect(await screen.findByTestId("access-token-notice")).toBeVisible();
+  });
+
+  it("does not ask again for a token that was copied in the dialog", async () => {
+    const { api } = engine(detailView(), { "access-token": minted });
+    openDetail(api);
+    const dialog = await choose("token");
+    await userEvent.click(await ready(dialog));
+    await within(dialog).findByTestId("access-token");
+    markAccessTokenSaved(ID);
+    await userEvent.click(within(dialog).getByTestId("token-done"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.queryByTestId("access-token-notice")).toBeNull();
+    expect(heldAccessToken(ID, TOKEN_OWNER)).toBe("new-token");
+  });
+
+  it("can keep the old one for a day at a public address", async () => {
+    const { api, state } = engine(detailView(PUBLIC), {
+      "access-token": minted,
+    });
+    openDetail(api);
+    const dialog = await choose("token");
+    expect(dialog).toHaveTextContent("keeps working for 24 hours");
+    await userEvent.click(within(dialog).getByTestId("keep-old-token"));
+    expect(dialog).toHaveTextContent("The current token stops working at once");
+    await userEvent.click(within(dialog).getByTestId("keep-old-token"));
+    await userEvent.click(await ready(dialog));
+    await within(dialog).findByTestId("access-token");
+    expect(state.writes[0].body).toEqual({ overlapSeconds: 86400 });
+  });
+
+  it("never shows the replaced token when the new one got lost on the way", async () => {
+    keepAccessToken({ id: ID, accessToken: "old-token" }, TOKEN_OWNER);
+    const { api } = engine(detailView(), {
+      "access-token": (s) => [200, s.detail],
+    });
+    openDetail(api);
+    const dialog = await choose("token");
+    await userEvent.click(await ready(dialog));
+    expect(await within(dialog).findByTestId("token-lost")).toHaveTextContent(
+      "Make another one",
+    );
+    expect(heldAccessToken(ID, TOKEN_OWNER)).toBeNull();
+  });
+
+  it("is on every tab of the deployment until the person has put it away", async () => {
+    keepAccessToken({ id: ID, accessToken: "first-token" }, TOKEN_OWNER);
+    const { api } = engine(detailView());
+    openDetail(api, "logs");
+    await screen.findByTestId("access-token-notice");
+    await userEvent.click(screen.getByTestId("access-token-hide"));
+    expect(screen.queryByTestId("access-token-notice")).toBeNull();
+  });
+
+  it("is on screen while the first revision still builds", async () => {
+    keepAccessToken({ id: ID, accessToken: "first-token" }, TOKEN_OWNER);
+    const building = detailView({
+      status: "building",
+      revision: 1,
+      liveRevision: null,
+      url: null,
+      operation: { action: "deploy", status: "building", revision: 1 },
+      revisions: [],
+    });
+    renderDeployments(
+      <DeployTracker id={ID} revision={1} onEdit={() => {}} />,
+      { api: fakeApi({ get: vi.fn(async () => building) }) },
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("deploy-tracker")).toHaveAttribute(
+        "data-status",
+        "building",
+      ),
+    );
+    expect(screen.getByTestId("access-token-notice")).toBeInTheDocument();
+  });
+
+  it("asks before the page goes away until the token is copied", async () => {
+    expect(leaving()).toBe(false);
+    keepAccessToken({ id: ID, accessToken: "first-token" }, TOKEN_OWNER);
+    expect(leaving()).toBe(true);
+
+    vi.stubGlobal("isSecureContext", true);
+    const user = userEvent.setup();
+    renderDeployments(<AccessTokenNotice id={ID} />);
+    await user.click(screen.getByRole("button", { name: "Copy access token" }));
+    await waitFor(() => expect(leaving()).toBe(false));
+    expect(screen.getByTestId("access-token-notice")).toBeInTheDocument();
+
+    act(() => {
+      keepAccessToken({ id: ID, accessToken: "second-token" }, TOKEN_OWNER);
+    });
+    expect(leaving()).toBe(true);
+    act(() => forgetAllAccessTokens());
+    expect(leaving()).toBe(false);
+  });
+
+  /** The server's rules at a public address: one current token, one from before. */
+  function publicTokens({ lose = 0, ...overrides } = {}) {
+    let current = "token-0";
+    let previous = null;
+    let until = null;
+    let lost = lose;
+    const seen = new Map();
+    const show = (s) => {
+      const { previousTokenExpiresAt, ...rest } = s.detail;
+      s.detail = until ? { ...rest, previousTokenExpiresAt: until } : rest;
+      return s.detail;
+    };
+    const made = engine(detailView({ ...PUBLIC, ...overrides }), {
+      "access-token": (s) => {
+        const { key, body } = s.writes.at(-1);
+        const asked = JSON.stringify(body);
+        if (seen.has(key))
+          return seen.get(key) === asked
+            ? [200, show(s)]
+            : [409, { error: { code: "idempotency_conflict", message: "x" } }];
+        seen.set(key, asked);
+        const kept = body.overlapSeconds > 0;
+        previous = kept ? current : null;
+        until = kept
+          ? new Date(Date.now() + body.overlapSeconds * 1000).toISOString()
+          : null;
+        current = `token-${seen.size}`;
+        show(s);
+        if (lost > 0) {
+          lost -= 1;
+          throw new TypeError("Failed to fetch");
+        }
+        return [202, { ...s.detail, accessToken: current }];
+      },
+    });
+    return { ...made, accepts: (t) => t === current || t === previous };
+  }
+  const bodies = (state) => state.writes.map((write) => write.body);
+  const CUT_OFF = "Programs that still use the token from before stop at once.";
+
+  it("says that a second new token within a day cuts off programs on the first", async () => {
+    const { api, state, accepts } = publicTokens();
+    openDetail(api);
+    let dialog = await choose("token");
+    expect(dialog).not.toHaveTextContent(CUT_OFF);
+    await userEvent.click(await ready(dialog));
+    await within(dialog).findByTestId("access-token");
+    await userEvent.click(within(dialog).getByTestId("token-done"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(accepts("token-0")).toBe(true);
+
+    dialog = await choose("token");
+    const confirm = await ready(dialog);
+    expect(dialog).toHaveTextContent(CUT_OFF);
+    expect(dialog).toHaveTextContent("The current token stops working at once");
+    expect(dialog).not.toHaveTextContent("24 hours");
+    expect(within(dialog).queryByTestId("keep-old-token")).toBeNull();
+    await userEvent.click(confirm);
+    await within(dialog).findByTestId("access-token");
+    expect(bodies(state)).toEqual([
+      { overlapSeconds: 86400 },
+      { overlapSeconds: 0 },
+    ]);
+    expect(accepts("token-0")).toBe(false);
+    expect(accepts("token-1")).toBe(false);
+  });
+
+  it("promises nothing for a day after a new token got lost on the way", async () => {
+    const { api, state, accepts } = publicTokens({ lose: 1 });
+    openDetail(api);
+    const dialog = await choose("token");
+    await userEvent.click(await ready(dialog));
+    await within(dialog).findByTestId("token-lost", undefined, SLOW);
+    expect(accepts("token-0")).toBe(true);
+    expect(dialog).toHaveTextContent(CUT_OFF);
+    expect(dialog).toHaveTextContent(
+      "If you do not make another token now, that one works until",
+    );
+    expect(dialog).not.toHaveTextContent("24 hours");
+    expect(within(dialog).queryByTestId("keep-old-token")).toBeNull();
+    await userEvent.click(await ready(dialog));
+    await within(dialog).findByTestId("access-token");
+    expect(state.writes.at(-1).body).toEqual({ overlapSeconds: 0 });
+    expect(accepts("token-0")).toBe(false);
+  });
+
+  it("asks the server from the list too whether an earlier token still works", async () => {
+    // A row does not carry it; only the deployment's own answer does.
+    const { api } = publicTokens({
+      previousTokenExpiresAt: new Date(Date.now() + 3600_000).toISOString(),
+    });
+    renderDeployments(<DeploymentsListPage />, { api });
+    const dialog = await choose("token");
+    await ready(dialog);
+    expect(dialog).toHaveTextContent(CUT_OFF);
+    expect(within(dialog).queryByTestId("keep-old-token")).toBeNull();
+  });
+
+  it("makes one token for a double click", async () => {
+    const { api, state } = engine(detailView(), { "access-token": minted });
+    openDetail(api);
+    const dialog = await choose("token");
+    const confirm = await ready(dialog);
+    act(() => {
+      confirm.click();
+      confirm.click();
+    });
+    await within(dialog).findByTestId("access-token");
+    expect(state.writes).toHaveLength(1);
+  });
+
+  it("repeats exactly what was asked for when no answer comes", async () => {
+    const { api, state } = publicTokens();
+    let refuse;
+    const send = api.rotateToken;
+    api.rotateToken = vi.fn(send).mockImplementationOnce(async (...args) => {
+      await send(...args);
+      await new Promise((resolve) => {
+        refuse = resolve;
+      });
+      throw new OmegaError({ state: OMEGA_STATE.UNAVAILABLE });
+    });
+    openDetail(api);
+    const dialog = await choose("token");
+    await userEvent.click(await ready(dialog));
+    await waitFor(() => expect(state.writes).toHaveLength(1));
+    expect(within(dialog).getByTestId("keep-old-token")).toBeDisabled();
+    expect(dialog).toHaveTextContent("keeps working for 24 hours");
+    await act(async () => refuse());
+    await within(dialog).findByTestId("token-lost", undefined, SLOW);
+    expect(state.writes).toHaveLength(2);
+    expect(state.writes[1]).toEqual(state.writes[0]);
+  });
+
+  it("says that the token may have changed when no answer comes at all", async () => {
+    keepAccessToken({ id: ID, accessToken: "token-0" }, TOKEN_OWNER);
+    const { api, state } = publicTokens({ lose: 1 });
+    const send = api.rotateToken;
+    let silent = true;
+    api.rotateToken = async (...args) => {
+      const answer = await send(...args);
+      if (silent) throw new OmegaError({ state: OMEGA_STATE.UNAVAILABLE });
+      return answer;
+    };
+    openDetail(api);
+    let dialog = await choose("token");
+    await userEvent.click(await ready(dialog));
+    expect(
+      await within(dialog).findByTestId("action-error", undefined, SLOW),
+    ).toHaveTextContent("may have a new token all the same");
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Cancel" }),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByTestId("access-token-notice")).toHaveTextContent(
+      "this one may no longer work",
+    );
+    expect(screen.getByTestId("access-token-notice")).not.toHaveTextContent(
+      "Copy it now",
+    );
+
+    // Trying again asks for the same token, and settles what happened.
+    dialog = await choose("token");
+    await ready(dialog);
+    expect(dialog).toHaveTextContent(CUT_OFF);
+    await userEvent.click(await ready(dialog));
+    await within(dialog).findByTestId("action-error", undefined, SLOW);
+    const tries = state.writes.length;
+    silent = false;
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Try again" }),
+    );
+    await within(dialog).findByTestId("token-lost", undefined, SLOW);
+    expect(state.writes[tries]).toEqual(state.writes[tries - 1]);
+    expect(heldAccessToken(ID, TOKEN_OWNER)).toBeNull();
+  });
+
+  it("says that a new token does not work when the restart with it failed", async () => {
+    const { api, state } = publicTokens();
+    const operation = { seq: 3, action: "token_rotation", revision: 2 };
+    const send = api.rotateToken;
+    api.rotateToken = async (...args) => ({
+      ...(await send(...args)),
+      operation: { ...operation, status: "deploying" },
+    });
+    const { queryClient } = openDetail(api);
+    const dialog = await choose("token");
+    await userEvent.click(await ready(dialog));
+    await within(dialog).findByTestId("access-token");
+    markAccessTokenSaved(ID);
+    await userEvent.click(within(dialog).getByTestId("token-done"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.queryByTestId("access-token-unused")).toBeNull();
+
+    // Also when the next change has already begun by the time the page looks.
+    state.detail = {
+      ...state.detail,
+      operation: { seq: 4, action: "deploy", revision: 3, status: "building" },
+      history: [{ ...operation, outcome: "failed" }],
+    };
+    await act(() => queryClient.refetchQueries());
+    const notice = await screen.findByTestId("access-token-unused");
+    expect(notice).toHaveTextContent("The new access token does not work");
+    expect(notice).toHaveTextContent("The token from before still works");
+    expect(heldAccessToken(ID, TOKEN_OWNER)).toBeNull();
+    expect(leaving()).toBe(false);
+  });
+
+  it("stays on screen when its row leaves the filtered list", async () => {
+    const { api } = engine(detailView(), {
+      "access-token": (s) => {
+        s.detail = { ...s.detail, status: "deploying" };
+        return minted(s);
+      },
+    });
+    renderDeployments(<DeploymentsListPage />, { api });
+    fireEvent.change(await screen.findByTestId("deployments-status-filter"), {
+      target: { value: "live" },
+    });
+    const dialog = await choose("token");
+    await userEvent.click(await ready(dialog));
+    // Behind the dialog, not one row is left that this filter shows.
+    await screen.findByTestId("deployments-no-results");
+    const field = within(screen.getByRole("dialog")).getByTestId(
+      "access-token",
+    );
+    await userEvent.click(within(field).getByRole("button", { name: "Show" }));
+    expect(field).toHaveTextContent("new-token");
+
+    // Closed without copying, it is above the list, with its agent's name.
+    await userEvent.click(screen.getByTestId("token-done"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByTestId("access-token-notice")).toHaveTextContent(
+      "Access token of greeter",
+    );
+  });
+
+  it("is never in a session recording: not masked, shown or after a failed copy", async () => {
+    vi.stubGlobal("isSecureContext", false);
+    const { api } = engine(detailView(), { "access-token": minted });
+    openDetail(api);
+    const dialog = await choose("token");
+    await userEvent.click(await ready(dialog));
+    const field = await within(dialog).findByTestId("access-token");
+    const blocked = [
+      dialog,
+      field,
+      screen.getAllByTestId("access-token-notice"),
+    ];
+    for (const element of blocked.flat()) {
+      expect(element).toHaveClass(REPLAY_BLOCK_CLASS);
+      expect(element).toHaveAttribute(REPLAY_BLOCK_ATTRIBUTE);
+    }
+    await userEvent.click(
+      within(field).getByRole("button", { name: "Copy access token" }),
+    );
+    expect(field).toHaveTextContent("new-token");
+    expect(field).toHaveClass(REPLAY_BLOCK_CLASS);
+    for (const node of screen.getAllByText("new-token"))
+      expect(node.closest(REPLAY_BLOCK_SELECTOR)).not.toBeNull();
+  });
+});
+
+describe("Actions from a filtered list", () => {
+  it.each([
+    ["pause", { suspended: { at: minutesAgo(0) } }],
+    ["restart", { status: "deploying" }],
+  ])("shows how a %s ends although the row is gone", async (kind, to) => {
+    const { api, state } = engine(detailView());
+    let end;
+    api[kind] = vi.fn(async () => {
+      state.detail = { ...state.detail, ...to };
+      await new Promise((resolve) => {
+        end = resolve;
+      });
+      throw new OmegaError({
+        state: OMEGA_STATE.ERROR,
+        status: 500,
+        message: "It did not finish.",
+      });
+    });
+    const { queryClient } = renderDeployments(<DeploymentsListPage />, { api });
+    fireEvent.change(await screen.findByTestId("deployments-status-filter"), {
+      target: { value: "live" },
+    });
+    const dialog = await choose(kind);
+    await userEvent.click(within(dialog).getByTestId(`confirm-${kind}`));
+    await act(() => queryClient.refetchQueries());
+    await screen.findByTestId("deployments-no-results");
+    await act(async () => end());
+    expect(
+      await within(screen.getByRole("dialog")).findByTestId("action-error"),
+    ).toHaveTextContent("It did not finish.");
   });
 });
