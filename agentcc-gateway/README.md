@@ -376,10 +376,13 @@ state_dir:
 - One gateway uses a folder. A second one that names it waits up to 60 seconds for the first to stop, before it serves anybody, and then runs without the folder. The log says both. Several replicas need Redis.
 - With Redis the folder is not used, and nothing is copied from one to the other: after a move to Redis, the files and responses in the folder answer 404 until the gateway runs without Redis again. Download what you still need first.
 - Files and responses belong to the organization: every key of it can list, read and delete them, whatever its workspace.
-- The app's `hard_erase_organization` command does not reach this folder. To remove one organization's files and responses, run this in the folder (Standalone: `/data/gateway`) with the organization's id, delete the two `unreadable` folders, then restart the gateway:
+- `DELETE /-/orgs/{org_id}/stored-content` (the admin token) removes one organization's files and responses. It answers 200 with their numbers only when none is left; after another answer, call it again. For an hour the folder takes no new ones of that organization, or until `POST /-/orgs/{org_id}/stored-content/resume`. `damaged_left` counts the damaged records that do not say whose they are. With Redis it removes the files; the responses expire within 24 hours.
+- That route answers 503 when it cannot remove everything. `state_folder_not_in_use`: the gateway could not use its state folder when it started, or cannot read it. `state_folder_left_behind`: the gateway moved to Redis, and the old folder still holds records of the organization. For these two it removes nothing. `stored_content_left`: a part is removed, or nothing, and the message says why. It names a record that cannot be read, also when that may be another organization's.
+- The app's `hard_erase_organization` command calls that route last. When the gateway does not confirm, the organization stays, but the files and responses that the gateway had removed by then are gone. Run the command again to finish.
+- To remove one organization's files and responses from a folder that no gateway uses, run this in the folder (Standalone: `/data/gateway`) with the organization's id, and delete the two `unreadable` folders. When the gateway cannot use the folder at all, do this, erase with `--skip-gateway`, and restart the gateway:
 
   ```bash
-  for f in files/*.rec responses/*.rec; do
+  for f in files/*.rec files/.tmp-* responses/*.rec responses/.tmp-*; do
     head -n 1 "$f" | grep -qF '"org_id":"ORGANIZATION_ID"' && rm "$f"
   done
   ```
@@ -620,7 +623,7 @@ Migration and release commit footer: [migration notes](docs/video-generation/mig
 </tr>
 <tr>
 <td><b>Admin — keys, orgs, config</b></td>
-<td><code>/-/keys</code> · <code>/-/orgs/{id}/config</code> · <code>/-/orgs/{id}/alerting/channels/test</code> · <code>/-/keys/{id}/credits</code> · <code>/-/reload</code> · <code>/-/config</code></td>
+<td><code>/-/keys</code> · <code>/-/orgs/{id}/config</code> · <code>/-/orgs/{id}/alerting/channels/test</code> · <code>/-/orgs/{id}/stored-content</code> · <code>/-/orgs/{id}/stored-content/resume</code> · <code>/-/keys/{id}/credits</code> · <code>/-/reload</code> · <code>/-/config</code></td>
 <td>Virtual-key CRUD · per-org config · a test send of one org alert channel · live reload without restart · this gateway's settings (no secret) and the org config sections it enforces (<code>org_sections_enforced</code>)</td>
 </tr>
 <tr>
