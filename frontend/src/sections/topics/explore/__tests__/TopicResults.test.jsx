@@ -26,7 +26,7 @@ afterEach(() => {
   access.write = false;
 });
 
-import { Results } from "../TopicViews";
+import { ExploreTiles, Results } from "../TopicViews";
 
 const theme = createTheme({ palette: palette("light"), typography });
 const measure = {
@@ -761,6 +761,27 @@ describe("live topics table", () => {
     expect(track).not.toHaveStyle({
       backgroundColor: theme.palette.action.selected,
     });
+  });
+});
+
+describe("saved report view tiles", () => {
+  it("draws the Table tile from the topics' sessions alone", () => {
+    render(
+      <ThemeProvider theme={theme}>
+        <ExploreTiles
+          topics={topics}
+          views={[{ id: "table", label: "Table" }]}
+          onView={vi.fn()}
+          sectionRef={React.createRef()}
+        />
+      </ThemeProvider>,
+    );
+    const tile = screen.getByRole("button", { name: /Table/ });
+    const widths = [...tile.querySelectorAll("rect")].map((rect) =>
+      Number(rect.getAttribute("width")),
+    );
+    // One bar a topic, as long as its share of the biggest.
+    expect(widths).toEqual(topics.map((t) => (210 * t.sessions) / 47900));
   });
 });
 

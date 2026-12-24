@@ -6,6 +6,7 @@ import AddToDashboardButton from "src/sections/insights-hub/AddToDashboardButton
 import { formatCount } from "src/sections/projects/Insights/insightsFormat";
 import { useLiveRead } from "./liveApi";
 import { MapOf } from "./MapChrome";
+import { formatDay } from "./mapLayers";
 import { MapView } from "../ConversationMap";
 import { semanticCloud } from "../conversationLayout";
 
@@ -24,12 +25,20 @@ const FULL_POINTS = 6000;
 const PREVIEW_NOTE = "Preview with fewer dots · the full map is loading";
 const CAPTION = "Position = how similar conversations are. Axes have no units.";
 
-// The map's one-line answer, its bad part after a red dot.
-export function AnswerLine({ answer }) {
+// The map's one-line answer, its bad part after a red dot, and the days it is
+// about where the page shows others.
+export function AnswerLine({ answer, days = "" }) {
   const text = answer?.text ?? "";
   if (!text) return null;
+  const after = days && ` · ${days}`;
   const bad = answer.bad && text.includes(answer.bad) ? answer.bad : null;
-  if (!bad) return <Typography variant="s1">{text}</Typography>;
+  if (!bad)
+    return (
+      <Typography variant="s1">
+        {text}
+        {after}
+      </Typography>
+    );
   const [before, ...rest] = text.split(bad);
   return (
     <Typography variant="s1">
@@ -38,13 +47,23 @@ export function AnswerLine({ answer }) {
         ● {bad}
       </Box>
       {rest.join(bad)}
+      {after}
     </Typography>
   );
 }
 
 AnswerLine.propTypes = {
   answer: PropTypes.shape({ text: PropTypes.string, bad: PropTypes.string }),
+  days: PropTypes.string,
 };
+
+// The seven days the map counts, whatever the page's period: "last 7 days",
+// or by their last date where they ended before today ("7 days to Dec 22").
+function weekWords(end) {
+  const at = Date.parse(end);
+  if (Date.now() - at < 3600000) return "last 7 days";
+  return `7 days to ${formatDay(at - 1)}`;
+}
 
 // Starts once the card is near the screen (at once where that can't be
 // told).
@@ -70,10 +89,14 @@ function useNearScreen() {
   return [ref, near];
 }
 
+const NO_FILTERS = [];
+
 export default function MapCard({
   projectId,
   lens,
   end,
+  filters = NO_FILTERS,
+  otherDays = false,
   canWrite = false,
   onOpenFull,
   onOpenTopic,
@@ -84,7 +107,8 @@ export default function MapCard({
   // Map of: the card starts on the page's grouping and may draw another.
   const [grouping, setGrouping] = useState(initial);
   const start = new Date(Date.parse(end) - 14 * DAY).toISOString();
-  const scope = { project_id: projectId, lens: grouping, start, end };
+  // The page's filters fade the dots they leave out, as on the full map.
+  const scope = { project_id: projectId, lens: grouping, start, end, filters };
   // The card draws from a small read of the same map first (a few dots,
   // the groups' exact sizes and labels), and the full read fills it in
   // once that is drawn: both read the hour's one build, so the full read
@@ -119,6 +143,12 @@ export default function MapCard({
     "refreshed nightly",
   ].join(" · ");
   const pickedGap = loaded && !drawable;
+  // The map's answer is worked out on every session, so under filters the
+  // card says how many of them match instead, and that the numbers beside the
+  // names count every one. Filters the map can't draw leave it as it is, and
+  // its own note says so.
+  const matched =
+    filters.length > 0 && Number.isFinite(meta?.matched) ? meta.matched : null;
   return (
     <Box
       ref={ref}
@@ -135,7 +165,22 @@ export default function MapCard({
         <Typography id="map-card-title" variant="m3" component="h3">
           What do the clusters look like?
         </Typography>
-        {drawable && <AnswerLine answer={meta.answer} />}
+        {drawable && matched === null && (
+          <AnswerLine
+            answer={meta.answer}
+            days={otherDays ? weekWords(end) : ""}
+          />
+        )}
+        {drawable && matched !== null && (
+          <Typography variant="s1">
+            {`${formatCount(matched)} of ${formatCount(meta.total)} ${many} match the filters · ${weekWords(end)}. The others are faded, and still counted in the number beside each name.`}
+          </Typography>
+        )}
+        {drawable && meta.filter_note && (
+          <Typography variant="s1" color="text.secondary">
+            {meta.filter_note}
+          </Typography>
+        )}
         <Typography variant="s3" color="text.secondary">
           {CAPTION}
         </Typography>
@@ -151,7 +196,7 @@ export default function MapCard({
           onNavigate={onNavigate}
           onLens={setGrouping}
           mapOf={setGrouping}
-          range={{ start, end, filters: [] }}
+          range={{ start, end, filters }}
         />
       ) : pickedGap ? (
         <Stack direction="row" alignItems="center" gap={1.5} flexWrap="wrap">
@@ -222,6 +267,11 @@ MapCard.propTypes = {
   lens: PropTypes.string,
   // Where the map's 14 days end (the page's window).
   end: PropTypes.string.isRequired,
+  // The page's filters: the dots they leave out fade.
+  filters: PropTypes.array,
+  // The page shows another period than the map's seven days, so the answer
+  // names its own.
+  otherDays: PropTypes.bool,
   canWrite: PropTypes.bool,
   // View › Map.
   onOpenFull: PropTypes.func.isRequired,

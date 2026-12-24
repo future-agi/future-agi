@@ -107,7 +107,7 @@ describe("Topics report exploration", () => {
   });
   it("ranks by affected sessions, accounts for metric direction and never repeats cards", () => {
     const rows = [-0.3, 0.6, -0.1].map((delta, i) => ({
-      sessions: [10, 12, 90][i],
+      sessions: [100, 120, 900][i],
       measure: { delta },
       chips: i === 1 ? ["new"] : [],
     }));
@@ -120,6 +120,15 @@ describe("Topics report exploration", () => {
     expect(
       highlights(rows.slice(0, 1), { higher_is_better: true }),
     ).toHaveLength(1);
+  });
+  it("never leads with a handful of sessions while a topic has enough", () => {
+    const few = { sessions: 5, measure: { delta: -0.8 }, chips: [] };
+    const enough = { sessions: 30, measure: { delta: -0.01 }, chips: [] };
+    const measure = { higher_is_better: true };
+    expect(highlights([few, enough], measure)[0]).toBe(enough);
+    // With none that has enough, the ranking is as before.
+    const fewer = { sessions: 4, measure: { delta: -0.1 }, chips: [] };
+    expect(highlights([fewer, few], measure)[0]).toBe(few);
   });
   it("bounds simultaneous detail reads and skips cancelled work", async () => {
     let active = 0,

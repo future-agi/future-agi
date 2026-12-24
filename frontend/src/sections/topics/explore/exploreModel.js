@@ -534,9 +534,15 @@ export function exploreData({
   };
 }
 
+// The sessions a topic needs before its share leads the page, as the server's
+// cards ask for (changes.py MIN_N).
+const ENOUGH_SESSIONS = 30;
+
 // Deterioration weighted by exposure first. With no comparable readings,
-// focus on the largest number of sessions still needing help.
+// focus on the largest number of sessions still needing help. A topic of a
+// handful of sessions never comes before one with enough to tell.
 export function highlights(topics, measure) {
+  const few = (t) => Number(t.sessions < ENOUGH_SESSIONS);
   const direction =
     measure.higher_is_better == null ? 0 : measure.higher_is_better ? -1 : 1;
   const loss = (t) =>
@@ -545,6 +551,7 @@ export function highlights(topics, measure) {
     (t.outcomes?.unresolved ?? 0) + (t.outcomes?.escalated ?? 0);
   const ranked = [...topics].sort(
     (a, b) =>
+      few(a) - few(b) ||
       loss(b) - loss(a) ||
       unresolved(b) - unresolved(a) ||
       b.sessions - a.sessions,

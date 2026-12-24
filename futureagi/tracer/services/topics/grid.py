@@ -197,30 +197,19 @@ def _quartile_cuts(numbers: list[float]) -> list[float]:
     return cuts
 
 
-def _segments(cuts: list[float]) -> list[dict]:
-    """Ranges split at the cuts, ascending: "< q1", "q1–q2", …, "≥ q3"."""
-    last = len(cuts)
-    segments = [
-        {"v": "__n0__", "label": f"< {_sig3(cuts[0])}", "lo": None, "hi": cuts[0]}
-    ]
-    for i in range(1, last):
-        segments.append(
-            {
-                "v": f"__n{i}__",
-                "label": f"{_sig3(cuts[i - 1])}–{_sig3(cuts[i])}",
-                "lo": cuts[i - 1],
-                "hi": cuts[i],
-            }
-        )
-    segments.append(
+def _segments(cuts: list[float], whole: bool = False) -> list[dict]:
+    """Ranges split at the cuts, ascending: "< q1", "q1–q2", …, "≥ q3".
+    ``whole``: every number is one (``split.range_label``)."""
+    ends: list[float | None] = [None, *cuts, None]
+    return [
         {
-            "v": f"__n{last}__",
-            "label": f"≥ {_sig3(cuts[-1])}",
-            "lo": cuts[-1],
-            "hi": None,
+            "v": f"__n{i}__",
+            "label": split.range_label(lo, hi, _sig3, whole),
+            "lo": lo,
+            "hi": hi,
         }
-    )
-    return segments
+        for i, (lo, hi) in enumerate(zip(ends, ends[1:], strict=False))
+    ]
 
 
 def _segment_of(segments: list[dict], number: float) -> str | None:
@@ -257,7 +246,8 @@ def _bool_axis(normed: dict, present: list):
 
 
 def _number_axis(normed: dict, present: list):
-    segments = _segments(_quartile_cuts([float(value) for value in present]))
+    numbers = [float(value) for value in present]
+    segments = _segments(_quartile_cuts(numbers), split.all_whole(numbers))
     counts: Counter = Counter()
     unit_to: dict[str, str | None] = {}
     for uid, value in normed.items():

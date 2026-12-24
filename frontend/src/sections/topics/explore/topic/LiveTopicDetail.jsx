@@ -1606,6 +1606,7 @@ function ScopedTopic({
           <Box sx={{ flex: 1 }} />
           <OutcomeLegend
             topics={data.subtopics}
+            soft
             live
             labels={data.outcome_labels}
           />
@@ -1642,10 +1643,14 @@ function ScopedTopic({
                   {sub.name}
                 </Typography>
                 <Box sx={subtitle}>{formatCount(sub.sessions)}</Box>
-                <Box sx={{ opacity: sub.worse ? 1 : 0.55, minWidth: 0 }}>
+                {/* In the Topics list's colours, paler where the sub-topic is
+                    not worse than the rest. */}
+                <Box sx={{ minWidth: 0 }}>
                   <OutcomeBar
                     topic={sub}
                     max={topic.sessions}
+                    soft
+                    muted={!sub.worse}
                     labels={data.outcome_labels}
                     units={data.unit_label}
                   />

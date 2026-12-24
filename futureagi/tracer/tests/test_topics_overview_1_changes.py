@@ -813,12 +813,31 @@ def test_the_generator_fills_with_unresolved_topics(observe_project):
         lenses=["want", {"id": "reason", "name": "Reason", "question": "Why?"}],
     )
     worst = topic(observe_project, "Lost parcel", lens="reason")
-    many(observe_project, worst, 10, 5, lens="reason")
+    many(observe_project, worst, 30, 15, lens="reason")
     card = cards(observe_project, lens="reason")["cards"][0]
     assert card["kind"] == "most_unresolved"
     assert card["title"] == "Lost parcel: 50% end unresolved"
     assert card["chip"] == "worth_a_look"
-    assert card["tooltip"] == "5 of its 10 sessions this week ended unresolved."
+    assert card["tooltip"] == "15 of its 30 sessions this week ended unresolved."
+
+
+@pytest.mark.parametrize("lens", ["want", "reason"])
+def test_a_handful_of_sessions_makes_no_unresolved_card(observe_project, lens):
+    # One conversation of five is 20% unresolved: no card, on a built-in
+    # grouping or a custom one. A topic with 30 sessions still gets its own.
+    live(
+        observe_project,
+        lenses=["want", {"id": "reason", "name": "Reason", "question": "Why?"}],
+    )
+    small = topic(observe_project, "Coding help", lens=lens)
+    many(observe_project, small, 5, 4, lens=lens)
+    assert cards(observe_project, lens=lens)["cards"] == []
+
+    cache.clear()
+    big = topic(observe_project, "Lost parcel", lens=lens)
+    many(observe_project, big, 30, 24, lens=lens)
+    shown = cards(observe_project, lens=lens)["cards"]
+    assert [card["title"] for card in shown] == ["Lost parcel: 20% end unresolved"]
 
 
 def test_at_most_three_cards_each_topic_once(observe_project):

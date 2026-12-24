@@ -36,13 +36,15 @@ from tracer.services.topics import (
     topic_detail,
 )
 from tracer.tests import test_topics_map_1_read as maps
+from tracer.tests import test_topics_overview_2_reads as reads
 from tracer.tests._topics import topic
 from tracer.tests.test_topics_map_1_read import live_project as live_project
 from tracer.tests.test_topics_map_1_read import no_map_lobes as no_map_lobes
 from tracer.tests.test_topics_overview_2_reads import EVAL_ID, WINDOW, overview
-from tracer.tests.test_topics_overview_2_reads import world as world
 
 pytestmark = pytest.mark.django_db(transaction=True)
+
+small_world = reads.world
 
 WORKERS_SQL = "SHOW max_parallel_workers_per_gather"
 
@@ -346,6 +348,20 @@ def test_every_topics_view_reads_under_it(monkeypatch):
 
 
 # ── Every Topics read path ──────────────────────────────────────────────────
+@pytest.fixture
+def world(small_world):
+    """The overview's topics, Billing with as many unresolved sessions as a
+    change card asks for, so that every read has numbers to answer."""
+    for minute in range(changes.MIN_N):
+        reads.fact(
+            small_world["project"],
+            small_world["billing"],
+            reads.at(days=2, minutes=minute),
+            outcome="unresolved",
+        )
+    return small_world
+
+
 def _hurt(world):
     return explore.run(
         "hurt",

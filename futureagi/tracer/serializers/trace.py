@@ -1127,6 +1127,17 @@ class TraceGraphDataRequestSerializer(ObserveGraphDataRequestSerializer):
             "remove_simulation_calls when set."
         ),
     )
+    # The trace and voice call lists' own ``topic``
+    # (serializers/topics_assignments.py).
+    topic = serializers.CharField(
+        max_length=128,
+        required=False,
+        allow_blank=True,
+        help_text=(
+            "A topic from Insights › Topics as <lens>:<topic id>: the chart is of "
+            "every trace of that topic in the window, however many the list shows."
+        ),
+    )
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
@@ -1171,6 +1182,15 @@ class TraceAgentGraphQuerySerializer(StrictInputSerializer):
         required=False,
         default=False,
         help_text="Recompute and atomically replace the last exact graph snapshot.",
+    )
+    topic = serializers.CharField(
+        max_length=128,
+        required=False,
+        allow_blank=True,
+        help_text=(
+            "A topic from Insights › Topics as <lens>:<topic id>: the graph is of "
+            "every trace of that topic in the window."
+        ),
     )
 
 

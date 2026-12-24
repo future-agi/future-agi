@@ -1083,28 +1083,18 @@ export function ExploreTiles({ topics, onView, views, sectionRef }) {
                         ))}
                       </g>
                     );
+                  // The Table: each topic by its sessions, and nothing drawn
+                  // for the columns this tile has no numbers of.
                   return (
-                    <g key={t.id}>
-                      <rect
-                        x="5"
-                        y={8 + 15 * i}
-                        width={32 + (78 * t.sessions) / max}
-                        height="5"
-                        rx="2"
-                        fill={theme.palette.text.disabled}
-                      />
-                      {[130, 164, 198].map((x) => (
-                        <rect
-                          key={x}
-                          x={x}
-                          y={8 + 15 * i}
-                          width="18"
-                          height="5"
-                          rx="2"
-                          fill={theme.palette.divider}
-                        />
-                      ))}
-                    </g>
+                    <rect
+                      key={t.id}
+                      x="5"
+                      y={8 + 15 * i}
+                      width={(210 * t.sessions) / max}
+                      height="5"
+                      rx="2"
+                      fill={theme.palette.text.disabled}
+                    />
                   );
                 })}
               </Box>

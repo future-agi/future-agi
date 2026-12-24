@@ -337,7 +337,7 @@ class TopicConcentrationCardSerializer(serializers.Serializer):
     answer = serializers.CharField(allow_blank=True)
     values = ConcentrationValueSerializer(many=True)
     worst = ConcentrationWorstSerializer(allow_null=True)
-    # A value set that differs per topic: use Split by instead.
+    # An attribute with a value per user, never drawn here: use Split by.
     folded = serializers.BooleanField()
     note = serializers.CharField(allow_null=True)
 

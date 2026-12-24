@@ -145,3 +145,21 @@ describe("useAgentGraph revisits", () => {
     expect(mocks.get.mock.calls.at(-1)[1].params.refresh).toBeUndefined();
   });
 });
+
+describe("useAgentGraph over a topic's list", () => {
+  it("asks for the topic, and again once the topic is taken off", async () => {
+    mocks.get.mockResolvedValue(exactResponse());
+    const topic = "want:0b5c3a1e-7d2f-4c8a-9e61-3f2a1b0c9d8e";
+    const { rerender } = renderHook(
+      (options) => useAgentGraph("project-1", [], options),
+      { wrapper: createQueryWrapper(), initialProps: { topic } },
+    );
+    await act(async () => {});
+    expect(mocks.get.mock.calls.at(-1)[1].params.topic).toBe(topic);
+
+    rerender({});
+    await act(async () => {});
+    expect(mocks.get).toHaveBeenCalledTimes(2);
+    expect(mocks.get.mock.calls.at(-1)[1].params).not.toHaveProperty("topic");
+  });
+});

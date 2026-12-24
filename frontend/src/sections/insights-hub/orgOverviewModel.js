@@ -118,6 +118,18 @@ export function outcomeTopic(name, outcomes) {
 }
 
 /**
+ * A mover with the change between its two rates as the row writes them:
+ * "69% → 73%" is 4 pts, not the 3 that 69.4 to 72.6 rounds to.
+ */
+export function moverAsShown(mover) {
+  const { from, to } = mover;
+  const rates = [from, to].every((rate) => rate >= 0 && rate <= 1);
+  if (!rates) return mover;
+  const points = Math.round(to * 100) - Math.round(from * 100);
+  return { ...mover, delta: points / 100 };
+}
+
+/**
  * The live page of a topic on All projects: `part` is a shared topic's
  * project part or a mover (`{project_id, lens, topic_id}`), `range` the
  * page's window ({start, end}), read with the lens's default measure (a

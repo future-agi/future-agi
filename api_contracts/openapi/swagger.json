@@ -156469,6 +156469,14 @@
                         "required": false,
                         "type": "boolean",
                         "default": false
+                    },
+                    {
+                        "name": "topic",
+                        "in": "query",
+                        "description": "A topic from Insights › Topics as <lens>:<topic id>: the graph is of every trace of that topic in the window.",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 128
                     }
                 ],
                 "responses": {
@@ -402401,6 +402409,12 @@
                         "type"
                     ],
                     "additionalProperties": false
+                },
+                "topic": {
+                    "title": "Topic",
+                    "description": "A topic from Insights › Topics as <lens>:<topic id>: the chart is of the sessions the session list shows for that topic.",
+                    "type": "string",
+                    "maxLength": 128
                 }
             }
         },
@@ -403646,6 +403660,12 @@
                     "description": "Recompute and atomically replace the last exact graph snapshot.",
                     "type": "boolean",
                     "default": false
+                },
+                "topic": {
+                    "title": "Topic",
+                    "description": "A topic from Insights › Topics as <lens>:<topic id>: the graph is of every trace of that topic in the window.",
+                    "type": "string",
+                    "maxLength": 128
                 }
             }
         },
@@ -403909,6 +403929,12 @@
                         "include",
                         "only"
                     ]
+                },
+                "topic": {
+                    "title": "Topic",
+                    "description": "A topic from Insights › Topics as <lens>:<topic id>: the chart is of every trace of that topic in the window, however many the list shows.",
+                    "type": "string",
+                    "maxLength": 128
                 }
             }
         },

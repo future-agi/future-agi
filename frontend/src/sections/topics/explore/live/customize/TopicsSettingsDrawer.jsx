@@ -355,7 +355,7 @@ export default function TopicsSettingsDrawer({
                 data-testid="week-credits"
                 sx={{ fontWeight: 600 }}
               >
-                No credits on this deployment
+                Not billed on this deployment
               </Typography>
             ) : (
               <>

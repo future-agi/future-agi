@@ -34,6 +34,7 @@ import { HUB_TABS, hubPath, projectKindLabel } from "./insightsHubLinks";
 import {
   changeText,
   measureText,
+  moverAsShown,
   orgTopicPath,
   outcomeTopic,
   pointsText,
@@ -452,7 +453,7 @@ export default function OrgOverview({
   // last read's (or none, in the counts): their places are held instead.
   const holding = waiting || partial;
   const sharedTopics = holding ? [] : data?.shared_topics ?? [];
-  const movers = holding ? [] : data?.movers ?? [];
+  const movers = holding ? [] : (data?.movers ?? []).map(moverAsShown);
   // Every shared topic's part, for the outcome key beside the section.
   const sharedParts = sharedTopics
     .flatMap((shared) => shared.per_project ?? [])
@@ -694,6 +695,15 @@ export default function OrgOverview({
               Biggest movers
             </Typography>
           </Tooltip>
+          {/* The server's floor (org_overview.py MOVER_MIN_UNITS). */}
+          <Typography
+            variant="s2"
+            component="p"
+            color="text.secondary"
+            sx={{ mt: -1, mb: 1.5 }}
+          >
+            Topics with 300 or more sessions, runs or calls this week
+          </Typography>
           <Stack
             sx={{ border: 1, borderColor: "divider", borderRadius: "8px" }}
           >

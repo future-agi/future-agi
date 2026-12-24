@@ -36,6 +36,7 @@ import structlog
 from django.utils import timezone
 from django.utils.dateparse import parse_date, parse_datetime
 
+from tracer.services.clickhouse.query_builders.session_filters import TOPIC_FILTER_COL
 from tracer.utils.skill_files_read import reserved_value_key
 
 if TYPE_CHECKING:
@@ -54,6 +55,10 @@ MAX_IDS = 10000
 # "degraded", then a 503). The list reads newest first, so the newest 1,500
 # units fill its first pages all the same; the meta says what it holds.
 TRACE_LIST_MAX_IDS = 1500
+# The most units a chart over the Sessions or Trace list reads for a topic, as
+# many as a split of one reads. Its statement checks each unit against them in
+# one read, so it does not take the Trace list's cap.
+CHART_MAX_IDS = 200_000
 # An empty topic matches nothing rather than everything.
 NIL_ID = "00000000-0000-0000-0000-000000000000"
 LENS_CHARS = 64
@@ -205,6 +210,136 @@ def _name(topic: Topic) -> str:
     )
 
 
+def _topic_named(project_id: str, topic_param: str | None) -> Topic | None:
+    """The project's topic a parameter names, or None."""
+    from tracer.models.topics import Topic
+
+    parsed = parse_topic_param(topic_param)
+    if parsed is None:
+        return None
+    lens, topic_id = parsed
+    found: Topic | None = Topic.no_workspace_objects.filter(
+        project_id=project_id, id=topic_id, lens=lens
+    ).first()
+    return found
+
+
+def _in_topic(project_id: str, topic: Topic, narrowing: dict, window):
+    """The (resolved) topic's assignments in the window; those of a slice,
+    the units that ended that way, showed that behaviour or carried that
+    attribute value."""
+    from tracer.services.topics import store
+
+    found = store.assignments(
+        project_id,
+        topic.lens,
+        window=window,
+        topic_ids=[str(topic.pk)],
+        include_other=False,
+    )
+    return _narrowed(found, narrowing) if narrowing else found
+
+
+def _newest_ids(in_topic, limit: int) -> tuple[list[str], bool]:
+    """Their units, newest first, at most ``limit``; and whether more were
+    left out."""
+    rows = list(
+        in_topic.order_by("-started_at", "unit_id").values_list("unit_id", flat=True)[
+            : limit + 1
+        ]
+    )
+    return rows[:limit], len(rows) > limit
+
+
+def _ids_filter(unit: str, ids: list[str]) -> dict:
+    """The lists' own id filter; one that matches nothing for no unit."""
+    return {
+        "column_id": "session_id" if unit == SESSIONS else "trace_id",
+        "filter_config": {
+            "filter_type": "text",
+            "filter_op": "in",
+            "filter_value": list(ids) or [NIL_ID],
+        },
+    }
+
+
+# ── The chart over a list ───────────────────────────────────────────────────
+class TopicTooLarge(Exception):
+    """A topic with more units in the window than a chart reads."""
+
+
+def chart_topic_filters(request, project_id: str, param: str | None) -> list[dict]:
+    """The chart's filter for the topic its list is narrowed to; none where
+    the list shows every row (Topics off for the caller, an unknown topic).
+
+    A chart's filters are part of its snapshot's key and cross to the worker
+    that computes it, both of which bound them (64 values), so the filter
+    holds the topic and not its units: ``with_topic_units`` reads those where
+    the chart is computed."""
+    text = str(param or "").strip()
+    if not text:
+        return []
+    from tracer.services.topics.gate import topics_enabled
+    from tracer.views.topics._common import scoped_project
+
+    if not topics_enabled(request):
+        return []
+    project = scoped_project(request, project_id)
+    if project is None or _topic_named(str(project.pk), text) is None:
+        return []
+    return [
+        {
+            "column_id": TOPIC_FILTER_COL,
+            "filter_config": {
+                "filter_type": "text",
+                "filter_op": "equals",
+                "filter_value": text,
+            },
+        }
+    ]
+
+
+def holds_topic(filters) -> bool:
+    return any(
+        isinstance(item, dict) and item.get("column_id") == TOPIC_FILTER_COL
+        for item in filters or []
+    )
+
+
+def with_topic_units(project_id: str, filters: list[dict]) -> list[dict]:
+    """``filters`` with a topic's (``chart_topic_filters``) as the ids of all
+    its units in their window: the list may stop at its newest, a chart that
+    did would draw the days before them as empty. Raises TopicTooLarge past
+    CHART_MAX_IDS. A topic that is gone since matches nothing, so a snapshot
+    kept under a topic never holds the whole project."""
+    from tracer.services.topics import store
+
+    if not holds_topic(filters):
+        return filters
+    window = window_from_filters(filters)
+    unit = getattr(store.config_for(project_id), "unit", None) or SESSIONS
+    found = []
+    for item in filters:
+        if item.get("column_id") != TOPIC_FILTER_COL:
+            found.append(item)
+            continue
+        param = item["filter_config"]["filter_value"]
+        topic = _topic_named(project_id, param)
+        ids: list[str] = []
+        if topic is not None:
+            in_topic = _in_topic(
+                project_id,
+                store.resolve_topic(topic),
+                parse_topic_slice(param),
+                window,
+            )
+            ids, more = _newest_ids(in_topic, CHART_MAX_IDS)
+            if more:
+                raise TopicTooLarge
+        found.append(_ids_filter(unit, ids))
+    return found
+
+
 def topic_filter_entries(
     project_id: str,
     topic_param: str | None,
@@ -219,57 +354,22 @@ def topic_filter_entries(
     share, total_sorted, unit_label}}``, with ``cap`` (how many units the
     list holds) when the topic has more. A subtopic id filters to the
     subtopic."""
-    from tracer.models.topics import Topic
     from tracer.services.topics import store
 
     limit = limit or MAX_IDS
-    parsed = parse_topic_param(topic_param)
-    if parsed is None:
-        return [], {}
-    lens, topic_id = parsed
-    topic = Topic.no_workspace_objects.filter(
-        project_id=project_id, id=topic_id, lens=lens
-    ).first()
+    topic = _topic_named(project_id, topic_param)
     if topic is None:
         return [], {}
+    lens = topic.lens
     resolved = store.resolve_topic(topic)
     window = window or window_from_filters([])
     narrowing = parse_topic_slice(topic_param)
-    in_topic = store.assignments(
-        project_id,
-        lens,
-        window=window,
-        topic_ids=[str(resolved.pk)],
-        include_other=False,
-    )
-    if narrowing:
-        # A slice of the topic: its units that ended that way, showed that
-        # behaviour or carried that attribute value.
-        in_topic = _narrowed(in_topic, narrowing)
-        rows = list(
-            in_topic.order_by("-started_at", "unit_id").values_list(
-                "unit_id", flat=True
-            )[: limit + 1]
-        )
-        ids, truncated = rows[:limit], len(rows) > limit
-    else:
-        ids, truncated = store.unit_ids_for_topic(
-            project_id, lens, str(resolved.pk), window=window, limit=limit
-        )
+    in_topic = _in_topic(project_id, resolved, narrowing, window)
+    ids, truncated = _newest_ids(in_topic, limit)
     matched = in_topic.count()
     total_sorted = store.facts(project_id, unit=unit, window=window).count()
     config = store.config_for(project_id)
-    column = "session_id" if unit == SESSIONS else "trace_id"
-    entries = [
-        {
-            "column_id": column,
-            "filter_config": {
-                "filter_type": "text",
-                "filter_op": "in",
-                "filter_value": list(ids) or [NIL_ID],
-            },
-        }
-    ]
+    entries = [_ids_filter(unit, ids)]
     meta = {
         "topic_filter": {
             "topic_id": str(resolved.pk),

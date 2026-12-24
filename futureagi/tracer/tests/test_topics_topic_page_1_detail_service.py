@@ -1006,17 +1006,113 @@ def test_numbers_split_into_quartile_buckets(observe_project, config):
     assert buckets[-1]["cut"]["hi"] is None
     assert buckets[-1]["label"].startswith("≥ ")
     assert sum(b["all"] for b in buckets) == 100
+    # Whole seconds: each range starts after the one before it ends.
+    ends = [b["label"].split("–") for b in buckets[1:-1]]
+    assert all(int(b[0]) == int(a[1]) + 1 for a, b in zip(ends, ends[1:], strict=False))
+    assert buckets[-1]["label"] == f"≥ {int(ends[-1][1]) + 1}"
 
 
-def test_more_than_fifty_values_fold(observe_project, config):
+def test_many_values_draw_the_topics_own_top_ones(observe_project, config):
+    """A picked attribute with 60 values in the project and 12 in the topic:
+    the topic's own ten biggest are drawn, the rest are Other, and the note
+    says so. None of them is left as an empty card."""
     failed = make_topic(observe_project, "Said done but tool failed", lens="short")
-    add_facts(observe_project, failed, 1, attrs={"prompt_version": "x0"})
-    add_facts(observe_project, None, 60, attrs=lambda i: {"prompt_version": f"y{i}"})
+    for n in range(12):
+        attrs = {"country": f"c{n:02}"}
+        add_facts(observe_project, failed, 14 - n, attrs=attrs)
+    add_facts(observe_project, None, 60, attrs=lambda i: {"country": f"c{i:02}"})
 
-    card = incidence(observe_project, failed)
+    prop = {"key": "country", "type": "attribute", "value_type": "string"}
+    card = incidence(observe_project, failed, prop={**prop, "label": "Country"})
 
-    assert card["folded"] is True
+    assert card["folded"] is False
+    assert card["note"] == "Top 10 of 60 values · rest in Other"
+    named = [v for v in card["values"] if not v["is_other"]]
+    assert [v["label"] for v in named] == [f"c{n:02}" for n in range(10)]
+    assert [v["sessions"] for v in named] == [14 - n for n in range(10)]
+    other = card["values"][-1]
+    assert (other["label"], other["sessions"], other["all"]) == ("Other", 7, 57)
+
+
+@pytest.mark.parametrize("in_topic", [40, 8])
+def test_an_attribute_of_nearly_unique_values_draws_no_bars(
+    observe_project, config, in_topic
+):
+    """An order id has one session per value: each bar would read 100% of it,
+    whether the topic holds more of them than the card draws or fewer. Only
+    four of the 80 orders came back once more."""
+    failed = make_topic(observe_project, "Said done but tool failed", lens="short")
+    add_facts(
+        observe_project, failed, in_topic, attrs=lambda i: {"order_id": f"o{i:02}"}
+    )
+    add_facts(
+        observe_project,
+        None,
+        84 - in_topic,
+        attrs=lambda i: {"order_id": f"o{i + in_topic - 4:02}"},
+    )
+    prop = {"key": "order_id", "type": "attribute", "value_type": "string"}
+
+    card = incidence(observe_project, failed, prop={**prop, "label": "Order id"})
+
     assert card["values"] == []
+    few = "fewer than 3 sessions each, too few to compare"
+    assert card["note"] == f"This topic's top values have {few}"
+    # Once ten sessions more came back on one order, some do group: bars.
+    add_facts(observe_project, None, 10, attrs={"order_id": "o00"})
+    card = incidence(observe_project, failed, prop={**prop, "label": "Order id"})
+    assert card["values"][0]["label"] == "o00"
+    top = "Top 10 of 80 values · rest in Other"
+    assert card["note"] == (top if in_topic > 10 else None)
+
+
+def test_a_big_value_among_single_ones_is_drawn(observe_project, config):
+    """Of 331 customers in 364 sessions, one has 34, and 30 of those failed."""
+    failed = make_topic(observe_project, "Said done but tool failed", lens="short")
+    add_facts(observe_project, failed, 30, attrs={"customer": "acme"})
+    add_facts(observe_project, None, 4, attrs={"customer": "acme"})
+    add_facts(observe_project, failed, 12, attrs=lambda i: {"customer": f"c{i:03}"})
+    add_facts(observe_project, None, 318, attrs=lambda i: {"customer": f"c{i + 12:03}"})
+    prop = {"key": "customer", "type": "attribute", "value_type": "string"}
+
+    card = incidence(observe_project, failed, prop={**prop, "label": "Customer"})
+
+    acme = card["values"][0]
+    assert (acme["label"], acme["sessions"], acme["all"]) == ("acme", 30, 34)
+    assert acme["worse"] is True
+    assert card["note"] == "Top 10 of 331 values · rest in Other"
+
+
+def test_a_measure_card_draws_the_topics_own_top_values(
+    observe_project, config, monkeypatch
+):
+    """Country has 14 values in this topic and others elsewhere: the card
+    draws the ten this topic holds most, with their rates, and Other."""
+    monkeypatch.setattr(topic_detail, "_optional", REAL_OPTIONAL)
+    refunds = make_topic(observe_project, "Refund status")
+    billing = make_topic(observe_project, "Billing")
+    for n in range(14):
+        add_facts(observe_project, refunds, 20 - n, attrs={"country": f"r{n:02}"})
+        add_facts(observe_project, billing, 40, attrs={"country": f"b{n:02}"})
+
+    prop = {"key": "country", "type": "attribute", "value_type": "string"}
+    card = topic_detail.concentration_card(
+        observe_project,
+        refunds,
+        prop={**prop, "label": "Country"},
+        kind="measure",
+        window=window(),
+        measure_id="resolution_rate",
+        unit_ids=None,
+        filters=[],
+    )
+
+    assert card["folded"] is False
+    assert card["note"] == "Top 10 of 14 values · rest in Other"
+    named = [v for v in card["values"] if not v["is_other"]]
+    assert [v["label"] for v in named] == [f"r{n:02}" for n in range(10)]
+    assert all(v["value"] == 1.0 for v in named)
+    assert card["values"][-1]["label"] == "Other"
 
 
 # ─── Auto-picked cards ───────────────────────────────────────────────────────

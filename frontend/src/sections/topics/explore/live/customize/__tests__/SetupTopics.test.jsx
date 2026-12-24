@@ -412,7 +412,7 @@ describe("Setting Topics up", () => {
     };
     setup();
     expect(
-      await screen.findByText("No credits on this deployment"),
+      await screen.findByText("Not billed on this deployment"),
     ).toBeVisible();
     expect(screen.queryByText(/credits a week/)).toBeNull();
   });
@@ -421,7 +421,7 @@ describe("Setting Topics up", () => {
     h.preview = { data: { status: "failed" } };
     setup(true, { ...CONFIG, credits: { billed: false } });
     expect(
-      await screen.findByText("No credits on this deployment"),
+      await screen.findByText("Not billed on this deployment"),
     ).toBeVisible();
   });
 

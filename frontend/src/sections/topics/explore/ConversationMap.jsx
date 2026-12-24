@@ -1020,7 +1020,15 @@ export function MapView({
     if (!focusId) return all;
     const near = all.find((g) => g.topic.id === focusId)?.topic.neighbors;
     const keep = new Set([focusId, ...(near ?? []).slice(0, 3)]);
-    return all.filter((g) => keep.has(g.topic.id));
+    // A nearby topic is only there for where it sits: its failing part's red
+    // rings would read as this topic's failures.
+    return all
+      .filter((g) => keep.has(g.topic.id))
+      .map((g) =>
+        g.topic.id === focusId || !g.topic.lobes?.length
+          ? g
+          : { ...g, topic: { ...g.topic, lobes: [] } },
+      );
   }, [model.groups, shown, focusId, names]);
   const fields = useMemo(() => mapFields(sources), [sources]);
   const versions = useMemo(

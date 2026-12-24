@@ -601,6 +601,32 @@ describe("All projects", () => {
     });
   });
 
+  it("says a mover's change as its two rates read, and which topics it ranks", () => {
+    const [found] = DATA.movers;
+    // 69.4% to 72.6%, up 3.2: written "69% → 73%", so 4 pts.
+    const moved = { ...found, from: 0.694, to: 0.726, delta: 0.032 };
+    render(
+      <MemoryRouter>
+        <ThemeProvider theme={theme}>
+          <OrgOverview
+            data={{ ...DATA, movers: [{ ...moved, improved: true }] }}
+            range={RANGE}
+          />
+        </ThemeProvider>
+      </MemoryRouter>,
+    );
+    const mover = screen.getByRole("button", {
+      name: "Open “Refund status” in support-agent",
+    });
+    expect(mover).toHaveTextContent("69% → 73%");
+    expect(mover).toHaveTextContent("4 pts");
+    expect(
+      screen.getByText(
+        "Topics with 300 or more sessions, runs or calls this week",
+      ),
+    ).toBeVisible();
+  });
+
   it("gives a mover's name the line in a narrow list, its numbers under it", () => {
     setup();
     const mover = screen.getByRole("button", {

@@ -113,7 +113,7 @@ describe("New grouping", () => {
     h.pricing = { data: { billed: false } };
     setup();
     const create = screen.getByRole("button", { name: "Create grouping" });
-    expect(screen.getByText("No credits on this deployment")).toBeVisible();
+    expect(screen.getByText("Not billed on this deployment")).toBeVisible();
     expect(create).toBeDisabled();
     // Why it waits is a tooltip on the button's wrapper (a disabled button
     // gets no hover), not a bare title on the button.
@@ -158,7 +158,7 @@ describe("New grouping", () => {
     expect(await screen.findByText("Product area · 3 groups")).toBeVisible();
     expect(screen.getByText("500 sessions")).toBeVisible();
     expect(screen.getByText("~42 credits to start")).toBeVisible();
-    expect(screen.queryByText("No credits on this deployment")).toBeNull();
+    expect(screen.queryByText("Not billed on this deployment")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Create grouping" }));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(h.create).toHaveBeenCalledWith({
@@ -567,7 +567,7 @@ describe("lensModel", () => {
   it("says no credits are billed on a deployment that bills none", () => {
     h.pricing = { data: { billed: false } };
     setup();
-    expect(screen.getByText("No credits on this deployment")).toBeVisible();
+    expect(screen.getByText("Not billed on this deployment")).toBeVisible();
     expect(screen.queryByText(/credits to start/)).toBeNull();
   });
 

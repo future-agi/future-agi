@@ -69,6 +69,18 @@ describe("CompareGraphPair", () => {
     expect(screen.queryByTestId("filter-Session Metrics")).toBeNull();
   });
 
+  it("gives both graphs the topic the list is narrowed to", () => {
+    render(
+      <ThemeProvider theme={createTheme()}>
+        <CompareGraphPair {...baseProps} showCompare topic="want:t1" />
+      </ThemeProvider>,
+    );
+    expect(renderedGraphs.map((graph) => graph.topic)).toEqual([
+      "want:t1",
+      "want:t1",
+    ]);
+  });
+
   it("renders both primary and compare graphs with independent date/filter wiring when compare is on", () => {
     const onCompareFilterToggle = vi.fn();
     render(
