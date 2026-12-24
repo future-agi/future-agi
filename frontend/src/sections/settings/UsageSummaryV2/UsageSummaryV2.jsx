@@ -46,6 +46,7 @@ import { paths } from "src/routes/paths";
 import { runPolicyKey } from "src/api/simulate-environments/runPolicy";
 import PendingCancelNotice from "../BillingV2/PendingCancelNotice";
 import CreditBalance from "./CreditBalance";
+import KeptDataNotMeasured from "./KeptDataNotMeasured";
 import SimulationRunLimitCard from "./SimulationRunLimitCard";
 import UsageChart from "./UsageChart";
 import WorkspaceBreakdown from "./WorkspaceBreakdown";
@@ -1365,6 +1366,7 @@ export default function UsageSummaryV2({ credits = null }) {
   return (
     <Box>
       {notices}
+      <KeptDataNotMeasured months={overview.kept_data_not_measured} />
 
       {/* ── Hero Section ── */}
       <Stack
