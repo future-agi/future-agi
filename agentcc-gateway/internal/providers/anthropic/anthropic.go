@@ -34,6 +34,7 @@ type Provider struct {
 	httpClient  *http.Client
 	slots       *admission.Limiter
 	headers     map[string]string
+	minimax     bool
 }
 
 // New creates a new Anthropic provider.
@@ -71,6 +72,7 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 		},
 		slots:   admission.New(id, cfg.MaxConcurrent, cfg.QueueTimeout),
 		headers: cfg.Headers,
+		minimax: cfg.Type == "minimax",
 	}, nil
 }
 
@@ -116,7 +118,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 	defer p.releaseSemaphore()
 
-	ar, err := translateRequest(req)
+	ar, err := p.translateRequest(req)
 	if err != nil {
 		var apiErr *models.APIError
 		if errors.As(err, &apiErr) {
@@ -189,7 +191,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 		}
 		defer p.releaseSemaphore()
 
-		ar, err := translateRequest(req)
+		ar, err := p.translateRequest(req)
 		if err != nil {
 			var apiErr *models.APIError
 			if errors.As(err, &apiErr) {
@@ -267,6 +269,9 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			_ = currentEvent // Event type is also embedded in the JSON data.
 
 			chunk, done, err := state.parseSSELine(currentEvent, data)
+			if state.begun {
+				models.StreamStarted(ctx)
+			}
 			if err != nil {
 				var apiErr *models.APIError
 				if errors.As(err, &apiErr) {

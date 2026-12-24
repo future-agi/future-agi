@@ -24,6 +24,7 @@ export default function ExactChargeSummary({
   onAskAgain,
   onShowChanged,
   every,
+  nextOn = null,
 }) {
   const box = useRef(null);
   // The button that was pressed goes away: the focus stays in the window, on
@@ -76,13 +77,13 @@ export default function ExactChargeSummary({
             <span style={visuallyHidden}>Asking for the exact amount</span>
           </>
         )}
-        {charge && <Amount charge={charge} every={every} />}
+        {charge && <Amount charge={charge} every={every} nextOn={nextOn} />}
       </Box>
     </Stack>
   );
 }
 
-function Amount({ charge, every }) {
+function Amount({ charge, every, nextOn }) {
   const today = Number(charge.estimated_charge_today_usd);
   return (
     <Box
@@ -114,7 +115,9 @@ function Amount({ charge, every }) {
           mt={0.5}
         >
           <Typography variant="body2" color="text.secondary">
-            {`After that, every ${every} (list price, before discounts and tax)`}
+            {nextOn
+              ? `On ${nextOn}, then every ${every} (list price, before discounts, credit and tax)`
+              : `After that, every ${every} (list price, before discounts and tax)`}
           </Typography>
           <Typography
             variant="body2"
@@ -135,10 +138,13 @@ function Amount({ charge, every }) {
 }
 
 const everyPropType = PropTypes.oneOf(["month", "year"]).isRequired;
+/** The day of the next payment, when it is not one `every` from now. */
+const nextOnPropType = PropTypes.string;
 
 Amount.propTypes = {
   charge: PropTypes.object.isRequired,
   every: everyPropType,
+  nextOn: nextOnPropType,
 };
 ExactChargeSummary.propTypes = {
   id: PropTypes.string,
@@ -152,4 +158,5 @@ ExactChargeSummary.propTypes = {
   onAskAgain: PropTypes.func.isRequired,
   onShowChanged: PropTypes.func.isRequired,
   every: everyPropType,
+  nextOn: nextOnPropType,
 };

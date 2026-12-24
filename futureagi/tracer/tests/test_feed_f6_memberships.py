@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+from django.utils import timezone
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from tracer.models.trace_error_analysis import (
@@ -472,3 +473,176 @@ def test_protected_empty_f6_issue_remains_readable_with_zero_members(omega_issue
     assert feed._base_qs([project_id]).filter(pk=cluster.pk).exists()
     assert feed._cluster_qs_for_access(cluster.cluster_id, [project_id]).exists()
     assert feed._fetch_trace_rows(cluster.cluster_id, project_id, 10, 0) == ([], 0)
+
+
+def _members_without_ch(trace_ids, *_args, **_kwargs):
+    return {str(t): feed._CHTraceShim(str(t), None) for t in trace_ids}
+
+
+@pytest.fixture
+def eval_no_clickhouse():
+    with (
+        patch.object(feed, "_resolve_member_traces", side_effect=_members_without_ch),
+        patch.object(feed, "_get_root_spans_batch", return_value={}),
+        patch.object(feed, "_get_trace_totals_batch", return_value={}),
+        patch.object(feed, "_get_trace_scores_batch", return_value={}),
+        patch.object(feed, "_get_investigation_reports_batch", return_value={}),
+        patch.object(feed, "_trace_judges_batch", return_value={}),
+        patch.object(feed, "_session_judges_batch", return_value={}),
+    ):
+        yield
+
+
+def _create_eval_member(cluster, *, created_at, trace_id=None, trace_session_id=None):
+    row = ErrorClusterTraces.objects.create(
+        cluster=cluster,
+        trace_id=trace_id,
+        trace_session_id=trace_session_id,
+    )
+    ErrorClusterTraces.objects.filter(pk=row.pk).update(created_at=created_at)
+    return row
+
+
+def test_eval_traces_tab_pages_distinct_traces(observe_project, eval_no_clickhouse):
+    cluster = TraceErrorGroup.objects.create(
+        project=observe_project,
+        cluster_id="EVAL-PAGE-1",
+        error_type="eval",
+        issue_group="Eval failure",
+        source=ClusterSource.EVAL,
+    )
+    now = timezone.now()
+    trace_a = uuid.uuid4()
+    trace_b = uuid.uuid4()
+    for minutes in (1, 2, 3):
+        _create_eval_member(
+            cluster, trace_id=trace_a, created_at=now - timedelta(minutes=minutes)
+        )
+    _create_eval_member(
+        cluster, trace_id=trace_b, created_at=now - timedelta(minutes=10)
+    )
+
+    project_id = str(observe_project.id)
+    page0, total0 = feed._fetch_trace_rows(
+        cluster.cluster_id, project_id, limit=1, offset=0
+    )
+    page1, total1 = feed._fetch_trace_rows(
+        cluster.cluster_id, project_id, limit=1, offset=1
+    )
+    page2, total2 = feed._fetch_trace_rows(
+        cluster.cluster_id, project_id, limit=1, offset=2
+    )
+
+    assert total0 == total1 == total2 == 2
+    assert [row.id for row in page0] == [str(trace_a)]
+    assert [row.id for row in page1] == [str(trace_b)]
+    assert page2 == []
+
+
+def test_eval_traces_tab_fills_the_page_when_traces_repeat(
+    observe_project, eval_no_clickhouse
+):
+    cluster = TraceErrorGroup.objects.create(
+        project=observe_project,
+        cluster_id="EVAL-PAGE-FILL",
+        error_type="eval",
+        issue_group="Eval failure",
+        source=ClusterSource.EVAL,
+    )
+    now = timezone.now()
+    for i in range(3):
+        _create_eval_member(cluster, created_at=now - timedelta(seconds=i))
+
+    trace_ids = [uuid.uuid4() for _ in range(5)]
+    for idx, tid in enumerate(trace_ids):
+        for rep in range(4):
+            _create_eval_member(
+                cluster,
+                trace_id=tid,
+                created_at=now - timedelta(minutes=10 + idx * 5 + rep),
+            )
+
+    project_id = str(observe_project.id)
+    page, total = feed._fetch_trace_rows(
+        cluster.cluster_id, project_id, limit=5, offset=0
+    )
+    assert total == 5
+    assert [row.id for row in page] == [str(t) for t in trace_ids]
+
+
+def test_eval_representative_traces_fill_limit_when_traces_repeat(
+    observe_project, eval_no_clickhouse
+):
+    cluster = TraceErrorGroup.objects.create(
+        project=observe_project,
+        cluster_id="EVAL-REP-FILL",
+        error_type="eval",
+        issue_group="Eval failure",
+        source=ClusterSource.EVAL,
+    )
+    now = timezone.now()
+    for i in range(3):
+        _create_eval_member(cluster, created_at=now - timedelta(seconds=i))
+
+    trace_ids = [uuid.uuid4() for _ in range(5)]
+    for idx, tid in enumerate(trace_ids):
+        for rep in range(4):
+            _create_eval_member(
+                cluster,
+                trace_id=tid,
+                created_at=now - timedelta(minutes=10 + idx * 5 + rep),
+            )
+
+    project_id = str(observe_project.id)
+    cards = feed._fetch_representative_traces(
+        cluster.cluster_id,
+        project_id,
+        limit=5,
+        pass_reel=[],
+        highlight_terms=[],
+    )
+    assert [card.id for card in cards] == [str(t) for t in trace_ids]
+
+
+def test_eval_traces_tab_session_member_uses_its_latest_trace(
+    observe_project, eval_no_clickhouse
+):
+    cluster = TraceErrorGroup.objects.create(
+        project=observe_project,
+        cluster_id="EVAL-SESSION-PAGE",
+        error_type="eval",
+        issue_group="Eval failure",
+        source=ClusterSource.EVAL,
+    )
+    now = timezone.now()
+    session_id = uuid.uuid4()
+    rep_trace_id = uuid.uuid4()
+    older_trace_id = uuid.uuid4()
+    _create_eval_member(
+        cluster,
+        trace_session_id=session_id,
+        created_at=now - timedelta(minutes=1),
+    )
+    for minutes in (10, 11):
+        _create_eval_member(
+            cluster,
+            trace_id=older_trace_id,
+            created_at=now - timedelta(minutes=minutes),
+        )
+
+    project_id = str(observe_project.id)
+    with patch.object(
+        feed,
+        "_session_rep_trace_map",
+        return_value={str(session_id): str(rep_trace_id)},
+    ):
+        page0, total0 = feed._fetch_trace_rows(
+            cluster.cluster_id, project_id, limit=1, offset=0
+        )
+        page1, total1 = feed._fetch_trace_rows(
+            cluster.cluster_id, project_id, limit=1, offset=1
+        )
+
+    assert total0 == total1 == 2
+    assert [row.id for row in page0] == [str(rep_trace_id)]
+    assert [row.id for row in page1] == [str(older_trace_id)]

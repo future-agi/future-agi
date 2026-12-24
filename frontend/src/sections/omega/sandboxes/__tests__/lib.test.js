@@ -16,6 +16,7 @@ import {
   startExec,
 } from "../lib/execOutput";
 import {
+  formatBytes,
   formatDuration,
   formatExactTime,
   formatLimits,
@@ -236,7 +237,13 @@ describe("format and links (unit)", () => {
     expect(hibernatesIn("2026-10-13T12:28:00Z", now)).toBe("in 28 min");
     expect(hibernatesIn(undefined, now)).toBe("—");
     expect(verbLabel("sandbox.file.write")).toBe("Wrote a file");
-    expect(verbLabel("sandbox.future")).toBe("sandbox.future");
+    expect(verbLabel("sandbox.file.write", false)).toBe(
+      "Tried to write a file",
+    );
+    expect(verbLabel("sandbox.future")).toBe("Other activity");
+    expect(verbLabel("constructor")).toBe("Other activity");
+    expect(formatBytes(5 * 1024 ** 3)).toBe("5 GiB");
+    expect(formatBytes(1023 * 1024 ** 2)).toBe("1023 MiB");
   });
 
   it("gives the exact time with its time zone, for the hover on a relative time", () => {

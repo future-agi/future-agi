@@ -14,7 +14,6 @@ import { DeploymentEnvSecretsPane } from "../detail/DeploymentLiveWorkspace";
 import { SCALE_CONFLICT_COPY } from "../detail/actions/actionCopy";
 import { headerOf } from "../detail/actions/__tests__/actionFixtures";
 import { lowerMaximumQuestion } from "../lib/lowerMaximum";
-import { planMaxReplicasFor } from "../lib/scalingTracing";
 import {
   ID,
   detailView,
@@ -46,7 +45,7 @@ const refusal = (status, code, message, detail) => [
   status,
   { error: { code, message, ...(detail ? { detail } : {}) } },
 ];
-const HOLDS = { conversations: 28, runs: 22 };
+const HOLDS = { conversations: 28, runs: 22, calls: 0, highestMaximum: 3 };
 const held = (detail = HOLDS) =>
   refusal(
     409,
@@ -68,6 +67,7 @@ function open(
   answer,
   scale = { min: 0, max: 3, generation: 7 },
   plan = "team",
+  limits = undefined,
 ) {
   const sent = [];
   const { api } = realApi((route, init = {}) => {
@@ -78,16 +78,20 @@ function open(
     }
     return refusal(404, "not_found", "Not found");
   });
-  const deployment = detailView({ scale });
+  const deployment = detailView({ scale, ...(limits && { limits }) });
   // Reads the deployment again, as the page does every few seconds.
   let read;
+  let leave;
   function Page() {
     const [current, setCurrent] = useState(deployment);
+    const [isLeft, setIsLeft] = useState(false);
     read = setCurrent;
+    leave = () => setIsLeft(true);
+    if (isLeft) return "Another tab";
     return <DeploymentEnvSecretsPane deployment={current} plan={plan} />;
   }
   renderDeployments(<Page />, { api });
-  return { sent, deployment, read: (next) => read(next) };
+  return { sent, deployment, read: (next) => read(next), leave: () => leave() };
 }
 
 const typeMaximum = (value) =>
@@ -119,7 +123,7 @@ describe("a lower maximum number of replicas", () => {
       "Lower the maximum of greeter to 1 replica?",
     );
     expect(dialog).toHaveTextContent(
-      "At least 28 conversations and 22 runs were started on replicas that will be switched off, deleted ones included. What is stored there cannot be opened while the maximum is 1. Nothing is deleted: it can be opened again with a maximum of 3, as long as your plan and this server allow that many.",
+      "At least 28 conversations and 22 runs were started on replicas that will be switched off. What is stored there cannot be opened while the maximum is 1. Nothing is deleted: it can be opened again with a maximum of 3, as long as that many are allowed.",
     );
     expect(sent.map((s) => s.body)).toEqual([
       { min: 0, max: 1, expectedGeneration: 7, keepConversations: true },
@@ -141,7 +145,7 @@ describe("a lower maximum number of replicas", () => {
 
   it("changes nothing after Cancel, and asks the server again the next time", async () => {
     const { sent } = open((body, n) =>
-      n === 1 ? held() : held({ conversations: 0, runs: 1 }),
+      n === 1 ? held() : held({ ...HOLDS, conversations: 0, runs: 1 }),
     );
     await lower();
     const cancel = within(await question()).getByRole("button", {
@@ -155,7 +159,7 @@ describe("a lower maximum number of replicas", () => {
 
     await save();
     expect(await question()).toHaveTextContent(
-      "At least 1 run was started on replicas that will be switched off, deleted ones included. What is stored there cannot be opened while the maximum is 1. Nothing is deleted: it can be opened again with a maximum of 3, as long as your plan and this server allow that many.",
+      "At least 1 run was started on replicas that will be switched off. What is stored there cannot be opened while the maximum is 1. Nothing is deleted: it can be opened again with a maximum of 3, as long as that many are allowed.",
     );
     expect(sent[1].body.keepConversations).toBe(true);
     expect(sent[1].key).not.toBe(sent[0].key);
@@ -189,12 +193,18 @@ describe("a lower maximum number of replicas", () => {
     expect(screen.getByRole("dialog")).toBeInTheDocument();
   });
 
-  it("promises no way back to a maximum that the plan does not allow any more", async () => {
-    const cap = planMaxReplicasFor("team");
-    const kept = cap + 3;
-    open(() => held(), { min: 0, max: kept, generation: 7 });
+  it("promises no way back to a maximum that the server does not allow any more", async () => {
+    const cap = 2;
+    const kept = 5;
+    // The page may read another plan than the server counts with.
+    open(
+      () => held({ ...HOLDS, highestMaximum: cap }),
+      { min: 0, max: kept, generation: 7 },
+      "enterprise",
+      { maxReplicas: cap, limitedBy: "plan" },
+    );
     typeMaximum(1);
-    const closed = `Your plan allows at most ${cap} replicas now, so the maximum cannot be set back to ${kept} afterwards`;
+    const closed = `This deployment may have at most ${cap} replicas now, so the maximum cannot be set back to ${kept} afterwards`;
     expect(screen.getByTestId("scaling-lower-note")).toHaveTextContent(
       `Replicas above 1 will be switched off. Conversations and runs stored on them cannot be opened while they are off. ${closed}.`,
     );
@@ -206,9 +216,32 @@ describe("a lower maximum number of replicas", () => {
     expect(dialog).not.toHaveTextContent("can be opened again");
   });
 
-  it("promises no way back when it does not know what is allowed", async () => {
+  it("takes the server's word for the way back when it does not know the plan", async () => {
     // Self-hosted, or the plan could not be read.
-    open(() => held(), { min: 0, max: 3, generation: 7 }, null);
+    open(
+      (body) => held({ ...HOLDS, highestMaximum: body.max }),
+      { min: 0, max: 3, generation: 7 },
+      null,
+    );
+    typeMaximum(2);
+    expect(screen.getByTestId("scaling-lower-note").textContent).toBe(
+      "Replicas above 2 will be switched off. Conversations and runs stored on them cannot be opened while they are off.",
+    );
+    await save();
+    const dialog = await question();
+    expect(dialog).toHaveTextContent(
+      "What is stored there cannot be opened while the maximum is 2. Nothing is deleted. Now at most 2 replicas are allowed, so the maximum cannot be set back to 3 afterwards: what is stored on replicas above 2 cannot be opened again until that changes.",
+    );
+    expect(dialog).not.toHaveTextContent(/can be opened again|plan/);
+  });
+
+  it.each([
+    ["the plan could not be read", null],
+    ["only the page's own reading of the plan says so", "free"],
+  ])("promises no way back, and closes none, when %s", async (_, plan) => {
+    // A server that names neither a limit nor the highest maximum.
+    const { highestMaximum: _none, ...numbers } = HOLDS;
+    open(() => held(numbers), { min: 0, max: 5, generation: 7 }, plan);
     typeMaximum(1);
     expect(screen.getByTestId("scaling-lower-note").textContent).toBe(
       "Replicas above 1 will be switched off. Conversations and runs stored on them cannot be opened while they are off.",
@@ -302,6 +335,92 @@ describe("a lower maximum number of replicas", () => {
     );
   });
 
+  it("sends the same change again when its answer got lost after a yes", async () => {
+    let plain = 0;
+    const { sent } = open((body) => {
+      if (body.keepConversations) return held();
+      plain += 1;
+      if (plain === 1) throw new TypeError("Failed to fetch");
+      return saved(body);
+    });
+    await lower();
+    await userEvent.click(
+      within(await readQuestion()).getByRole("button", {
+        name: "Lower the maximum",
+      }),
+    );
+    await screen.findByTestId("scaling-save-error");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await save();
+    await screen.findByText("Scaling settings saved.");
+    expect(sent.map((s) => Boolean(s.body.keepConversations))).toEqual([
+      true,
+      false,
+      false,
+    ]);
+    expect(sent[2].key).toBe(sent[1].key);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it.each([
+    [
+      "was refused",
+      () => refusal(403, "forbidden", "Only an admin may do this."),
+      1,
+    ],
+    [
+      "was for another number",
+      () => refusal(502, "bad_gateway", "Bad gateway"),
+      2,
+    ],
+  ])("asks again when the change after a yes %s", async (_, fail, next) => {
+    const { sent } = open((body) => (body.keepConversations ? held() : fail()));
+    await lower();
+    await userEvent.click(
+      within(await readQuestion()).getByRole("button", {
+        name: "Lower the maximum",
+      }),
+    );
+    await screen.findByTestId("scaling-save-error");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await lower(next);
+    await question();
+    expect(sent.at(-1).body).toEqual({
+      min: 0,
+      max: next,
+      expectedGeneration: 7,
+      keepConversations: true,
+    });
+  });
+
+  it("asks over another section of the settings when the server took its time", async () => {
+    let answer;
+    open(() => new Promise((resolve) => (answer = () => resolve(held()))));
+    await lower();
+    await userEvent.click(screen.getByTestId("settings-subtab-domains"));
+    expect(screen.queryByTestId("scaling-max-replicas")).toBeNull();
+    await act(async () => answer());
+    expect(await question()).toHaveTextContent(
+      "Lower the maximum of greeter to 1 replica?",
+    );
+  });
+
+  it("says that nothing was lowered when the settings are closed by then", async () => {
+    let answer;
+    const { leave } = open(
+      () => new Promise((resolve) => (answer = () => resolve(held()))),
+    );
+    await lower();
+    act(leave);
+    await act(async () => answer());
+    expect(
+      await screen.findByText(
+        "The maximum of greeter is not lowered yet: there is a question to answer first. Save it again in the settings.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   it("keeps the typed number when the deployment is read again", async () => {
     const { deployment, read } = open((body) => saved(body));
     typeMaximum(2);
@@ -344,99 +463,132 @@ describe("the request", () => {
   });
 });
 
+/** The question's text for a maximum of 1 instead of 3. */
+const words = (detail, replicaCap) =>
+  lowerMaximumQuestion({ name: "greeter", from: 3, to: 1, detail, replicaCap })
+    .description;
+const AGAIN =
+  "What is stored there cannot be opened while the maximum is 1. Nothing is deleted: it can be opened again with a maximum of 3, as long as that many are allowed.";
+
 describe("the words of the question", () => {
-  const words = (detail, to = 1) =>
-    lowerMaximumQuestion({ name: "greeter", from: 3, to, detail });
+  it("leave out what is not there", () => {
+    expect(words({ ...HOLDS, conversations: 1, runs: 0 })).toBe(
+      `At least 1 conversation was started on replicas that will be switched off. ${AGAIN}`,
+    );
+    expect(words({ ...HOLDS, conversations: 1, runs: 1 })).toBe(
+      `At least 1 conversation and 1 run were started on replicas that will be switched off. ${AGAIN}`,
+    );
+  });
 
-  it("leaves out what is not there and never shows a number it did not get", () => {
-    expect(words({ conversations: 1, runs: 0 }).description).toMatch(
-      /^At least 1 conversation was started .* Nothing is deleted\.$/,
-    );
-    expect(words({ conversations: 1, runs: 1 }).description).toMatch(
-      /^At least 1 conversation and 1 run were started .* What is stored there cannot/,
-    );
+  it.each([
+    [
+      { conversations: 2, runs: null },
+      "At least 2 conversations were started on replicas that will be switched off, and there may be runs too.",
+    ],
+    [
+      { conversations: null, runs: 1 },
+      "At least 1 run was started on replicas that will be switched off, and there may be conversations too.",
+    ],
+    [
+      { conversations: 0, runs: null },
+      "Runs may be stored on replicas that will be switched off.",
+    ],
+    [
+      { conversations: null, runs: null },
+      "Conversations and runs may be stored on replicas that will be switched off.",
+    ],
+  ])("say what is not known, and what is: %o", (numbers, sentence) => {
+    expect(words({ ...HOLDS, ...numbers })).toBe(`${sentence} ${AGAIN}`);
+  });
+
+  it("show no number and promise nothing when the server gave none", () => {
     for (const detail of [undefined, null, {}, { conversations: "many" }])
-      expect(words(detail).description).toMatch(
-        /^Conversations and runs may be stored .* Nothing is deleted\.$/,
-      );
-    expect(words(HOLDS, 2).title).toBe(
-      "Lower the maximum of greeter to 2 replicas?",
-    );
-  });
-});
-
-describe("the way back", () => {
-  const words = (replicaCap, detail = HOLDS) =>
-    lowerMaximumQuestion({
-      name: "greeter",
-      from: 3,
-      to: 1,
-      detail,
-      replicaCap,
-    }).description;
-
-  it("is open while what is allowed is as high as before, or higher", () => {
-    for (const cap of [3, 10, "unlimited", Infinity])
-      expect(words({ cap, from: "plan" })).toMatch(
-        /it can be opened again with a maximum of 3, as long as your plan and this server allow that many\.$/,
-      );
-  });
-
-  it("is not promised without a known limit, or without the server's numbers", () => {
-    const open = { cap: 3, from: "server" };
-    expect(words(open)).toMatch(
-      /it can be opened again with a maximum of 3, as long as this server allows that many\.$/,
-    );
-    for (const nothingKnown of [undefined, null, { cap: null, from: null }])
-      expect(words(nothingKnown)).toMatch(
-        /cannot be opened while the maximum is 1\. Nothing is deleted\.$/,
-      );
-    for (const detail of [
-      undefined,
-      { conversations: null, runs: 22 },
-      { conversations: 28, runs: null },
-    ])
-      expect(words(open, detail ?? null)).toBe(
+      expect(words(detail, { cap: 10, from: "plan" })).toBe(
         "Conversations and runs may be stored on replicas that will be switched off. What is stored there cannot be opened while the maximum is 1. Nothing is deleted.",
       );
   });
 
-  it("is closed by the plan or by the server, also when nothing is stored", () => {
-    expect(words({ cap: 1, from: "server" })).toMatch(
-      /Nothing is deleted\. This server allows at most 1 replica now, so the maximum cannot be set back to 3 afterwards: what is stored on replicas above 1 cannot be opened again until that changes\.$/,
+  it("count the replicas in the title", () => {
+    const title = (to) =>
+      lowerMaximumQuestion({ name: "greeter", from: 3, to, detail: HOLDS })
+        .title;
+    expect(title(1)).toBe("Lower the maximum of greeter to 1 replica?");
+    expect(title(2)).toBe("Lower the maximum of greeter to 2 replicas?");
+  });
+});
+
+describe("the way back", () => {
+  const until = (above) =>
+    `so the maximum cannot be set back to 3 afterwards: what is stored on replicas above ${above} cannot be opened again until that changes.`;
+
+  it("is open when the server says so, whatever the page read about the plan before", () => {
+    for (const replicaCap of [
+      undefined,
+      { cap: null, from: null },
+      { cap: 2, from: "plan" },
+      { cap: 3, from: "plan" },
+      { cap: "unlimited", from: "plan" },
+    ])
+      expect(words(HOLDS, replicaCap)).toMatch(AGAIN);
+  });
+
+  it("is closed when the server says so, and names whose limit it is when that is known", () => {
+    const two = { ...HOLDS, highestMaximum: 2 };
+    expect(words(two, { cap: 2, from: "plan" })).toMatch(
+      `Nothing is deleted. Your plan allows at most 2 replicas now, ${until(2)}`,
     );
+    expect(words(two, { cap: 2, from: "server" })).toMatch(
+      `Nothing is deleted. This server allows at most 2 replicas now, ${until(2)}`,
+    );
+    expect(words(two, { cap: 2, from: "deployment" })).toMatch(
+      `Nothing is deleted. This deployment may have at most 2 replicas now, ${until(2)}`,
+    );
+    for (const other of [undefined, { cap: 10, from: "plan" }])
+      expect(words(two, other)).toMatch(
+        `Nothing is deleted. Now at most 2 replicas are allowed, ${until(2)}`,
+      );
+    expect(words({ ...HOLDS, highestMaximum: 1 })).toMatch(
+      `Nothing is deleted. Now at most 1 replica is allowed, ${until(1)}`,
+    );
+  });
+
+  it("is closed by the plan that the page knows when the server says nothing about it", () => {
+    const { highestMaximum: _, ...numbers } = HOLDS;
+    expect(words(numbers, { cap: 2, from: "plan" })).toMatch(
+      `Nothing is deleted. Your plan allows at most 2 replicas now, ${until(2)}`,
+    );
+    expect(words(numbers, { cap: 10, from: "plan" })).toMatch(
+      /cannot be opened while the maximum is 1\. Nothing is deleted\.$/,
+    );
+  });
+
+  it("is spoken of also when nothing is stored", () => {
     expect(
-      words({ cap: 2, from: "plan" }, { conversations: 0, runs: 0, calls: 1 }),
+      words(
+        { conversations: 0, runs: 0, calls: 1, highestMaximum: 2 },
+        { cap: 2, from: "plan" },
+      ),
     ).toBe(
-      "Replicas above 1 will be switched off. Your plan allows at most 2 replicas now, so the maximum cannot be set back to 3 afterwards. 1 call is being answered there now and can be cut off.",
+      "Replicas above 1 will be switched off. Your plan allows at most 2 replicas now, so the maximum cannot be set back to 3 afterwards. 1 call or run is in progress there now and can be cut off.",
     );
   });
 });
 
-describe("calls that are being answered on those replicas", () => {
-  const words = (detail) =>
-    lowerMaximumQuestion({ name: "greeter", from: 3, to: 1, detail })
-      .description;
-
-  it("says that they can be cut off, after what can be opened again", () => {
-    expect(words({ ...HOLDS, calls: 2 })).toMatch(
-      /^At least 28 conversations and 22 runs were started .* Nothing is deleted\. 2 calls are being answered there now and can be cut off\.$/,
+describe("what is in progress on those replicas", () => {
+  it("can be cut off, which comes after what can be opened again", () => {
+    expect(words({ ...HOLDS, calls: 2 })).toBe(
+      `At least 28 conversations and 22 runs were started on replicas that will be switched off. ${AGAIN} 2 calls or runs are in progress there now and can be cut off.`,
     );
-    expect(words({ ...HOLDS, calls: 0 })).not.toMatch(/call/);
+    expect(words(HOLDS)).not.toMatch(/in progress/);
   });
 
-  it("does not speak of conversations when only a call is there", () => {
-    expect(words({ conversations: 0, runs: 0, calls: 1 })).toBe(
-      "Replicas above 1 will be switched off. 1 call is being answered there now and can be cut off.",
+  it("is all there is to say when nothing is stored", () => {
+    const only = { conversations: 0, runs: 0, highestMaximum: 3 };
+    expect(words({ ...only, calls: 1 })).toBe(
+      "Replicas above 1 will be switched off. 1 call or run is in progress there now and can be cut off.",
     );
-  });
-
-  it("claims nothing the server does not know", () => {
-    expect(words({ conversations: 0, runs: 0, calls: null })).toBe(
-      "Replicas above 1 will be switched off. Calls that are being answered there now can be cut off.",
-    );
-    expect(words({ conversations: null, runs: null, calls: 0 })).toBe(
-      "Conversations and runs may be stored on replicas that will be switched off. What is stored there cannot be opened while the maximum is 1. Nothing is deleted.",
+    expect(words({ ...only, calls: null })).toBe(
+      "Replicas above 1 will be switched off. Calls and runs that are in progress there now can be cut off.",
     );
   });
 });
