@@ -372,13 +372,17 @@ state_dir:
 - Files may take half of `max_mb`, and one organization's files a quarter, 50,000 files at most. An upload past that answers `file_storage_full` (413 for the organization, 507 for the gateway or for a full disk) until files are deleted. **Files do not expire here**, as they do in Redis.
 - Responses may take a fifth, and one organization's responses a tenth. They expire 24 hours after they were made. A response that does not fit is kept in memory only, and the log says so.
 - Every limit counts the space on the disk: a file or a response takes at least 4 KB.
+- Two organizations whose files fill their shares leave no room for the files of a third. Raise `max_mb`, or delete files.
+- To update the gateway, stop the old one before the new one starts. A new one that runs without the folder does not try again: it uses the folder after its next restart.
+- A file that got damaged on the disk answers `file_damaged` (410) to a download, a response `response_damaged`. The log names its record. The next start of the gateway moves such records to `files/unreadable` or `responses/unreadable` and logs one line. From then on they answer 404 and take no part in the limits.
+- A damaged response is deleted 24 hours after it was written. A damaged file stays until its owner deletes it or, after the next start, until you delete it from `files/unreadable`.
 - A background response that its provider had not finished when the gateway stopped cannot be fetched afterwards. It can still be continued with `previous_response_id`.
 - One gateway uses a folder. A second one that names it waits up to 60 seconds for the first to stop, before it serves anybody, and then runs without the folder. The log says both. Several replicas need Redis.
 - With Redis the folder is not used, and nothing is copied from one to the other: after a move to Redis, the files and responses in the folder answer 404 until the gateway runs without Redis again. Download what you still need first.
 - Files and responses belong to the organization: every key of it can list, read and delete them, whatever its workspace.
-- `DELETE /-/orgs/{org_id}/stored-content` (the admin token) removes one organization's files and responses. It answers 200 with their numbers only when none is left; after another answer, call it again. For an hour the folder takes no new ones of that organization, or until `POST /-/orgs/{org_id}/stored-content/resume`. `damaged_left` counts the damaged records that do not say whose they are. With Redis it removes the files; the responses expire within 24 hours.
-- That route answers 503 when it cannot remove everything. `state_folder_not_in_use`: the gateway could not use its state folder when it started, or cannot read it. `state_folder_left_behind`: the gateway moved to Redis, and the old folder still holds records of the organization. For these two it removes nothing. `stored_content_left`: a part is removed, or nothing, and the message says why. It names a record that cannot be read, also when that may be another organization's.
-- The app's `hard_erase_organization` command calls that route last. When the gateway does not confirm, the organization stays, but the files and responses that the gateway had removed by then are gone. Run the command again to finish.
+- `DELETE /-/orgs/{org_id}/stored-content` (the admin token) removes one organization's files and responses. It answers 200 with their numbers only when none is left; after another answer, call it again. For an hour the gateway takes no new ones of that organization, or until `POST /-/orgs/{org_id}/stored-content/resume`. `damaged_left` counts the damaged records that do not say whose they are. With Redis it removes the files, and no replica takes new ones; the responses expire within 24 hours.
+- That route answers 503 when it cannot remove everything. `state_folder_not_in_use`: the gateway could not use its state folder when it started, or cannot read it. `state_folder_left_behind`: the gateway moved to Redis, and the old folder still holds records of the organization. For these two it removes nothing. `stored_content_left`: a part is removed, or nothing, and the message says why. It names a record that cannot be read, also when that may be another organization's: see to that file first.
+- The app's `hard_erase_organization` command calls that route last. When the gateway does not confirm, the command says why and the organization stays, but the files and responses that the gateway had removed by then are gone, and its people may have to sign in to the MCP server again. Run the command again to finish.
 - To remove one organization's files and responses from a folder that no gateway uses, run this in the folder (Standalone: `/data/gateway`) with the organization's id, and delete the two `unreadable` folders. When the gateway cannot use the folder at all, do this, erase with `--skip-gateway`, and restart the gateway:
 
   ```bash
@@ -386,7 +390,6 @@ state_dir:
     head -n 1 "$f" | grep -qF '"org_id":"ORGANIZATION_ID"' && rm "$f"
   done
   ```
-- A record that is damaged is never given out. The gateway moves it to `files/unreadable` or `responses/unreadable` at the next start and logs one line. Those take no part in the limits; delete them when you do not need them.
 - On Windows a state folder is not supported: the gateway says so and keeps this state in memory.
 - Only the gateway's user can read the folder. It holds uploads and answers as they are, so protect its backups.
 

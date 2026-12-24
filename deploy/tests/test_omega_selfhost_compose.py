@@ -1452,16 +1452,8 @@ class OmegaConsoleThroughUiNginxTests(unittest.TestCase):
                 files,
             )
 
-    def test_bin_install_with_omega_flag_wires_all_three_profiles(self) -> None:
-        install_script = (ROOT / "bin/install").read_text(encoding="utf-8")
-        self.assertIn("--with-omega)", install_script)
-        self.assertIn("deploy/docker-compose.omega.standalone.yml", install_script)
-        self.assertIn("deploy/docker-compose.omega.distributed.yml", install_script)
-        self.assertIn(
-            "for omega_profile in omega omega-console-bundle omega-ee; do",
-            install_script,
-        )
-        self.assertIn('new_omega_remote_setting="http://omega-ee:8787"', install_script)
+    # test_standalone_omega_install.py runs the option and reads what it writes.
+    def test_bin_install_documents_the_with_omega_flag(self) -> None:
         # Verify bin/install --help documents --with-omega and passes bash -n.
         syntax = subprocess.run(
             ["bash", "-n", str(ROOT / "bin/install")],
