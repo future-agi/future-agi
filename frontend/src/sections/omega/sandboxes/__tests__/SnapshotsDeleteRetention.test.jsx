@@ -354,6 +354,36 @@ describe("deleting snapshots", () => {
     expect(screen.queryByTestId("snapshot-delete-dialog")).toBeNull();
   });
 
+  it("doesn't call a snapshot deleted when neither the deletion nor the list was answered", async () => {
+    const lost = Object.assign(
+      new Error("Your browser couldn't reach Omega."),
+      {
+        state: "unavailable",
+      },
+    );
+    const { api, forget } = three();
+    await screen.findByTestId("snapshots-list");
+    api.deleteSnapshot.mockRejectedValueOnce(lost);
+    fireEvent.click(screen.getAllByTestId("snapshot-delete")[0]);
+    await screen.findByTestId("snapshot-delete-dialog");
+    api.snapshots.mockRejectedValueOnce(lost);
+    fireEvent.click(screen.getByTestId("snapshot-delete-confirm"));
+
+    expect(
+      await screen.findByTestId("snapshot-delete-error"),
+    ).toHaveTextContent(
+      "It is not known whether this snapshot was deleted. Your browser couldn't reach Omega.",
+    );
+    expect(screen.queryByText("Snapshot deleted.")).toBeNull();
+
+    // It was, as the next try finds out.
+    forget("snap-newest");
+    fireEvent.click(screen.getByTestId("snapshot-delete-confirm"));
+    expect(
+      await screen.findByText("1 snapshot was already gone."),
+    ).toBeInTheDocument();
+  });
+
   it("preserves the read-only guard for agent-run sandboxes without fetching or showing controls", () => {
     const snapshots = vi.fn().mockResolvedValue([]);
     renderSandboxes(
