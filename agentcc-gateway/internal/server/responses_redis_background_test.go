@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/redis/go-redis/v9"
+
 	"github.com/futureagi/agentcc-gateway/internal/batch/batchtest"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
@@ -24,6 +26,9 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/responses"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
+
+// finishedBackgroundAnswer is what a poll gives once the response has finished.
+const finishedBackgroundAnswer = `{"id":"resp_bg","object":"response","status":"completed","model":"gpt-4o","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"the answer"}]}]}`
 
 const backgroundOrgKey = "fixture-org-provider-key-0001"
 
@@ -36,6 +41,7 @@ type backgroundUpstream struct {
 	polls  []string // the credential of each poll
 	posts  int
 	onPoll func() // runs during each poll, when set
+	gone   bool   // the provider no longer has the background response
 }
 
 func newBackgroundUpstream(t *testing.T) *backgroundUpstream {
@@ -58,6 +64,11 @@ func newBackgroundUpstream(t *testing.T) *backgroundUpstream {
 		}
 		if r.Method == http.MethodGet {
 			u.polls = append(u.polls, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+			if u.gone {
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = io.WriteString(w, `{"error":{"message":"Response with id 'resp_bg' not found.","type":"invalid_request_error","param":"id","code":null}}`)
+				return
+			}
 			id, status = "resp_bg", u.status
 		} else {
 			u.posts++
@@ -95,6 +106,8 @@ type backgroundReplicas struct {
 	replica  func(upstreamURL string) *Server // another gateway on the same Redis
 	record   func(id string) map[string]string
 	put      func(id string, fields ...any) // a record as an earlier version writes it
+	redis    redis.UniversalClient
+	key      string // the record of alpha's background response
 }
 
 // newBackgroundReplicas runs two gateways on one Redis. The org alpha has its
@@ -107,6 +120,7 @@ func newBackgroundReplicas(t *testing.T) *backgroundReplicas {
 	}
 	client, prefix := batchtest.RedisNamespace(t, addr)
 	g := &backgroundReplicas{t: t, upstream: newBackgroundUpstream(t), keys: map[*Server]string{}}
+	g.redis, g.key = client.Redis(), prefix+"responses:v1:{alpha:resp_bg}:resp"
 	g.replica = func(upstreamURL string) *Server {
 		s, _ := newSharedStoreReplica(t, upstreamURL, client, prefix)
 		_, g.keys[s] = s.keyStore.Create("app", "owner", nil, nil, map[string]string{"org_id": "alpha"})

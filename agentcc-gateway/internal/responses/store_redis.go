@@ -20,7 +20,9 @@ const defaultRedisOpTimeout = 5 * time.Second
 // A record's fields are org_id, body, created_ns, expires_ns, binding (the
 // one-way fingerprint of the upstream and its credential), provider, and
 // pending ("1" while a background answer is not final). A record written before
-// the last three existed is read as finished and cannot be continued. A deleted
+// the last three existed is read as finished and cannot be continued. finished
+// is "1" on a pending record once a final answer that is too large to store was
+// read and passed the checks. A deleted
 // record keeps the field deleted, which blocks a late write. That mark, and a
 // record without a body (a stream that has not ended), have expires_ns 1:
 // gateways that predate them then answer a GET 404, not 200 with nothing.
@@ -74,12 +76,18 @@ if ttl > 0 then
 end
 return 1
 `)
-	// Writes only over the snapshot that was polled, and keeps its expiry.
+	// Writes only over the snapshot that was polled, and keeps its expiry. An
+	// empty body stands for one over the size limit: it changes nothing, but a
+	// final one marks the record finished. Returns 1 when this call set the mark.
 	respUpdateScript = redis.NewScript(`
 local current = redis.call('HMGET', KEYS[1], 'created_ns', 'body')
 if current[1] ~= ARGV[1] or current[2] ~= ARGV[2] then return 0 end
+if ARGV[3] == '' then
+  if ARGV[4] == '1' then return 0 end
+  return redis.call('HSETNX', KEYS[1], 'finished', '1')
+end
 redis.call('HSET', KEYS[1], 'body', ARGV[3], 'pending', ARGV[4])
-return 1
+return 0
 `)
 	respDeleteScript = redis.NewScript(`
 if redis.call('EXISTS', KEYS[1]) == 0 or redis.call('HEXISTS', KEYS[1], 'deleted') == 1 then return 0 end
@@ -144,22 +152,27 @@ func (b *redisBackend) put(rec *StoredResponse) (bool, error) {
 	return stored && err == nil, err
 }
 
-func (b *redisBackend) update(previous *StoredResponse, body []byte, pending bool) error {
+// update reports whether this call marked the record finished.
+func (b *redisBackend) update(previous *StoredResponse, body []byte, pending bool) (bool, error) {
 	if len(body) > b.payloadLimit() {
-		return ErrPayloadTooLarge
+		body = nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), defaultRedisOpTimeout)
 	defer cancel()
 
-	return b.do("update", func(rdb redis.UniversalClient) error {
-		return respUpdateScript.Run(ctx, rdb,
+	var first bool
+	err := b.do("update", func(rdb redis.UniversalClient) error {
+		n, err := respUpdateScript.Run(ctx, rdb,
 			[]string{b.respKey(previous.OrgID, previous.ID)},
 			strconv.FormatInt(previous.CreatedAt.UnixNano(), 10),
 			previous.Body,
 			body,
 			pendingField(pending),
-		).Err()
+		).Int64()
+		first = n == 1
+		return err
 	})
+	return first, err
 }
 
 // binding returns the continuation binding of a live record, or "".

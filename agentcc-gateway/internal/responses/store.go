@@ -241,13 +241,25 @@ func (s *Store) Update(previous *StoredResponse, body []byte, pending bool) *Sto
 	return r
 }
 
-// UpdateErr is Update, returning a *StoreError on backend failure.
+// UpdateErr is Update, returning a *StoreError on backend failure. Redis does
+// not take a body over its size limit: this caller gets it, and the record
+// stays pending, so that the next GET, on any replica, polls again.
 func (s *Store) UpdateErr(previous *StoredResponse, body []byte, pending bool) (*StoredResponse, error) {
 	if s.redis != nil {
-		if err := s.redis.update(previous, body, pending); err != nil {
+		first, err := s.redis.update(previous, body, pending)
+		if err != nil {
 			return nil, err
 		}
-		return s.GetErr(previous.ID, previous.OrgID)
+		current, err := s.GetErr(previous.ID, previous.OrgID)
+		if current == nil || len(body) <= s.redis.payloadLimit() {
+			return current, err
+		}
+		if first {
+			slog.Warn("a finished background response is too large to store: each GET asks the provider for it", "response_id", previous.ID, "bytes", len(body))
+		}
+		answer := *current
+		answer.Body = body
+		return &answer, nil
 	}
 	key := storeKey{orgID: previous.OrgID, id: previous.ID}
 	updated := s.update(key, previous, body, pending)

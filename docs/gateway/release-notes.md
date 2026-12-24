@@ -140,6 +140,7 @@ each batch that has to run.
     -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false \
     app python manage.py hard_erase_organization --organization-id ORGANIZATION_ID
   ```
+
 - A download is sent from the disk as it is read. Before, the gateway held the
   whole file in memory for it.
 - Expired responses are now removed from memory too. They were hidden, but
@@ -418,6 +419,9 @@ script must follow `next_before_version`, or leave `limit` out.
 - The provider is asked only with the provider settings that made the response.
   After a change of the key, the URL or the headers, a `GET` of an unfinished
   response answers 409 `response_provider_changed`.
+- A background answer over 4 MiB is not stored in Redis. Each `GET` asks the
+  provider for it and returns it whole, so it can be read only as long as the
+  provider keeps it. After that the `GET` returns the provider's own error.
 - Stored responses are kept in Redis only, not also in the memory of the
   gateway.
 - Responses stored before the update can still be read. An unfinished one stays
@@ -432,7 +436,8 @@ Proof: `TestBackgroundResponse_AnyReplicaReadsTheFinishedAnswer`,
 `TestBackgroundResponse_ChangedProviderIsNotPolled`,
 `TestBackgroundResponse_DeleteDuringAReadWins`,
 `TestStoredResponse_ContinuesOnAnyReplicaUntilDeleted`,
-`TestStoredResponse_FromAnEarlierVersion`.
+`TestStoredResponse_FromAnEarlierVersion`,
+`TestLargeBackgroundAnswer_IsReturnedWholeAndNotStored`.
 
 **Who notices:** installs with Redis that use background responses or
 `previous_response_id`. **What to do:** update when few background responses are
