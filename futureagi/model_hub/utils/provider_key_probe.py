@@ -19,14 +19,18 @@ from __future__ import annotations
 
 import os
 import threading
+import time
 from collections.abc import Callable
-from concurrent.futures import Future
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from http import HTTPStatus
 from typing import Any
 
 import requests
 import structlog
 from django.conf import settings
+
+from tfc.utils.ssrf_guard import run_before_deadline
 
 logger = structlog.get_logger(__name__)
 
@@ -137,6 +141,13 @@ def key_rejected_as_bad_request(response: Any) -> bool:
     return "api key not valid" in message or "api_key_invalid" in message
 
 
+_MAX_KEY_CHECKS = 8
+_KEY_CHECKS = ThreadPoolExecutor(
+    max_workers=_MAX_KEY_CHECKS, thread_name_prefix="provider-key-check"
+)
+_KEY_CHECK_SLOTS = threading.BoundedSemaphore(_MAX_KEY_CHECKS)
+
+
 def answer_within(
     seconds: float, get: Callable[..., requests.Response], url: str, **kwargs: Any
 ) -> requests.Response:
@@ -146,17 +157,14 @@ def answer_within(
     that drops the traffic to a host with four addresses would hold the caller
     for four times the limit. The call that got no answer ends by itself.
     """
-    answer: Future[requests.Response] = Future()
-
-    def ask() -> None:
-        try:
-            answer.set_result(get(url, **kwargs))
-        except Exception as exc:
-            answer.set_exception(exc)
-
-    threading.Thread(target=ask, name="provider-key-check", daemon=True).start()
     try:
-        return answer.result(timeout=seconds)
+        return run_before_deadline(
+            partial(get, url, **kwargs),
+            (),
+            time.monotonic() + seconds,
+            pool=_KEY_CHECKS,
+            slots=_KEY_CHECK_SLOTS,
+        )
     except TimeoutError:
         raise requests.exceptions.Timeout(
             f"no answer about the key within {seconds} seconds"
