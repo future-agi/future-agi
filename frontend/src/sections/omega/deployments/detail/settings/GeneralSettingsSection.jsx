@@ -19,6 +19,7 @@ import { deploymentsPath } from "../../lib/links";
 import {
   ConfirmDangerDialog,
   CopyableValue,
+  DangerButton,
   FeedbackBanners,
   MONO_FONT,
   RoleReadOnlyNotice,
@@ -27,6 +28,7 @@ import {
   isFeatureUnavailable,
   metadataVersionOf,
 } from "./SettingsPrimitives";
+import GithubPushNotice from "./GithubPushNotice";
 
 function MetadataCard({ deployment, canManage, onUpdated }) {
   const api = useDeploymentsApi();
@@ -659,19 +661,30 @@ function GithubAndPreviewsCard({ deployment, canManage, onUpdated }) {
                 >
                   Rotate webhook secret
                 </Button>
-                <Button
-                  size="small"
-                  variant="outlined"
-                  color="error"
+                <DangerButton
+                  title={`Disconnect ${source.repo || "this repository"}?`}
+                  description={
+                    // The server takes the previews down only for this kind.
+                    source.mode === "public-webhook"
+                      ? "A push no longer deploys, and the open previews are taken down. What runs now stays."
+                      : "A push no longer deploys. What runs now stays."
+                  }
                   disabled={!canManage || saving}
-                  onClick={handleDisconnect}
-                  data-testid="github-disconnect-btn"
+                  onConfirm={handleDisconnect}
+                  testId="github-disconnect-btn"
                 >
                   Disconnect
-                </Button>
+                </DangerButton>
               </>
             ) : null}
           </Box>
+          <GithubPushNotice
+            deployment={deployment}
+            source={source}
+            canManage={canManage}
+            onSource={setSource}
+            onLive={onUpdated}
+          />
           {webhookSecret ? (
             <CopyableValue
               label="Webhook secret (shown once)"

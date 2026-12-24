@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strconv"
 	"strings"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
+	"github.com/futureagi/agentcc-gateway/internal/statedir"
 )
 
 const (
@@ -35,6 +37,7 @@ const (
 //	usage:{org:<id>}:sizes     hash    file ID -> bytes
 //	usage:{org:<id>}:expiries  zset    file IDs scored by expiry (Unix ms)
 //	usage:{org:<id>}:total     string  bytes of the files still counted
+//	usage:{org:<id>}:refused   string  there while the store takes no file of it
 type redisBackend struct {
 	client *redisstate.Client
 	prefix string
@@ -116,6 +119,22 @@ func (b *redisBackend) pruneExpired(ctx context.Context, nowMs int64) {
 func (b *redisBackend) usageKeys(orgID string) []string {
 	tag := b.prefix + "usage:{org:" + orgID + "}:"
 	return []string{tag + "sizes", tag + "expiries", tag + "total"}
+}
+
+func (b *redisBackend) refusedKey(orgID string) string {
+	return b.prefix + "usage:{org:" + orgID + "}:refused"
+}
+
+// refuse is Store.RefuseOrg.
+func (b *redisBackend) refuse(orgID string, refuse bool) error {
+	ctx, cancel := context.WithTimeout(context.Background(), defaultRedisOpTimeout)
+	defer cancel()
+	return b.do("refuse", func(rdb redis.UniversalClient) error {
+		if refuse {
+			return rdb.Set(ctx, b.refusedKey(orgID), 1, statedir.RefuseFor).Err()
+		}
+		return rdb.Del(ctx, b.refusedKey(orgID)).Err()
+	})
 }
 
 func (b *redisBackend) do(op string, fn func(rdb redis.UniversalClient) error) error {
@@ -300,6 +319,19 @@ func (b *redisBackend) upload(f *StoredFile, maxOrgBytes int64) error {
 	}); err != nil {
 		// Best-effort rollback so an unindexed file is not left orphaned.
 		b.rollback(f, maxOrgBytes > 0)
+		return err
+	}
+	// Now the file is listed: a removal that began earlier may have missed it,
+	// and one that begins later finds it.
+	var refused int64
+	if err := b.do("upload_refused", func(rdb redis.UniversalClient) (err error) {
+		refused, err = rdb.Exists(ctx, b.refusedKey(f.OrgID)).Result()
+		return err
+	}); err != nil || refused > 0 {
+		b.rollback(f, maxOrgBytes > 0)
+		if err == nil {
+			err = fmt.Errorf("file store upload: %w", statedir.ErrOwnerRemoved)
+		}
 		return err
 	}
 	b.pruneExpired(ctx, nowMs)
