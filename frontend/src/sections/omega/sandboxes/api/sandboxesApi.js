@@ -62,6 +62,8 @@ export const sandboxRoutes = {
   lifecycle: (id, verb) => `${ROOT}/${segment(id)}/${verb}`,
   exec: (id) => `${ROOT}/${segment(id)}/exec`,
   code: (id) => `${ROOT}/${segment(id)}/code`,
+  codeRestart: (id) =>
+    `${ROOT}/${segment(id)}/code/contexts/default/restart`,
   cancel: (id, execId) =>
     `${ROOT}/${segment(id)}/exec/${segment(execId)}/cancel`,
   files: (id) => `${ROOT}/${segment(id)}/files`,
@@ -978,8 +980,9 @@ function attachAuthProxyMeta(body) {
      * Run Python code in the sandbox code interpreter (`POST /workspace/sandboxes/:id/code`).
      * EE streams Server-Sent Events (`started`, `stdout`, `stderr`, `result`, `error`, `end`)
      * on success and returns a JSON refusal before opening the stream when unavailable.
+     * `onEvent(name, payload)` hears each event as it comes; the answer holds them all.
      */
-    runCode: (id, input, { signal } = {}) =>
+    runCode: (id, input, { signal, onEvent } = {}) =>
       new Promise((resolve, reject) => {
         let stdout = "";
         let stderr = "";
@@ -1000,6 +1003,7 @@ function attachAuthProxyMeta(body) {
                 : event?.data && typeof event.data === "object"
                   ? event.data
                   : {};
+            onEvent?.(event?.event, payload);
             if (event?.event === "started") {
               startedInfo = payload;
             } else if (event?.event === "stdout") {
@@ -1075,6 +1079,8 @@ function attachAuthProxyMeta(body) {
           })
           .catch(reject);
       }),
+    /** Stop the sandbox's kept Python and start it anew: its variables are cleared. */
+    restartCode: (id) => post(sandboxRoutes.codeRestart(id), {}),
     networkPolicy: (id, { signal } = {}) =>
       omegaJson(sandboxRoutes.networkPolicy(id), signal ? { signal } : {}).then(
         (b) => b.policy,

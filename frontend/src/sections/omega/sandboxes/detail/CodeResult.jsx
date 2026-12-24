@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
@@ -7,11 +7,34 @@ import Typography from "@mui/material/Typography";
 import SandboxIcon from "../components/SandboxIcon";
 import { CODE_FONT } from "../lib/codeCells";
 
-/** Printed text of a cell. Wide lines scroll, so columns stay in line. */
-export function CodeText({ children, testId, color = "text.primary", sx }) {
+const END_PX = 24;
+
+/**
+ * Printed text of a cell. Wide lines scroll, so columns stay in line. With
+ * `follow` the newest line stays in sight, unless somebody has scrolled up.
+ */
+export function CodeText({
+  children,
+  testId,
+  color = "text.primary",
+  follow = false,
+  sx,
+}) {
+  const box = useRef(null);
+  const atEnd = useRef(true);
+  useLayoutEffect(() => {
+    if (follow && atEnd.current)
+      box.current.scrollTop = box.current.scrollHeight;
+  }, [follow, children]);
   return (
     <Box
       component="pre"
+      ref={box}
+      onScroll={({
+        currentTarget: { scrollHeight, scrollTop, clientHeight },
+      }) => {
+        atEnd.current = scrollHeight - scrollTop - clientHeight < END_PX;
+      }}
       data-testid={testId}
       sx={{
         ...CODE_FONT,
@@ -32,6 +55,7 @@ CodeText.propTypes = {
   children: PropTypes.node,
   testId: PropTypes.string,
   color: PropTypes.string,
+  follow: PropTypes.bool,
   sx: PropTypes.object,
 };
 

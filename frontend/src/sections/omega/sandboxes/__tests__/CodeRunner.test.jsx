@@ -1,0 +1,584 @@
+import React from "react";
+import PropTypes from "prop-types";
+import {
+  act,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+
+import CodeInterpreterPanel from "../detail/CodeInterpreterPanel";
+import RunTab from "../detail/RunTab";
+import { CAPS, fakeApi, renderSandboxes, sandboxView } from "./helpers";
+
+const refusal = (code, message, detail, status = 409) =>
+  Object.assign(new Error(message), {
+    state: "refused",
+    status,
+    code,
+    detail,
+  });
+
+/** The page follows a moment after each step, as it does in the browser. */
+const step = (run) =>
+  act(async () => {
+    run();
+    await new Promise((resolve) => {
+      setTimeout(resolve, 10);
+    });
+  });
+
+/**
+ * A sandbox whose Python runs until the test says how each cell goes on. Like
+ * the real call, it tells each step at once and answers with all of them.
+ */
+function python(overrides = {}) {
+  const cells = [];
+  const runCode = vi.fn(
+    (_id, input, { signal, onEvent } = {}) =>
+      new Promise((resolve, reject) => {
+        const answer = {
+          stdout: "",
+          stderr: "",
+          results: [],
+          exitCode: 0,
+          durationMs: 20,
+          executionCount: null,
+        };
+        const tell = (name, payload) => {
+          if (name === "stdout") answer.stdout += payload.data;
+          if (name === "result") answer.results.push(payload);
+          if (name === "error") answer.error = payload;
+          onEvent?.(name, payload);
+        };
+        signal?.addEventListener("abort", () =>
+          resolve({ incomplete: true, exitCode: null }),
+        );
+        cells.push({
+          input,
+          start: (extra = {}) =>
+            step(() =>
+              tell("started", { execId: `exec_${cells.length}`, ...extra }),
+            ),
+          print: (data) => step(() => tell("stdout", { data })),
+          say: (name, payload) => step(() => tell(name, payload)),
+          end: (extra = {}) => step(() => resolve({ ...answer, ...extra })),
+          refuse: (error) => step(() => reject(error)),
+        });
+      }),
+  );
+  const exec = vi.fn((_id, _input, { onEvent }) => {
+    onEvent({ event: "stdout", json: { data: "from a new process\n" } });
+    onEvent({ event: "exit", json: { exitCode: 0, durationMs: 5 } });
+    return { done: Promise.resolve({ ok: true, ended: true }) };
+  });
+  const api = {
+    runCode,
+    exec,
+    cancelExec: vi.fn(async () => ({ cancelled: true })),
+    restartCode: vi.fn(async () => ({})),
+    resume: vi.fn(async () => ({})),
+    ...overrides,
+  };
+  return { api, cells, last: () => cells[cells.length - 1] };
+}
+
+const sandbox = sandboxView();
+
+function Tabs({ state = "active" }) {
+  const [tab, setTab] = React.useState("run");
+  return (
+    <>
+      <button type="button" onClick={() => setTab("files")}>
+        Files
+      </button>
+      <button type="button" onClick={() => setTab("run")}>
+        Run
+      </button>
+      {tab === "run" && (
+        <CodeInterpreterPanel sandbox={{ ...sandbox, state }} caps={CAPS} />
+      )}
+    </>
+  );
+}
+
+Tabs.propTypes = { state: PropTypes.string };
+
+const show = (api, props) => renderSandboxes(<Tabs {...props} />, { api });
+const runCell = async (code) => {
+  fireEvent.change(screen.getByLabelText("Code interpreter cell"), {
+    target: { value: code },
+  });
+  await step(() => fireEvent.click(screen.getByTestId("code-interpreter-run")));
+};
+const status = () => screen.getAllByTestId("code-cell-status")[0];
+
+it("runs what stands in the field, also when the page's memory was emptied", async () => {
+  const { api } = python({
+    runCode: vi.fn(async () => {
+      throw refusal("conflict", "Python is busy.", {
+        reason: "code_context_busy",
+      });
+    }),
+  });
+  const { queryClient } = show(api);
+  fireEvent.change(screen.getByLabelText("Code interpreter cell"), {
+    target: { value: "print('mine')" },
+  });
+  queryClient.clear();
+  await step(() => fireEvent.click(screen.getByTestId("code-interpreter-run")));
+  expect(api.runCode.mock.calls[0][1].code).toBe("print('mine')");
+  queryClient.clear();
+  await step(() =>
+    fireEvent.click(screen.getByTestId("code-interpreter-again")),
+  );
+  expect(api.runCode.mock.calls[1][1].code).toBe("print('mine')");
+});
+
+it("runs it in the language that is shown", async () => {
+  const { api } = python();
+  const { queryClient } = show(api);
+  fireEvent.mouseDown(screen.getByLabelText("Runtime"));
+  fireEvent.click(await screen.findByRole("option", { name: "Bash" }));
+  fireEvent.change(screen.getByLabelText("Code interpreter cell"), {
+    target: { value: "ls" },
+  });
+  queryClient.clear();
+  await step(() => fireEvent.click(screen.getByTestId("code-interpreter-run")));
+  expect(api.exec.mock.calls[0][1].command).toContain("ls");
+  expect(api.runCode).not.toHaveBeenCalled();
+});
+
+it("keeps the newest cells open and the earlier ones behind a button", async () => {
+  const { api, last } = python();
+  show(api);
+  for (const n of [1, 2, 3, 4, 5]) {
+    await runCell(`print(${n})`);
+    await last().start();
+    await last().end();
+  }
+  const cells = () => screen.getAllByTestId("code-interpreter-cell");
+  expect(cells()).toHaveLength(3);
+  expect(cells()[0]).toHaveTextContent("print(5)");
+  fireEvent.click(screen.getByRole("button", { name: "Show 2 earlier cells" }));
+  expect(cells()).toHaveLength(5);
+  expect(cells()[4]).toHaveTextContent("print(1)");
+  fireEvent.click(screen.getByRole("button", { name: "Hide earlier cells" }));
+  expect(cells()).toHaveLength(3);
+});
+
+it("leads from the cells to the terminal below them", async () => {
+  const { api, last } = python();
+  renderSandboxes(
+    <RunTab sandbox={sandboxView({ template: "python-data" })} />,
+    { api: fakeApi(api) },
+  );
+  const link = () =>
+    screen.queryByRole("button", { name: "Go to browser terminal" });
+  expect(link()).toBeNull();
+  await runCell("print(1)");
+  await last().start();
+  fireEvent.click(link());
+  expect(screen.getByTestId("interactive-terminal")).toHaveFocus();
+});
+
+it("keeps the cells of each person apart", async () => {
+  const signIn = (person) => sessionStorage.setItem("currentUserId", person);
+  const open = (tab) =>
+    fireEvent.click(screen.getByRole("button", { name: tab }));
+  signIn("ana");
+  const { api, last } = python();
+  show(api);
+  await runCell("print(1)");
+  await last().start();
+  open("Files");
+  signIn("ben");
+  open("Run");
+  expect(screen.getByLabelText("Code interpreter cell")).not.toHaveValue(
+    "print(1)",
+  );
+  expect(screen.queryByTestId("code-interpreter-cell")).toBeNull();
+  // What still arrives goes to the person who started it.
+  await last().print("1\n");
+  await last().end();
+  expect(screen.queryByTestId("code-interpreter-cell")).toBeNull();
+  open("Files");
+  signIn("ana");
+  open("Run");
+  expect(screen.getByTestId("code-interpreter-cell")).toHaveTextContent(
+    "exit 0",
+  );
+  sessionStorage.removeItem("currentUserId");
+});
+
+describe("a running cell", () => {
+  it("shows a result as it comes, and says so when there is nothing to see", async () => {
+    const { api, last } = python();
+    show(api);
+    await runCell("frame");
+    await last().start();
+    await last().say("result", {
+      text: "day",
+      html: "<table><tr><th>day</th></tr><tr><td>Mon</td></tr></table>",
+    });
+    expect(screen.getByTestId("code-cell-table")).toHaveTextContent("Mon");
+    await last().end();
+    await runCell("widget");
+    await last().start();
+    await last().say("result", { isMainResult: true });
+    await last().end();
+    expect(status()).toHaveTextContent("exit 0");
+    expect(screen.getByText("(no output)")).toBeInTheDocument();
+  });
+
+  it("shows output as it comes, its time limit, and can be stopped", async () => {
+    const { api, last } = python();
+    show(api);
+    fireEvent.mouseDown(screen.getByLabelText("Stop after"));
+    fireEvent.click(await screen.findByRole("option", { name: "5 min" }));
+    await runCell("train()");
+    expect(last().input).toEqual({
+      language: "python",
+      code: "train()",
+      timeoutSeconds: 300,
+    });
+    await last().start();
+    await last().print("epoch 1\n");
+    await last().print("epoch 2\n");
+    expect(screen.getByTestId("code-cell-stdout").textContent).toBe(
+      "epoch 1\nepoch 2\n",
+    );
+    expect(screen.getByTestId("code-interpreter-cell")).toHaveTextContent(
+      "of 5 min",
+    );
+    expect(screen.getByTestId("code-interpreter-run")).toBeDisabled();
+    screen.getByTestId("code-cell-stop").focus();
+    await step(() => fireEvent.click(screen.getByTestId("code-cell-stop")));
+    expect(api.cancelExec).toHaveBeenCalledWith(sandbox.id, "exec_1");
+    expect(screen.getByTestId("code-cell-stop")).toBeDisabled();
+    await last().say("error", {
+      name: "KeyboardInterrupt",
+      value: "",
+      traceback: ["KeyboardInterrupt: long traceback"],
+    });
+    expect(screen.queryByText(/long traceback/)).toBeNull();
+    await last().end({ exitCode: null, cancelled: true, executionCount: 1 });
+    expect(status()).toHaveTextContent("stopped");
+    expect(
+      screen.getByText("Variables set before that are kept."),
+    ).toBeVisible();
+    expect(screen.getByTestId("code-interpreter-run")).toBeEnabled();
+    expect(screen.getByLabelText("Code interpreter cell")).toHaveFocus();
+  });
+
+  it("is stopped as soon as the sandbox has named it, and called stopped only then", async () => {
+    const { api, last } = python();
+    show(api);
+    await runCell("order()");
+    await step(() => fireEvent.click(screen.getByTestId("code-cell-stop")));
+    expect(screen.getByTestId("code-cell-stop")).toHaveTextContent("Stopping…");
+    expect(status()).toHaveTextContent("Starting…");
+    expect(api.cancelExec).not.toHaveBeenCalled();
+    await last().start();
+    expect(api.cancelExec.mock.calls).toEqual([[sandbox.id, "exec_1"]]);
+    expect(status()).toHaveTextContent("Running…");
+    await last().end({ exitCode: null, cancelled: true, executionCount: 3 });
+    expect(status()).toHaveTextContent("stopped");
+    expect(screen.getByText("You stopped this cell.")).toBeVisible();
+  });
+
+  it("doesn't call a cell stopped when nobody knows that it has ended", async () => {
+    const { api, last } = python();
+    show(api);
+    await runCell("stubborn()");
+    await last().start();
+    await step(() => fireEvent.click(screen.getByTestId("code-cell-stop")));
+    await last().end({ exitCode: null, cancelled: true });
+    expect(status()).toHaveTextContent("may still run");
+    expect(screen.getByText(/did not confirm that the code/)).toBeVisible();
+    expect(screen.queryByText(/that are kept/)).toBeNull();
+  });
+
+  it("stops waiting for a sandbox that never answers, and says what that means", async () => {
+    const { api } = python();
+    show(api);
+    await runCell("x = 1");
+    const later = vi.spyOn(globalThis, "setTimeout");
+    fireEvent.click(screen.getByTestId("code-cell-stop"));
+    const [giveUp] = later.mock.calls.find(([, ms]) => ms === 30_000);
+    later.mockRestore();
+    await step(giveUp);
+    await waitFor(() => expect(status()).toHaveTextContent("no exit status"));
+    expect(screen.getByText(/The code may still run/)).toBeVisible();
+  });
+
+  it("says who stopped it when the sandbox went to sleep under it", async () => {
+    const { api, last } = python();
+    show(api);
+    await runCell("train()");
+    await last().start();
+    await last().end({ exitCode: null, cancelled: true, executionCount: 1 });
+    expect(status()).toHaveTextContent("stopped");
+    expect(screen.getByText(/or its sandbox went to sleep/)).toBeVisible();
+    expect(screen.queryByText("You stopped this cell.")).toBeNull();
+    expect(screen.queryByText(/that are kept/)).toBeNull();
+  });
+
+  it("says before the start how long it may take, and afterwards that it took too long", async () => {
+    const { api, last } = python();
+    show(api);
+    expect(screen.getByLabelText("Stop after")).toHaveTextContent("1 min");
+    await runCell("train()");
+    expect(last().input.timeoutSeconds).toBe(60);
+    await last().start();
+    await last().end({ exitCode: null, timedOut: true });
+    expect(status()).toHaveTextContent("timed out");
+    expect(screen.getAllByTestId("code-cell-note")[0]).toHaveTextContent(
+      /Stopped after 1 min\..*pick another time under "Stop after"/,
+    );
+  });
+
+  it("keeps the newest line in sight, unless somebody scrolled up", async () => {
+    const { api, last } = python();
+    show(api);
+    await runCell("train()");
+    await last().start();
+    await last().print("epoch 1\n");
+    const box = screen.getByTestId("code-cell-stdout");
+    Object.defineProperty(box, "scrollHeight", { value: 900 });
+    Object.defineProperty(box, "clientHeight", { value: 420 });
+    await last().print("epoch 2\n");
+    await waitFor(() => expect(box.scrollTop).toBe(900));
+    box.scrollTop = 100;
+    fireEvent.scroll(box);
+    await last().print("epoch 3\n");
+    expect(box.scrollTop).toBe(100);
+  });
+
+  it("goes on while another tab is open, and nothing is lost", async () => {
+    const { api, last } = python();
+    show(api);
+    await runCell("train()");
+    await last().start();
+    await last().print("epoch 1\n");
+    fireEvent.click(screen.getByRole("button", { name: "Files" }));
+    expect(screen.queryByTestId("code-interpreter-cell")).toBeNull();
+    await last().print("epoch 2\n");
+    fireEvent.click(screen.getByRole("button", { name: "Run" }));
+    expect(screen.getByTestId("code-cell-stdout").textContent).toBe(
+      "epoch 1\nepoch 2\n",
+    );
+    expect(screen.getByLabelText("Code interpreter cell")).toHaveValue(
+      "train()",
+    );
+    expect(screen.getByTestId("code-cell-stop")).toBeEnabled();
+    await last().end();
+    expect(status()).toHaveTextContent("exit 0");
+  });
+});
+
+describe("variables between cells", () => {
+  it("runs nothing elsewhere when Python is busy, and offers the ways on", async () => {
+    const { api, last } = python();
+    show(api);
+    await runCell("print(total + 1)");
+    await last().refuse(
+      refusal("conflict", "Code context default is still running code.", {
+        reason: "code_context_busy",
+      }),
+    );
+    expect(screen.getByTestId("code-interpreter-error")).toHaveTextContent(
+      /still running another cell/,
+    );
+    expect(api.exec).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("code-interpreter-cell")).toBeNull();
+    expect(screen.getByLabelText("Code interpreter cell")).toHaveValue(
+      "print(total + 1)",
+    );
+    fireEvent.click(screen.getByTestId("code-interpreter-restart-busy"));
+    fireEvent.click(
+      within(await screen.findByRole("dialog")).getByRole("button", {
+        name: "Restart Python",
+      }),
+    );
+    expect(
+      await screen.findByTestId("code-interpreter-restarted"),
+    ).toHaveTextContent("Its variables are cleared");
+    expect(api.restartCode).toHaveBeenCalledWith(sandbox.id);
+    await runCell("total = 41");
+    await last().start();
+    await last().end({ executionCount: 1 });
+    expect(status()).toHaveTextContent("exit 0");
+  });
+
+  it("offers to restart Python when it did not start", async () => {
+    const { api, last } = python();
+    show(api);
+    await runCell("x = 1");
+    await last().refuse(
+      refusal(
+        "provider_failed",
+        "Restart the context and try again.",
+        { reason: "kernel_failed" },
+        502,
+      ),
+    );
+    expect(screen.getByTestId("code-interpreter-error")).toHaveTextContent(
+      /Python did not start in this sandbox/,
+    );
+    expect(screen.queryByText(/context/)).toBeNull();
+    expect(
+      screen.getByTestId("code-interpreter-restart-busy"),
+    ).toHaveTextContent("Restart Python");
+  });
+
+  it("doesn't offer to try again when the person may not run code here", async () => {
+    const { api, last } = python();
+    show(api);
+    await runCell("x = 1");
+    await last().refuse(
+      refusal("forbidden", "Only its creator can run code in it.", {}, 403),
+    );
+    expect(screen.getByTestId("code-interpreter-error")).toHaveTextContent(
+      "Only its creator can run code in it.",
+    );
+    expect(screen.queryByTestId("code-interpreter-again")).toBeNull();
+  });
+
+  it("asks before it wakes a sandbox that went to sleep", async () => {
+    const { api, last } = python();
+    show(api);
+    await runCell("print(total)");
+    await last().refuse(
+      refusal("conflict", "Sandbox is hibernated; ...", {
+        state: "hibernated",
+      }),
+    );
+    expect(screen.getByTestId("code-interpreter-error")).toHaveTextContent(
+      /hibernated, so the cell was not run/,
+    );
+    expect(api.exec).not.toHaveBeenCalled();
+    expect(api.resume).not.toHaveBeenCalled();
+    await step(() =>
+      fireEvent.click(screen.getByTestId("code-interpreter-again")),
+    );
+    expect(api.resume).toHaveBeenCalledWith(sandbox.id);
+    expect(api.runCode).toHaveBeenCalledTimes(2);
+  });
+
+  it("gives somebody who may not resume the sandbox the reason and no button", async () => {
+    const { api } = python();
+    api.resume.mockRejectedValue(
+      refusal("role_forbidden", "Only its owner can resume it.", null, 403),
+    );
+    show(api, { state: "hibernated" });
+    await runCell("print(1)");
+    expect(screen.getByTestId("code-interpreter-error")).toHaveTextContent(
+      "Only its owner can resume it.",
+    );
+    expect(screen.queryByTestId("code-interpreter-again")).toBeNull();
+    expect(api.runCode).not.toHaveBeenCalled();
+  });
+
+  it("says so when Python had to start again after earlier cells", async () => {
+    const { api, last } = python();
+    show(api);
+    await runCell("total = 41");
+    await last().start({ created: true });
+    await last().end();
+    expect(screen.queryByTestId("code-cell-lost-variables")).toBeNull();
+    await runCell("print(total)");
+    await last().start({ restarted: true });
+    expect(screen.getByTestId("code-cell-lost-variables")).toHaveTextContent(
+      "Python was started again since the cells below, so their variables are gone.",
+    );
+    await last().end({ executionCount: 5 });
+    // Somebody restarts it in another window: only the count tells.
+    await runCell("print(total)");
+    await last().start();
+    await last().end({ executionCount: 2 });
+    expect(screen.getAllByTestId("code-cell-lost-variables")).toHaveLength(2);
+    await runCell("total = 41");
+    await last().start();
+    await last().end({ executionCount: 3 });
+    expect(screen.getAllByTestId("code-cell-lost-variables")).toHaveLength(2);
+  });
+
+  it("says so too after a cell that was cut off and has no count", async () => {
+    const { api, last } = python();
+    show(api);
+    await runCell("total = 41");
+    await last().start({ created: true });
+    await last().end({ executionCount: 1 });
+    await runCell("train()");
+    await last().start();
+    await last().end({ exitCode: null, cancelled: true });
+    await runCell("print(total)");
+    await last().start();
+    // Without a restart this would be the third.
+    await last().end({ executionCount: 2 });
+    expect(screen.getAllByTestId("code-cell-lost-variables")).toHaveLength(1);
+    await runCell("print(1)");
+    await last().start();
+    await last().end({ executionCount: 3 });
+    expect(screen.getAllByTestId("code-cell-lost-variables")).toHaveLength(1);
+  });
+
+  it("says nothing about variables when the sandbox is not found", async () => {
+    const missing = refusal("not_found", "Sandbox not found.", {}, 404);
+    const { api, last } = python({
+      exec: vi.fn(() => ({
+        done: Promise.resolve({
+          ok: false,
+          message: missing.message,
+          status: 404,
+        }),
+      })),
+    });
+    show(api);
+    await runCell("x = 1");
+    await last().refuse(missing);
+    expect(
+      await screen.findByTestId("code-interpreter-error"),
+    ).toHaveTextContent("Sandbox not found.");
+    expect(screen.queryByTestId("code-interpreter-fresh")).toBeNull();
+    await runCell("x = 1");
+    expect(api.runCode).toHaveBeenCalledTimes(2);
+  });
+
+  it("says once that a template keeps none, and doesn't ask it again", async () => {
+    const { api, last } = python();
+    show(api);
+    await runCell("total = 41");
+    await last().refuse(
+      refusal("code_interpreter_unavailable", "Its template is base.", {
+        template: "base",
+        use: "python-data",
+      }),
+    );
+    expect(await screen.findByText(/from a new process/)).toBeInTheDocument();
+    expect(screen.getByTestId("code-interpreter-fresh")).toHaveTextContent(
+      /variables are not kept between cells.*Python data template/,
+    );
+    await runCell("print(total)");
+    expect(api.exec).toHaveBeenCalledTimes(2);
+    expect(api.exec.mock.calls[1][1].timeoutSeconds).toBe(60);
+    expect(api.runCode).toHaveBeenCalledTimes(1);
+    expect(screen.getAllByTestId("code-interpreter-fresh")).toHaveLength(1);
+  });
+
+  it("shows any other refusal in the server's words", async () => {
+    const { api, last } = python();
+    show(api);
+    await runCell("x");
+    await last().refuse(
+      refusal("validation", '"code" is too long.', { field: "code" }, 400),
+    );
+    expect(screen.getByTestId("code-interpreter-error")).toHaveTextContent(
+      '"code" is too long.',
+    );
+    expect(api.exec).not.toHaveBeenCalled();
+  });
+});

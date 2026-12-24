@@ -17,6 +17,7 @@ import { useSandboxesApi } from "../api/SandboxesApiContext";
 import { sandboxKeys } from "../api/queries";
 import { INCOMPLETE_RUN_MESSAGE } from "../api/sandboxesApi";
 import SandboxIcon from "../components/SandboxIcon";
+import { TERMINAL_ID } from "../lib/terminalPlace";
 import { openSandboxPtySession } from "../lib/channelClient";
 import { END_WAIT_MS, GAVE_UP } from "../lib/execOutput";
 import {
@@ -505,6 +506,8 @@ export default function InteractiveTerminal({
 
   return (
     <Box
+      id={TERMINAL_ID}
+      tabIndex={-1}
       data-testid="interactive-terminal"
       sx={{
         border: "1px solid",
