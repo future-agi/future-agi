@@ -163,8 +163,11 @@ class TestGetSystemPrompt:
 class TestGetAgentSuggestions:
     """Tests for get_agent_suggestions function."""
 
+    @pytest.mark.parametrize("may_update", [True, False])
     @patch("tracer.utils.replay_session._resolve_agent_definition_for_project")
-    def test_returns_existing_agent_definition(self, mock_get_agent_def_from_sessions):
+    def test_returns_existing_agent_definition(
+        self, mock_get_agent_def_from_sessions, may_update
+    ):
         """Should return existing agent definition data when found."""
         mock_project = MagicMock()
         mock_project.name = "Test Project"
@@ -178,7 +181,7 @@ class TestGetAgentSuggestions:
         mock_version.version_name = "v1.0"
         mock_agent_def.latest_version = mock_version
 
-        mock_get_agent_def_from_sessions.return_value = mock_agent_def
+        mock_get_agent_def_from_sessions.return_value = (mock_agent_def, may_update)
 
         with patch(
             "tracer.utils.replay_session._get_next_replay_scenario_version",
@@ -189,6 +192,7 @@ class TestGetAgentSuggestions:
             )
 
         assert exists is True
+        assert suggestions["agent_editable"] is may_update
         assert suggestions["agent_name"] == "Existing Agent"
         assert suggestions["agent_description"] == "Agent description"
         assert suggestions["agent_type"] == "voice"
@@ -211,7 +215,7 @@ class TestGetAgentSuggestions:
         mock_project.name = "New Project"
         mock_project.id = uuid.uuid4()
 
-        mock_get_agent_def_from_sessions.return_value = None
+        mock_get_agent_def_from_sessions.return_value = (None, False)
 
         with (
             patch(
@@ -227,6 +231,7 @@ class TestGetAgentSuggestions:
             )
 
         assert exists is False
+        assert suggestions["agent_editable"] is True
         assert "New Project" in suggestions["agent_name"]
         assert suggestions["agent_description"] == ""
         assert suggestions["agent_type"] == "text"
@@ -241,7 +246,7 @@ class TestGetAgentSuggestions:
         mock_project.id = uuid.uuid4()
         mock_project.organization = MagicMock()
 
-        mock_get_agent_def_from_sessions.return_value = None
+        mock_get_agent_def_from_sessions.return_value = (None, False)
 
         with (
             patch(
@@ -273,7 +278,7 @@ class TestGetAgentSuggestions:
         mock_agent_def.agent_type = "text"
         mock_agent_def.latest_version = None
 
-        mock_get_agent_def_from_sessions.return_value = mock_agent_def
+        mock_get_agent_def_from_sessions.return_value = (mock_agent_def, True)
 
         with patch(
             "tracer.utils.replay_session._get_next_replay_scenario_version",
@@ -371,7 +376,7 @@ class TestGetOrCreateAgentDefinition:
         mock_project.organization = MagicMock()
 
         mock_agent_def = MagicMock()
-        mock_get_agent_def_from_sessions.return_value = mock_agent_def
+        mock_get_agent_def_from_sessions.return_value = (mock_agent_def, True)
 
         result = get_or_create_agent_definition(
             mock_project, "Updated Agent", "New description", "voice"
@@ -397,7 +402,7 @@ class TestGetOrCreateAgentDefinition:
         mock_project.organization = MagicMock()
         mock_project.id = uuid.uuid4()
 
-        mock_get_agent_def_from_sessions.return_value = None
+        mock_get_agent_def_from_sessions.return_value = (None, False)
 
         mock_new_agent_def = MagicMock()
         mock_new_agent_def.id = uuid.uuid4()
@@ -421,7 +426,7 @@ class TestGetOrCreateAgentDefinition:
         mock_project.organization = MagicMock()
         mock_project.id = uuid.uuid4()
 
-        mock_get_agent_def_from_sessions.return_value = None
+        mock_get_agent_def_from_sessions.return_value = (None, False)
 
         mock_new_agent_def = MagicMock()
         mock_new_agent_def.id = uuid.uuid4()
@@ -453,7 +458,7 @@ class TestGetOrCreateAgentDefinition:
         mock_project.organization = MagicMock()
         mock_project.id = uuid.uuid4()
 
-        mock_get_agent_def_from_sessions.return_value = None
+        mock_get_agent_def_from_sessions.return_value = (None, False)
 
         mock_new_agent_def = MagicMock()
         mock_new_agent_def.id = uuid.uuid4()
@@ -1221,15 +1226,15 @@ class TestResolveAgentDefinitionForProject:
             agent_definition=agent,
         )
 
-        assert _resolve_agent_definition_for_project(project) == agent
+        assert _resolve_agent_definition_for_project(project) == (agent, True)
 
     def test_empty_and_no_providers_returns_none(self, project):
         from tracer.utils.replay_session import _resolve_agent_definition_for_project
 
         result = _resolve_agent_definition_for_project(project)
-        assert result is None
+        assert result == (None, False)
 
-    def test_empty_replay_sessions_returns_newest_provider_agent(self, project):
+    def test_empty_replay_sessions_returns_latest_updated_provider_agent(self, project):
         from datetime import UTC, datetime, timedelta
 
         from simulate.models import AgentDefinition
@@ -1256,11 +1261,236 @@ class TestResolveAgentDefinitionForProject:
         )
         old_agent = _make_agent(project, observability_provider=prov_old, name="Old")
         new_agent = _make_agent(project, observability_provider=prov_new, name="New")
-        # created_at is auto_now_add; force a deterministic order.
+        # Ties break by -updated_at: the agent created first but updated last
+        # wins, so neither created_at nor insertion order explains a pass.
         now = datetime(2026, 6, 23, tzinfo=UTC)
         AgentDefinition.objects.filter(id=old_agent.id).update(
-            created_at=now - timedelta(days=1)
+            created_at=now - timedelta(days=1), updated_at=now
         )
-        AgentDefinition.objects.filter(id=new_agent.id).update(created_at=now)
+        AgentDefinition.objects.filter(id=new_agent.id).update(
+            created_at=now, updated_at=now - timedelta(days=1)
+        )
 
-        assert _resolve_agent_definition_for_project(project) == new_agent
+        assert _resolve_agent_definition_for_project(project) == (old_agent, True)
+
+    def test_production_project_link_returns_agent_read_only(self, project):
+        from tracer.tests.test_project_agent_link import _make_agent as _linked
+        from tracer.utils.replay_session import _resolve_agent_definition_for_project
+
+        agent = _linked(
+            project.organization,
+            project.workspace,
+            "Linked",
+            production_project=project,
+        )
+
+        assert _resolve_agent_definition_for_project(project) == (agent, False)
+
+    def test_production_link_beats_prior_replay_session(self, project):
+        from tracer.models.replay_session import ReplaySession, ReplayType
+        from tracer.tests.test_project_agent_link import _make_agent as _linked
+        from tracer.utils.replay_session import _resolve_agent_definition_for_project
+
+        stray = _make_agent(project, name="Stray")
+        ReplaySession.objects.create(
+            project=project, replay_type=ReplayType.SESSION, agent_definition=stray
+        )
+        agent = _linked(
+            project.organization,
+            project.workspace,
+            "Linked",
+            production_project=project,
+        )
+
+        assert _resolve_agent_definition_for_project(project) == (agent, False)
+
+    def test_disabled_provider_ignored(self, project):
+        from tracer.tests.test_project_agent_link import _make_provider
+        from tracer.utils.replay_session import _resolve_agent_definition_for_project
+
+        provider = _make_provider(
+            project.organization, project.workspace, project, enabled=False
+        )
+        _make_agent(project, observability_provider=provider)
+
+        assert _resolve_agent_definition_for_project(project) == (None, False)
+
+    def test_code_agent_export_project_not_linked(self, project):
+        from tracer.tests.test_project_agent_link import _make_agent as _linked
+        from tracer.tests.test_project_agent_link import _make_provider
+        from tracer.utils.replay_session import _resolve_agent_definition_for_project
+
+        provider = _make_provider(project.organization, project.workspace, project)
+        _linked(
+            project.organization,
+            project.workspace,
+            "Code",
+            observability_provider=provider,
+            agent_kind="source",
+        )
+
+        assert _resolve_agent_definition_for_project(project) == (None, False)
+
+    @pytest.mark.parametrize("stray_session", [False, True])
+    def test_hosted_agent_with_live_provider_updates_unless_stray(
+        self, project, stray_session
+    ):
+        from tracer.models.replay_session import ReplaySession, ReplayType
+        from tracer.tests.test_project_agent_link import _make_agent as _linked
+        from tracer.tests.test_project_agent_link import _make_provider
+        from tracer.utils.replay_session import _resolve_agent_definition_for_project
+
+        if stray_session:
+            ReplaySession.objects.create(
+                project=project,
+                replay_type=ReplayType.SESSION,
+                agent_definition=_make_agent(project, name="Stray"),
+            )
+        provider = _make_provider(project.organization, project.workspace, project)
+        agent = _linked(
+            project.organization,
+            project.workspace,
+            "Hosted",
+            production_project=project,
+            observability_provider=provider,
+        )
+
+        assert _resolve_agent_definition_for_project(project) == (
+            agent,
+            not stray_session,
+        )
+
+    @pytest.mark.parametrize("provider_state", ["other-project", "disabled"])
+    def test_production_link_with_provider_not_live_is_read_only(
+        self, project, provider_state
+    ):
+        from tracer.tests.test_project_agent_link import _make_agent as _linked
+        from tracer.tests.test_project_agent_link import (
+            _make_project,
+            _make_provider,
+        )
+        from tracer.utils.replay_session import _resolve_agent_definition_for_project
+
+        org, ws = project.organization, project.workspace
+        if provider_state == "other-project":
+            provider = _make_provider(org, ws, _make_project(org, ws, "Other"))
+        else:
+            provider = _make_provider(org, ws, project, enabled=False)
+        agent = _linked(
+            org,
+            ws,
+            "Hosted",
+            production_project=project,
+            observability_provider=provider,
+        )
+
+        assert _resolve_agent_definition_for_project(project) == (agent, False)
+
+    def test_provider_link_beats_prior_replay_session(self, project):
+        from tracer.models.replay_session import ReplaySession, ReplayType
+        from tracer.tests.test_project_agent_link import _make_agent as _linked
+        from tracer.tests.test_project_agent_link import _make_provider
+        from tracer.utils.replay_session import _resolve_agent_definition_for_project
+
+        ReplaySession.objects.create(
+            project=project,
+            replay_type=ReplayType.SESSION,
+            agent_definition=_make_agent(project, name="Stray"),
+        )
+        provider = _make_provider(project.organization, project.workspace, project)
+        agent = _linked(
+            project.organization,
+            project.workspace,
+            "Provider only",
+            observability_provider=provider,
+        )
+
+        assert _resolve_agent_definition_for_project(project) == (agent, True)
+
+
+def _project_list_linked_agent_id(project):
+    from tracer.models.project import Project
+    from tracer.queries.projects import annotate_linked_agent
+
+    payload = (
+        annotate_linked_agent(Project.no_workspace_objects.filter(pk=project.pk))
+        .get()
+        .linked_agent_payload
+    )
+    return payload["id"] if payload else None
+
+
+def _link_case(project, case):
+    """Set up one way an agent can be linked to ``project``."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from simulate.models import AgentDefinition
+    from tracer.models.replay_session import ReplaySession, ReplayType
+    from tracer.tests.test_project_agent_link import _make_agent as _linked
+    from tracer.tests.test_project_agent_link import _make_provider
+
+    org, ws = project.organization, project.workspace
+    now = timezone.now()
+
+    def provider():
+        return _make_provider(org, ws, project)
+
+    def touch(agent, minutes):
+        AgentDefinition._base_manager.filter(pk=agent.pk).update(
+            updated_at=now + timedelta(minutes=minutes)
+        )
+
+    if case in ("stray-production", "stray-provider"):
+        ReplaySession.objects.create(
+            project=project,
+            replay_type=ReplayType.SESSION,
+            agent_definition=_make_agent(project, name="Stray"),
+        )
+    if case in ("production-only", "stray-production"):
+        _linked(org, ws, "Production", production_project=project)
+    elif case in ("provider-only", "stray-provider"):
+        _linked(org, ws, "Provider", observability_provider=provider())
+    elif case == "code-agent-with-provider":
+        hosted = _linked(org, ws, "Hosted", observability_provider=provider())
+        code = _linked(
+            org, ws, "Code", observability_provider=provider(), agent_kind="source"
+        )
+        touch(hosted, -5)
+        touch(code, 5)
+    elif case == "production-beats-provider":
+        prod = _linked(org, ws, "Production", production_project=project)
+        hosted = _linked(org, ws, "Hosted", observability_provider=provider())
+        touch(prod, -5)
+        touch(hosted, 5)
+    elif case == "tie":
+        first = _linked(org, ws, "First", production_project=project)
+        second = _linked(org, ws, "Second", production_project=project)
+        touch(first, 1)
+        touch(second, 1)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "case",
+    [
+        "production-only",
+        "provider-only",
+        "code-agent-with-provider",
+        "production-beats-provider",
+        "tie",
+        "stray-production",
+        "stray-provider",
+    ],
+)
+def test_replay_agent_matches_project_list_linked_agent(project, case):
+    from tracer.utils.replay_session import _resolve_agent_definition_for_project
+
+    _link_case(project, case)
+
+    listed = _project_list_linked_agent_id(project)
+    resolved, _ = _resolve_agent_definition_for_project(project)
+
+    assert listed is not None
+    assert str(resolved.id) == listed

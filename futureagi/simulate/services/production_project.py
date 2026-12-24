@@ -24,12 +24,23 @@ from typing import Any
 import structlog
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, connection, transaction
-from django.db.models import Q
+from django.db.models import (
+    BooleanField,
+    Case,
+    IntegerField,
+    OuterRef,
+    Q,
+    QuerySet,
+    Subquery,
+    Value,
+    When,
+)
 from django.utils import timezone
 
 from accounts.models.workspace import Workspace
 from model_hub.models.ai_model import AIModel
 from simulate.models import AgentDefinition
+from simulate.models.agent_setup import AgentVersionSetup
 from simulate.services.agent_setup import agent_summary
 from tfc.routers import force_primary
 from tfc.utils.api_errors import build_error_envelope
@@ -317,6 +328,50 @@ def _reserved_project_source(agent_definition: AgentDefinition) -> str:
 
 def _is_source_agent(agent_definition: AgentDefinition) -> bool:
     return agent_summary(agent_definition.id).kind == "source"
+
+
+def linked_agents(project_id: Any, organization_id: Any) -> QuerySet[AgentDefinition]:
+    """Agents linked to a project, best first.
+
+    A ``production_project`` link ranks ahead of an active hosted
+    ``observability_provider`` link; code agents (``agent_kind == "source"``)
+    are left out of the provider branch since their provider is the simulation
+    export project. ``live_provider_link`` says whether the provider branch
+    matched. Ties break by ``-updated_at`` then ``-id``. Both arguments may be
+    ``OuterRef`` expressions.
+    """
+    stored_setups = AgentVersionSetup.no_workspace_objects.filter(
+        agent_version__agent_definition=OuterRef("pk"),
+        agent_version__deleted=False,
+        status=AgentVersionSetup.Status.STORED,
+    ).order_by("-agent_version__version_number")
+    live_provider = Q(
+        observability_provider__project_id=project_id,
+        observability_provider__enabled=True,
+        observability_provider__deleted=False,
+    ) & (Q(_agent_kind__isnull=True) | ~Q(_agent_kind="source"))
+    return (
+        AgentDefinition.no_workspace_objects.annotate(
+            _agent_kind=Subquery(stored_setups.values("agent_kind")[:1]),
+        )
+        .filter(
+            Q(production_project_id=project_id) | live_provider,
+            organization_id=organization_id,
+        )
+        .annotate(
+            _link_priority=Case(
+                When(production_project_id=project_id, then=Value(0)),
+                default=Value(1),
+                output_field=IntegerField(),
+            ),
+            live_provider_link=Case(
+                When(live_provider, then=Value(True)),
+                default=Value(False),
+                output_field=BooleanField(),
+            ),
+        )
+        .order_by("_link_priority", "-updated_at", "-id")
+    )
 
 
 def _has_active_hosted_poller(
