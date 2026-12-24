@@ -10,7 +10,8 @@ import {
 import { describe, expect, it, vi } from "vitest";
 
 import CodeInterpreterPanel from "../detail/CodeInterpreterPanel";
-import { CAPS, renderSandboxes, sandboxView } from "./helpers";
+import RunTab from "../detail/RunTab";
+import { CAPS, fakeApi, renderSandboxes, sandboxView } from "./helpers";
 
 const refusal = (code, message, detail, status = 409) =>
   Object.assign(new Error(message), {
@@ -113,6 +114,75 @@ const runCell = async (code) => {
   await step(() => fireEvent.click(screen.getByTestId("code-interpreter-run")));
 };
 const status = () => screen.getAllByTestId("code-cell-status")[0];
+
+it("runs what stands in the field, also when the page's memory was emptied", async () => {
+  const { api } = python({
+    runCode: vi.fn(async () => {
+      throw refusal("conflict", "Python is busy.", {
+        reason: "code_context_busy",
+      });
+    }),
+  });
+  const { queryClient } = show(api);
+  fireEvent.change(screen.getByLabelText("Code interpreter cell"), {
+    target: { value: "print('mine')" },
+  });
+  queryClient.clear();
+  await step(() => fireEvent.click(screen.getByTestId("code-interpreter-run")));
+  expect(api.runCode.mock.calls[0][1].code).toBe("print('mine')");
+  queryClient.clear();
+  await step(() =>
+    fireEvent.click(screen.getByTestId("code-interpreter-again")),
+  );
+  expect(api.runCode.mock.calls[1][1].code).toBe("print('mine')");
+});
+
+it("runs it in the language that is shown", async () => {
+  const { api } = python();
+  const { queryClient } = show(api);
+  fireEvent.mouseDown(screen.getByLabelText("Runtime"));
+  fireEvent.click(await screen.findByRole("option", { name: "Bash" }));
+  fireEvent.change(screen.getByLabelText("Code interpreter cell"), {
+    target: { value: "ls" },
+  });
+  queryClient.clear();
+  await step(() => fireEvent.click(screen.getByTestId("code-interpreter-run")));
+  expect(api.exec.mock.calls[0][1].command).toContain("ls");
+  expect(api.runCode).not.toHaveBeenCalled();
+});
+
+it("keeps the newest cells open and the earlier ones behind a button", async () => {
+  const { api, last } = python();
+  show(api);
+  for (const n of [1, 2, 3, 4, 5]) {
+    await runCell(`print(${n})`);
+    await last().start();
+    await last().end();
+  }
+  const cells = () => screen.getAllByTestId("code-interpreter-cell");
+  expect(cells()).toHaveLength(3);
+  expect(cells()[0]).toHaveTextContent("print(5)");
+  fireEvent.click(screen.getByRole("button", { name: "Show 2 earlier cells" }));
+  expect(cells()).toHaveLength(5);
+  expect(cells()[4]).toHaveTextContent("print(1)");
+  fireEvent.click(screen.getByRole("button", { name: "Hide earlier cells" }));
+  expect(cells()).toHaveLength(3);
+});
+
+it("leads from the cells to the terminal below them", async () => {
+  const { api, last } = python();
+  renderSandboxes(
+    <RunTab sandbox={sandboxView({ template: "python-data" })} />,
+    { api: fakeApi(api) },
+  );
+  const link = () =>
+    screen.queryByRole("button", { name: "Go to the terminal" });
+  expect(link()).toBeNull();
+  await runCell("print(1)");
+  await last().start();
+  fireEvent.click(link());
+  expect(screen.getByTestId("interactive-terminal")).toHaveFocus();
+});
 
 it("keeps the cells of each person apart", async () => {
   const signIn = (person) => sessionStorage.setItem("currentUserId", person);
@@ -378,7 +448,7 @@ describe("a running cell", () => {
     Object.defineProperty(box, "scrollHeight", { value: 900 });
     Object.defineProperty(box, "clientHeight", { value: 420 });
     await last().print("epoch 2\n");
-    expect(box.scrollTop).toBe(900);
+    await waitFor(() => expect(box.scrollTop).toBe(900));
     box.scrollTop = 100;
     fireEvent.scroll(box);
     await last().print("epoch 3\n");

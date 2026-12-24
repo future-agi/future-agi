@@ -203,7 +203,9 @@ export default function RunTab({ sandbox }) {
           files are kept.
         </Typography>
       )}
-      {cellsFirst && <CodeInterpreterPanel sandbox={sandbox} caps={caps} />}
+      {cellsFirst && (
+        <CodeInterpreterPanel sandbox={sandbox} caps={caps} terminalBelow />
+      )}
       <InteractiveTerminal sandbox={sandbox} caps={caps} />
       <Box
         sx={{

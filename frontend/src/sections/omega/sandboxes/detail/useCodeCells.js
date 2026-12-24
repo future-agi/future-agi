@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useReducer, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { OmegaError } from "src/sections/omega/shared";
@@ -182,9 +182,16 @@ export default function useCodeCells(sandbox, { limits = null } = {}) {
     }, STOP_WAIT_MS);
   }, [cancel, cellNow, key, patchCell, queryClient]);
 
+  const [, redraw] = useReducer((times) => times + 1, 0);
   const run = useCallback(
-    async ({ resume = false } = {}) => {
-      const now = queryClient.getQueryData(key) ?? CODE_START;
+    async ({ resume = false, text } = {}) => {
+      // What the page shows runs, also when its memory was emptied under it. It
+      // is drawn again then: only that shows what is kept from here on.
+      const now = queryClient.setQueryData(key, (current = state) => ({
+        ...current,
+        code: text ?? current.code,
+      }));
+      redraw();
       const code = now.code.trim();
       if (!code || now.cells.some(isCellLive)) return;
       const { language } = now;
@@ -319,6 +326,7 @@ export default function useCodeCells(sandbox, { limits = null } = {}) {
       patchCell,
       queryClient,
       scope,
+      state,
       update,
     ],
   );

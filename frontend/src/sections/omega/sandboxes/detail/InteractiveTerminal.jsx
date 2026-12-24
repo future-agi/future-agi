@@ -15,6 +15,7 @@ import { useWorkspace } from "src/contexts/WorkspaceContext";
 import { useSandboxesApi } from "../api/SandboxesApiContext";
 import { sandboxKeys } from "../api/queries";
 import SandboxIcon from "../components/SandboxIcon";
+import { TERMINAL_ID } from "../lib/terminalPlace";
 import { openSandboxPtySession } from "../lib/channelClient";
 import {
   gatewayRefusalCopy,
@@ -356,6 +357,8 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
 
   return (
     <Box
+      id={TERMINAL_ID}
+      tabIndex={-1}
       data-testid="interactive-terminal"
       sx={{
         border: "1px solid",

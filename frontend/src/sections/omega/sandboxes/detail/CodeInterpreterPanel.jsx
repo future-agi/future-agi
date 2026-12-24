@@ -19,6 +19,7 @@ import {
   isSandboxRouteEnabled,
 } from "../lib/routeCapabilities";
 import { formatSeconds, timeLimits, timeoutChoices } from "../lib/runOptions";
+import { goToTerminal } from "../lib/terminalPlace";
 import CodeCell from "./CodeCell";
 import useCodeCells from "./useCodeCells";
 
@@ -27,8 +28,11 @@ const CAPTION =
 
 const RESTART_HELPS = new Set(["busy", "broken", "restart"]);
 
+/** The newest cells are open. The others wait behind a button. */
+const CELLS_OPEN = 3;
+
 /** Why the last press of Run ran nothing, with the way on. */
-function RunProblem({ problem, code, onRestart }) {
+function RunProblem({ problem, code, onAgain, onRestart }) {
   const canRestart = RESTART_HELPS.has(problem.kind) && Boolean(onRestart);
   return (
     <Alert
@@ -44,7 +48,7 @@ function RunProblem({ problem, code, onRestart }) {
               size="small"
               variant="outlined"
               color="inherit"
-              onClick={() => code.run({ resume: problem.kind === "asleep" })}
+              onClick={() => onAgain({ resume: problem.kind === "asleep" })}
               data-testid="code-interpreter-again"
             >
               {problem.kind === "asleep" ? "Resume and run" : "Try again"}
@@ -73,6 +77,7 @@ RunProblem.propTypes = {
     message: PropTypes.string,
   }).isRequired,
   code: PropTypes.object.isRequired,
+  onAgain: PropTypes.func.isRequired,
   onRestart: PropTypes.func,
 };
 
@@ -80,8 +85,13 @@ RunProblem.propTypes = {
  * Cells of code run in the sandbox. Python keeps its variables between cells
  * where the sandbox has a Python session (the Python data template); there and
  * elsewhere the output, the errors and the exit status are the sandbox's own.
+ * `terminalBelow`: the cells stand above the terminal, so they lead to it.
  */
-export default function CodeInterpreterPanel({ sandbox, caps = null }) {
+export default function CodeInterpreterPanel({
+  sandbox,
+  caps = null,
+  terminalBelow = false,
+}) {
   const limits = useMemo(() => timeLimits(caps), [caps]);
   const code = useCodeCells(sandbox, { limits });
   // The field is drawn from here: the kept text follows a moment later, and a
@@ -92,6 +102,8 @@ export default function CodeInterpreterPanel({ sandbox, caps = null }) {
     code.change({ code: next });
   };
   const [restarting, setRestarting] = useState(false);
+  const [unfolded, setUnfolded] = useState(false);
+  const earlier = code.cells.length - CELLS_OPEN;
   const live = code.running !== null;
   const field = useRef(null);
   const pressedStop = useRef(false);
@@ -122,14 +134,28 @@ export default function CodeInterpreterPanel({ sandbox, caps = null }) {
 
   const asleep = sandbox.state === "hibernated";
   const canRun = !live && text.trim() !== "";
+  const runText = ({ resume }) => code.run({ resume, text });
   const run = () =>
-    canRun && code.run({ resume: asleep && code.language === "python" });
+    canRun && runText({ resume: asleep && code.language === "python" });
 
   return (
     <Section
       title="Code runner"
       caption={CAPTION}
       testId="sandbox-code-interpreter"
+      action={
+        terminalBelow &&
+        code.cells.length > 0 && (
+          <Button
+            size="small"
+            color="inherit"
+            onClick={goToTerminal}
+            data-testid="code-interpreter-terminal"
+          >
+            Go to the terminal
+          </Button>
+        )
+      }
     >
       <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
         <Box
@@ -247,6 +273,7 @@ export default function CodeInterpreterPanel({ sandbox, caps = null }) {
           <RunProblem
             problem={code.problem}
             code={code}
+            onAgain={runText}
             onRestart={code.restart ? () => setRestarting(true) : null}
           />
         )}
@@ -271,21 +298,37 @@ export default function CodeInterpreterPanel({ sandbox, caps = null }) {
           </Typography>
         )}
 
-        {code.cells.map((cell) => (
-          <CodeCell
-            key={cell.id}
-            cell={cell}
-            stopping={code.stopping}
-            onStop={() => {
-              pressedStop.current = true;
-              code.stop();
-            }}
-            onEdit={() => {
-              code.change({ language: cell.language });
-              write(cell.code);
-            }}
-          />
-        ))}
+        {(unfolded ? code.cells : code.cells.slice(0, CELLS_OPEN)).map(
+          (cell) => (
+            <CodeCell
+              key={cell.id}
+              cell={cell}
+              stopping={code.stopping}
+              onStop={() => {
+                pressedStop.current = true;
+                code.stop();
+              }}
+              onEdit={() => {
+                code.change({ language: cell.language });
+                write(cell.code);
+              }}
+            />
+          ),
+        )}
+        {earlier > 0 && (
+          <Button
+            size="small"
+            color="inherit"
+            aria-expanded={unfolded}
+            onClick={() => setUnfolded((open) => !open)}
+            sx={{ alignSelf: "flex-start" }}
+            data-testid="code-interpreter-earlier"
+          >
+            {unfolded
+              ? "Hide earlier cells"
+              : `Show ${earlier} earlier ${earlier === 1 ? "cell" : "cells"}`}
+          </Button>
+        )}
       </Box>
       <ConfirmDialog
         open={restarting}
@@ -306,4 +349,5 @@ export default function CodeInterpreterPanel({ sandbox, caps = null }) {
 CodeInterpreterPanel.propTypes = {
   sandbox: PropTypes.object.isRequired,
   caps: PropTypes.object,
+  terminalBelow: PropTypes.bool,
 };
