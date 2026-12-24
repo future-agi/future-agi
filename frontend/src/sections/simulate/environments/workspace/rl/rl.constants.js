@@ -686,6 +686,10 @@ export const RL_COMPARE_COPY = {
   // The headline compares one score, baseline to latest, and says on which.
   notEnough: RL_RUNS_COPY.heldOut.notEnough,
   changeTooSmall: "too small to tell",
+  rewardVersions: (versions) =>
+    `reward ${versions
+      .map((version) => version.replace("futureagi.reward.", ""))
+      .join(", ")}`,
   rewardVersionsDiffer:
     "These runs were scored with different reward versions, so their scores aren't directly comparable.",
   notScored: RL_RUNS_COPY.heldOut.notScored,

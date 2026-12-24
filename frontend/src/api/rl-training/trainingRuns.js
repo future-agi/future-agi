@@ -114,7 +114,7 @@ const trainingScoredOf = (data, runRef) =>
 
 const rewardVersionsDiffer = (runs) => {
   const named = runs
-    .map((run) => run.reward_versions ?? [])
+    .map((run) => run.rewardVersions)
     .filter((versions) => versions.length > 0);
   return new Set(named.map((versions) => versions.join())).size > 1;
 };
@@ -127,10 +127,11 @@ export const compareFromApi = (data = {}) => {
     isBaseline: run.run_ref === data.headline?.baseline,
     trainingRate: run.training_pass_rate ?? null,
     heldOutRate: run.held_out?.pass_rate ?? null,
+    rewardVersions: run.reward_versions ?? [],
   }));
   return {
     runs,
-    rewardVersionsDiffer: rewardVersionsDiffer(data.runs ?? []),
+    rewardVersionsDiffer: rewardVersionsDiffer(runs),
     headline: {
       // "held_out" or "training"
       basis: data.headline?.basis ?? null,

@@ -133,6 +133,7 @@ export default function RlCompareView({
         {data ? (
           <RlCompareChips
             runs={data.runs}
+            showRewardVersions={data.rewardVersionsDiffer}
             candidates={candidates}
             removable={runIds.length > 2}
             full={runIds.length >= RL_COMPARE_MAX}

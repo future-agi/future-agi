@@ -182,6 +182,42 @@ describe("RlCompareView", () => {
     expect(onChangeRuns).toHaveBeenLastCalledWith(idsOf(7, 5, 4, 2));
   });
 
+  it.each([
+    [
+      [["v2"], ["v1"], ["v2"]],
+      [/%baseline · reward v2$/, /% · reward v1$/, /% · reward v2$/],
+    ],
+    [
+      [["v1", "v2"], ["v1"], []],
+      [/%baseline · reward v1, v2$/, /% · reward v1$/, /%$/],
+    ],
+    [
+      [["v1"], ["v1"], ["v1"]],
+      [/%baseline$/, /%$/, /%$/],
+    ],
+  ])(
+    "names each run's reward version only when they differ: %j",
+    (sent, shown) => {
+      const body = compareBody([7, 4, 2].map(runK), "full");
+      reads.compare = {
+        ...comparing(7, 4, 2),
+        data: compareFromApi({
+          ...body,
+          runs: body.runs.map((run, index) => ({
+            ...run,
+            reward_versions: sent[index].map((v) => `futureagi.reward.${v}`),
+          })),
+        }),
+      };
+      renderView(idsOf(7, 4, 2));
+      expect(
+        screen
+          .getAllByTestId("rl-compare-chip")
+          .map((chip) => chip.textContent),
+      ).toEqual(shown.map((text) => expect.stringMatching(text)));
+    },
+  );
+
   it("keeps both of two adds made while the first one loads", async () => {
     reads.compare = comparing(7, 4);
     const { rerender } = renderView(idsOf(7, 4));
