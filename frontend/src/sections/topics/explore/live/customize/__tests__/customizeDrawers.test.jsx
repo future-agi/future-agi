@@ -174,7 +174,9 @@ describe("Add your own topic", () => {
       description: "",
       examples: ["Do you price match?"],
     });
-    expect(screen.getByText("sessions a week match")).toBeVisible();
+    expect(
+      screen.getByText("sessions a week match by wording alone"),
+    ).toBeVisible();
     expect(screen.getByText("Sorted today in")).toBeVisible();
     expect(screen.getByText("now in Billing")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Add topic" }));
@@ -184,6 +186,34 @@ describe("Add your own topic", () => {
       description: "",
       examples: ["Do you price match?"],
     });
+  });
+
+  it("says that a topic no wording matches can still find sessions", async () => {
+    h.preview.mockResolvedValue({
+      weekly_matches: 0,
+      daily: [{ date: "2026-12-01", sessions: 0 }],
+      sorted_today: [],
+      examples: [],
+    });
+    wrap(
+      <AddTopicDrawer
+        projectId="p1"
+        lens={{ id: "want", name: "What users want" }}
+        units={UNITS}
+        onAdd={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    fireEvent.change(screen.getByRole("textbox", { name: "Name" }), {
+      target: { value: "Gift cards" },
+    });
+    expect(await screen.findByText("0", {}, { timeout: 3000 })).toBeVisible();
+    expect(
+      screen.getByText(
+        "Adding the topic compares the sessions of the last 30 days with its name and description, and can find many more.",
+      ),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Add topic" })).toBeEnabled();
   });
 });
 

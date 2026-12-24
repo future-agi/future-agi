@@ -20,9 +20,10 @@ import { previewBody } from "./editModel";
 
 // Add your own topic: a name, an optional description and up to 3 phrases
 // the way users write them. As you type, the preview reads how many units a
-// week would match, by day, which topics hold them today, and 5 of them.
-// Add topic sorts the last 30 days into it. The preview only embeds what was
-// typed (no model call), and waits for a pause in typing.
+// week match by wording, by day, which topics hold them today, and 5 of them.
+// It only embeds what was typed (no model call), and waits for a pause in
+// typing. Add topic sorts the last 30 days into it, which can find many more,
+// so the preview says what it counts.
 
 const PAUSE_MS = 700;
 const MAX_EXAMPLES = 3;
@@ -57,16 +58,19 @@ function Preview({ state, units }) {
             {formatCount(data.weekly_matches ?? 0)}
           </Typography>
           <Typography variant="s3" color="text.secondary">
-            {units.many} a week match
+            {units.many} a week match by wording alone
           </Typography>
         </Box>
         <Box sx={{ flex: 1, minWidth: 0 }}>
           <DailyBars
             values={daily}
-            label={`${units.many} a day that match, over the last 14 days`}
+            label={`${units.many} a day that match by wording, over the last 14 days`}
           />
         </Box>
       </Stack>
+      <Typography variant="s1" color="text.secondary">
+        {`Adding the topic compares the ${units.many} of the last 30 days with its name and description, and can find many more.`}
+      </Typography>
       {sorted.length > 0 && (
         <Box>
           <Typography variant="s1" sx={{ fontWeight: 500, mb: 1 }}>
